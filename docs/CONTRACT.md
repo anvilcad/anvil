@@ -916,6 +916,39 @@ mixture) and `equilibrium_cp(gas, MODE)`.
 - Not yet supported (validate says `not_supported`): non-zero tangential
   boundary values, and `flux()` of curl terms.
 
+## 28. User mechanism files (CR-19, accepted 2026-11-23)
+
+Cantera mechanisms beyond the bundled ones (e.g. a published C4 mechanism
+for butane flames) are stored as data, like materials rows. The engine never
+downloads anything; the research flow fetches a mechanism and stores it with
+its citation.
+- **Storage.** `$ANVIL_DATA/mechanisms/<name>.yaml` plus `<name>.json`
+  metadata: `{source, citation, url, licence, added_by, sha256,
+  species_count, reaction_count}`.
+  - `licence` is the terms statement the source gives; if the source gives
+    none, it is `"unknown"`. Many published mechanisms are for research use
+    only.
+  - Files live outside the checkout and are preserved by update.
+- **Size cap.** 20 MB per file.
+- **Methods.**
+
+  | Method | Reply / behaviour |
+  |---|---|
+  | `mechanisms.put {name, yaml, source, licence?, url?}` | `{name, sha256, species_count, reaction_count}`. Refused when the YAML does not load as a gas phase, when it has no source, or when it is over the cap. |
+  | `mechanisms.list` | `{mechanisms: [{name, source, licence, species_count, reaction_count, bundled}]}`, bundled mechanisms included |
+  | `mechanisms.get {name}` | the metadata, plus the YAML text for user files |
+  | `mechanisms.delete {name}` | user files only; refused while a study references the mechanism |
+- **Resolution.** A study's `"mechanism": "<name>"` resolves user files
+  first, then bundled ones.
+- **Results.** The `chemistry` block names the file, its `sha256`, its
+  source and its licence.
+- **Speed warning.** A `reactor` run on a mechanism with more than 500
+  species gets a validate warning: slow, while equilibrium stays cheap.
+- **Agent connections.** They may put mechanisms; such files are recorded
+  with `added_by: "research-agent"`.
+- **Species-only files.** A file such as `nasa_gas.yaml` named as a mixture
+  mechanism is a validation error that says so.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -954,3 +987,4 @@ mixture) and `equilibrium_cp(gas, MODE)`.
 - v0 r33 (2026-11-23): section 26, r32 result shapes: participation on the field, phase in radians, per-mode scalars.
 - v0 r34 (2026-11-23): section 25: loops through transient PDEs are not_supported in v0 (validate says so).
 - v0 r35 (2026-11-23): section 27, inside(part), H(curl)/complex direct-only, stated gaps.
+- v0 r36 (2026-11-23): section 28: user mechanism files with citation, licence, size cap and species-count warning (CR-19).
