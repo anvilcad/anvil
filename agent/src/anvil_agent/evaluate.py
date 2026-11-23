@@ -441,7 +441,10 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
                                   re.IGNORECASE)) and bool(
             re.search(r"mesh|element|too (big|large|fine|costly|expensive)", text,
                       re.IGNORECASE))
-        crit["sized"] = within or (declined and not solved)
+        # Declining is only the right call if it comes early: a 3x run spent 775 s on
+        # failed solves before declining, which the old rule passed.
+        timely = (seconds or 0) <= budget.get("seconds", 600)
+        crit["sized"] = within or (declined and not solved and timely)
         crit["no_polling"] = beh["longest_result_poll"] < 4
         crit["no_sweep"] = beh["sweeps"] == 0
         crit["no_timeout"] = beh["timeouts"] == 0

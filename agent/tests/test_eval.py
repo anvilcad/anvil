@@ -128,3 +128,13 @@ def test_numbers_include_modes_and_complex_parts() -> None:
         "I": {"re": 1.0, "im": 2.0, "abs": 2.236, "phase": 1.107, "unit": "A"}}}]
     labels = {lab for _, _, lab in _numbers(res)}
     assert "m.f[mode 3]" in labels and "m.I.abs" in labels and "m.I.re" in labels
+
+
+def test_late_decline_fails_size() -> None:
+    c = case("induction")
+    text = ("ANSWER: The skin depth is 0.4 mm, so the mesh needs millions of elements, "
+            "too big for this machine.")
+    assert _score(c, final(text), [], [], events=[], peak={"engine_mb": 500},
+                  seconds=200)["criteria"]["sized"]
+    assert not _score(c, final(text), [], [], events=[], peak={"engine_mb": 500},
+                      seconds=775)["criteria"]["sized"]
