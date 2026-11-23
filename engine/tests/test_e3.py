@@ -454,3 +454,87 @@ def test_geometry_expressions_take_math_functions():
     assert abs(_len("r_t*sin(ang)", P) - 0.005) < 1e-12
     assert abs(_len("2*pi*r_t", P) - 0.06283185307179587) < 1e-15
     assert abs(q("atan2(b, a)", P).to("radian").magnitude - 0.9272952180016122) < 1e-15
+
+
+def test_user_mechanisms_lifecycle(tmp_path):
+    """Contract section 28 (CR-19). Fixture: the text of Cantera's h2o2.yaml stored under a user
+    name, so a study on it must reproduce the bundled file's answer exactly."""
+    import asyncio
+    import hashlib
+    from anvil_engine import chem  # noqa: F401  (imports ruamel before cantera)
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    from anvil_engine.server import Engine, dispatch
+    from anvil_engine.study import StudyRun
+    import cantera as ct
+    data = pathlib.Path(ct.__file__).parent / "data"
+    h2o2 = (data / "h2o2.yaml").read_text()
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p._invalidate()
+    eng = Engine(p)
+
+    class WS:
+        def __init__(self, client):
+            self.anvil_client = client
+
+    def call(ws, method, **params):
+        return asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, ws))
+
+    ui, agent = WS("ui"), WS("agent")
+    r = call(agent, "mechanisms.put", name="h2-test", yaml=h2o2, source="test fixture: Cantera h2o2.yaml",
+             added_by="user")  # the claim is overridden by the connection
+    assert "result" in r, r
+    r = r["result"]
+    assert r["sha256"] == hashlib.sha256(h2o2.encode()).hexdigest()
+    assert (r["species_count"], r["reaction_count"], r["licence"]) == (10, 29, "unknown")
+    got = call(ui, "mechanisms.get", name="h2-test")["result"]
+    assert got["added_by"] == "research-agent" and got["yaml"] == h2o2 and not got["bundled"]
+    lst = {m["name"]: m for m in call(ui, "mechanisms.list")["result"]["mechanisms"]}
+    assert lst["h2-test"]["bundled"] is False and lst["gri30"]["bundled"] is True
+    assert "nasa_gas" not in lst  # species-only bundled files are not offered as gas mechanisms
+
+    def study(mech):
+        return {"id": f"s-{mech}", "quantities": [
+            {"name": "gas", "kind": "mixture", "mechanism": mech, "composition": "H2:2, O2:1", "T": "300 K", "p": "1 atm"},
+            {"name": "Tad", "kind": "scalar", "unit": "K"}],
+            "equations": [{"id": "t", "kind": "algebraic", "expr": "Tad = equilibrium_T(gas, HP)"}]}
+    _, mine = run(p, study("h2-test"))
+    _, ref = run(p, study("h2o2.yaml"))
+    assert mine["scalars"]["Tad"]["value"] == ref["scalars"]["Tad"]["value"]
+    mf = mine["chemistry"]["mechanism_files"][0]
+    assert mf["sha256"] == r["sha256"] and mf["source"].startswith("test fixture") and mf["licence"] == "unknown"
+    assert ref["chemistry"]["mechanism_files"][0]["bundled"] is True
+    record("user_mechanism", Tad_user=mine["scalars"]["Tad"]["value"], Tad_bundled=ref["scalars"]["Tad"]["value"])
+
+    def refused(**kw):
+        e = call(ui, "mechanisms.put", **kw)
+        assert "error" in e, e
+        return e["error"]["message"]
+    assert "source" in refused(name="x", yaml=h2o2, source=" ")
+    assert "bundled" in refused(name="gri30", yaml=h2o2, source="s")
+    assert "cap" in refused(name="big", yaml="#" * (21 * 1024 * 1024), source="s")
+    assert "refused" in refused(name="thermo-only", yaml=(data / "nasa_gas.yaml").read_text(), source="s")
+    from anvil_engine import mechanisms
+    assert not any(f.name.startswith(".put-") for f in mechanisms.mech_dir().iterdir())  # refused puts leave nothing
+
+    # >500 species: a reactor run warns (species count raised in the stored metadata; no 500-species fixture)
+    meta_f = mechanisms.mech_dir() / "h2-test.json"
+    meta = json.loads(meta_f.read_text())
+    meta["species_count"] = 600
+    meta_f.write_text(json.dumps(meta))
+    s = study("h2-test")
+    s["equations"] = [{"id": "burn", "kind": "reactor", "mixture": "gas", "model": "const_pressure"},
+                      {"id": "t", "kind": "algebraic", "expr": "Tad = gas.T"}]
+    s["time"] = {"end": "1 ms", "steps": 2}
+    v = StudyRun(p, s).validate()
+    assert any("600 species" in w["message"] and "slow" in w["message"] for w in v["warnings"]), v["warnings"]
+
+    # delete: refused while a study uses it, then allowed; afterwards the name no longer resolves
+    p.studies["uses"] = study("h2-test")
+    e = call(ui, "mechanisms.delete", name="h2-test")
+    assert "error" in e and "used by studies" in e["error"]["message"]
+    del p.studies["uses"]
+    assert call(ui, "mechanisms.delete", name="h2-test")["result"]["deleted"]
+    assert "error" in call(ui, "mechanisms.delete", name="gri30")
+    v = StudyRun(p, study("h2-test")).validate()
+    assert any("neither a stored user mechanism" in x["message"] for x in v["errors"]), v["errors"]

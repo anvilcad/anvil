@@ -507,6 +507,11 @@ class StudyRun:
                     if not self.study.get("time"):
                         I.err(where, "a reactor integrates over the study time; add a time block")
                         continue
+                    mx = self.mixtures.get(m)
+                    nsp = (mx.meta or {}).get("species_count") if mx is not None else None
+                    if nsp and nsp > 500:
+                        I.warn(where, f"reactor on {mx.mechanism} ({nsp} species): integrating a mechanism this size "
+                                      f"is slow; equilibrium functions stay cheap")
                     pz = Parsed("", sp.Integer(0), sp.Integer(0), set())
                     eq = Eq(eid, "reactor", pz, None, None, {}, doc=e)
                     eq.outputs = self.reactor_outputs[m]
@@ -1962,7 +1967,15 @@ class StudyRun:
         if self.mixtures:
             from . import chem
 
-            res["chemistry"] = {"cantera": chem.version(), "mechanisms": sorted(self._chem_used)}
+            files = {}
+            for mx in self.mixtures.values():
+                if mx.mechanism in self._chem_used and mx.mechanism not in files:
+                    md = mx.meta or {}
+                    files[mx.mechanism] = {"name": mx.mechanism, "file": md.get("file", mx.path or mx.mechanism),
+                                           "bundled": md.get("bundled", True), "sha256": md.get("sha256"),
+                                           "source": md.get("source"), "licence": md.get("licence")}
+            res["chemistry"] = {"cantera": chem.version(), "mechanisms": sorted(self._chem_used),
+                                "mechanism_files": [files[k] for k in sorted(files)]}
         self.blobs = blobs
         self.sections = sections
         return res

@@ -38,10 +38,12 @@ class Mixture:
     basis: str
     T: float
     p: float
+    path: str = ""  # the file loaded (a user mechanism or a bundled name); mechanism is what the study wrote
+    meta: dict | None = None  # mechanisms.resolve metadata: source, licence, sha256 (contract section 28)
 
     def solution(self) -> ct.Solution:
-        load_phase(self.mechanism)  # validation-grade error for species-only files
-        g = ct.Solution(self.mechanism)
+        load_phase(self.path or self.mechanism)  # validation-grade error for species-only files
+        g = ct.Solution(self.path or self.mechanism)
         comp = ", ".join(f"{k}:{v}" for k, v in self.composition.items())
         if self.basis == "mass":
             g.TPY = self.T, self.p, comp
@@ -68,6 +70,11 @@ def load_phase(mech: str) -> ct.Solution:
     return _solutions[mech]
 
 
+def forget(path: str):
+    """Drop a cached phase (a user mechanism file was replaced or deleted)."""
+    _solutions.pop(path, None)
+
+
 def _species_names(mech: str) -> list[str]:
     return load_phase(mech).species_names
 
@@ -91,9 +98,10 @@ def resolve_species(mech: str, name: str) -> str:
 
 
 def mixture_from(q: dict, params: dict) -> Mixture:
+    from . import mechanisms
+
     mech = q.get("mechanism", "gri30.yaml")
-    if mech not in bundled_mechanisms():
-        raise StudyError(f"mechanism {mech!r} is not one of Cantera's bundled files (v1 accepts only those)")
+    path, meta = mechanisms.resolve(mech)  # user files first, then bundled (contract section 28)
     basis = q.get("basis", "mole")
     if basis not in ("mole", "mass"):
         raise StudyError(f"basis must be mole or mass, not {basis!r}")
@@ -107,12 +115,12 @@ def mixture_from(q: dict, params: dict) -> Mixture:
         a = quantity(amt.strip(), params)
         if not a.dimensionless:
             raise StudyError(f"composition amount {amt!r} must be dimensionless")
-        comp[resolve_species(mech, sp.strip())] = float(a.to("").magnitude)
+        comp[resolve_species(path, sp.strip())] = float(a.to("").magnitude)
     if not comp or sum(comp.values()) <= 0:
         raise StudyError("mixture composition is empty")
     T = float(quantity(q.get("T", "298.15 K"), params).to("K").magnitude)
     p = float(quantity(q.get("p", "1 atm"), params).to("Pa").magnitude)
-    return Mixture(q["name"], mech, comp, basis, T, p)
+    return Mixture(q["name"], mech, comp, basis, T, p, path, meta)
 
 
 def equilibrium(m: Mixture, mode: str):
@@ -130,7 +138,7 @@ def equilibrium_value(m: Mixture, fn: str, mode: str, species: str | None = None
     if fn == "equilibrium_p":
         return float(g.P)
     if fn == "equilibrium_X":
-        return float(g.X[g.species_index(resolve_species(m.mechanism, species))])
+        return float(g.X[g.species_index(resolve_species(m.path or m.mechanism, species))])
     # frozen properties at the equilibrium composition (what frozen-flow nozzle relations use)
     if fn == "equilibrium_gamma":
         return float(g.cp_mass / g.cv_mass)

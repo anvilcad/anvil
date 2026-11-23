@@ -386,6 +386,32 @@ class Engine:
         except ValueError as e:
             raise RpcError(str(e)) from e
 
+    # mechanisms (contract section 28): data like materials rows; agents may put them
+    def m_mechanisms_put(self, name: str, yaml: str, source: str, licence: str | None = None,
+                         url: str | None = None, citation: str | None = None, added_by: str = "user"):
+        from . import mechanisms
+
+        r = mechanisms.put(name, yaml, source, licence, url, citation, added_by)
+        self.notify("mechanisms.changed", {"name": r["name"]})
+        return r
+
+    def m_mechanisms_list(self):
+        from . import mechanisms
+
+        return {"mechanisms": mechanisms.list_all()}
+
+    def m_mechanisms_get(self, name: str):
+        from . import mechanisms
+
+        return mechanisms.get(name)
+
+    def m_mechanisms_delete(self, name: str):
+        from . import mechanisms
+
+        r = mechanisms.delete(name, self.p.studies)
+        self.notify("mechanisms.changed", {"name": r["name"]})
+        return r
+
     # ui.* forwarded to the UI
     def _ui(self, command: str, args: dict):
         self.notify("ui.command", {"command": command, "args": args})
@@ -558,6 +584,9 @@ async def dispatch(engine: Engine, r: dict, ws=None):
                         {"targets": hit})
         if method in ("locks.set", "requirements.put", "requirements.delete"):
             return _err(rid, -32000, f"{method} is the user's call, not an agent's", "locked")
+    if method == "mechanisms.put" and isinstance(params, dict):
+        # who stored it is the connection's fact, not the caller's claim
+        params = {**params, "added_by": "research-agent" if getattr(ws, "anvil_client", "ui") == "agent" else "user"}
     before = engine.p.snapshot() if method in MUTATING and method not in HISTORY_SKIP else None
     try:
         if target.startswith("ui:"):
