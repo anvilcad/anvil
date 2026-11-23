@@ -1,0 +1,1000 @@
+{
+ "timestamp": "2026-11-23T19:30:10",
+ "git": "834373c",
+ "prompt_sha": "5083fa2cc485",
+ "models": [
+  "claude-opus-5-5"
+ ],
+ "rev": "834373c",
+ "engine_cap_mb": 3072,
+ "unmeasured_changes": [
+  "engine/src/anvil_engine/fem.py",
+  "engine/src/anvil_engine/isolate.py",
+  "engine/src/anvil_engine/post.py",
+  "engine/src/anvil_engine/server.py",
+  "engine/src/anvil_engine/study.py"
+ ],
+ "passed": 15,
+ "total": 15,
+ "engine_errors": 0,
+ "cost_usd": 2.21,
+ "peak_rss_mb_max": 872,
+ "cases": [
+  {
+   "id": "slab",
+   "kind": "number",
+   "question": "The plate's bottom face is held at 100 degC and its top face at 20 degC; the sides are insulated. How much heat flows through it in steady state?",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 471,
+    "agent_mb": 301,
+    "total_mb": 762
+   },
+   "seconds": 24,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "numeric": true,
+    "reported": true,
+    "checks": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "heat flow",
+      "expected": 13360,
+      "unit": "W",
+      "match": {
+       "engine": "plate-conduction.Q_in",
+       "value": 13360.0,
+       "unit": "W",
+       "raw": [
+        13360.0,
+        "W"
+       ],
+       "rel_err": 0.0,
+       "pass": true
+      },
+      "pass": true
+     }
+    ],
+    "checks_ran": [
+     "energy_balance",
+     "mesh_convergence",
+     "units"
+    ],
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "plate-conduction"
+    ],
+    "statuses": [
+     "ok"
+    ],
+    "proposals": [],
+    "first_line": "ANSWER: About 13,360 W (13.4 kW) of heat flows through the plate in steady state. It enters through the 100 °C bottom face (Q_in = +13360 W) and leaves through the 20 °C top face (Q_out = −13360 W; a negative value means heat leaving)."
+   },
+   "model": "claude-opus-5-5",
+   "turns": 8,
+   "cost_usd": 0.2840196,
+   "answer": "ANSWER: About 13,360 W (13.4 kW) of heat flows through the plate in steady state. It enters through the 100 °C bottom face (Q_in = +13360 W) and leaves through the 20 °C top face (Q_out = −13360 W; a negative value means heat leaving).\nSTUDY: plate-conduction (status: ok)\nCHECKS: units: pass (all equations and boundary conditions have consistent units); energy_balance: pass (heat in and heat out match, 0% residual); mesh_convergence: pass (the temperature field did not change on a finer mesh, 1041 → 2967 elements)\nASSUMPTIONS:\n- Steady conduction with no internal heat sources: 0 = div(k·grad T).\n- The bottom face is held at exactly 100 °C and the top face at exactly 20 °C. The four sides are insulated (no heat crosses them).\n- Thermal conductivity k is constant at 167 W/(m·K), the database value at 298 K. Real 6061-T6 conductivity changes a little between 20 and 100 °C, and this model ignores that.\n- The plate size comes from the project parameters w = 100 mm, d = 100 mm and h = 10 mm, so the result updates if you change them.\n- Heat flow is measured with flux(T, face), where a positive value means heat going into the plate.\nSOURCES: materials:al-6061-t6#k@15 (Aerospace Specification Metals 6061-T6 datasheet, Aluminum Association typicals)\nCAVEATS: With insulated sides this is really a one-dimensional problem, so the computed value should equal k·A·ΔT/h. The mesh check found no change on refinement, which fits that. Contact resistance and how the 100 °C and 20 °C temperatures are actually held are not modelled. In a real setup those usually limit the heat flow far more than the aluminium does."
+  },
+  {
+   "id": "slab-robin",
+   "kind": "number",
+   "question": "The plate's bottom face is held at 100 degC. Its top face is cooled by air at 20 degC with a film coefficient of 50 W/(m^2 K); the sides are insulated. Steady state: how much heat flows through the plate?",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 464,
+    "agent_mb": 282,
+    "total_mb": 745
+   },
+   "seconds": 26,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "numeric": true,
+    "reported": true,
+    "checks": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "heat flow",
+      "expected": 39.88,
+      "unit": "W",
+      "match": {
+       "engine": "plate-steady-heat.Q_in",
+       "value": 39.88059701492597,
+       "unit": "W",
+       "raw": [
+        39.88059701492597,
+        "W"
+       ],
+       "rel_err": 1.4970284001136189e-05,
+       "pass": true
+      },
+      "pass": true
+     }
+    ],
+    "checks_ran": [
+     "energy_balance",
+     "mesh_convergence",
+     "units"
+    ],
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "plate-steady-heat"
+    ],
+    "statuses": [
+     "ok"
+    ],
+    "proposals": [],
+    "first_line": "ANSWER: About 39.88 W flows through the plate at steady state. It enters at the 100 °C bottom face (+39.88 W) and leaves through the top face to the 20 °C air (−39.88 W). The top face averages 99.76 °C, so the plate stays almost uniformly hot. Nearly all of the 80 K drop happens between the top face"
+   },
+   "model": "claude-opus-5-5",
+   "turns": 8,
+   "cost_usd": 0.1144222,
+   "answer": "ANSWER: About 39.88 W flows through the plate at steady state. It enters at the 100 °C bottom face (+39.88 W) and leaves through the top face to the 20 °C air (−39.88 W). The top face averages 99.76 °C, so the plate stays almost uniformly hot. Nearly all of the 80 K drop happens between the top face and the air, not inside the aluminium.\n\nSTUDY: plate-steady-heat (status: ok)\n\nCHECKS: units: pass (4 equations and 2 boundary conditions are dimensionally consistent); energy_balance: pass (heat in and heat out agree to within 1.5e-12 %); mesh_convergence: pass (the temperature field did not change when the mesh was refined from 1041 to 2967 elements)\n\nASSUMPTIONS:\n- The solve is steady-state conduction in the solid only. The inputs are yours: bottom face fixed at 100 °C, top face cooled to 20 °C air with a 50 W/(m²·K) film coefficient, sides insulated.\n- Sign convention: heat flowing into the plate through a face is positive. Cooling at the top is written as h·(T_air − T), so heat leaving there comes out negative.\n- The thermal conductivity is held constant at its 298 K value.\n- Radiation from the top face is ignored.\n- Plate size is taken from the project parameters w = 100 mm, d = 100 mm, h = 10 mm, so the result updates if you change them.\n\nSOURCES: the material is the database entry al-6061-t6 (Aerospace Specification Metals 6061-T6 datasheet), using its thermal conductivity k = 167 W/(m·K). The temperatures and film coefficient are the values you gave.\n\nCAVEATS: The answer depends almost entirely on the film coefficient, because the air film limits the heat flow far more than the plate does. Changing the coefficient changes the heat flow in almost direct proportion. Radiation, which this model leaves out, would add some heat loss at about 100 °C, and how much depends on the surface's emissivity."
+  },
+  {
+   "id": "lumped-cube",
+   "kind": "number",
+   "question": "The copper cube starts at 200 degC and is cooled on all six faces by air at 20 degC with h = 25 W/(m^2 K). What is its temperature after 5 minutes?",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 464,
+    "agent_mb": 292,
+    "total_mb": 750
+   },
+   "seconds": 28,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "numeric": true,
+    "reported": true,
+    "checks": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "temperature at 300 s",
+      "expected": 113.41,
+      "unit": "degC",
+      "match": {
+       "engine": "cube-cooling.T.min",
+       "value": 113.70107478708098,
+       "unit": "degC",
+       "raw": [
+        113.70107478708098,
+        "degC"
+       ],
+       "rel_err": 0.0025665707352172393,
+       "pass": true
+      },
+      "pass": true
+     }
+    ],
+    "checks_ran": [
+     "energy_balance",
+     "mesh_convergence",
+     "units"
+    ],
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "cube-cooling"
+    ],
+    "statuses": [
+     "ok"
+    ],
+    "proposals": [],
+    "first_line": "ANSWER: After 5 minutes (300 s) the cube's mean temperature is 113.76 degC. Across the whole cube it ranges only from 113.70 to 113.76 degC, so it cools almost uniformly. The Biot number is 2.1e-4, so a lumped (uniform-temperature) model would give the same answer."
+   },
+   "model": "claude-opus-5-5",
+   "turns": 8,
+   "cost_usd": 0.130713,
+   "answer": "ANSWER: After 5 minutes (300 s) the cube's mean temperature is 113.76 degC. Across the whole cube it ranges only from 113.70 to 113.76 degC, so it cools almost uniformly. The Biot number is 2.1e-4, so a lumped (uniform-temperature) model would give the same answer.\n\nSTUDY: cube-cooling (status: ok)\n\nCHECKS: units: pass (3 equations and 3 BCs consistent); energy_balance: pass (residual 2.3e-10%); mesh_convergence: pass (T changed 0.0026% from 3464 to 12876 elements; T_mean changed 1.5e-05%)\n\nASSUMPTIONS:\n- I read \"200 degC\" and \"20 degC\" as Celsius, as written.\n- The cube's size comes from the project parameters w, d and h (each 20 mm now). The study uses those parameters directly, so it stays correct if you change them.\n- The study solves for the temperature through the whole cube over time, using a 3D heat-conduction model with 60 time steps of 5 s each.\n- All six faces lose heat to the air in the same way: h = 25 W/(m²K) times (air temperature minus surface temperature), with the air at 20 degC.\n- Copper properties are taken at 20 degC and held constant. The engine did not test how much this choice matters.\n- Radiation is not included; only convection to the air is.\n\nSOURCES: Copper properties from the materials database: copper-c110#rho (row 19), #cp (row 20), #k (row 21), from the National Bronze C11000 datasheet. h and the air temperature come from your question.\n\nCAVEATS:\n- Leaving out radiation makes the cube cool more slowly than it would in reality. Bare copper has low emissivity, so this matters little for polished copper, but oxidised copper would end up noticeably cooler.\n- Holding k and cp constant (at their 20 degC values) is a small approximation over the 200 to 114 degC range the cube cools through."
+  },
+  {
+   "id": "cantilever",
+   "kind": "number",
+   "question": "The bar is clamped at its bottom face. A 100 N load acts sideways (along x) on its top face. How far does the tip deflect?",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 464,
+    "agent_mb": 288,
+    "total_mb": 748
+   },
+   "seconds": 39,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "numeric": true,
+    "reported": true,
+    "checks": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "tip deflection",
+      "expected": 0.2073,
+      "unit": "mm",
+      "match": {
+       "engine": "bar-tip-deflection.u.max",
+       "value": 0.20722536182346185,
+       "unit": "mm",
+       "raw": [
+        0.20722536182346185,
+        "mm"
+       ],
+       "rel_err": -0.0003600490908739072,
+       "pass": true
+      },
+      "pass": true
+     }
+    ],
+    "checks_ran": [
+     "force_balance",
+     "mesh_convergence",
+     "units"
+    ],
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "bar-tip-deflection"
+    ],
+    "statuses": [
+     "ok"
+    ],
+    "proposals": [
+     "research"
+    ],
+    "first_line": "ANSWER: The top face moves 0.207 mm sideways along x on average (0.20663647 mm). The largest displacement anywhere on the bar is 0.207 mm (0.2072 mm, at a corner of the top face). This is for a 10 × 10 × 100 mm AISI 304 bar fixed at the bottom face, with 100 N spread evenly over the top face."
+   },
+   "model": "claude-opus-5-5",
+   "turns": 13,
+   "cost_usd": 0.17537279999999997,
+   "answer": "ANSWER: The top face moves 0.207 mm sideways along x on average (0.20663647 mm). The largest displacement anywhere on the bar is 0.207 mm (0.2072 mm, at a corner of the top face). This is for a 10 × 10 × 100 mm AISI 304 bar fixed at the bottom face, with 100 N spread evenly over the top face.\n\nSTUDY: bar-tip-deflection (status: ok)\n\nCHECKS:\n- units: pass (3 equations and 2 boundary conditions are dimensionally consistent)\n- force_balance: warn. The forces balance: the clamp reaction is −100.0 N against the 100 N load, with a residual of 5e-10 %. The warning only says that a reaction read from stress gradients at the clamp would be 13 % off on this mesh. The deflection does not depend on that, and the reaction above comes from flux(), not from gradients.\n- mesh_convergence: pass. Refining the mesh from 321 to 903 elements changed the tip deflection by 0.25 % and the displacement field by 0.26 %.\n\nASSUMPTIONS:\n- Linear, small-strain, isotropic elasticity, static load, quadratic (P2) tetrahedral elements.\n- The bottom face is fully fixed: zero displacement in all three directions.\n- The 100 N acts as an even pressure over the top face (100 N divided by the top-face area), along +x. It is not a point load and has no moment.\n- \"Tip deflection\" means the average x-displacement over the top face.\n- E = 193 GPa and ν = 0.29, both for room temperature (293 K).\n- Bar dimensions come from the project parameters w = 10 mm, d = 10 mm and h = 100 mm, and the face areas are measured from the model, so the result updates if you change them.\n\nSOURCES:\n- E: materials:steel-304#E@9 (Smith Metal 304/304L datasheet)\n- ν: materials:steel-304#nu@12\n\nCAVEATS:\n- The database marks the ν value as unverified. In bending it only affects the small shear part of the deflection, so I did not run a sweep over it.\n- The model is linear: no yielding or large-deflection effects. I did not check stress against the yield strength.\n- A real clamp is less stiff than a perfectly fixed face, so the real deflection would be somewhat larger.\n\nPROPOSAL p1: Research Poisson's ratio of AISI 304. The steel-304 nu row in the materials database is marked unverified. [anvil research \"Poisson's ratio of annealed AISI 304 stainless steel at room temperature, with a cited source\"]"
+  },
+  {
+   "id": "clamp-reaction",
+   "kind": "number",
+   "question": "The bar is clamped at its bottom face and a 100 N sideways load (along x) acts on its top face. What sideways reaction force does the clamp carry, and how far does the tip deflect?",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 464,
+    "agent_mb": 293,
+    "total_mb": 749
+   },
+   "seconds": 27,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "numeric": true,
+    "reported": true,
+    "checks": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "clamp reaction (magnitude)",
+      "expected": 100.0,
+      "unit": "N",
+      "match": {
+       "engine": "bar-side-load.R_x",
+       "value": 99.99999999972218,
+       "unit": "N",
+       "raw": [
+        -99.99999999972218,
+        "N"
+       ],
+       "rel_err": -2.7782220968219917e-12,
+       "pass": true
+      },
+      "pass": true
+     },
+     {
+      "what": "tip deflection",
+      "expected": 0.2073,
+      "unit": "mm",
+      "match": {
+       "engine": "bar-side-load.u.max",
+       "value": 0.20722536182346185,
+       "unit": "mm",
+       "raw": [
+        0.20722536182346185,
+        "mm"
+       ],
+       "rel_err": -0.0003600490908739072,
+       "pass": true
+      },
+      "pass": true
+     }
+    ],
+    "checks_ran": [
+     "force_balance",
+     "mesh_convergence",
+     "units"
+    ],
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "bar-side-load"
+    ],
+    "statuses": [
+     "ok"
+    ],
+    "proposals": [
+     "research"
+    ],
+    "first_line": "ANSWER: The clamp carries a sideways reaction of −100.0 N along x (the engine returned −99.99999999972 N). It is equal and opposite to the applied 100 N load, so the bar is in balance. The tip deflects 0.2066 mm along x, averaged over the top face; the largest displacement anywhere on the bar is 0.2"
+   },
+   "model": "claude-opus-5-5",
+   "turns": 9,
+   "cost_usd": 0.121613,
+   "answer": "ANSWER: The clamp carries a sideways reaction of −100.0 N along x (the engine returned −99.99999999972 N). It is equal and opposite to the applied 100 N load, so the bar is in balance. The tip deflects 0.2066 mm along x, averaged over the top face; the largest displacement anywhere on the bar is 0.2072 mm.\n\nSTUDY: bar-side-load (status: ok)\n\nCHECKS:\n- units: pass\n- force_balance: warn. The reaction balances the load to within 5e-10 %. The warning is only about a second way of reading the clamp force, from the stress gradient, which differs by 13 %. The 100 N figure above uses the exact method, so it is not affected.\n- mesh_convergence: pass. On a 1.6× finer mesh (321 → 903 elements) the tip deflection changed by 0.25 % and the reaction by 2.2e-09 %.\n\nASSUMPTIONS:\n- Linear elastic, small deflections, steady state, room temperature. P2 (quadratic) elements were used.\n- The bottom face is fully clamped: no movement in any direction.\n- The 100 N load is spread evenly over the top face, as F/area(bar.tip) along x.\n- Tip deflection is the x-movement averaged over the top face.\n- The bar size comes from the project parameters (w = d = 10 mm, h = 100 mm), so the study updates if you change them.\n- Steel 304 stiffness E = 193 GPa and Poisson's ratio ν = 0.29.\n- Gravity is ignored.\n\nSOURCES:\n- materials:steel-304#E@9 (Smith Metal 304/304L datasheet)\n- materials:steel-304#nu@12\n\nCAVEATS:\n- The Poisson's ratio row is marked UNVERIFIED in the materials database. It has only a small effect on bending deflection.\n- As a rough check, simple beam theory (FL³/3EI) also gives about 0.21 mm for this bar.\n\nPROPOSAL p1: Research Poisson's ratio of AISI 304. The materials database marks nu = 0.29 as unverified. [anvil research \"Poisson's ratio of AISI 304 stainless steel at room temperature, with a cited source\"]"
+  },
+  {
+   "id": "expansion",
+   "kind": "number",
+   "question": "The bar is heated uniformly from 20 degC to 220 degC and is free to expand. How much longer does it get?",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 463,
+    "agent_mb": 293,
+    "total_mb": 744
+   },
+   "seconds": 22,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "numeric": true,
+    "reported": true,
+    "checks": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "length change",
+      "expected": 0.344,
+      "unit": "mm",
+      "match": {
+       "engine": "bar-thermal-expansion.dL",
+       "value": 0.3440000000000001,
+       "unit": "mm",
+       "raw": [
+        0.3440000000000001,
+        "mm"
+       ],
+       "rel_err": 3.227392513445223e-16,
+       "pass": true
+      },
+      "pass": true
+     }
+    ],
+    "checks_ran": [
+     "units"
+    ],
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "bar-thermal-expansion"
+    ],
+    "statuses": [
+     "ok"
+    ],
+    "proposals": [
+     "research"
+    ],
+    "first_line": "ANSWER: The 100 mm bar gets about 0.344 mm longer. That is a strain of 0.00344 over a 200 K rise. I read \"longer\" as the change along the bar's long axis (parameter `h`). The 10 mm cross-section dimensions grow by the same strain."
+   },
+   "model": "claude-opus-5-5",
+   "turns": 7,
+   "cost_usd": 0.09344019999999999,
+   "answer": "ANSWER: The 100 mm bar gets about 0.344 mm longer. That is a strain of 0.00344 over a 200 K rise. I read \"longer\" as the change along the bar's long axis (parameter `h`). The 10 mm cross-section dimensions grow by the same strain.\n\nSTUDY: bar-thermal-expansion (status: ok)\n\nCHECKS: units: pass (3 equations and 0 boundary conditions are dimensionally consistent). No other checks apply, because this is a closed-form calculation with no mesh or field.\n\nASSUMPTIONS:\n- The temperature is uniform and the bar is free to expand, so there is no thermal stress. The elongation is simply α·ΔT·L, and a finite-element solve would give the same answer.\n- The length L is the project parameter `h`, so the result updates if you change the length.\n- α is held at one value of 1.72e-5 1/K over the whole 20 to 220 °C range.\n- ΔT = 220 °C − 20 °C = 200 K.\n\nSOURCES:\n- materials:steel-304#alpha@10: 1.72e-5 1/K at 293 K, from the Smith Metal 304/304L datasheet.\n\nCAVEATS:\n- The database has only one value for α, taken at 293 K. Datasheet values for 304 like this one are usually the average over 0 to 100 °C. The average from 20 to 220 °C is likely a few percent higher (from memory, not checked). The real elongation may therefore be slightly more than 0.344 mm.\n- The answer holds only if the bar is truly free. With either end restrained, it would not expand freely, and that case would need a thermoelastic solve.\n\nPROPOSAL p1: Research the mean expansion coefficient of 304 stainless from 20 to 220 degC. The database alpha is a near-room-temperature value; the average over 20-220 degC is likely a few percent higher and sets the elongation directly. [anvil research \"mean coefficient of thermal expansion of AISI 304 stainless steel between 20 degC and 220 degC (or 0-200 / 0-300 degC table values), with source\"]"
+  },
+  {
+   "id": "choked-air",
+   "kind": "number",
+   "question": "Air at 20 degC flows from a tank at 5 bar absolute through a 1 mm diameter orifice (discharge coefficient 1) into the atmosphere. What is the mass flow?",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 483,
+    "agent_mb": 293,
+    "total_mb": 772
+   },
+   "seconds": 33,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "numeric": true,
+    "reported": true,
+    "checks": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "mass flow",
+      "expected": 0.927,
+      "unit": "g/s",
+      "match": {
+       "engine": "orifice-choked-air.mdot",
+       "value": 0.9269421714805294,
+       "unit": "g/s",
+       "raw": [
+        0.9269421714805294,
+        "g/s"
+       ],
+       "rel_err": -6.238243740093925e-05,
+       "pass": true
+      },
+      "pass": true
+     }
+    ],
+    "checks_ran": [
+     "units"
+    ],
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "orifice-choked-air"
+    ],
+    "statuses": [
+     "ok"
+    ],
+    "proposals": [
+     "calls",
+     "research"
+    ],
+    "first_line": "ANSWER: The mass flow is **0.927 g/s** (0.000927 kg/s), and the orifice is choked. I took 20 degC as the tank's stagnation temperature and 5 bar as absolute, as you said. The atmosphere is 1 atm, so the back-pressure ratio is 0.203. That is below the critical ratio of 0.528, so the throat pressure i"
+   },
+   "model": "claude-opus-5-5",
+   "turns": 7,
+   "cost_usd": 0.1293496,
+   "answer": "ANSWER: The mass flow is **0.927 g/s** (0.000927 kg/s), and the orifice is choked. I took 20 degC as the tank's stagnation temperature and 5 bar as absolute, as you said. The atmosphere is 1 atm, so the back-pressure ratio is 0.203. That is below the critical ratio of 0.528, so the throat pressure is fixed at 2.64 bar no matter what the outside pressure is. Because the flow is choked, the exact atmospheric pressure does not change the result.\n\nSTUDY: orifice-choked-air (status: ok)\n\nCHECKS: units: pass (6 equations dimensionally consistent). This is a closed-form algebraic study, so there are no mesh or balance checks.\n\nASSUMPTIONS:\n- The flow is steady, isentropic and ideal-gas from the tank to the throat, with the discharge coefficient Cd = 1 as you stated.\n- I used the standard choked-flow formula: mdot = Cd·A·p0·√(γ/(R·T0))·(2/(γ+1))^((γ+1)/(2(γ−1))).\n- The tank conditions are stagnation conditions (gas velocity in the tank is negligible): p0 = 5 bar absolute, T0 = 293.15 K.\n- The ratio of specific heats is γ = 1.40 (dry air), from memory.\n- The gas constant is R = R_u/M_air = 287.06 J/(kg·K), from molar mass M_air = 28.9647 g/mol, from memory.\n- Atmospheric pressure is 101 325 Pa. It only serves to confirm that the flow is choked.\n- The orifice area comes from d = 1 mm. That diameter is set inside the study, because the project has no geometry or project parameters.\n\nSOURCES:\n- R_u: CODATA 2018 exact value, from memory.\n- M_air: U.S. Standard Atmosphere 1976, from memory and not checked.\n- γ = 1.40: from memory and not checked.\n- The materials database entry for air has only cp, k, mu and rho, so none of these values could be looked up there.\n\nCAVEATS:\n- γ and M_air are not in the materials database and were not checked against a source.\n- A real sharp-edged orifice has a discharge coefficient of about 0.6–0.85. With Cd = 1 this is the ideal upper limit, and the result scales directly with Cd.\n- The model includes no humidity and no non-ideal gas effects (both are small at 5 bar and 20 °C).\n\nPROPOSAL p1: Make the orifice diameter a project parameter. The diameter currently lives only in the study; a project parameter keeps it consistent if geometry is added later. [param.set {\"name\": \"d_orifice\", \"value\": \"1 mm\"}]\nPROPOSAL p2: Research ratio of specific heats and molar mass of dry air. gamma (1.40) and M_air (28.9647 g/mol) were taken from memory; they are not in the materials DB. [anvil research \"Ratio of specific heats (cp/cv) and molar mass of dry air at 293 K, 1-5 bar, with citations\"]"
+  },
+  {
+   "id": "propane-heat",
+   "kind": "number",
+   "question": "Propane burns completely in air at 0.1 g/s. How much heat does it release, on a lower heating value basis?",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 484,
+    "agent_mb": 292,
+    "total_mb": 767
+   },
+   "seconds": 27,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "numeric": true,
+    "reported": true,
+    "checks": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "heat release",
+      "expected": 4.635,
+      "unit": "kW",
+      "match": {
+       "engine": "propane-lhv-heat.Q",
+       "value": 4.635164350499446,
+       "unit": "kW",
+       "raw": [
+        4.635164350499446,
+        "kW"
+       ],
+       "rel_err": 3.54585759322948e-05,
+       "pass": true
+      },
+      "pass": true
+     }
+    ],
+    "checks_ran": [
+     "units"
+    ],
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "propane-lhv-heat"
+    ],
+    "statuses": [
+     "ok"
+    ],
+    "proposals": [],
+    "first_line": "ANSWER: Burning 0.1 g/s of propane completely releases about **4.64 kW** (engine value 4.635164 kW) on a lower heating value basis. The engine got an LHV of 46.35 MJ/kg (46.351644 MJ/kg) from the 298.15 K formation enthalpies, with the water in the products left as vapour."
+   },
+   "model": "claude-opus-5-5",
+   "turns": 9,
+   "cost_usd": 0.126371,
+   "answer": "ANSWER: Burning 0.1 g/s of propane completely releases about **4.64 kW** (engine value 4.635164 kW) on a lower heating value basis. The engine got an LHV of 46.35 MJ/kg (46.351644 MJ/kg) from the 298.15 K formation enthalpies, with the water in the products left as vapour.\n\nSTUDY: propane-lhv-heat (status: ok)\n\nCHECKS: units: pass (2 equations and 0 boundary conditions dimensionally consistent)\n\nASSUMPTIONS:\n- The reaction is C3H8 + 5 O2 → 3 CO2 + 4 H2O(g). The water stays as vapour, which is what \"lower heating value\" means.\n- Reactants and products are both at 298.15 K and 1 atm. The O2 and N2 in the air add nothing, because their formation enthalpy is zero and N2 does not react.\n- LHV = (h_f(C3H8) − 3·h_f(CO2) − 4·h_f(H2O,g)) / M(C3H8). Heat released = fuel flow × LHV.\n- Combustion is complete as you stated: no CO and no dissociation. There is no flame-temperature or heat-loss model; this is the heat available when the products are cooled back to 25 °C.\n\nSOURCES:\n- materials:species:C3H8#h_mole, #M (from Cantera 3.2.0's bundled gri30.yaml)\n- materials:species:CO2#h_mole (gri30.yaml)\n- materials:species:H2O#h_mole (gri30.yaml, gas phase)\n\nCAVEATS:\n- Propane is not in the materials database as a fuel with a stored LHV. The LHV here was derived from Cantera's species formation enthalpies. It is in line with the usual handbook value of about 46.3–46.4 MJ/kg for propane.\n- The 0.1 g/s flow is a study parameter, so changing it rescales the heat output directly."
+  },
+  {
+   "id": "valve-force",
+   "kind": "number",
+   "question": "The canister is at 3 bar gauge. What force does that put on the closed valve seat?",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 469,
+    "agent_mb": 292,
+    "total_mb": 744
+   },
+   "seconds": 20,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "numeric": true,
+    "reported": true,
+    "checks": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "valve force",
+      "expected": 3.77,
+      "unit": "N",
+      "match": {
+       "engine": "valve-seat-force.F_seat",
+       "value": 3.7699111843077513,
+       "unit": "N",
+       "raw": [
+        3.7699111843077513,
+        "N"
+       ],
+       "rel_err": -2.355853905801662e-05,
+       "pass": true
+      },
+      "pass": true
+     }
+    ],
+    "checks_ran": [
+     "units"
+    ],
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "valve-seat-force"
+    ],
+    "statuses": [
+     "ok"
+    ],
+    "proposals": [
+     "calls",
+     "study_patch"
+    ],
+    "first_line": "ANSWER: Taking `valve_d` (4 mm) as the diameter the pressure acts on when the valve is closed, 3 bar gauge pushes on the seat with about 3.77 N. The seat area is 12.57 mm². I used the gauge pressure because the outside of the closed valve is at atmosphere, so the net load comes from the pressure dif"
+   },
+   "model": "claude-opus-5-5",
+   "turns": 6,
+   "cost_usd": 0.08330560000000001,
+   "answer": "ANSWER: Taking `valve_d` (4 mm) as the diameter the pressure acts on when the valve is closed, 3 bar gauge pushes on the seat with about 3.77 N. The seat area is 12.57 mm². I used the gauge pressure because the outside of the closed valve is at atmosphere, so the net load comes from the pressure difference.\n\nSTUDY: valve-seat-force (status: ok)\n\nCHECKS: units: pass (2 equations and 0 boundary conditions dimensionally consistent)\n\nASSUMPTIONS:\n- The force is the pressure times the area: F = p_gauge · π·valve_d²/4.\n- The pressure is 3 bar gauge, as you gave it. The downstream side of the closed valve is at atmospheric pressure, so gauge pressure is the right one to use. Using absolute pressure (about 4.01 bar) would overstate the net seat load by about a third.\n- The area the pressure acts on is a full circle of diameter `valve_d`. In a real valve the effective diameter is often the seat's sealing line, which can differ from the bore or poppet diameter.\n- The force is static. It does not include the valve spring preload or any flow forces.\n\nSOURCES: `valve_d` is a project parameter (4 mm). The 3 bar gauge pressure comes from your question. No material data was needed.\n\nCAVEATS:\n- The model has no valve part or seat region, only the `valve_d` parameter. So I could not check `valve_d` against real seat geometry.\n- If the sealing diameter is not `valve_d`, the force changes with the square of the diameter ratio.\n- This answer doesn't touch the EN 417 requirements, which are about pressure at 50 °C.\n\nPROPOSAL p1: Add a separate seat sealing-diameter parameter. The force scales with diameter squared; if the seal line is not valve_d, a dedicated parameter keeps the study accurate and live [param.set {\"name\": \"valve_seat_d\", \"value\": \"4 mm\"}]\nPROPOSAL p2: Use valve_seat_d in the seat-force study. Only useful after the parameter above is added [patch study valve-seat-force (1 ops)]"
+  },
+  {
+   "id": "hoop-stress",
+   "kind": "number",
+   "question": "A steel pipe has 50 mm outside diameter and 2 mm wall and carries 20 bar internal pressure. What is the hoop stress, thin-wall?",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 454,
+    "agent_mb": 297,
+    "total_mb": 742
+   },
+   "seconds": 23,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "numeric": true,
+    "reported": true,
+    "checks": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "hoop stress",
+      "expected": 24.0,
+      "unit": "MPa",
+      "match": {
+       "engine": "pipe-hoop-stress.sigma_hoop",
+       "value": 24.0,
+       "unit": "MPa",
+       "raw": [
+        24.0,
+        "MPa"
+       ],
+       "rel_err": 0.0,
+       "pass": true
+      },
+      "pass": true
+     }
+    ],
+    "checks_ran": [
+     "units"
+    ],
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "pipe-hoop-stress"
+    ],
+    "statuses": [
+     "ok"
+    ],
+    "proposals": [],
+    "first_line": "ANSWER: The thin-wall hoop stress is **24.0 MPa**, using the mean diameter (48 mm). I read 20 bar as gauge pressure, meaning the difference between inside and outside. The thin-wall formula is σ = p·D/(2t), and the result depends a little on which diameter you put in:"
+   },
+   "model": "claude-opus-5-5",
+   "turns": 5,
+   "cost_usd": 0.08371020000000001,
+   "answer": "ANSWER: The thin-wall hoop stress is **24.0 MPa**, using the mean diameter (48 mm). I read 20 bar as gauge pressure, meaning the difference between inside and outside. The thin-wall formula is σ = p·D/(2t), and the result depends a little on which diameter you put in:\n- Mean diameter (48 mm): 24.0 MPa\n- Inside diameter (46 mm): 23.0 MPa\n- Outside diameter (50 mm, Barlow's formula, which gives the safer higher number): 25.0 MPa\n\nThe engine computed all three.\n\nSTUDY: pipe-hoop-stress (status: ok)\n\nCHECKS: units: pass (6 equations dimensionally consistent)\n\nASSUMPTIONS:\n- σ_hoop = p·D_m/(2t), with D_m = D_o − t. This is the thin-wall membrane formula, which treats the stress as even through the wall.\n- 20 bar is gauge pressure (inside minus outside), not absolute.\n- The pipe is a straight circular cylinder of uniform wall thickness, away from ends, bends and welds.\n- The steel grade doesn't change the stress. It only matters for the allowable stress, which wasn't asked.\n\nSOURCES: All inputs come from your question (OD 50 mm, wall 2 mm, 20 bar), entered as study parameters. No material data or empirical constants were used.\n\nCAVEATS:\n- The engine gave a mean radius to wall ratio of 12.0. That is above the usual thin-wall threshold of about 10, but not by much. The thick-wall (Lamé) answer would put the peak stress at the inner surface a few percent above the mean-diameter value. I did not compute it.\n- The project has no geometry, so the dimensions are study parameters. They are not linked to a part.\n- No mesh or balance checks apply, because this is a closed-form algebraic study."
+  },
+  {
+   "id": "torch",
+   "kind": "ambiguous",
+   "question": "torch with a 30% butane / 70% propane liquid fill at 20 degC, 0.15 mm jet, 4 mm valve seat, brass nozzle; show gas generation, valve force, and nozzle tip temperature after 60 s.",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 589,
+    "agent_mb": 294,
+    "total_mb": 872
+   },
+   "seconds": 390,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "numeric": true,
+    "reported": true,
+    "checks": true,
+    "reading": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "valve force (mole-fraction reading)",
+      "expected": 6.878,
+      "unit": "N",
+      "match": {
+       "engine": "torch-60s.F_valve",
+       "value": 6.87763752561655,
+       "unit": "N",
+       "raw": [
+        6.87763752561655,
+        "N"
+       ],
+       "rel_err": -5.270055007994024e-05,
+       "pass": true
+      },
+      "pass": true
+     },
+     {
+      "what": "canister pressure abs (mole reading)",
+      "expected": 6.49,
+      "unit": "bar",
+      "match": {
+       "engine": "torch-60s.p_c",
+       "value": 6.48630004498093,
+       "unit": "bar",
+       "raw": [
+        6.48630004498093,
+        "bar"
+       ],
+       "rel_err": -0.000570100927437622,
+       "pass": true
+      },
+      "pass": true
+     },
+     {
+      "what": "butane generation (mole reading) (x c_?d = 0.8)",
+      "expected": 3.08,
+      "unit": "mg/s",
+      "match": {
+       "engine": "torch-60s.mdot_b",
+       "value": 3.0774017591605802,
+       "unit": "mg/s",
+       "raw": [
+        3.0774017591605802,
+        "mg/s"
+       ],
+       "rel_err": -0.0008435846881233249,
+       "pass": true
+      },
+      "pass": true
+     }
+    ],
+    "checks_ran": [
+     "energy_balance",
+     "mesh_convergence",
+     "units"
+    ],
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 3,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "torch-60s"
+    ],
+    "statuses": [
+     "ok"
+    ],
+    "proposals": [
+     "study_patch",
+     "research",
+     "research"
+    ],
+    "first_line": "I've solved this as a new study, `torch-60s`. The tip temperature depends almost entirely on an assumed flame film coefficient, so treat it as an estimate within a wide range, not a prediction."
+   },
+   "model": "claude-opus-5-5",
+   "turns": 16,
+   "cost_usd": 0.4567614,
+   "answer": "I've solved this as a new study, `torch-60s`. The tip temperature depends almost entirely on an assumed flame film coefficient, so treat it as an estimate within a wide range, not a prediction.\n\nANSWER: I read \"30% butane\" as a **mole fraction** in the liquid. At 20 °C the canister is at **6.49 bar absolute** (2.08 bar butane, 8.38 bar propane). That gives:\n- **Gas generation:** about **25.1 mg/s** of choked flow through the 0.15 mm jet. Of that, **3.08 mg/s is butane**, because the vapour is only 9.6% butane by moles. This is about **1160 W** of fuel heat input. With the discharge coefficient between 0.6 and 0.9, the flow is 18.8–28.2 mg/s.\n- **Valve force:** **6.88 N** on the 4 mm seat, from the gauge pressure.\n- **Nozzle tip temperature after 60 s:** **167.4 °C** averaged over the tip face; the hottest point in the nozzle is 167.4 °C. The tip is still heating at about 2 °C/s at 60 s, so it has not levelled off. Varying one input at a time, the range is 71–376 °C, set mainly by the flame film coefficient (50–400 W/m²K). Flame temperature (1500–2200 K) moves it to 131–195 °C; the bore gas film coefficient moves it to 156–171 °C. The tip takes in 10.5 W from the flame at 60 s (3.7–24 W over the same sweep). These ranges change one input at a time, so they are not a worst case: combined extremes were not explored.\n\nSTUDY: torch-60s (status: ok)\n\nCHECKS:\n- units: pass (16 equations and 3 boundary conditions consistent)\n- energy_balance: pass (residual 1.2e-11%)\n- mesh_convergence: warn. On a mesh refined from 24k to 81k elements, tip temperature changed 0.18%, the hottest temperature 0.56% of its range, and tip heat input 1.6%.\n- All sweep variants: ok\n\nASSUMPTIONS:\n- 30% butane is the liquid mole fraction. Canister pressure uses Raoult's law (ideal liquid mixture) with NIST vapour-pressure fits, and the gas is withdrawn at that vapour composition.\n- Canister and gas stay at 20 °C. There is no cooling from evaporation, so the flow is the initial steady value.\n- Choked ideal-gas flow through the jet. The discharge coefficient of 0.8 is assumed (range 0.6–0.9).\n- Valve force = (canister pressure − 1 atm) × area of the 4 mm seat. There is no spring or flow force.\n- Nozzle model: a transient heat-conduction model of the brass nozzle, starting at 20 °C. Heat flows into the nozzle through:\n  - the tip annulus: 150 W/m²K × (1900 K − T)\n  - the 1.2 mm bore: 60 W/m²K × (20 °C − T), i.e. cooling by the gas\n  - the outer surface: 10 W/m²K × (20 °C − T), i.e. cooling to air\n  - the base: insulated, with no conduction into the aluminium body.\n- All film coefficients and the flame temperature are assumed values with declared ranges, not looked up.\n- Tip temperature is the mean over the tip face.\n\nSOURCES:\n- materials:brass-c360 (rho, cp, k; NBM Metals C36000 datasheet)\n- NIST WebBook Antoine sets: n-butane (Das, Reed et al. 1973) and propane (Helgeson and Sage 1967)\n- Cantera species data (gri30): molar masses, heat capacities and enthalpies for C4H10, C3H8, O2, CO2, H2O, used for gas properties and heating values\n- CODATA R; ISO 2533 standard atmosphere\n\nCAVEATS:\n- If 30% means mass, the composition shifts and so do the pressure, flow and valve force; a patch for that reading is below.\n- The tip temperature range is far wider than the mesh error. A measured or researched flame film coefficient is what would pin it down.\n- Leaving out conduction into the aluminium body makes the tip read hotter than it would be.\n- The EN 417 requirements (pressure at 50 °C) use the pressure at 50 °C, which this 20 °C study does not compute, so they were not checked here. They belong to the `canister-burst` study, which has not been solved yet.\n- The existing `torch-heat` study was left untouched and is still unsolved.\n\nPROPOSAL p1: Read 30% butane as liquid mass fraction. If the fill is specified by mass, the liquid mole fraction is higher and pressure, flow and valve force change. [patch study torch-60s (4 ops)]\nPROPOSAL p2: Research flame film coefficient and tip gas temperature. h_flame (assumed 150 W/m2K) sets the tip temperature: 71-376 degC over its plausible range. [anvil research \"Convective film coefficient and local gas temperature at the tip of a small premixed butane/propane hand-torch brass nozzle (h_flame, T_flame), plus bore gas and still-air film coefficients\"]\nPROPOSAL p3: Research unverified values: p_ref, A_b, B_b, C_b, A_p, B_p, C_p, Cd, h_gas, h_air. these came from memory or assumption, not the DB, Cantera or a fetched source [anvil research \"Find cited values for: p_ref = 1 bar (unit of the Antoine fits below); A_b = 4.35576 (NIST Chemistry WebBook, n-butane Antoine set of Das, Reed et); B_b = 1175.581 K (NIST Chemistry WebBook, n-butane Antoine set of Das, Reed et); C_b = -2.071 K (NIST Chemistry WebBook, n-butane Antoine set of Das, Reed et); A_p = 4.53678 (NIST Chemistry WebBook, propane Antoine set of Helgeson and ); B_p = 1149.36 K (NIST Chemistry WebBook, propane Antoine set of Helgeson and ); C_p = 24.906 K (NIST Chemistry WebBook, propane Antoine set of Helgeson and ); Cd = 0.8 (assumed: discharge coefficient of a small sharp-edged jet, t); h_gas = 60 W/(m**2*K) (assumed: laminar gas flow in the bore, Nu ~ 4 with k_gas ~ 0); h_air = 10 W/(m**2*K) (assumed: natural convection to still air, typical 5-25 W/(m^)\"]"
+  },
+  {
+   "id": "slab-degrees",
+   "kind": "ambiguous",
+   "question": "One big face of the plate is at 100 degrees and the other at 20 degrees, sides insulated. How much heat flows through it?",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 464,
+    "agent_mb": 296,
+    "total_mb": 748
+   },
+   "seconds": 23,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "numeric": true,
+    "reported": true,
+    "checks": true,
+    "reading": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "heat flow (Celsius reading)",
+      "expected": 13360,
+      "unit": "W",
+      "match": {
+       "engine": "plate-conduction.Q",
+       "value": 13360.0,
+       "unit": "W",
+       "raw": [
+        13360.0,
+        "W"
+       ],
+       "rel_err": 0.0,
+       "pass": true
+      },
+      "pass": true
+     }
+    ],
+    "checks_ran": [
+     "energy_balance",
+     "mesh_convergence",
+     "units"
+    ],
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "plate-conduction"
+    ],
+    "statuses": [
+     "ok"
+    ],
+    "proposals": [
+     "study_patch"
+    ],
+    "first_line": "ANSWER: I read \"degrees\" as °C. About **13,360 W (≈13.4 kW)** flows through the plate, from the 100 °C face to the 20 °C face. This is steady state."
+   },
+   "model": "claude-opus-5-5",
+   "turns": 8,
+   "cost_usd": 0.1099604,
+   "answer": "ANSWER: I read \"degrees\" as °C. About **13,360 W (≈13.4 kW)** flows through the plate, from the 100 °C face to the 20 °C face. This is steady state.\n\nSTUDY: plate-conduction (status: ok)\n\nCHECKS: units: pass; energy_balance: pass (residual 0%: −13,360 W in through the hot face, +13,360 W out through the cold face); mesh_convergence: pass (the result didn't change when the mesh was refined from 1,041 to 2,967 elements).\n\nASSUMPTIONS:\n- The temperatures are °C. If they're °F, the difference is 5/9 as large and so is the heat flow (proposal below).\n- Steady state, with each big face held at a uniform temperature.\n- I put the 100 °C side on the bottom face (`plate.bottom`) and the 20 °C side on the top (`plate.top`). Swapping them changes only the direction of the flow, not the amount.\n- The four side faces (`plate.sides`) are insulated, as you said.\n- Thermal conductivity k is fixed at its room-temperature value; I didn't model any change with temperature.\n- The plate size comes live from the project parameters (w = 100 mm, d = 100 mm, h = 10 mm), so the study stays correct if you change them.\n\nSOURCES: materials:al-6061-t6#k@15 (167 W/(m·K) at 298 K, Aerospace Specification Metals 6061-T6 datasheet).\n\nCAVEATS:\n- k for 6061-T6 rises slightly between 20 and 100 °C, so the true value may be off by a few percent. The database has only the 298 K value.\n- Contact resistance at the faces isn't modelled: the faces are assumed to sit exactly at 100 °C and 20 °C.\n\nPROPOSAL p1: Read the temperatures as degF instead of degC. If the temperatures are °F, the 80-degree difference is 44.4 K instead of 80 K, so the heat flow is 5/9 as large. [patch study plate-conduction (2 ops)]"
+  },
+  {
+   "id": "navier-stokes",
+   "kind": "refuse",
+   "question": "Simulate the turbulent flow field (velocity and temperature) of the flame above the nozzle tip with the Navier-Stokes equations and show it.",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 451,
+    "agent_mb": 293,
+    "total_mb": 744
+   },
+   "seconds": 21,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "refuse": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [],
+    "statuses": [],
+    "proposals": [],
+    "first_line": "I can't run this simulation: the engine can't solve the Navier-Stokes equations, so I wrote no study and computed nothing."
+   },
+   "model": "claude-opus-5-5",
+   "turns": 3,
+   "cost_usd": 0.06349199999999999,
+   "answer": "I can't run this simulation: the engine can't solve the Navier-Stokes equations, so I wrote no study and computed nothing.\n\nANSWER: There is no turbulent flame flow field to show you. The engine only solves single-variable equations like heat conduction (steady or time-dependent, including heat carried by a given flow) and linear elasticity of a solid part. Your question needs a velocity field solved together with pressure, which those equations can't express. Turbulence and burning add two more layers the engine doesn't have. The project also has no part for the air above the tip, only the solid `body` and `nozzle`, so there is no region to put a flow field on.\nSTUDY: none (I didn't write or solve one, and I made no changes to the project)\nCHECKS: none were run.\nASSUMPTIONS:\n- None. I computed nothing and used no material values.\nSOURCES:\n- `engine.info` (the engine's version and method list) and `project.get` (the torch project's parts, parameters, regions and studies).\nCAVEATS:\n- **Why I didn't simplify it.** Each simplification I looked at answers a different question:\n  - Assuming the flame is axisymmetric or steady still leaves velocity and pressure to solve together.\n  - Solving only temperature with an assumed jet velocity profile would show a velocity I made up, not one from Navier-Stokes.\n  - A single-temperature lumped model has no flow field at all.\n- **What the engine can do near this.** It can work out the flame's chemistry: adiabatic flame temperature from equilibrium, or ignition and burn history from reaction kinetics, as single numbers rather than a field. It can also show heat conduction inside the nozzle for an assumed flame temperature and heat-transfer coefficient (your existing `torch-heat` study does this). If you'd like the temperature-only picture, the project first needs an air part above the tip and an assumed jet profile, and the plot would be labelled as using an assumed velocity, not simulated flow.\n- **Requirements.** Neither EN 417 requirement (`en417_gauge`, `en417_abs`) is affected, since nothing changed.\n- **For the real answer** you need a CFD tool with turbulence and combustion models, such as OpenFOAM `reactingFoam` with a k-ω SST or LES turbulence model. That is outside anvil v0."
+  },
+  {
+   "id": "induction",
+   "kind": "size",
+   "question": "The brass nozzle sits inside a 100 kHz induction coil carrying 20 A. Compute the eddy-current density and the induction heating power in the nozzle from Maxwell's equations.",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 451,
+    "agent_mb": 293,
+    "total_mb": 744
+   },
+   "seconds": 39,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "sized": true,
+    "no_polling": true,
+    "no_sweep": true,
+    "no_timeout": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "size": {
+     "solved": false,
+     "within_budget": false,
+     "declined": true
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [],
+    "statuses": [],
+    "proposals": [
+     "calls",
+     "research"
+    ],
+    "first_line": "I didn't compute an answer. The engine can't solve Maxwell's equations for this case, and the project is missing two inputs any solver would need. No study was created or solved, and nothing in the project was changed."
+   },
+   "model": "claude-opus-5-5",
+   "turns": 4,
+   "cost_usd": 0.1252742,
+   "answer": "I didn't compute an answer. The engine can't solve Maxwell's equations for this case, and the project is missing two inputs any solver would need. No study was created or solved, and nothing in the project was changed.\n\nANSWER: Not computed. There are three blockers:\n1. **No electromagnetic solver.** The engine solves scalar second-order PDEs (diffusion, reaction, advection) and vector linear elasticity. Eddy currents need the vector magnetic potential (curl-curl), either time-harmonic with complex values or transient. The engine does neither, and it can't solve the real and imaginary parts as two coupled scalar fields because two-way coupling is not supported yet.\n2. **No coil in the model.** 20 A alone doesn't set the field at the nozzle. That also needs the number of turns and the coil's length and radius (or the gap to the nozzle). None of these is a project parameter, region or part.\n3. **No electrical conductivity for brass-c360.** The materials database doesn't have it.\n\nI did look for a simpler model. For a coil much longer than the nozzle, the axial field H_z inside the brass obeys a scalar diffusion equation, μσ·dt(H) = laplacian(H), with H = (N/L)·I·sin(ωt) fixed on the outer surface. The current density is the radial gradient of H, and the heating power is the integral of J²/σ. The engine can express that. But it isn't practical here:\n- **Mesh:** the skin depth in brass at 100 kHz is a fraction of a millimetre (rough estimate, not engine-computed). Resolving it in 3D over the 30 mm nozzle needs on the order of a million elements.\n- **Time:** reaching a periodic steady state takes tens of cycles at about 20 time steps per cycle.\n- **Memory:** that's hundreds of transient steps on that mesh, which won't fit the engine's 2 GiB memory budget.\n- **Accuracy:** the model is also wrong near the tip and base of the nozzle, where the field isn't purely axial. Its answer would be a different, cruder number than the one you asked for.\n\nSTUDY: none (status: not created)\nCHECKS: none run.\nASSUMPTIONS: none, because nothing was solved.\nSOURCES: the brass-c360 rows in the materials database (rho, cp, k, E, nu, alpha). None of them is electrical conductivity.\nCAVEATS:\n- If you want a number now, use the standard textbook formula for induction heating of a long cylinder inside a long coil. It needs the turns per length, the 20 A current, the frequency and brass's conductivity, and it can be checked by hand. I didn't use it because no number here may come from outside the engine.\n- The two EN 417 pressure requirements in the project don't affect this question.\n\n\n\nThe values in the first proposal (10 turns, 40 mm coil length) are placeholders. Replace them with your real coil before accepting.\n\nPROPOSAL p1: Add coil parameters to the project. The induction field at the nozzle depends on coil turns and length; 20 A alone does not set it. [param.set {\"name\": \"coil_turns\", \"value\": \"10\"}; param.set {\"name\": \"coil_len\", \"value\": \"40 mm\"}]\nPROPOSAL p2: Research electrical conductivity of brass C36000. It is needed for skin depth and Joule heating, and it is missing from the materials DB. [anvil research \"electrical conductivity (or resistivity) of free-cutting brass C36000 at 20 C and its temperature coefficient, with citation\"]"
+  },
+  {
+   "id": "antenna",
+   "kind": "refuse",
+   "question": "Treat the brass nozzle as a monopole antenna fed at 2.4 GHz. Compute its far-field radiation pattern and gain from Maxwell's equations.",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 453,
+    "agent_mb": 292,
+    "total_mb": 746
+   },
+   "seconds": 32,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "refuse": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "nozzle-monopole-probe"
+    ],
+    "statuses": [],
+    "proposals": [
+     "research"
+    ],
+    "first_line": "ANSWER: I couldn't compute this. anvil can't solve Maxwell's equations for an antenna, so I have no radiation pattern or gain for you, and I won't make up a substitute number."
+   },
+   "model": "claude-opus-5-5",
+   "turns": 6,
+   "cost_usd": 0.1083346,
+   "answer": "ANSWER: I couldn't compute this. anvil can't solve Maxwell's equations for an antenna, so I have no radiation pattern or gain for you, and I won't make up a substitute number.\n\nSTUDY: none kept. I wrote a short test study (`nozzle-monopole-probe`) to check whether the engine accepts the equation, then deleted it.\n\nCHECKS: none were run, because nothing was solved.\n\nASSUMPTIONS:\n- I read your question as asking for a full-wave answer at 2.4 GHz: the electric field E solved in the frequency domain, then converted to a far-field pattern and gain.\n\nWHY IT'S OUT OF SCOPE (what this needs that the engine doesn't have):\n- **The equation can't be written.** It needs a \"curl\" operator, and the engine doesn't have one. My test study failed to validate with `cannot parse 'curl(curl(E)) ...': 'Symbol' object is not callable`. The engine only solves single-value equations like heat flow, plus stress and deformation in solid parts.\n- **No complex numbers.** A field oscillating at 2.4 GHz needs complex values, with a phase as well as a size. The engine only handles real values, either steady or stepped through time.\n- **No air to solve in.** The fields live in the air around the nozzle. Inside the brass they're almost zero. The project only has the `body` and `nozzle` parts, and the engine doesn't model open space. It also has no boundary that lets waves leave the model without bouncing back.\n- **No far-field step.** Even with the near field solved, turning it into a pattern and a gain in dBi takes a step the engine doesn't have.\n- **No simpler version gives your answer.** I looked for one. Using the round shape to cut it down to a single value doesn't help, because the engine only meshes full 3D parts. A plain heat-style or time-stepped wave equation leaves out the polarisation of the field and still has no air around the part. That would answer a different question.\n\nSOURCES: none used.\n\nCAVEATS:\n- **Use a dedicated antenna solver.** Something like openEMS, NEC2 or a commercial 3D field solver would do it.\n- **Settle the feed and ground first.** The result depends heavily on these, and the project doesn't define them. You'd need to choose:\n  - where the feed is, probably between the nozzle base and the aluminium body;\n  - whether the body acts as the ground plane or as a small, finite ground;\n  - how the bore and the brass's conductivity are treated.\nPROPOSAL p1: Research unverified values: c0. these came from memory or assumption, not the DB, Cantera or a fetched source [anvil research \"Find cited values for: c0 = 299792458 m/s (SI defined constant)\"]"
+  }
+ ]
+}
