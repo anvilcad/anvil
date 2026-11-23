@@ -25,6 +25,14 @@ import sympy as sp
 from .expr import IDENT, NORMAL, NotSupported, StudyError, Sym, COORDS, REGION_PREFIX
 
 X, Y, Z, T = (COORDS[c] for c in "xyzt")
+
+
+def field_symbols(name: str, ncomp: int):
+    """Placeholder symbols for an already-solved field's value and gradient."""
+    if ncomp == 1:
+        return [sp.Symbol(f"__fld_{name}")], [[sp.Symbol(f"__fldg_{name}_{j}") for j in range(3)]]
+    return ([sp.Symbol(f"__fld_{name}_{i}") for i in range(ncomp)],
+            [[sp.Symbol(f"__fldg_{name}_{i}_{j}") for j in range(3)] for i in range(ncomp)])
 XYZ = (X, Y, Z)
 NX, NY, NZ = sp.symbols("n_x n_y n_z")
 
@@ -96,7 +104,7 @@ class LF:
         return set(self.coef)
 
     def has_derivs(self) -> bool:
-        return any(a[0] != "u" for a in self.coef) or bool(self.divs)
+        return any(a[0] not in ("u", "o") for a in self.coef) or bool(self.divs)
 
     def __add__(self, o: "LF") -> "LF":
         if self.shape != o.shape:
@@ -168,12 +176,17 @@ class Compiled:
     vol: LF            # residual, shape S (non-div terms and divs)
     has_dt: bool
     depends_t: bool
+    vol_fields: tuple = ()  # already-solved fields the coefficients read
 
 
 class Lowerer:
     def __init__(self, symtab: dict[str, Sym], unknown: str, where: str, boundary: bool = False):
         self.symtab = symtab
         self.unknown = unknown
+        # every other field is a known coefficient (solved earlier; ordering
+        # is the planner's job, loops are refused there)
+        self.kf = {n: field_symbols(n, 1 if s.shape == () else s.shape[0])
+                   for n, s in symtab.items() if s.role == "field" and n != unknown}
         u = symtab[unknown]
         self.ushape = u.shape
         self.ncomp = 1 if u.shape == () else u.shape[0]
@@ -219,9 +232,17 @@ class Lowerer:
                 return LF.known(_arr(e))
             if n == self.unknown:
                 return self._u()
+            if self.boundary and n == f"{self.unknown}_other":
+                u = self._u()  # same shape, atoms of the other side of an interface
+                return LF(u.shape, u.const, {("o",) + k[1:]: v for k, v in u.coef.items()})
             s = self.symtab[n]
             if s.role == "field":
-                raise NotSupported(f"coupling between fields ({n!r} inside the equation for {self.unknown!r})")
+                vs, _ = self.kf[n]
+                if s.shape == ():
+                    return LF.known(_arr(vs[0]))
+                a = np.empty((len(vs),), dtype=object)
+                a[:] = vs
+                return LF.known(a)
             if s.value is None:
                 return LF.known(_arr(sp.Symbol(n)))  # placeholder during validate
             v = s.value
@@ -271,11 +292,30 @@ class Lowerer:
             return LF.known(_arr(e.func(*[a.const[()] for a in args])))
         raise StudyError(f"cannot compile {type(e).__name__}: {e}")
 
+    def _dx(self, e, j: int):
+        """d/dx_j with the chain rule through known fields: d f(x, T)/dx_j =
+        df/dx_j + df/dT * dT/dx_j. Second derivatives of a known field are
+        refused (piecewise-linear fields have none worth trusting)."""
+        e = sp.sympify(e)
+        d = sp.diff(e, XYZ[j])
+        for name, (vs, gs) in self.kf.items():
+            for c, v in enumerate(vs):
+                if not e.has(v):
+                    continue
+                if any(e.has(gg) for row in gs for gg in row):
+                    raise NotSupported(f"a second derivative of the solved field {name!r}")
+                d = d + sp.diff(e, v) * gs[c][j]
+            if any(e.has(gg) for row in gs for gg in row):
+                raise NotSupported(f"a second derivative of the solved field {name!r}")
+        return d
+
     # -- operators
     def op_dt(self, e) -> LF:
         f = self._lower(e.args[0])
         if f.has_derivs():
             raise NotSupported(f"dt() of a derivative: {e}")
+        if any(sp.sympify(v).has(q) for v in f.const.flat for vs, _ in self.kf.values() for q in vs):
+            raise NotSupported(f"dt() of a solved field inside another equation: {e}")
         coef = {}
         for (kind, *idx), c in f.coef.items():
             if any(v.has(T) for v in c.flat):
@@ -293,7 +333,7 @@ class Lowerer:
             out = np.empty(shape, dtype=object)
             for idx in np.ndindex(f.shape):
                 for j in range(3):
-                    out[idx + (j,)] = sp.diff(a[idx], XYZ[j])
+                    out[idx + (j,)] = self._dx(a[idx], j)
             return out
 
         const = g(f.const)
@@ -328,7 +368,7 @@ class Lowerer:
         if F.is_known:
             c = np.empty(out_shape, dtype=object)
             for idx in np.ndindex(out_shape):
-                c[idx] = sum(sp.diff(F.const[idx + (j,)], XYZ[j]) for j in range(3))
+                c[idx] = sum(self._dx(F.const[idx + (j,)], j) for j in range(3))
             return LF.known(c)
         if any(k[0] == "dt" for k in F.coef):
             raise NotSupported(f"dt() inside div(): {e}")
@@ -367,7 +407,9 @@ def compile_pde(residual, symtab: dict[str, Sym], unknown: str, where: str) -> C
     for m, F in R.divs:
         exprs += [m] + list(F.const.flat) + [v for c in F.coef.values() for v in c.flat]
     depends_t = any(sp.sympify(v).has(T) for v in exprs)
-    return Compiled(unknown, L.ushape, L.ncomp, R, has_dt, depends_t)
+    used = tuple(n for n, (vs, gs) in L.kf.items()
+                 if any(sp.sympify(v).has(q) for v in exprs for q in vs + [g for row in gs for g in row]))
+    return Compiled(unknown, L.ushape, L.ncomp, R, has_dt, depends_t, used)
 
 
 def compile_boundary(expr, symtab: dict[str, Sym], unknown: str, where: str) -> LF:

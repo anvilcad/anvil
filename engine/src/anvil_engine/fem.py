@@ -1,15 +1,24 @@
-"""Weak-form assembly and solution for a compiled PDE (see lower.py).
+"""Weak-form assembly and solution for compiled PDEs (see lower.py).
 
-Residual R(u) = const + sum_a C_a atom_a(u) + sum_k s_k div(F_k) = 0, tested
-with v and integrated by parts on the div terms:
+On each part (sub-domain) the residual is
+
+  R(u) = const + sum_a C_a atom_a(u) + sum_k s_k div(F_k) = 0,
+
+tested with v and integrated by parts on the div terms:
 
   int v.(const + C_a atom_a)  -  sum_k s_k int F_k : grad v  +  sum_k s_k oint (F_k.n) v  = 0
 
-On a 'flux' boundary the given expression g(u) is n.(|s| F) for the single div
-term s*div(F): for rho*cp*dt(T) = div(k*grad(T)) and for ... = k*laplacian(T)
-alike it is k dT/dn, the rate *into* the body per area; on boundaries without a condition F.n = 0; on
-'dirichlet' boundaries the dofs are fixed. Time: M dU/dt + K U + L(t) = 0,
-theta scheme (backward Euler by default).
+Parts are assembled on their own tets (each with its own material
+coefficients) into one global system on a conformal mesh, so the flux is
+continuous across touching parts (perfect contact) without any interface
+term. On a 'flux' boundary the given g(u) is n.(|s| F) for that part's single
+div term: k dT/dn for both div(k*grad(T)) and k*laplacian(T), the rate *into*
+the body per area. Faces without a condition get F.n = 0; 'dirichlet' fixes
+dofs. Time: M dU/dt + K U + L(t) = 0, theta scheme (backward Euler default).
+
+Coefficients may depend on already-solved fields (coupling): those enter as
+extra lambdify arguments, interpolated at the quadrature points of whichever
+basis is being assembled.
 """
 
 from __future__ import annotations
@@ -18,43 +27,84 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 import numpy as np
-import scipy.sparse as spa
 import scipy.sparse.linalg as sla
 import sympy as sp
 from skfem import (Basis, BilinearForm, ElementTetP1, ElementTetP2, ElementVector, FacetBasis,
                    Functional, LinearForm)
 
 from .expr import NotSupported, StudyError
-from .lower import LF, NX, NY, NZ, T, XYZ, Compiled
+from .lower import LF, NX, NY, NZ, T, XYZ, Compiled, field_symbols  # noqa: F401
 
-ARGS = (*XYZ, T, NX, NY, NZ)
-
-
-def _lam(e) -> Callable | float:
-    e = sp.sympify(e)
-    if not e.free_symbols:
-        return float(e)
-    f = sp.lambdify(ARGS, e, "numpy")
-    return f
+BASE_ARGS = (*XYZ, T, NX, NY, NZ)
 
 
-def _ev(c, w, t: float, n=None):
+# ------------------------------------------------------------------ known fields
+
+@dataclass
+class KnownField:
+    """A field solved by an earlier equation, used as a coefficient."""
+    name: str
+    elem: Any
+    ncomp: int
+    times: list[float]
+    U: list[np.ndarray]
+    value_syms: list
+    grad_syms: list  # [comp][j]
+
+    def at(self, k: int) -> np.ndarray:
+        return self.U[min(k, len(self.U) - 1)]
+
+
+class Ctx:
+    """Argument symbols and per-basis values of everything a coefficient may read."""
+
+    def __init__(self, known: list[KnownField], mesh):
+        self.known = known
+        self.mesh = mesh
+        self.syms = list(BASE_ARGS)
+        for kf in known:
+            self.syms += kf.value_syms + [g for row in kf.grad_syms for g in row]
+        self.tindex = 0
+        self._cache: dict = {}
+
+    def lam(self, e):
+        e = sp.sympify(e)
+        if not e.free_symbols:
+            return float(e)
+        return sp.lambdify(self.syms, e, "numpy")
+
+    def extra(self, w, basis) -> list:
+        if not self.known:
+            return []
+        # keep the basis alive in the cache: a freed temporary basis could
+        # otherwise hand its id() to a new one and get stale values
+        key = (id(basis), self.tindex)
+        if key in self._cache and self._cache[key][0] is basis:
+            return self._cache[key][1]
+        if True:
+            vals = []
+            for kf in self.known:
+                if isinstance(basis, FacetBasis):
+                    kb = FacetBasis(self.mesh, kf.elem, facets=basis.find, quadrature=basis.quadrature)
+                else:
+                    kb = Basis(self.mesh, kf.elem, elements=basis.tind, quadrature=basis.quadrature)
+                d = kb.interpolate(kf.at(self.tindex))
+                if kf.ncomp == 1:
+                    vals += [d.value] + [d.grad[j] for j in range(3)]
+                else:
+                    vals += [d.value[i] for i in range(kf.ncomp)]
+                    vals += [d.grad[i][j] for i in range(kf.ncomp) for j in range(3)]
+            self._cache[key] = (basis, vals)
+        return vals
+
+
+def _ev(c, w, t: float, n=None, ex=()):
     if isinstance(c, float):
         return c
     x = w.x
-    if n is None:
-        nn = (0.0, 0.0, 0.0)
-    else:
-        nn = (n[0], n[1], n[2])
-    r = c(x[0], x[1], x[2], t, *nn)
+    nn = (0.0, 0.0, 0.0) if n is None else (n[0], n[1], n[2])
+    r = c(x[0], x[1], x[2], t, *nn, *ex)
     return np.broadcast_to(r, x[0].shape) if np.ndim(r) < x[0].ndim else r
-
-
-def _lam_arr(a: np.ndarray):
-    out = np.empty(a.shape, dtype=object)
-    for idx in np.ndindex(a.shape):
-        out[idx] = _lam(a[idx])
-    return out
 
 
 def _sgn(s) -> float:
@@ -67,32 +117,6 @@ def _sgn(s) -> float:
 
 def _nz(v) -> bool:
     return not (isinstance(v, float) and v == 0.0)
-
-
-@dataclass
-class BC:
-    kind: str  # dirichlet | flux
-    facets: np.ndarray
-    g: LF | None = None  # flux: n.F expression; dirichlet: value expression (known)
-    components: list[int] | None = None
-    where: str = ""
-
-
-@dataclass
-class Problem:
-    comp: Compiled
-    mesh: Any
-    bcs: list[BC]
-    order: int = 1
-    initial: LF | None = None
-    t_end: float | None = None
-    steps: int = 0
-    theta: float = 1.0
-    progress: Callable[[float, str], None] | None = None
-
-    # filled by setup()
-    basis: Any = None
-    fbases: list = field(default_factory=list)
 
 
 def _val(u, i, scalar):
@@ -109,147 +133,264 @@ def _atom(u, key, scalar):
     return _grad(u, key[1], key[2], scalar)
 
 
+def _map_arr(a, f):
+    out = np.empty(a.shape, dtype=object)
+    for idx in np.ndindex(a.shape):
+        out[idx] = f(a[idx])
+    return out
+
+
+# ------------------------------------------------------------------ problem
+
+@dataclass
+class Sub:
+    part: str
+    comp: Compiled
+    elements: np.ndarray
+
+
+@dataclass
+class BC:
+    kind: str  # dirichlet | flux
+    facets: np.ndarray
+    g: LF | None = None
+    components: list[int] | None = None
+    where: str = ""
+    sub: int = 0  # which part's div term the flux belongs to
+
+
+@dataclass
+class Problem:
+    subs: list[Sub]
+    mesh: Any
+    bcs: list[BC]
+    order: int = 1
+    initial: LF | None = None
+    t_end: float | None = None
+    steps: int = 0
+    theta: float = 1.0
+    progress: Callable[[float, str], None] | None = None
+    known: list[KnownField] = field(default_factory=list)
+    rigid: bool = False  # remove the 6 rigid-body modes of an unsupported vector field
+    contacts: list = field(default_factory=list)  # (Contact, g on side A, g on side B, where)
+
+    @property
+    def comp(self) -> Compiled:
+        return self.subs[0].comp
+
+
+class SubForms:
+    def __init__(self, sub: Sub, elem, mesh, ctx: Ctx, intorder: int):
+        self.sub = sub
+        self.basis = Basis(mesh, elem, elements=sub.elements, intorder=intorder)
+        R = sub.comp.vol
+        lam = lambda a: _map_arr(a, ctx.lam)
+        self.c0 = lam(R.const)
+        self.cK = {k: lam(v) for k, v in R.coef.items() if k[0] != "dt"}
+        self.cM = {k: lam(v) for k, v in R.coef.items() if k[0] == "dt"}
+        self.divs = []
+        for s, F in R.divs:
+            ss = sp.sympify(s)
+            self.divs.append((float(ss) if not ss.free_symbols else ctx.lam(ss), lam(F.const),
+                              {k: lam(v) for k, v in F.coef.items()}))
+
+
 class Assembler:
     def __init__(self, P: Problem):
         self.P = P
         c = P.comp
         self.scalar = c.shape == ()
+        for s in P.subs:
+            if s.comp.shape != c.shape:
+                raise StudyError("the equation has different shapes on different parts")
         e = ElementTetP2() if P.order == 2 else ElementTetP1()
         if not self.scalar:
             e = ElementVector(e)
-        self.basis = Basis(P.mesh, e, intorder=2 * P.order)
-        R = c.vol
+        self.elem = e
+        self.intorder = 2 * P.order
+        self.basis = Basis(P.mesh, e, intorder=self.intorder)
         self.idx = list(np.ndindex(c.shape)) if c.shape else [()]
-        # volume coefficient lambdas
-        self.c0 = _lam_arr(R.const)
-        self.cK = {k: _lam_arr(v) for k, v in R.coef.items() if k[0] != "dt"}
-        self.cM = {k: _lam_arr(v) for k, v in R.coef.items() if k[0] == "dt"}
-        self.divs = [(float(sp.sympify(s)) if not sp.sympify(s).free_symbols else _lam(s),
-                      _lam_arr(F.const), {k: _lam_arr(v) for k, v in F.coef.items()}) for s, F in R.divs]
-        flux_bcs = [b for b in P.bcs if b.kind == "flux"]
-        if flux_bcs and len(self.divs) != 1:
-            raise NotSupported(
-                f"a flux boundary condition needs exactly one div(...) term in the equation (found {len(self.divs)})",
-                where=flux_bcs[0].where)
+        self.ctx = Ctx(P.known, P.mesh)
+        self.subs = [SubForms(s, e, P.mesh, self.ctx, self.intorder) for s in P.subs]
         self.flux = []
-        for b in flux_bcs:
-            fb = FacetBasis(P.mesh, self.basis.elem, facets=b.facets, intorder=2 * P.order)
-            self.flux.append((b, fb, _lam_arr(b.g.const), {k: _lam_arr(v) for k, v in b.g.coef.items()}))
+        for b in [b for b in P.bcs if b.kind == "flux"]:
+            sf = self.subs[b.sub]
+            if len(sf.divs) != 1:
+                raise NotSupported(
+                    f"a flux boundary condition needs exactly one div(...) term in the equation (found {len(sf.divs)})",
+                    where=b.where)
+            fb = FacetBasis(P.mesh, e, facets=b.facets, intorder=self.intorder)
+            self.flux.append((b, fb, _map_arr(b.g.const, self.ctx.lam),
+                              {k: _map_arr(v, self.ctx.lam) for k, v in b.g.coef.items()}, sf.divs[0][0]))
+        # interface contact: each side gets sgn(s_side) * oint g(u_side, u_other) v_side
+        self.contact = []
+        names = [sf.sub.part for sf in self.subs]
+        for c, ga, gb, where in P.contacts:
+            for (part, facets, ofacets, g) in ((c.part_a, c.facets_a, c.facets_b, ga), (c.part_b, c.facets_b, c.facets_a, gb)):
+                sf = self.subs[names.index(part)]
+                if len(sf.divs) != 1:
+                    raise NotSupported("an interface condition needs exactly one div(...) term", where=where)
+                fb = FacetBasis(P.mesh, e, facets=facets, intorder=self.intorder)
+                fo = FacetBasis(P.mesh, e, facets=ofacets, quadrature=fb.quadrature)
+                self.contact.append((fb, fo, _map_arr(g.const, self.ctx.lam),
+                                     {k: _map_arr(v, self.ctx.lam) for k, v in g.coef.items()}, sf.divs[0][0], where))
         self.dir = [b for b in P.bcs if b.kind == "dirichlet"]
-        self.time_dep = c.depends_t or any(
+        self.time_dep = any(s.comp.depends_t for s in P.subs) or any(
             any(v.has(T) for v in list(b.g.const.flat) + [q for cc in b.g.coef.values() for q in cc.flat])
             for b in P.bcs if b.g is not None)
+        self.field_dep = bool(P.known)
+
+    @property
+    def divs(self):
+        return self.subs[0].divs
 
     # ---------------------------------------------------------------- forms
     def stiffness(self, t: float):
-        sc, idx = self.scalar, self.idx
-
-        @BilinearForm
-        def a(u, v, w):
-            tot = 0.0
-            for i in idx:
-                vi = _val(v, i[0] if i else 0, sc)
-                for k, C in self.cK.items():
-                    ci = C[i]
-                    if _nz(ci):
-                        tot = tot + _ev(ci, w, t) * _atom(u, k, sc) * vi
-            for s, F0, FC in self.divs:
-                sv = s if isinstance(s, float) else _ev(s, w, t)
-                for i in idx:
-                    for j in range(3):
-                        dv = _grad(v, i[0] if i else 0, j, sc)
-                        for k, C in FC.items():
-                            cij = C[i + (j,)]
-                            if _nz(cij):
-                                tot = tot - sv * _ev(cij, w, t) * _atom(u, k, sc) * dv
-            return tot
-
-        K = a.assemble(self.basis)
-        for b, fb, g0, gC in self.flux:
-            s = self.divs[0][0]
-
+        sc, idx, ctx = self.scalar, self.idx, self.ctx
+        K = None
+        for sf in self.subs:
             @BilinearForm
-            def ab(u, v, w, gC=gC, s=s):
+            def a(u, v, w, sf=sf):
+                ex = ctx.extra(w, sf.basis)
+                tot = 0.0
+                for i in idx:
+                    vi = _val(v, i[0] if i else 0, sc)
+                    for k, C in sf.cK.items():
+                        if _nz(C[i]):
+                            tot = tot + _ev(C[i], w, t, None, ex) * _atom(u, k, sc) * vi
+                for s, F0, FC in sf.divs:
+                    sv = s if isinstance(s, float) else _ev(s, w, t, None, ex)
+                    for i in idx:
+                        for j in range(3):
+                            dv = _grad(v, i[0] if i else 0, j, sc)
+                            for k, C in FC.items():
+                                cij = C[i + (j,)]
+                                if _nz(cij):
+                                    tot = tot - sv * _ev(cij, w, t, None, ex) * _atom(u, k, sc) * dv
+                return tot
+
+            Ks = a.assemble(sf.basis)
+            K = Ks if K is None else K + Ks
+        for b, fb, g0, gC, s in self.flux:
+            @BilinearForm
+            def ab(u, v, w, gC=gC, s=s, fb=fb):
+                ex = ctx.extra(w, fb)
                 tot = 0.0
                 sv = _sgn(s)
                 for i in idx:
                     vi = _val(v, i[0] if i else 0, sc)
                     for k, C in gC.items():
                         if _nz(C[i]):
-                            tot = tot + sv * _ev(C[i], w, t, w.n) * _atom(u, k, sc) * vi
+                            tot = tot + sv * _ev(C[i], w, t, w.n, ex) * _atom(u, k, sc) * vi
                 return tot
 
             K = K + ab.assemble(fb)
+        for fb, fo, g0, gC, s, _w in self.contact:
+            for side, ub in (("u", fb), ("o", fo)):
+                C_side = {k: C for k, C in gC.items() if k[0] == side}
+                if not C_side:
+                    continue
+
+                @BilinearForm
+                def ac(u, v, w, C_side=C_side, s=s, fb=fb):
+                    ex = ctx.extra(w, fb)
+                    tot = 0.0
+                    for i in idx:
+                        vi = _val(v, i[0] if i else 0, sc)
+                        for k, C in C_side.items():
+                            if _nz(C[i]):
+                                tot = tot + _sgn(s) * _ev(C[i], w, t, w.n, ex) * _val(u, k[1], sc) * vi
+                    return tot
+
+                K = K + ac.assemble(ub, fb)
         return K.tocsr()
 
     def mass(self):
-        if not self.cM:
+        if not any(sf.cM for sf in self.subs):
             return None
-        sc, idx = self.scalar, self.idx
+        sc, idx, ctx = self.scalar, self.idx, self.ctx
+        M = None
+        for sf in self.subs:
+            if not sf.cM:
+                continue
 
-        @BilinearForm
-        def m(u, v, w):
-            tot = 0.0
-            for i in idx:
-                vi = _val(v, i[0] if i else 0, sc)
-                for k, C in self.cM.items():
-                    if _nz(C[i]):
-                        tot = tot + _ev(C[i], w, 0.0) * _val(u, k[1], sc) * vi
-            return tot
+            @BilinearForm
+            def m(u, v, w, sf=sf):
+                ex = ctx.extra(w, sf.basis)
+                tot = 0.0
+                for i in idx:
+                    vi = _val(v, i[0] if i else 0, sc)
+                    for k, C in sf.cM.items():
+                        if _nz(C[i]):
+                            tot = tot + _ev(C[i], w, 0.0, None, ex) * _val(u, k[1], sc) * vi
+                return tot
 
-        return m.assemble(self.basis).tocsr()
+            Ms = m.assemble(sf.basis)
+            M = Ms if M is None else M + Ms
+        return M.tocsr()
 
     def load(self, t: float) -> np.ndarray:
-        sc, idx = self.scalar, self.idx
-
-        @LinearForm
-        def l(v, w):
-            tot = 0.0 * w.x[0]
-            for i in idx:
-                vi = _val(v, i[0] if i else 0, sc)
-                if _nz(self.c0[i]):
-                    tot = tot + _ev(self.c0[i], w, t) * vi
-            for s, F0, FC in self.divs:
-                sv = s if isinstance(s, float) else _ev(s, w, t)
-                for i in idx:
-                    for j in range(3):
-                        if _nz(F0[i + (j,)]):
-                            tot = tot - sv * _ev(F0[i + (j,)], w, t) * _grad(v, i[0] if i else 0, j, sc)
-            return tot
-
-        L = l.assemble(self.basis)
-        for b, fb, g0, gC in self.flux:
-            s = self.divs[0][0]
-
+        sc, idx, ctx = self.scalar, self.idx, self.ctx
+        L = np.zeros(self.basis.N)
+        for sf in self.subs:
             @LinearForm
-            def lb(v, w, g0=g0, s=s):
+            def l(v, w, sf=sf):
+                ex = ctx.extra(w, sf.basis)
+                tot = 0.0 * w.x[0]
+                for i in idx:
+                    vi = _val(v, i[0] if i else 0, sc)
+                    if _nz(sf.c0[i]):
+                        tot = tot + _ev(sf.c0[i], w, t, None, ex) * vi
+                for s, F0, FC in sf.divs:
+                    sv = s if isinstance(s, float) else _ev(s, w, t, None, ex)
+                    for i in idx:
+                        for j in range(3):
+                            if _nz(F0[i + (j,)]):
+                                tot = tot - sv * _ev(F0[i + (j,)], w, t, None, ex) * _grad(v, i[0] if i else 0, j, sc)
+                return tot
+
+            L = L + l.assemble(sf.basis)
+        for b, fb, g0, gC, s in self.flux:
+            @LinearForm
+            def lb(v, w, g0=g0, s=s, fb=fb):
+                ex = ctx.extra(w, fb)
                 tot = 0.0 * w.x[0]
                 sv = _sgn(s)
                 for i in idx:
                     if _nz(g0[i]):
-                        tot = tot + sv * _ev(g0[i], w, t, w.n) * _val(v, i[0] if i else 0, sc)
+                        tot = tot + sv * _ev(g0[i], w, t, w.n, ex) * _val(v, i[0] if i else 0, sc)
                 return tot
 
             L = L + lb.assemble(fb)
+        for fb, fo, g0, gC, s, _w in self.contact:
+            @LinearForm
+            def lc(v, w, g0=g0, s=s, fb=fb):
+                ex = ctx.extra(w, fb)
+                tot = 0.0 * w.x[0]
+                for i in idx:
+                    if _nz(g0[i]):
+                        tot = tot + _sgn(s) * _ev(g0[i], w, t, w.n, ex) * _val(v, i[0] if i else 0, sc)
+                return tot
+
+            L = L + lc.assemble(fb)
         return L
 
     # ---------------------------------------------------------------- dirichlet
     def dirichlet(self, t: float):
-        """(dof indices, values) of all fixed dofs at time t."""
         D_all, X_all = [], []
         locs = self.basis.doflocs
         for b in self.dir:
             dofs = self.basis.get_dofs(facets=b.facets)
-            comps = range(1 if self.scalar else 3)
-            if b.components is not None:
-                comps = b.components
+            comps = range(1 if self.scalar else 3) if b.components is None else b.components
             for c in comps:
                 d = dofs.all() if self.scalar else dofs.all([f"u^{c + 1}"])
-                g = b.g.const[()] if b.g.const.shape == () else b.g.const[c]
-                f = _lam(g)
-                if isinstance(f, float):
-                    vals = np.full(len(d), f)
+                g = sp.sympify(b.g.const[()] if b.g.const.shape == () else b.g.const[c])
+                if g.free_symbols - set(BASE_ARGS):
+                    raise NotSupported(f"a dirichlet value that depends on another field ({g})", where=b.where)
+                if not g.free_symbols:
+                    vals = np.full(len(d), float(g))
                 else:
+                    f = sp.lambdify(BASE_ARGS, g, "numpy")
                     x = locs[:, d]
                     vals = np.broadcast_to(f(x[0], x[1], x[2], t, 0, 0, 0), (len(d),)).astype(float)
                 D_all.append(d)
@@ -265,25 +406,21 @@ class Assembler:
 
     def initial_dofs(self, init: LF | None) -> np.ndarray:
         N = self.basis.N
-        if init is None:
-            return np.zeros(N)
-        locs = self.basis.doflocs
         out = np.zeros(N)
-        if self.scalar:
-            f = _lam(init.const[()])
-            out[:] = f if isinstance(f, float) else np.broadcast_to(f(locs[0], locs[1], locs[2], 0.0, 0, 0, 0), (N,))
+        if init is None:
             return out
-        alld = self.basis.get_dofs(elements=True) if False else None
-        for c in range(3):
-            g = init.const[()] if init.const.shape == () else init.const[c]
-            f = _lam(g)
-            d = self._comp_dofs(c)
-            out[d] = f if isinstance(f, float) else np.broadcast_to(f(locs[0, d], locs[1, d], locs[2, d], 0.0, 0, 0, 0), (len(d),))
+        locs = self.basis.doflocs
+        comps = [0] if self.scalar else range(3)
+        for c in comps:
+            g = sp.sympify(init.const[()] if init.const.shape == () else init.const[c])
+            # vector element dofs interleave components (verified: dof i is component i % 3)
+            d = np.arange(N) if self.scalar else np.arange(c, N, 3)
+            if not g.free_symbols:
+                out[d] = float(g)
+            else:
+                f = sp.lambdify(BASE_ARGS, g, "numpy")
+                out[d] = np.broadcast_to(f(locs[0, d], locs[1, d], locs[2, d], 0.0, 0, 0, 0), (len(d),))
         return out
-
-    def _comp_dofs(self, c: int) -> np.ndarray:
-        # vector element dofs interleave components; verified against named dofs on boundary
-        return np.arange(c, self.basis.N, 3)
 
 
 def _solve(A, b):
@@ -296,7 +433,67 @@ def _solve(A, b):
 class Solution:
     asm: Assembler
     times: list[float]
-    U: list[np.ndarray]  # dof vectors per saved time
+    U: list[np.ndarray]
+
+
+def rigid_modes(asm: Assembler) -> np.ndarray:
+    """(6, N) rigid-body modes of a vector field: 3 translations, 3 rotations
+    about the centroid of the dof locations."""
+    N = asm.basis.N
+    X = asm.basis.doflocs
+    comp = np.arange(N) % 3
+    xc = X.mean(axis=1, keepdims=True)
+    r = X - xc
+    R = np.zeros((6, N))
+    for k in range(3):
+        R[k, comp == k] = 1.0
+    # rotation about axis a: e_a x r, component c of that at dof i
+    for a in range(3):
+        rot = np.cross(np.eye(3)[a][:, None], r, axis=0)  # (3, N)
+        R[3 + a] = rot[comp, np.arange(N)]
+    return R
+
+
+def _steady(asm: Assembler, t: float) -> np.ndarray:
+    N = asm.basis.N
+    K = asm.stiffness(t)
+    L = asm.load(t)
+    D, xD = asm.dirichlet(t)
+    if asm.P.rigid:
+        import scipy.sparse as spa
+
+        R = rigid_modes(asm)
+        I = np.setdiff1d(np.arange(N), D)
+        if len(D):
+            # constrain only the rigid-mode combinations the dirichlet dofs leave free
+            Uv, sv, Vt = np.linalg.svd(R[:, D], full_matrices=True)
+            rank = int((sv > 1e-9 * max(sv.max(), 1e-300)).sum()) if len(sv) else 0
+            free = Uv[:, rank:].T  # (6 - rank, 6)
+        else:
+            free = np.eye(6)
+        Cm = free @ R[:, I]
+        U = np.zeros(N)
+        U[D] = xD
+        KII = K[I][:, I]
+        rhs = -L[I] - K[I][:, D] @ xD
+        if len(Cm):
+            C = spa.csr_matrix(Cm)
+            A = spa.bmat([[KII, C.T], [C, None]]).tocsc()
+            sol = sla.spsolve(A, np.concatenate([rhs, np.zeros(len(Cm))]))
+            U[I] = sol[:len(I)]
+        else:
+            U[I] = _solve(KII, rhs)
+        if not np.all(np.isfinite(U)):
+            raise StudyError("rigid-body constrained solve failed (still singular)", kind="solver")
+        return U
+    U = np.zeros(N)
+    U[D] = xD
+    I = np.setdiff1d(np.arange(N), D)
+    U[I] = _solve(K[I][:, I], -L[I] - K[I][:, D] @ xD)
+    if not np.all(np.isfinite(U)):
+        raise StudyError("linear solve produced non-finite values (singular system: missing boundary condition?)",
+                         kind="solver")
+    return U
 
 
 def solve(P: Problem) -> Solution:
@@ -304,20 +501,18 @@ def solve(P: Problem) -> Solution:
     N = asm.basis.N
     prog = P.progress or (lambda f, m: None)
     if not P.comp.has_dt:
+        transient_inputs = [kf for kf in P.known if len(kf.times) > 1]
+        if transient_inputs:
+            # steady equation fed by a transient field: quasi-static at each of its times
+            times = transient_inputs[0].times
+            Us = []
+            for k, t in enumerate(times):
+                asm.ctx.tindex = k
+                Us.append(_steady(asm, t))
+                prog(0.1 + 0.8 * (k + 1) / len(times), f"quasi-static {k + 1}/{len(times)}")
+            return Solution(asm, list(times), Us)
         prog(0.1, "assembling")
-        K = asm.stiffness(0.0)
-        L = asm.load(0.0)
-        D, xD = asm.dirichlet(0.0)
-        U = np.zeros(N)
-        U[D] = xD
-        I = np.setdiff1d(np.arange(N), D)
-        prog(0.4, f"solving {len(I)} unknowns")
-        rhs = -L[I] - K[I][:, D] @ xD
-        U[I] = _solve(K[I][:, I], rhs)
-        if not np.all(np.isfinite(U)):
-            raise StudyError("linear solve produced non-finite values (singular system: missing boundary condition?)",
-                             kind="solver")
-        return Solution(asm, [0.0], [U])
+        return Solution(asm, [0.0], [_steady(asm, 0.0)])
     if P.t_end is None or P.steps <= 0:
         raise StudyError("equation has dt() but the study has no time block {end, steps}")
     M = asm.mass()
@@ -327,13 +522,16 @@ def solve(P: Problem) -> Solution:
     D, xD = asm.dirichlet(0.0)
     U[D] = xD
     times, Us = [0.0], [U.copy()]
+    asm.ctx.tindex = 0
     K = asm.stiffness(0.0)
     L_old = asm.load(0.0)
     lu = None
     I = None
+    redo = asm.time_dep or asm.field_dep
     for n in range(1, P.steps + 1):
         t = n * dt
-        if asm.time_dep:
+        asm.ctx.tindex = n
+        if redo:
             K_new = asm.stiffness(t)
             L_new = asm.load(t)
         else:
@@ -342,7 +540,7 @@ def solve(P: Problem) -> Solution:
         rhs = (M / dt - (1 - th) * K) @ U - th * L_new - (1 - th) * L_old
         D, xD = asm.dirichlet(t)
         Inew = np.setdiff1d(np.arange(N), D)
-        if lu is None or asm.time_dep or I is None or len(Inew) != len(I) or np.any(Inew != I):
+        if lu is None or redo or I is None or len(Inew) != len(I) or np.any(Inew != I):
             I = Inew
             AII = A[I][:, I].tocsc()
             lu = sla.splu(AII) if AII.shape[0] else None
@@ -364,11 +562,13 @@ def solve(P: Problem) -> Solution:
 
 # ---------------------------------------------------------------- post-processing
 
-def surface(mesh) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(vertex ids into mesh.p, triangles in local numbering (outward), facet ids)."""
+def surface(mesh, skip=None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(vertex ids into mesh.p, triangles in local numbering (outward), facet ids).
+    `skip`: facets that are boundary only because an interface was split."""
     bf = mesh.boundary_facets()
+    if skip is not None and len(skip):
+        bf = np.setdiff1d(bf, skip)
     tri = mesh.facets[:, bf].T.copy()
-    # orient outward: compare with the owning tet's opposite vertex
     t2 = mesh.f2t[0, bf]
     p = mesh.p
     a, b, c = p[:, tri[:, 0]], p[:, tri[:, 1]], p[:, tri[:, 2]]
@@ -382,28 +582,42 @@ def surface(mesh) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 def vertex_values(asm: Assembler, U: np.ndarray, verts: np.ndarray) -> np.ndarray:
     """(n_verts, ncomp) values at mesh vertices."""
-    nd = asm.basis.nodal_dofs  # (ncomp, nvertices) -- vertex dofs
-    vals = U[nd[:, verts]]
-    return vals.T
+    return U[asm.basis.nodal_dofs[:, verts]].T
 
 
-def flux_through(asm: Assembler, U: np.ndarray, facets: np.ndarray, t: float) -> np.ndarray:
-    """sum_k s_k oint F_k(u).n over facets, per residual component (from the solution)."""
+def sub_of_facets(asm: Assembler, facets: np.ndarray) -> int:
+    """The part whose tets own these boundary facets."""
+    if len(asm.subs) == 1 or len(facets) == 0:
+        return 0
+    owner = int(asm.P.mesh.f2t[0, facets[0]])
+    for k, sf in enumerate(asm.subs):
+        if owner in sf.sub_set:
+            return k
+    return 0
+
+
+def flux_through(asm: Assembler, U: np.ndarray, facets: np.ndarray, t: float, k: int | None = None) -> np.ndarray:
+    """s oint F(u).n over boundary facets of one part, per component (from the solution gradient)."""
     sc, idx = asm.scalar, asm.idx
-    fb = FacetBasis(asm.P.mesh, asm.basis.elem, facets=facets, intorder=2 * asm.P.order)
+    for sf in asm.subs:
+        if not hasattr(sf, "sub_set"):
+            sf.sub_set = set(sf.sub.elements.tolist())
+    sf = asm.subs[sub_of_facets(asm, facets) if k is None else k]
+    fb = FacetBasis(asm.P.mesh, asm.elem, facets=facets, intorder=asm.intorder)
     uh = fb.interpolate(U)
     out = []
     for i in idx:
         @Functional
         def f(w, i=i):
+            ex = asm.ctx.extra(w, fb)
             tot = 0.0 * w.x[0]
-            for s, F0, FC in asm.divs:
-                sv = s if isinstance(s, float) else _ev(s, w, t)
+            for s, F0, FC in sf.divs:
+                sv = s if isinstance(s, float) else _ev(s, w, t, None, ex)
                 for j in range(3):
-                    Fij = _ev(F0[i + (j,)], w, t) if _nz(F0[i + (j,)]) else 0.0
-                    for k, C in FC.items():
+                    Fij = _ev(F0[i + (j,)], w, t, None, ex) if _nz(F0[i + (j,)]) else 0.0
+                    for kk, C in FC.items():
                         if _nz(C[i + (j,)]):
-                            Fij = Fij + _ev(C[i + (j,)], w, t) * _atom(w["u"], k, sc)
+                            Fij = Fij + _ev(C[i + (j,)], w, t, None, ex) * _atom(w["u"], kk, sc)
                     tot = tot + sv * Fij * w.n[j]
             return tot
 
@@ -411,68 +625,69 @@ def flux_through(asm: Assembler, U: np.ndarray, facets: np.ndarray, t: float) ->
     return np.array(out)
 
 
-def bc_flux(asm: Assembler, U: np.ndarray, t: float) -> np.ndarray:
-    """sum over flux BCs of s oint g(u), per component."""
-    sc, idx = asm.scalar, asm.idx
-    tot = np.zeros(len(idx))
-    for b, fb, g0, gC in asm.flux:
-        s = asm.divs[0][0]
-        uh = fb.interpolate(U)
-        for ii, i in enumerate(idx):
-            @Functional
-            def f(w, i=i):
-                sv = s if isinstance(s, float) else _ev(s, w, t, w.n)
-                r = (_ev(g0[i], w, t, w.n) if _nz(g0[i]) else 0.0) + 0.0 * w.x[0]
-                for k, C in gC.items():
-                    if _nz(C[i]):
-                        r = r + _ev(C[i], w, t, w.n) * _atom(w["u"], k, sc)
-                return sv * r
-
-            tot[ii] += f.assemble(fb, u=uh)
-    return tot
-
-
-def volume_terms(asm: Assembler, U: np.ndarray, t: float, which: str) -> np.ndarray:
-    """int (const + sum C_a atom_a) dV per component; which = 'K' (non-dt) or 'M' (dt coefficients applied to u)."""
-    sc, idx = asm.scalar, asm.idx
-    uh = asm.basis.interpolate(U)
-    out = []
-    for i in idx:
-        @Functional
-        def f(w, i=i):
-            r = 0.0 * w.x[0]
-            if which == "K":
-                if _nz(asm.c0[i]):
-                    r = r + _ev(asm.c0[i], w, t)
-                for k, C in asm.cK.items():
-                    if _nz(C[i]):
-                        r = r + _ev(C[i], w, t) * _atom(w["u"], k, sc)
-            else:
-                for k, C in asm.cM.items():
-                    if _nz(C[i]):
-                        r = r + _ev(C[i], w, t) * _val(w["u"], k[1], sc)
-            return r
-
-        out.append(f.assemble(asm.basis, u=uh))
-    return np.array(out)
-
-
 def bc_flux_one(asm: Assembler, k: int, U: np.ndarray, t: float) -> np.ndarray:
     """s oint g(u) over the k-th flux boundary condition, per component."""
     sc, idx = asm.scalar, asm.idx
-    b, fb, g0, gC = asm.flux[k]
-    s = asm.divs[0][0]
+    b, fb, g0, gC, s = asm.flux[k]
     uh = fb.interpolate(U)
     out = []
     for i in idx:
         @Functional
         def f(w, i=i):
+            ex = asm.ctx.extra(w, fb)
             sv = _sgn(s)
-            r = (_ev(g0[i], w, t, w.n) if _nz(g0[i]) else 0.0) + 0.0 * w.x[0]
+            r = (_ev(g0[i], w, t, w.n, ex) if _nz(g0[i]) else 0.0) + 0.0 * w.x[0]
             for kk, C in gC.items():
                 if _nz(C[i]):
-                    r = r + _ev(C[i], w, t, w.n) * _atom(w["u"], kk, sc)
+                    r = r + _ev(C[i], w, t, w.n, ex) * _atom(w["u"], kk, sc)
             return sv * r
 
         out.append(f.assemble(fb, u=uh))
+    return np.array(out)
+
+
+def volume_terms(asm: Assembler, U: np.ndarray, t: float, which: str) -> np.ndarray:
+    """int (const + sum C_a atom_a) dV per component over all parts; which = 'K' or 'M'."""
+    sc, idx = asm.scalar, asm.idx
+    tot = np.zeros(len(idx))
+    for sf in asm.subs:
+        uh = sf.basis.interpolate(U)
+        for ii, i in enumerate(idx):
+            @Functional
+            def f(w, i=i, sf=sf):
+                ex = asm.ctx.extra(w, sf.basis)
+                r = 0.0 * w.x[0]
+                if which == "K":
+                    if _nz(sf.c0[i]):
+                        r = r + _ev(sf.c0[i], w, t, None, ex)
+                    for k, C in sf.cK.items():
+                        if _nz(C[i]):
+                            r = r + _ev(C[i], w, t, None, ex) * _atom(w["u"], k, sc)
+                else:
+                    for k, C in sf.cM.items():
+                        if _nz(C[i]):
+                            r = r + _ev(C[i], w, t, None, ex) * _val(w["u"], k[1], sc)
+                return r
+
+            tot[ii] += f.assemble(sf.basis, u=uh)
+    return tot
+
+
+def contact_flux(asm: Assembler, k: int, U: np.ndarray, t: float) -> np.ndarray:
+    """sgn(s) oint g(u, u_other) over the k-th contact side, per component."""
+    sc, idx = asm.scalar, asm.idx
+    fb, fo, g0, gC, s, _w = asm.contact[k]
+    uh, oh = fb.interpolate(U), fo.interpolate(U)
+    out = []
+    for i in idx:
+        @Functional
+        def f(w, i=i):
+            ex = asm.ctx.extra(w, fb)
+            r = (_ev(g0[i], w, t, w.n, ex) if _nz(g0[i]) else 0.0) + 0.0 * w.x[0]
+            for kk, C in gC.items():
+                if _nz(C[i]):
+                    r = r + _ev(C[i], w, t, w.n, ex) * _val(w["u"] if kk[0] == "u" else w["o"], kk[1], sc)
+            return _sgn(s) * r
+
+        out.append(f.assemble(fb, u=uh, o=oh))
     return np.array(out)

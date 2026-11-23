@@ -61,7 +61,7 @@ uv run pytest                        # about 10 s
 ```
 
 All dependencies have wheels for CPython 3.14: build123d 0.13 / OCP 8.0, gmsh 4.15, scikit-fem 12, scipy, sympy, pint, Cantera 3.2 and websockets.
-`ANVIL_DATA` defaults to `engine/.anvil-data` and holds `materials.db` and `session/`.
+`ANVIL_DATA` defaults to `${XDG_DATA_HOME:-~/.local/share}/anvil` and holds `materials.db` and `session/` (field blobs and section meshes of solved studies, a few MB each). It is never inside the checkout, so an update or remove cannot touch it. On a box with a small root disk, set `ANVIL_DATA` to a bigger volume.
 
 ## Usage: the torch example
 

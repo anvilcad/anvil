@@ -86,8 +86,14 @@ SEED_VERSION = "1"
 
 
 def data_dir() -> Path:
+    """$ANVIL_DATA, else ${XDG_DATA_HOME:-~/.local/share}/anvil. Never inside the
+    checkout: an installed tool's update/remove must not touch user data."""
     d = os.environ.get("ANVIL_DATA")
-    p = Path(d) if d else Path(__file__).resolve().parents[2] / ".anvil-data"
+    if d:
+        p = Path(d)
+    else:
+        xdg = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+        p = Path(xdg) / "anvil"
     p.mkdir(parents=True, exist_ok=True)
     return p
 

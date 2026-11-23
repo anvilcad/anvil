@@ -1,13 +1,21 @@
-"""Volume meshing with gmsh and the face-index <-> mesh-facet mapping."""
+"""Volume meshing with gmsh and the (part, face) <-> mesh-facet mapping.
+
+Several parts are meshed together with gmsh's boolean fragment, so touching
+parts share nodes on their common faces: a conformal mesh, i.e. perfect
+contact for free. A part face that is partly in contact is split by the
+fragment; each piece is attributed back to the part face it lies on through a
+point of its own surface mesh (a face centroid can lie off an annulus).
+"""
 
 from __future__ import annotations
 
 import os
 import tempfile
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
+from build123d import Vector
 from skfem import MeshTet
 
 from .geometry import Built, export_brep
@@ -18,29 +26,97 @@ _GMSH_LOCK = threading.Lock()  # gmsh is a process-global singleton
 @dataclass
 class VolMesh:
     mesh: MeshTet
-    face_facets: dict[int, np.ndarray]  # part face index -> skfem facet indices
+    parts: list[str]
+    part_tets: dict[str, np.ndarray]  # part -> tet indices
+    ext: dict[tuple[str, int], np.ndarray]  # (part, face) -> external facet ids
+    inter: dict[tuple[tuple[str, int], tuple[str, int]], np.ndarray]  # sorted ((pA,fA),(pB,fB)) -> facet ids
     size: float
+    tet_part: np.ndarray = field(default=None)
+    contacts: list = field(default_factory=list)  # split interfaces (see split_interfaces)
+
+    def contact_facets(self) -> np.ndarray:
+        if not self.contacts:
+            return np.zeros(0, dtype=np.int64)
+        return np.concatenate([np.concatenate([c.facets_a, c.facets_b]) for c in self.contacts])
+
+    @property
+    def face_facets(self) -> dict[int, np.ndarray]:
+        """Single-part view: face index -> external facets."""
+        if len(self.parts) != 1:
+            raise RuntimeError("face_facets is the single-part view")
+        return {f: v for (p, f), v in self.ext.items()}
+
+    def facets(self, part: str, faces, include_interface: bool = False) -> np.ndarray:
+        out = [self.ext.get((part, f), np.zeros(0, dtype=np.int64)) for f in faces]
+        if include_interface:
+            for (a, b), v in self.inter.items():
+                if (a[0] == part and a[1] in faces) or (b[0] == part and b[1] in faces):
+                    out.append(v)
+            for c in self.contacts:
+                (pa, fa), (pb, fb) = c.key
+                if pa == part and set(fa) & set(faces):
+                    out.append(c.facets_a)
+                if pb == part and set(fb) & set(faces):
+                    out.append(c.facets_b)
+        return np.unique(np.concatenate(out)).astype(np.int64) if out else np.zeros(0, dtype=np.int64)
+
+    def interface_facets(self, part_a: str, faces_a, part_b: str, faces_b) -> np.ndarray:
+        out = []
+        for (a, b), v in self.inter.items():
+            if (a[0] == part_a and a[1] in faces_a and b[0] == part_b and b[1] in faces_b) or \
+               (b[0] == part_a and b[1] in faces_a and a[0] == part_b and a[1] in faces_b):
+                out.append(v)
+        return np.unique(np.concatenate(out)).astype(np.int64) if out else np.zeros(0, dtype=np.int64)
 
 
 def mesh_part(built: Built, size: float | None = None, refine: float = 1.0) -> VolMesh:
-    import gmsh
-    from build123d import CenterOf
+    return mesh_parts([built], size, refine)
 
-    if built.shape is None:
-        raise RuntimeError(f"part {built.part!r} has no geometry")
-    bb = built.shape.bounding_box()
+
+def mesh_parts(builts: list[Built], size: float | None = None, refine: float = 1.0) -> VolMesh:
+    import gmsh
+    from build123d import Compound
+
+    for b in builts:
+        if b.shape is None:
+            raise RuntimeError(f"part {b.part!r} has no geometry")
+    bb = Compound(children=[b.shape for b in builts]).bounding_box()
     diag = (bb.max - bb.min).length
     h0 = size if size else diag / 15.0
-    h = h0 / refine
     with _GMSH_LOCK, tempfile.TemporaryDirectory() as td:
-        path = os.path.join(td, "part.brep")
-        export_brep(built, path)
         gmsh.initialize(interruptible=False)
         try:
             gmsh.option.setNumber("General.Terminal", 0)
             gmsh.option.setNumber("General.Verbosity", 1)
             gmsh.model.add("anvil")
-            gmsh.model.occ.importShapes(path)
+            inputs = []
+            for k, b in enumerate(builts):
+                path = os.path.join(td, f"p{k}.brep")
+                export_brep(b, path)
+                dts = gmsh.model.occ.importShapes(path)
+                vols = [dt for dt in dts if dt[0] == 3]
+                if not vols:
+                    raise RuntimeError(f"part {b.part!r} has no volume")
+                inputs.append(vols)
+            vol_part: dict[int, int] = {}
+            if len(builts) > 1:
+                flat = [dt for vs in inputs for dt in vs]
+                _, mp = gmsh.model.occ.fragment(flat[:1], flat[1:])
+                k = 0
+                for pi, vs in enumerate(inputs):
+                    for _ in vs:
+                        for d, t in mp[k]:
+                            if d != 3:
+                                continue
+                            if t in vol_part and vol_part[t] != pi:
+                                raise RuntimeError(
+                                    f"parts {builts[vol_part[t]].part!r} and {builts[pi].part!r} overlap; "
+                                    f"a multi-part domain needs parts that touch, not intersect")
+                            vol_part[t] = pi
+                        k += 1
+            else:
+                for _, t in inputs[0]:
+                    vol_part[t] = 0
             gmsh.model.occ.synchronize()
             # MeshSizeFactor scales every size, including the curvature-driven
             # ones; scaling only MeshSizeMax barely refines curved parts (a
@@ -51,54 +127,148 @@ def mesh_part(built: Built, size: float | None = None, refine: float = 1.0) -> V
             gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 16)
             gmsh.option.setNumber("Mesh.Optimize", 1)
             gmsh.model.mesh.generate(3)
-            # face matching (uses part face centroids)
-            faces = built.faces
-            fc = np.array([[c.X, c.Y, c.Z] for c in (f.center(CenterOf.MASS) for f in faces)])
-            fa = np.array([f.area for f in faces])
-            scale = max(diag, 1e-9)
-            tag2face: dict[int, int] = {}
-            for _, tag in gmsh.model.getEntities(2):
-                c = np.array(gmsh.model.occ.getCenterOfMass(2, tag))
-                a = gmsh.model.occ.getMass(2, tag)
-                score = np.linalg.norm(fc - c, axis=1) / scale + np.abs(fa - a) / np.maximum(fa, 1e-30)
-                i = int(np.argmin(score))
-                if score[i] > 1e-4:
-                    raise RuntimeError(f"gmsh surface {tag} matches no part face (score {score[i]:.3g})")
-                tag2face[tag] = i
             ntags, coords, _ = gmsh.model.mesh.getNodes()
             coords = coords.reshape(-1, 3)
             idx = np.full(int(ntags.max()) + 1, -1, dtype=np.int64)
             idx[ntags.astype(np.int64)] = np.arange(len(ntags))
-            et, _, en = gmsh.model.mesh.getElements(3)
-            tets = None
-            for t_, nodes in zip(et, en):
-                if t_ == 4:
-                    tets = idx[nodes.astype(np.int64)].reshape(-1, 4)
-            if tets is None or len(tets) == 0:
+            tets, tet_part = [], []
+            for _, vt in gmsh.model.getEntities(3):
+                et, _, en = gmsh.model.mesh.getElements(3, vt)
+                for t_, nodes in zip(et, en):
+                    if t_ == 4:
+                        tt = idx[nodes.astype(np.int64)].reshape(-1, 4)
+                        tets.append(tt)
+                        tet_part.append(np.full(len(tt), vol_part[vt]))
+            if not tets:
                 raise RuntimeError("gmsh produced no tetrahedra")
-            surf_tris: dict[int, np.ndarray] = {}
-            for tag, fi in tag2face.items():
-                et, _, en = gmsh.model.mesh.getElements(2, tag)
+            tets = np.vstack(tets)
+            tet_part = np.concatenate(tet_part)
+            surf: list[tuple[np.ndarray, list[int]]] = []
+            for _, st in gmsh.model.getEntities(2):
+                et, _, en = gmsh.model.mesh.getElements(2, st)
                 tris = [idx[n.astype(np.int64)].reshape(-1, 3) for t_, n in zip(et, en) if t_ == 2]
-                surf_tris[fi] = np.vstack(tris) if tris else np.zeros((0, 3), dtype=np.int64)
+                if not tris:
+                    continue
+                up, _ = gmsh.model.getAdjacencies(2, st)
+                surf.append((np.vstack(tris), sorted({vol_part[int(v)] for v in up if int(v) in vol_part})))
         finally:
             gmsh.finalize()
-    # drop nodes not used by tets (geometry vertices on edges are, but be safe)
     used = np.unique(tets)
     remap = np.full(len(coords), -1, dtype=np.int64)
     remap[used] = np.arange(len(used))
     p = coords[used].T.copy()
-    t = remap[tets].T.copy()
-    m = MeshTet(p, t)
-    # facet lookup by sorted vertex triple
+    m = MeshTet(p, remap[tets].T.copy())
     fac = np.sort(m.facets, axis=0)
     key = {tuple(c): i for i, c in enumerate(fac.T)}
-    face_facets: dict[int, np.ndarray] = {}
-    for fi, tris in surf_tris.items():
+    ext: dict = {}
+    inter: dict = {}
+    for tris, parts in surf:
         tr = np.sort(remap[tris], axis=1)
-        ids = [key.get(tuple(r), -1) for r in tr]
-        ids = np.array([i for i in ids if i >= 0], dtype=np.int64)
-        if len(ids) != len(tr):
-            raise RuntimeError(f"face {fi}: {len(tr) - len(ids)} surface triangles not found among mesh facets")
-        face_facets[fi] = ids
-    return VolMesh(m, face_facets, h)
+        ids = np.array([key.get(tuple(r), -1) for r in tr], dtype=np.int64)
+        if (ids < 0).any():
+            raise RuntimeError(f"{int((ids < 0).sum())} surface triangles not found among mesh facets")
+        a, b_, c = (p[:, remap[tris[:, k]]] for k in range(3))
+        ar = np.linalg.norm(np.cross((b_ - a).T, (c - a).T), axis=1)
+        j = int(np.argmax(ar))
+        pt = Vector(*((a[:, j] + b_[:, j] + c[:, j]) / 3))
+        owners = []
+        for pi in parts:
+            fi = _face_containing(builts[pi], pt, h0)
+            if fi is None:
+                raise RuntimeError(f"a meshed surface of part {builts[pi].part!r} matches none of its faces")
+            owners.append((builts[pi].part, fi))
+        if len(owners) == 1:
+            k = owners[0]
+            ext[k] = np.concatenate([ext.get(k, np.zeros(0, dtype=np.int64)), ids])
+        elif len(owners) == 2:
+            k = tuple(sorted(owners))
+            inter[k] = np.concatenate([inter.get(k, np.zeros(0, dtype=np.int64)), ids])
+        else:
+            raise RuntimeError("a surface bounds more than two parts")
+    names = [b.part for b in builts]
+    part_tets = {n: np.nonzero(tet_part == k)[0] for k, n in enumerate(names)}
+    return VolMesh(m, names, part_tets, ext, inter, h0 / refine, tet_part)
+
+
+def _face_containing(built: Built, pt: Vector, h: float) -> int | None:
+    best, bd = None, None
+    for i, f in enumerate(built.faces):
+        try:
+            d = f.distance_to(pt)
+        except Exception:
+            continue
+        if bd is None or d < bd:
+            best, bd = i, d
+    # a triangle centroid on a curved face sits off the true surface by the chord sag
+    return best if bd is not None and bd < max(1e-6, 0.05 * h) else None
+
+
+@dataclass
+class Contact:
+    """One split interface: facet ids on each side, index-aligned (facet k of
+    side A coincides with facet k of side B, same vertex order)."""
+    part_a: str
+    part_b: str
+    facets_a: np.ndarray
+    facets_b: np.ndarray
+    key: tuple
+
+
+def split_interfaces(vm: VolMesh, pairs: list[tuple[tuple[str, list[int]], tuple[str, list[int]]]]):
+    """Duplicate the nodes of the given interfaces on side B so the two sides
+    are only coupled through an interface term (contact conductance). New node
+    ids follow the old ones in the same order, so each facet keeps its sorted
+    vertex order and the quadrature points of paired facets coincide."""
+    m = vm.mesh
+    fac = m.facets
+    # which facets (by node triple) belong to each split interface, A-side triples
+    trip_sets = []
+    split_nodes = set()
+    for (pa, fa), (pb, fb) in pairs:
+        ids = vm.interface_facets(pa, fa, pb, fb)
+        if len(ids) == 0:
+            raise RuntimeError(f"parts {pa!r} and {pb!r} do not touch on the given faces")
+        trip = fac[:, ids].T.copy()
+        trip_sets.append(((pa, pb), trip))
+        split_nodes |= set(trip.ravel().tolist())
+    nodes = np.array(sorted(split_nodes), dtype=np.int64)
+    new_of = {int(n): m.nvertices + k for k, n in enumerate(nodes)}
+    t = m.t.copy()
+    p = np.hstack([m.p, m.p[:, nodes]])
+    sides_b = {pb for (_, pb), _ in trip_sets}
+    for pb in sides_b:
+        tt = vm.part_tets[pb]
+        sub = t[:, tt]
+        for n, nn in new_of.items():
+            sub[sub == n] = nn
+        t[:, tt] = sub
+    m2 = MeshTet(p, t)
+    key = {tuple(c): i for i, c in enumerate(np.sort(m2.facets, axis=0).T)}
+
+    def lookup(triples):
+        ids = np.array([key.get(tuple(sorted(r)), -1) for r in triples], dtype=np.int64)
+        if (ids < 0).any():
+            raise RuntimeError("interface split lost facets")
+        return ids
+
+    def remap_part(pt, triples):
+        if pt not in sides_b:
+            return triples
+        return np.vectorize(lambda n: new_of.get(int(n), int(n)))(triples)
+
+    ext = {k_: lookup(remap_part(k_[0], fac[:, v].T)) for k_, v in vm.ext.items()}
+    inter = {}
+    contacts = []
+    split_keys = set()
+    for ((pa, pb), trip), ((_, fa), (_, fb)) in zip(trip_sets, pairs):
+        ia = lookup(trip)
+        ib = lookup(remap_part(pb, trip))
+        contacts.append(Contact(pa, pb, ia, ib, ((pa, tuple(fa)), (pb, tuple(fb)))))
+    for k_, v in vm.inter.items():
+        trip = fac[:, v].T
+        # an interface that was split is no longer shared; keep the others
+        tset = {tuple(r) for _, tr in trip_sets for r in tr}
+        keep = np.array([tuple(r) not in tset for r in trip])
+        if keep.any():
+            inter[k_] = lookup(trip[keep])
+    return VolMesh(m2, vm.parts, vm.part_tets, ext, inter, vm.size, vm.tet_part, contacts)

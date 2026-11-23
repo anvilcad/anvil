@@ -87,10 +87,10 @@ def numeval(e, w, env: dict, field: str | None, fdat, normal=None, t: float = 0.
     return rec(e)
 
 
-def integrate(e, mesh, element, U, facets, env, field, t=0.0, intorder=4) -> float:
-    """integral of scalar e over the volume (facets None) or over the given facets."""
+def integrate(e, mesh, element, U, facets, env, field, t=0.0, intorder=4, elements=None) -> float:
+    """integral of scalar e over the volume (facets None; optionally only `elements`) or over facets."""
     if facets is None:
-        b = Basis(mesh, element, intorder=intorder)
+        b = Basis(mesh, element, intorder=intorder, elements=elements)
     else:
         b = FacetBasis(mesh, element, facets=facets, intorder=intorder)
     uh = b.interpolate(U) if U is not None else None

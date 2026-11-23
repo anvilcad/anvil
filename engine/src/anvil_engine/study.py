@@ -67,6 +67,8 @@ class Eq:
     symtab: dict
     unknown: str | None = None
     doc: dict = field(default_factory=dict)
+    parts: list = field(default_factory=list)
+    symtabs: dict = field(default_factory=dict)  # part -> symbol table (materials differ per part)
 
 
 @dataclass
@@ -108,11 +110,13 @@ class StudyRun:
     # ================================================================ validate
     def validate(self) -> dict:
         self.issues, self.base, self.eqs, self.bcs, self.order, self.quantities = Issues(), {}, [], [], [], {}
+        self.ifaces = []
         I = self.issues
         try:
             self._symbols()
             self._equations()
             self._boundaries()
+            self._interfaces()
             self._plan()
             self._scope()
         except StudyError as e:
@@ -250,7 +254,8 @@ class StudyRun:
 
     def _material_overlay(self, names: set[str], part: str | None, where: str) -> dict:
         st = dict(self.base)
-        missing = [n for n in names if n not in st and n not in COORDS and n != "n" and not n.startswith("__geo_")]
+        missing = [n for n in names if n not in st and n not in COORDS and n != "n" and not n.startswith("__geo_")
+                   and not (n.endswith("_other") and n[:-6] in st and st[n[:-6]].role == "field")]
         if not missing:
             return st
         mat = self.project.part_material(part) if part else None
@@ -298,12 +303,19 @@ class StudyRun:
                 I.err(where, "equation needs '='")
                 continue
             region = e.get("region")
-            part = None
-            if region is not None:
+            parts: list[str] = []
+            if isinstance(region, list):
+                bad = [r for r in region if not self.project.is_part(r)]
+                if bad or not region:
+                    I.err(where, f"a region list must name parts; not parts: {bad}")
+                    continue
+                parts = list(dict.fromkeys(region))
+            elif region is not None:
                 if not self.project.is_part(region) and not self.project.has_region(region):
                     I.err(where, f"unknown region {region!r}")
                     continue
-                part = self._region_part(region)
+                parts = [self._region_part(region)]
+            part = parts[0] if parts else None
             if kind == "pde" and region is None:
                 I.err(where, "a pde needs a region (the part it is solved on)")
                 continue
@@ -317,22 +329,31 @@ class StudyRun:
                                   hint="a later feature may have consumed the face; re-select the region")
                     except StudyError as err:
                         I.add(err, where)
-            st = self._geo_syms(p, self._material_overlay(p.names, part, where), where)
-            if any(n not in st and n not in COORDS and n != "n" for n in p.names):
-                continue  # already reported by _material_overlay
-            try:
-                a = check(p.lhs, st, where, self._region_dims(p))
-                b = check(p.rhs, st, where, self._region_dims(p))
-                if a.shape != b.shape and not (p.lhs == 0 or p.rhs == 0):
-                    raise StudyError(f"left side is shape {a.shape} but right side is {b.shape}", where=where)
-                zero_side = p.lhs == 0 or p.rhs == 0
-                if a.d != b.d and not zero_side:
-                    raise StudyError(f"dimension mismatch across '=': left is [{fmt_dim(a.d)}], right is [{fmt_dim(b.d)}]",
-                                     where=where)
-            except StudyError as err:
-                I.add(err, where)
+            symtabs, ok = {}, True
+            for pt in (parts or [None]):
+                st = self._geo_syms(p, self._material_overlay(p.names, pt, where), where)
+                if any(n not in st and n not in COORDS and n != "n" for n in p.names):
+                    ok = False  # already reported by _material_overlay, naming the part
+                    continue
+                try:
+                    a = check(p.lhs, st, where, self._region_dims(p))
+                    b = check(p.rhs, st, where, self._region_dims(p))
+                    zero_side = p.lhs == 0 or p.rhs == 0
+                    if a.shape != b.shape and not zero_side:
+                        raise StudyError(f"left side is shape {a.shape} but right side is {b.shape}", where=where)
+                    if a.d != b.d and not zero_side:
+                        raise StudyError(f"dimension mismatch across '=': left is [{fmt_dim(a.d)}], right is "
+                                         f"[{fmt_dim(b.d)}]" + (f" (on part {pt!r})" if len(parts) > 1 else ""),
+                                         where=where)
+                except StudyError as err:
+                    I.add(err, where)
+                    ok = False
+                    break
+                symtabs[pt] = st
+            if not ok:
                 continue
-            self.eqs.append(Eq(eid, kind, p, region, part, st, doc=e))
+            first = symtabs[parts[0] if parts else None]
+            self.eqs.append(Eq(eid, kind, p, region, part, first, doc=e, parts=parts, symtabs=symtabs))
 
     def _boundaries(self):
         I = self.issues
@@ -348,23 +369,47 @@ class StudyRun:
                 I.err(where, f"boundary conditions apply to pde equations; {eq.id!r} is {eq.kind}")
                 continue
             btype = b.get("type")
-            alias = {"flux": "flux", "neumann": "flux", "traction": "flux", "robin": "flux",
+            alias = {"flux": "flux", "neumann": "flux", "traction": "flux", "robin": "flux", "rigid": "rigid",
                      "dirichlet": "dirichlet", "value": "dirichlet", "fixed": "dirichlet",
                      "natural": "natural", "insulated": "natural", "symmetry_flux": "natural", "free": "natural"}
             if btype not in alias:
                 I.err(where, f"boundary type {btype!r}; use dirichlet, flux or natural")
                 continue
+            if alias[btype] == "rigid":
+                if self.base.get(eq.unknown or "", Sym("", "", "")).shape == () and eq.unknown:
+                    I.err(where, "'rigid' applies to vector fields")
+                    continue
+                self.bcs.append({"eq": eq, "type": "rigid", "on": None, "faces": [], "where": where, "doc": b,
+                                 "part": eq.parts[0] if eq.parts else None})
+                continue
             on = b.get("on")
-            try:
-                faces = self.project.region_faces(on, eq.part)
-            except StudyError as err:
-                I.add(err, where)
+            bpart, faces, last_err = None, [], None
+            for pt in eq.parts:
+                try:
+                    if self.project.has_region(on) and self.project.region_part(on) != pt:
+                        continue
+                    faces = self.project.region_faces(on, pt)
+                    bpart = pt
+                    break
+                except StudyError as err:
+                    last_err = err
+            if bpart is None:
+                if last_err:
+                    I.add(last_err, where)
+                else:
+                    I.err(where, f"region {on!r} is not on any part of {eq.id!r} ({eq.parts})")
                 continue
             if not faces:
-                I.err(where, f"region {on!r} resolves to no faces of part {eq.part!r} after the last rebuild",
+                I.err(where, f"region {on!r} resolves to no faces of part {bpart!r} after the last rebuild",
                       hint="a later feature may have consumed the face; re-select the region")
                 continue
-            entry = {"eq": eq, "type": alias[btype], "on": on, "faces": faces, "where": where, "doc": b}
+            inner = self._interface_faces(bpart, faces, [q for q in eq.parts if q != bpart])
+            if inner and len(inner) == len(faces):
+                I.err(where, f"region {on!r} is an interface between parts of {eq.id!r}; boundary conditions apply "
+                      "to external faces (use interfaces for contact)")
+                continue
+            entry = {"eq": eq, "type": alias[btype], "on": on, "faces": faces, "where": where, "doc": b,
+                     "part": bpart}
             if alias[btype] != "natural":
                 txt = b.get("expr", b.get("value"))
                 if txt is None:
@@ -373,6 +418,87 @@ class StudyRun:
                 entry["text"] = txt
             self.bcs.append(entry)
 
+    def _interfaces(self):
+        I = self.issues
+        by_id = {e.id: e for e in self.eqs}
+        for k, it in enumerate(self.study.get("interfaces", [])):
+            where = f"interfaces[{k}]"
+            eq = by_id.get(it.get("equation"))
+            if eq is None or eq.kind != "pde":
+                I.err(where, f"interfaces apply to pde equations; {it.get('equation')!r} is not one")
+                continue
+            typ = it.get("type", "perfect")
+            if typ not in ("perfect", "contact"):
+                I.err(where, f"interface type {typ!r}; use perfect or contact")
+                continue
+            btw = it.get("between")
+            if not (isinstance(btw, list) and len(btw) == 2):
+                I.err(where, "between needs two region names")
+                continue
+            sides = []
+            for r in btw:
+                try:
+                    pt = self.project.region_part(r)
+                    faces = self.project.region_faces(r, pt)
+                except StudyError as err:
+                    I.add(err, where)
+                    break
+                if pt not in eq.parts:
+                    I.err(where, f"region {r!r} is on part {pt!r}, which {eq.id!r} is not solved on")
+                    break
+                if not faces:
+                    I.err(where, f"region {r!r} resolves to no faces after the last rebuild")
+                    break
+                sides.append((pt, faces))
+            if len(sides) != 2:
+                continue
+            if sides[0][0] == sides[1][0]:
+                I.err(where, "an interface joins two different parts")
+                continue
+            if typ == "perfect":
+                continue  # the default; nothing to assemble
+            if "expr" not in it:
+                I.err(where, "a contact interface needs expr, e.g. h_c*(T_other - T)")
+                continue
+            self.ifaces.append({"eq": eq, "sides": sides, "text": it["expr"], "where": where})
+
+    def _iface_lf(self, e, it, side: int, comp, known: dict | None = None):
+        """Compile an interface flux for one side: T is this side, T_other the other."""
+        part = it["sides"][side][0]
+        u = self.base[e.unknown]
+        st = self._bc_symtab(it["text"], part, it["where"])
+        st[f"{e.unknown}_other"] = Sym(f"{e.unknown}_other", "other", u.unit, u.shape)
+        if known is not None:
+            st = self._symtab_with(st, known)
+        p = parse(str(it["text"]), it["where"])
+        g = check(p.residual, st, it["where"])
+        D = check(e.parsed.lhs if e.parsed.lhs != 0 else e.parsed.rhs, e.symtabs[part], f"equations.{e.id}")
+        if g.shape != D.shape or g.d != D.d * LEN:
+            raise StudyError(f"interface flux has dimension [{fmt_dim(g.d)}]; it must be [{fmt_dim(D.d * LEN)}] "
+                             "(rate into this side per area)", where=it["where"])
+        if len(comp.vol.divs) != 1:
+            raise NotSupported("an interface condition needs exactly one div() term", where=it["where"])
+        return compile_boundary(p.residual, st, e.unknown, it["where"])
+
+    def _interface_faces(self, part: str, faces: list[int], others: list[str]) -> list[int]:
+        """Faces of `part` lying entirely on faces of the other parts (touching)."""
+        if not others:
+            return []
+        from .geometry import face_samples
+
+        b = self.project.built(part)
+        out = []
+        for fi in faces:
+            pts = [q for q, _w in face_samples(b.faces[fi], 8)]
+            on_other = True
+            for q in pts:
+                if not any(any(f.distance_to(q) < 1e-7 for f in self.project.built(o).faces) for o in others):
+                    on_other = False
+                    break
+            if on_other:
+                out.append(fi)
+        return out
+
     # ================================================================ planning
     def _plan(self):
         I = self.issues
@@ -380,20 +506,49 @@ class StudyRun:
         scalars = {n for n, s in self.base.items() if s.role == "scalar"}
         assigned: dict[str, Eq] = {}
         alg: list[Eq] = []
-        for e in self.eqs:
-            names = e.parsed.names
-            if e.kind == "pde":
-                fs = [n for n in names if n in fields]
-                if len(fs) != 1:
-                    I.err(f"equations.{e.id}", f"a pde must involve exactly one field quantity, found {fs or 'none'}"
-                          + ("; coupled multi-field PDEs are not supported in v0" if len(fs) > 1 else ""),
-                          kind="not_supported" if len(fs) > 1 else "validation")
+        pdes = [e for e in self.eqs if e.kind == "pde"]
+        pcand = {}
+        for e in pdes:
+            sf = e.doc.get("solve_for")
+            fs = [n for n in e.parsed.names if n in fields]
+            if sf is not None:
+                if sf not in fields or sf not in fs:
+                    I.err(f"equations.{e.id}", f"solve_for {sf!r} is not a field in this equation")
                     continue
-                e.unknown = fs[0]
-                fs_region = self.base[fs[0]].region
-                if fs_region and self._region_part(fs_region) != e.part:
-                    I.err(f"equations.{e.id}", f"field {fs[0]!r} lives on {fs_region!r} but the equation is on {e.region!r}")
-            elif e.kind == "ode":
+                fs = [sf]
+            if not fs:
+                I.err(f"equations.{e.id}", "a pde must involve a field quantity")
+                continue
+            pcand[e.id] = fs
+        pmatch: dict[str, str] = {}
+
+        def paug(eid, seen):
+            for n in pcand[eid]:
+                if n in seen:
+                    continue
+                seen.add(n)
+                if n not in pmatch or paug(pmatch[n], seen):
+                    pmatch[n] = eid
+                    return True
+            return False
+
+        for e in pdes:
+            if e.id in pcand and not paug(e.id, set()):
+                I.err(f"equations.{e.id}", "this pde determines no field that another pde does not already determine; "
+                      "add \"solve_for\"")
+        byid_p = {e.id: e for e in pdes}
+        for n, eid in pmatch.items():
+            e = byid_p[eid]
+            e.unknown = n
+            assigned[n] = e
+            fr = self.base[n].region
+            frs = sorted(fr) if isinstance(fr, list) else ([self._region_part(fr)] if fr else None)
+            if frs and frs != sorted(e.parts):
+                I.err(f"equations.{e.id}", f"field {n!r} lives on {fr!r} but the equation is on {e.region!r}")
+        for e in self.eqs:
+            if e.kind == "pde":
+                continue
+            if e.kind == "ode":
                 dts = [a.args[0] for a in find_ops(e.parsed.residual, "dt")]
                 us = {s.name for d in dts for s in d.free_symbols if s.name in scalars}
                 if len(us) != 1:
@@ -472,11 +627,26 @@ class StudyRun:
             if e.kind != "pde" or not e.unknown:
                 continue
             try:
-                comp = compile_pde(e.parsed.residual, e.symtab, e.unknown, f"equations.{e.id}")
+                comps = {pt: compile_pde(e.parsed.residual, e.symtabs[pt], e.unknown, f"equations.{e.id}")
+                         for pt in e.parts}
             except StudyError as err:
                 I.add(err, f"equations.{e.id}")
                 continue
+            comp = comps[e.parts[0]]
             e.compiled = comp
+            for it in [x for x in self.ifaces if x["eq"] is e]:
+                try:
+                    it["lf"] = [self._iface_lf(e, it, side, comps[it["sides"][side][0]]) for side in (0, 1)]
+                except StudyError as err:
+                    I.add(err, it["where"])
+            for n in e.parsed.names:
+                s_ = self.base.get(n)
+                if s_ is not None and s_.role == "field" and n != e.unknown:
+                    fr = s_.region
+                    frs = sorted(fr) if isinstance(fr, list) else ([self._region_part(fr)] if fr else [])
+                    if frs != sorted(e.parts):
+                        I.err(f"equations.{e.id}", f"field {n!r} (on {frs}) feeds {e.unknown!r} (on {sorted(e.parts)}); "
+                              "coupled fields must live on the same parts", kind="not_supported")
             self._check_bcs(e, comp)
             if comp.has_dt and not self.study.get("time"):
                 I.err(f"equations.{e.id}", "equation has dt() but the study has no time block")
@@ -488,11 +658,11 @@ class StudyRun:
         u = self.base[e.unknown]
         divs = find_ops(e.parsed.residual, "div") + find_ops(e.parsed.residual, "laplacian")
         for b in [b for b in self.bcs if b["eq"] is e]:
-            if b["type"] == "natural":
+            if b["type"] in ("natural", "rigid"):
                 continue
             where = b["where"]
             txt = b["text"]
-            st = self._bc_symtab(txt, e.part, where)
+            st = self._bc_symtab(txt, b["part"], where)
             if b["type"] == "dirichlet":
                 try:
                     b["lf"] = self._bc_value(txt, st, e, u.dim, u.shape, where)
@@ -505,7 +675,7 @@ class StudyRun:
                       kind="not_supported")
                 continue
             try:
-                D = check(e.parsed.lhs if e.parsed.lhs != 0 else e.parsed.rhs, e.symtab, f"equations.{e.id}")
+                D = check(e.parsed.lhs if e.parsed.lhs != 0 else e.parsed.rhs, e.symtabs[b["part"]], f"equations.{e.id}")
                 want_d = D.d * LEN
                 want_shape = D.shape
                 p = parse(str(txt), where)
@@ -595,17 +765,18 @@ class StudyRun:
         prog(1.0, status)
         return res
 
-    def _mesh(self, part: str, refine: float):
-        from .mesh import mesh_part
+    def _mesh(self, parts, refine: float):
+        from .mesh import mesh_parts
 
-        key = (part, refine)
+        parts = tuple(sorted([parts] if isinstance(parts, str) else parts))
+        key = (parts, refine)
         if key not in self._meshes:
             sol_cfg = self.study.get("solver", {})
             size = si(sol_cfg["mesh_size"], expect="m") if sol_cfg.get("mesh_size") else None
             try:
-                self._meshes[key] = mesh_part(self.project.built(part), size, refine)
+                self._meshes[key] = mesh_parts([self.project.built(p_) for p_ in parts], size, refine)
             except Exception as err:
-                raise StudyError(f"meshing part {part!r} failed: {err}", "solver") from err
+                raise StudyError(f"meshing {', '.join(parts)} failed: {err}", "solver") from err
         return self._meshes[key]
 
     def _run(self, refine: float, prog) -> dict:
@@ -628,7 +799,7 @@ class StudyRun:
                 e = comp[0]
                 prog(frac, f"pde {e.id}: meshing")
                 info = self._solve_pde(e, known, refine, t_end, steps,
-                                       lambda f, m: prog(frac + f / n_blocks, f"pde {e.id}: {m}"))
+                                       lambda f, m: prog(frac + f / n_blocks, f"pde {e.id}: {m}"), fields)
                 fields[e.unknown] = info
                 pde_info.append(info)
             elif "ode" in kinds:
@@ -652,42 +823,81 @@ class StudyRun:
                 out[n] = s
         return out
 
-    def _solve_pde(self, e: Eq, known: dict, refine: float, t_end, steps, prog) -> dict:
-        from .mesh import mesh_part
-
-        st = self._symtab_with(e.symtab, known)
-        comp = compile_pde(e.parsed.residual, st, e.unknown, f"equations.{e.id}")
-        built = self.project.built(e.part)
+    def _solve_pde(self, e: Eq, known: dict, refine: float, t_end, steps, prog, fields: dict | None = None) -> dict:
+        fields = fields or {}
         sol_cfg = self.study.get("solver", {})
-        vm = self._mesh(e.part, refine)
+        vm = self._mesh(e.parts, refine)
+        its = [x for x in self.ifaces if x["eq"] is e]
+        if its:
+            from .mesh import split_interfaces
+
+            key = ("split", e.id, refine)
+            if key not in self._meshes:
+                try:
+                    self._meshes[key] = split_interfaces(vm, [((a, fa), (b, fb)) for (a, fa), (b, fb) in
+                                                              (x["sides"] for x in its)])
+                except RuntimeError as err:
+                    raise StudyError(f"interface: {err}", "geometry") from err
+            vm = self._meshes[key]
+        subs, comps = [], {}
+        for pt in e.parts:
+            st = self._symtab_with(e.symtabs[pt], known)
+            comps[pt] = compile_pde(e.parsed.residual, st, e.unknown, f"equations.{e.id}")
+            subs.append(fem.Sub(pt, comps[pt], vm.part_tets[pt]))
+        comp = comps[e.parts[0]]
+        # already-solved fields feeding this equation (same mesh: same parts)
+        known_fields = []
+        for n in sorted(set().union(*[set(c.vol_fields) for c in comps.values()]) if comps else []):
+            info = fields.get(n)
+            if info is None:
+                raise StudyError(f"field {n!r} is needed by {e.id!r} but was not solved first", "solver")
+            if info["vm"] is not vm:
+                raise NotSupported(f"field {n!r} lives on a different mesh than {e.unknown!r}")
+            nc = info["comp"].ncomp
+            from .lower import field_symbols
+
+            vs, gs = field_symbols(n, nc)
+            known_fields.append(fem.KnownField(n, info["sol"].asm.elem, nc, list(info["sol"].times),
+                                               info["sol"].U, vs, gs))
         bcs = []
+        rigid = any(b["type"] == "rigid" for b in self.bcs if b["eq"] is e)
         for b in [b for b in self.bcs if b["eq"] is e]:
-            if b["type"] == "natural":
+            if b["type"] in ("natural", "rigid"):
                 continue
-            facets = np.concatenate([vm.face_facets[i] for i in b["faces"] if i in vm.face_facets])
-            stb = self._symtab_with(self._bc_symtab(b["text"], e.part, b["where"]), known)
+            facets = vm.facets(b["part"], b["faces"])
+            if len(facets) == 0:
+                raise StudyError(f"{b['on']!r} has no external faces left after meshing (all in contact)",
+                                 where=b["where"])
+            stb = self._symtab_with(self._bc_symtab(b["text"], b["part"], b["where"]), known)
+            k = e.parts.index(b["part"])
             if b["type"] == "dirichlet":
                 lf = self._bc_value(b["text"], stb, e, self.base[e.unknown].dim, self.base[e.unknown].shape, b["where"])
-                comps = b["doc"].get("components")
-                comps = None if comps is None else ["xyz".index(c) if isinstance(c, str) else int(c) for c in comps]
-                bcs.append(fem.BC("dirichlet", facets, lf, comps, b["where"]))
+                cs = b["doc"].get("components")
+                cs = None if cs is None else ["xyz".index(c) if isinstance(c, str) else int(c) for c in cs]
+                bcs.append(fem.BC("dirichlet", facets, lf, cs, b["where"], k))
             else:
                 g = compile_boundary(parse(str(b["text"]), b["where"]).residual, stb, e.unknown, b["where"])
-                bcs.append(fem.BC("flux", facets, g, None, b["where"]))
+                bcs.append(fem.BC("flux", facets, g, None, b["where"], k))
         q = self.quantities[e.unknown]
         init = None
         if comp.has_dt:
             init = self._bc_value(q["initial"], self._symtab_with(e.symtab, known), e, self.base[e.unknown].dim,
                                   self.base[e.unknown].shape, f"quantities.{e.unknown}.initial")
         order = int(sol_cfg.get("order", 1 if comp.shape == () else 2))
-        P = fem.Problem(comp, vm.mesh, bcs, order, init, t_end, steps, float(sol_cfg.get("theta", 1.0)), prog)
+        contacts = []
+        for c, it in zip(vm.contacts, its):
+            ga = self._iface_lf(e, it, 0, comps[it["sides"][0][0]], known)
+            gb = self._iface_lf(e, it, 1, comps[it["sides"][1][0]], known)
+            contacts.append((c, ga, gb, it["where"]))
+        P = fem.Problem(subs, vm.mesh, bcs, order, init, t_end, steps, float(sol_cfg.get("theta", 1.0)), prog,
+                        known_fields, rigid, contacts)
         try:
             S = fem.solve(P)
         except StudyError:
             raise
         except Exception as err:
             raise StudyError(f"solver failed on {e.id!r}: {type(err).__name__}: {err}", "solver") from err
-        return {"eq": e, "comp": comp, "vm": vm, "sol": S, "bcs": bcs, "built": built,
+        return {"eq": e, "comp": comp, "vm": vm, "sol": S, "bcs": bcs,
                 "ndofs": S.asm.basis.N, "nelem": vm.mesh.nelements}
 
     # -------------------------------------------------------------- scalars
@@ -718,31 +928,29 @@ class StudyRun:
             else:
                 info, fld = None, None
             part = self.project.region_part(rname)
+            vol = self.project.is_part(rname)
             if info is None:
                 # integral of a known expression (e.g. integral(1, R), the mesh
                 # measure): integrate on the same mesh a field would use
                 from skfem import ElementTetP1
 
-                vm = self._mesh(part, self._refine)
-                facets = None if self.project.is_part(rname) else np.concatenate(
-                    [vm.face_facets[i] for i in self.project.region_faces(rname, part)])
+                vm = self._mesh([part], self._refine)
+                facets = None if vol else vm.facets(part, self.project.region_faces(rname, part), True)
                 st = self._material_overlay({s.name for s in inner.free_symbols}, part, f"equations.{e.id}")
                 vals[sym.name] = integrate(inner, vm.mesh, ElementTetP1(), None, facets,
-                                           self._env(st, known, None), None, 0.0)
+                                           self._env(st, known, None), None, 0.0,
+                                           elements=vm.part_tets[part] if vol else None)
                 continue
-            if info["eq"].part != part:
-                raise StudyError(f"integral over {rname!r} but field {fld!r} lives on {info['eq'].part!r}")
+            if part not in info["eq"].parts:
+                raise StudyError(f"integral over {rname!r} but field {fld!r} lives on {info['eq'].parts}")
             vm, S = info["vm"], info["sol"]
-            if self.project.is_part(rname):
-                facets = None
-            else:
-                faces = self.project.region_faces(rname, part)
-                facets = np.concatenate([vm.face_facets[i] for i in faces])
+            facets = None if vol else vm.facets(part, self.project.region_faces(rname, part), True)
+            elements = vm.part_tets[part] if vol else None
             st = self._material_overlay({s.name for s in inner.free_symbols}, part, f"equations.{e.id}")
             out = []
             for ti, (t, U) in enumerate(zip(S.times, S.U)):
                 env = self._env(st, known, ti if len(S.times) > 1 else None)
-                out.append(integrate(inner, vm.mesh, S.asm.basis.elem, U, facets, env, fld, t))
+                out.append(integrate(inner, vm.mesh, S.asm.basis.elem, U, facets, env, fld, t, elements=elements))
             vals[sym.name] = np.array(out) if len(out) > 1 else out[0]
         return e.parsed.residual.xreplace(repl), vals
 
@@ -901,15 +1109,15 @@ class StudyRun:
             # compare at the nearest refined surface vertex: probing coarse
             # vertices inside the refined mesh fails on curved faces, where a
             # vertex on the true surface lies just outside the finer facets
-            from scipy.spatial import cKDTree
-
-            verts, _, _ = fem.surface(a["vm"].mesh)
-            fverts, _, _ = fem.surface(b["vm"].mesh)
-            pa = a["vm"].mesh.p[:, verts].T
-            pb = b["vm"].mesh.p[:, fverts].T
-            _, near = cKDTree(pb).query(pa)
+            verts, _, _ = fem.surface(a["vm"].mesh, a["vm"].contact_facets())
+            pa = a["vm"].mesh.p[:, verts]
+            # a vertex belongs to one part (split interfaces duplicate nodes per side)
+            cm = a["vm"].mesh
+            vpart = np.full(cm.nvertices, -1)
+            vpart[cm.t.ravel()] = np.repeat(a["vm"].tet_part[None, :], 4, axis=0).ravel()
+            Pr = _probe_matrix(b["sol"].asm.basis, pa, vpart[verts], b["vm"].tet_part)
             ncomp = a["comp"].ncomp
-            pairs = [(fem.vertex_values(a["sol"].asm, Ua, verts), fem.vertex_values(b["sol"].asm, Ub, fverts)[near])
+            pairs = [(fem.vertex_values(a["sol"].asm, Ua, verts), _probe_vals(Pr, Ub, len(verts), ncomp))
                      for Ua, Ub in zip(a["sol"].U, b["sol"].U)]
             # one scale for the whole run: early steps of a transient have a
             # tiny range, and judging them against it inflates the change
@@ -970,13 +1178,60 @@ class StudyRun:
                 fields[n]["viz"] = outs[n]["viz"]
             blobs[n] = blob
             sections[n] = section_data(info, unit)
-        res = {"study": self.sid, "status": status, "scalars": scalars, "fields": fields, "checks": checks}
+        res = {"study": self.sid, "status": status, "scalars": scalars, "fields": fields, "checks": checks,
+               "order": [e.id for comp in self.order for e in comp]}
         self.blobs = blobs
         self.sections = sections
         return res
 
 
 # ------------------------------------------------------------------ helpers
+
+def _probe_matrix(basis, pts: np.ndarray, pt_part=None, tet_part=None):
+    """Interpolation matrix of `basis` at points (3, n). The containing tet is
+    found by barycentric coordinates among nearby tets; points just outside the
+    mesh (a vertex of a coarser mesh on a curved face lies outside the finer
+    facets by the chord sag) are clamped into the nearest tet."""
+    from scipy.spatial import cKDTree
+
+    m = basis.mesh
+    cen = m.p[:, m.t].mean(axis=1).T
+    if pt_part is not None:
+        cand = np.zeros((pts.shape[1], 16), dtype=np.int64)
+        for prt in np.unique(pt_part):
+            tets = np.nonzero(tet_part == prt)[0]
+            sel = np.nonzero(pt_part == prt)[0]
+            kk = min(16, len(tets))
+            _, c = cKDTree(cen[tets]).query(pts[:, sel].T, k=kk)
+            c = np.atleast_2d(c).reshape(len(sel), kk)
+            cand[sel, :kk] = tets[c]
+            cand[sel, kk:] = tets[c[:, :1]]
+    else:
+        _, cand = cKDTree(cen).query(pts.T, k=min(16, m.nelements))
+        cand = np.atleast_2d(cand)
+    best_t = np.zeros(pts.shape[1], dtype=np.int64)
+    best_b = np.zeros((pts.shape[1], 4))
+    for i in range(pts.shape[1]):
+        bt, bb, bmin = None, None, -np.inf
+        for t in cand[i]:
+            v = m.p[:, m.t[:, t]]
+            Tm = np.column_stack([v[:, 1] - v[:, 0], v[:, 2] - v[:, 0], v[:, 3] - v[:, 0]])
+            lam = np.linalg.solve(Tm, pts[:, i] - v[:, 0])
+            bary = np.array([1 - lam.sum(), *lam])
+            if bary.min() > bmin:
+                bt, bb, bmin = t, bary, bary.min()
+        best_t[i], best_b[i] = bt, bb
+    bb = np.clip(best_b, 0, None)
+    bb /= bb.sum(axis=1, keepdims=True)
+    bb = (1 - 1e-6) * bb + 1e-6 * 0.25  # strictly inside, or skfem's finder rejects face points
+    inside = np.einsum("ni,jin->jn", bb, m.p[:, m.t[:, best_t]])  # (3, n) points moved into their tet
+    return basis.probes(inside)
+
+
+def _probe_vals(Pr, U, nv, ncomp):
+    v = Pr @ U
+    return v.reshape(-1, 1) if ncomp == 1 else _probe_vec(Pr, U, nv)
+
 
 def _probe_vec(Pr, U, nv):
     # vector P2: probes maps all dofs -> interleaved component values
@@ -1121,9 +1376,11 @@ def _pde_balance(info: dict, project) -> tuple[float, str, float]:
     else:
         steps = [(k, times[k], times[k] - times[k - 1]) for k in range(1, len(times))]
     K_prev = L_prev = None
+    gross = 0.0
     for k, t, w in steps:
         U = S.U[k]
         K, L = asm.stiffness(t), asm.load(t)
+        gross = max(gross, float((abs(K) @ np.abs(U)).sum() + np.abs(L).sum()))
         if steady:
             r = K @ U + L
         else:
@@ -1141,6 +1398,11 @@ def _pde_balance(info: dict, project) -> tuple[float, str, float]:
                 if not steady and th != 1.0:
                     v = v + (1 - th) * fem.bc_flux_one(asm, flux_idx[id(b)], S.U[k - 1], times[k - 1])
                 add(terms, f"flux@{b.where}", w * v)
+        for ci in range(len(asm.contact)):
+            v = th * fem.contact_flux(asm, ci, U, t)
+            if not steady and th != 1.0:
+                v = v + (1 - th) * fem.contact_flux(asm, ci, S.U[k - 1], times[k - 1])
+            add(terms, f"interface@{asm.contact[ci][5]}#{ci % 2}", w * v)
         for bi, b in enumerate(dir_bcs):
             react = np.array([-r[sel[bi][c]].sum() if len(sel[bi][c]) else 0.0 for c in range(ncomp)])
             add(terms, f"dirichlet@{b.where}", w * react)
@@ -1151,7 +1413,9 @@ def _pde_balance(info: dict, project) -> tuple[float, str, float]:
     total = vals.sum(axis=0)
     # one scale for all components: an unloaded component's noise must not be
     # judged against its own (noise-sized) magnitude
-    mag = max(float(np.abs(vals).max()), 1e-300)
+    # floor: when the physical fluxes are zero (a uniform field), the terms are
+    # round-off and must not be judged against themselves
+    mag = max(float(np.abs(vals).max()), 1e-10 * gross, 1e-300)
     worst = float((np.abs(total) / mag).max())
     gap = 0.0
     gap_desc = []
@@ -1185,7 +1449,7 @@ def field_blob(info: dict, unit: str) -> tuple[bytes, list[float]]:
 
     mesh = info["vm"].mesh
     S = info["sol"]
-    verts, tris, _ = fem.surface(mesh)
+    verts, tris, _ = fem.surface(mesh, info["vm"].contact_facets())
     pos = mesh.p[:, verts].T.astype("<f4")
     ncomp = info["comp"].ncomp
     vals = []
