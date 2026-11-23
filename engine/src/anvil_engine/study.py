@@ -958,6 +958,12 @@ class StudyRun:
                 I.err(f"equations.{e.id}", "equation has dt() but the study has no time block")
             if comp.has_dt and self.quantities[e.unknown].get("initial") is None:
                 I.err(f"quantities.{e.unknown}", f"{e.unknown!r} is transient and needs 'initial'")
+        for comp in self.order:
+            if len(comp) > 1 and any(e.kind == "pde" for e in comp):
+                tr = [e.id for e in comp if getattr(e, "compiled", None) is not None and e.compiled.has_dt]
+                if tr:
+                    I.err(f"equations.{tr[0]}", f"loops through transient PDEs: not_supported in v0 ({tr} in the "
+                          f"loop {[e.id for e in comp]})", kind="not_supported")
         self._mesh_groups()
 
     def _mesh_groups(self):

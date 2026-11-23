@@ -157,3 +157,21 @@ def test_picard_nonconvergence_is_an_error(tmp_path):
     with pytest.raises(StudyError) as ei:
         run(p, s)
     assert ei.value.kind == "solver" and "did not converge" in str(ei.value)
+
+
+def test_transient_loop_is_refused_at_validate(tmp_path):
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path)
+    s = {"id": "tl", "quantities": [{"name": "V", "kind": "field", "unit": "V", "region": "bar"},
+                                    {"name": "T", "kind": "field", "unit": "K", "region": "bar", "initial": "300 K"}],
+         "parameters": {"V0": "0.1 V", "T0": "300 K", "dT1": "100 K"},
+         "constants": [{"name": "s0", "value": "1.4e6 S/m", "source": "t"}],
+         "equations": [{"id": "c", "kind": "pde", "region": "bar", "expr": "0 = div(s0/(1 + (T - T0)/dT1)*grad(V))", "solve_for": "V"},
+                       {"id": "h", "kind": "pde", "region": "bar", "expr": "rho*cp*dt(T) = div(k*grad(T)) + s0*dot(grad(V), grad(V))",
+                        "solve_for": "T"}],
+         "boundary_conditions": [{"equation": "c", "on": "bar.bottom", "type": "dirichlet", "expr": "V0"},
+                                 {"equation": "c", "on": "bar.top", "type": "dirichlet", "expr": "0"}],
+         "time": {"end": "1 s", "steps": 2}}
+    v = StudyRun(p, s).validate()
+    assert any(e["kind"] == "not_supported" and "loops through transient PDEs: not_supported in v0" in e["message"]
+               for e in v["errors"]), v
