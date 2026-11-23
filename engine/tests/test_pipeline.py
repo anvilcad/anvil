@@ -333,3 +333,27 @@ def test_locks_refuse_agent_edits_only(tmp_path):
     r = call(agent, "feature.update", part="bar", id="e1", patch={"distance": "50 mm"})
     assert r["error"]["data"]["kind"] == "locked"
     assert "result" in call(WS("ui"), "feature.update", part="bar", id="e1", patch={"distance": "50 mm"})
+
+
+def test_inline_vector_literals(tmp_path):
+    """r31: [a, b, c] with expression components; e_x/e_y/e_z predefined."""
+    from test_analytic import ELASTIC
+    p = box_project(tmp_path)
+    s = {"id": "v", "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"},
+                                   {"name": "F_x", "kind": "scalar", "unit": "N"},
+                                   {"name": "c", "kind": "scalar", "unit": "Pa"}],
+         "parameters": {"p": "1e6 Pa"},
+         "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": ELASTIC},
+                       {"id": "f", "kind": "algebraic", "expr": "F_x = dot(flux(u, bar.bottom), e_x)"},
+                       {"id": "c", "kind": "algebraic", "expr": "c = dot([p, 2*p, 0], e_y)"}],
+         "boundary_conditions": [{"equation": "el", "on": "bar.bottom", "type": "dirichlet", "expr": "[0, 0, 0]"},
+                                 {"equation": "el", "on": "bar.top", "type": "traction", "expr": "[-p, 0, 0]"}],
+         "solver": {"mesh_size": "5 mm", "order": 2}}
+    r, res = run(p, s)
+    assert abs(res["scalars"]["F_x"]["value"] - 100.0) < 1e-6
+    assert abs(res["scalars"]["c"]["value"] - 2e6) < 1e-6
+    bad = json.loads(json.dumps(s))
+    bad["parameters"]["L0"] = "1 m"
+    bad["boundary_conditions"][1]["expr"] = "[-p, 0, L0]"
+    v = StudyRun(p, bad).validate()
+    assert any("different dimensions" in e["message"] for e in v["errors"]), v

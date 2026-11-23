@@ -75,6 +75,8 @@ def numeval(e, w, env: dict, field, fdat, normal=None, t: float = 0.0):
                 if na == 2 and nb == 2:
                     return np.einsum("ij...,jk...->ik...", a, b)
                 raise StudyError(f"dot of unsupported ranks: {e}")
+            if name == "vec":
+                return np.stack([np.broadcast_to(rec(a), qshape) for a in e.args])
             if name == "tr":
                 a = rec(e.args[0])
                 return a[0, 0] + a[1, 1] + a[2, 2]

@@ -194,6 +194,11 @@ class StudyRun:
                 self._check_range(where, c["range"], val, u, pp)
             self.base[n] = Sym(n, "constant", u, np.shape(val), val, source=src)
         self._mixtures(pp)
+        for k, n in enumerate(("e_x", "e_y", "e_z")):  # r31: predefined unit vectors (a study may redefine them)
+            if n not in self.base and n not in pp:
+                v = np.zeros(3)
+                v[k] = 1.0
+                self.base[n] = Sym(n, "parameter", "", (3,), v, source="predefined unit vector")
         for n, q in pp.items():
             if n not in self.base and n not in RESERVED:
                 b = q.to_base_units()
@@ -996,6 +1001,8 @@ class StudyRun:
             vec = None
         if vec is not None:
             arr, u = vec
+            if not np.any(arr):  # [0, 0, 0]: zero of any dimension, like a bare 0
+                return LF.known(_zero(want_shape))
             if dim(u) != want_dim:
                 raise StudyError(f"value has dimension [{fmt_dim(dim(u))}], expected [{fmt_dim(want_dim)}]", where=where)
             a = np.empty((3,), dtype=object)
@@ -1942,6 +1949,8 @@ def _eval_ops(e):
         return (a.T * b)[0, 0]
 
     for _ in range(3):
+        e = e.replace(lambda x: isinstance(x, sp.Function) and type(x).__name__ == "vec",
+                      lambda x: sp.ImmutableMatrix(list(x.args)))
         e = e.replace(lambda x: isinstance(x, sp.Function) and type(x).__name__ == "dot", lambda x: dot(*x.args))
         e = e.replace(lambda x: isinstance(x, sp.Function) and type(x).__name__ == "tr",
                       lambda x: sp.ImmutableMatrix(x.args[0]).trace())

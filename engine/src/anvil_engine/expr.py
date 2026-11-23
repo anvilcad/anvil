@@ -37,7 +37,7 @@ class NotSupported(StudyError):
         super().__init__(f"not supported in v0: {message}", "not_supported", where)
 
 
-OPS = ("dt", "grad", "div", "laplacian", "dot", "sym_grad", "tr", "integral")
+OPS = ("dt", "grad", "div", "laplacian", "dot", "sym_grad", "tr", "integral", "vec")
 OPF = {name: sp.Function(name) for name in OPS}
 IDENT = sp.Symbol("I")  # identity tensor; NOT the imaginary unit
 MATH = {
@@ -56,6 +56,25 @@ _PY_KEYWORDS = {"lambda", "in", "is", "as", "if", "or", "and", "not", "for", "de
 
 def _sym_name(name: str) -> str:
     return name + "_" if name in _PY_KEYWORDS else name
+
+
+def _replace_brackets(text: str) -> str:
+    """Inline vector literals [a, b, c] (r31) -> vec(a, b, c); components are expressions."""
+    out, depth = [], 0
+    for ch in text:
+        if ch == "[":
+            out.append("vec(")
+            depth += 1
+        elif ch == "]":
+            if depth == 0:
+                raise StudyError(f"unbalanced ']' in {text!r}")
+            out.append(")")
+            depth -= 1
+        else:
+            out.append(ch)
+    if depth:
+        raise StudyError(f"unbalanced '[' in {text!r}")
+    return "".join(out)
 
 
 def _replace_integral_regions(text: str, regions: dict[str, str]) -> str:
@@ -184,7 +203,7 @@ def parse(text: str, where: str = "") -> Parsed:
     geo: dict[str, tuple[str, str]] = {}
     chem: dict = {}
     fl: dict = {}
-    t = _replace_geo(_rewrite_mean(_replace_flux(_replace_chem(text, chem), fl)), geo)
+    t = _replace_geo(_rewrite_mean(_replace_flux(_replace_chem(_replace_brackets(text), chem), fl)), geo)
     t = _replace_integral_regions(t, regions)
     t = t.replace("^", "**")
     for kw in _PY_KEYWORDS:
@@ -331,6 +350,18 @@ def check(e: sp.Expr, symtab: dict[str, Sym], where: str, region_dims: dict[str,
                 if not a.shape or not b.shape:
                     raise StudyError(f"dot of a scalar: {e}", where=where)
                 return DS(a.d * b.d, a.shape[:-1] + b.shape[1:])
+            if name == "vec":
+                if len(e.args) != 3:
+                    raise StudyError(f"a vector literal has 3 components: {e}", where=where)
+                cs = [rec(a) for a in e.args]
+                nz = [c for a, c in zip(e.args, cs) if a != 0]
+                for c in cs:
+                    if c.shape:
+                        raise StudyError(f"vector components must be scalars: {e}", where=where)
+                for c in nz[1:]:
+                    if c.d != nz[0].d:
+                        raise StudyError(f"vector components have different dimensions: {e}", where=where)
+                return DS(nz[0].d if nz else DIMENSIONLESS, (3,))
             if name == "tr":
                 r = rec(e.args[0])
                 if r.shape != (3, 3):

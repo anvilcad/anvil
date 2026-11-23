@@ -416,6 +416,20 @@ class Lowerer:
             return a.contract(b.const, left=False)
         raise NotSupported(f"nonlinear in {self.unknown!r}: {e}")
 
+    def op_vec(self, e) -> LF:
+        """[a, b, c]: three scalar LFs stacked into a vector LF."""
+        cs = [self._lower(a) for a in e.args]
+        if any(c.shape != () or c.divs for c in cs):
+            raise NotSupported(f"vector components must be plain scalar expressions: {e}")
+        const = np.empty((3,), dtype=object)
+        coef: dict = {}
+        for i, c in enumerate(cs):
+            const[i] = c.const[()]
+            for k, v in c.coef.items():
+                arr = coef.setdefault(k, _zeros((3,)))
+                arr[i] = v[()]
+        return LF((3,), const, coef)
+
     def op_tr(self, e) -> LF:
         return self._lower(e.args[0]).trace()
 
