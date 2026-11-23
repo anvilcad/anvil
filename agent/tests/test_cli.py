@@ -112,3 +112,11 @@ def test_project_params_resolve_before_materials(capsys: pytest.CaptureFixture[s
     run(capsys, engine_url, "study", "put", str(tmp_path / "o.json"))
     code, out, _ = run(capsys, engine_url, "--json", "study", "solve", "order")
     assert code == 0 and json.loads(out)["scalars"]["x"]["value"] == pytest.approx(2.0)
+
+
+def test_study_delete(capsys: pytest.CaptureFixture[str], engine_url: str, tmp_path: Path) -> None:
+    (tmp_path / "d.json").write_text(json.dumps({**FUEL, "id": "deleteme"}))
+    run(capsys, engine_url, "study", "put", str(tmp_path / "d.json"))
+    assert run(capsys, engine_url, "study", "delete", "deleteme")[0] == 0
+    code, _, err = run(capsys, engine_url, "study", "get", "deleteme")
+    assert code == 1 and "no study" in err

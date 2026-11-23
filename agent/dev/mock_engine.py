@@ -327,6 +327,13 @@ class Engine:
         await self.broadcast("project.changed", {"parts": [], "reason": "study"})
         return {"id": s["id"]}
 
+    async def study_delete(self, p: dict[str, Any]) -> Any:
+        self._study(p["id"])
+        del self.studies[p["id"]]
+        self.results.pop(p["id"], None)
+        await self.broadcast("project.changed", {"parts": [], "reason": "study"})
+        return {"ok": True}
+
     async def study_list(self, p: dict[str, Any]) -> Any:
         return [{"id": k, "question": v.get("question", ""),
                  "solved": k in self.results} for k, v in self.studies.items()]

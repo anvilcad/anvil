@@ -46,9 +46,10 @@ from `study_solve` / `study_result`, never from your own arithmetic.
 7. **Report.** Optionally `ui_show_result` / `ui_highlight` so the user sees it.
    Then answer (format below).
 
-The project is shared with the user's open app. Do not put throwaway or
-diagnostic studies; iterate on the one study you are writing (there is no
-study delete).
+The project is shared with the user's open app. Iterate on the one study
+you are writing rather than putting throwaway ones. If you did create a
+diagnostic study, `study_delete` it before you finish. Never delete a study
+you did not create in this session.
 
 Limit yourself to about 6 validate/solve rounds. If it still does not work,
 stop and report honestly what failed and why.

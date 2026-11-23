@@ -93,6 +93,7 @@ METHODS: tuple[Method, ...] = (
     Method("study.put", "Store (create or replace) a study document", (Arg("study", "json"),)),
     Method("study.list", "List studies"),
     Method("study.get", "Return a study document", (Arg("id"),)),
+    Method("study.delete", "Delete a study and its results", (Arg("id"),)),
     Method("study.validate", "Check units, symbols and scope without solving", (Arg("id"),)),
     Method("study.solve", "Solve a study (streams study.progress)", (Arg("id"),)),
     Method("study.result", "Return a study's results document", (Arg("id"),)),
