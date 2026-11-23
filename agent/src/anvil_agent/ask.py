@@ -29,6 +29,7 @@ from typing import Any
 from .client import EngineClient, EngineError, engine_url
 
 Event = dict[str, Any]
+DEFAULT_MODEL = "claude-opus-5-5"
 OnEvent = Callable[[Event], None]
 
 
@@ -90,8 +91,10 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
            "--setting-sources", "",
            "--no-session-persistence",
            "--max-turns", str(max_turns)]
-    if model:
-        cmd += ["--model", model]
+    # Pinned rather than left to claude's own default, so runs are comparable and
+    # the model is a choice (contract section 23.5). Every report records the
+    # model the init event actually names.
+    cmd += ["--model", model or os.environ.get("ANVIL_CLAUDE_MODEL") or DEFAULT_MODEL]
     final: Event = {"type": "error", "message": "claude produced no result"}
     tlog = open(transcript, "w") if transcript else None  # noqa: SIM115
     # A neutral cwd: no project CLAUDE.md, nothing to read or write by accident.

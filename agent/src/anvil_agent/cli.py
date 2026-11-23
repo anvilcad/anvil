@@ -141,7 +141,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ap = sub.add_parser("ask", help="answer a question by writing and solving a study with claude -p", parents=leaf)
     ap.add_argument("question")
     ap.add_argument("--project", help="project file to open first")
-    ap.add_argument("--model", default=None, help="claude model alias (default: claude's default)")
+    ap.add_argument("--model", default=None, help="claude model (default $ANVIL_CLAUDE_MODEL or claude-opus-5-5)")
     ap.add_argument("--max-turns", type=int, default=60)
     ap.add_argument("--transcript", help="write the raw stream-json transcript here")
     ap.add_argument("--hide-study", action="append", default=[], metavar="ID",
