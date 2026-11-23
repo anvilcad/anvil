@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { useStore, askStart, askAppend, askStep } from '../state/store';
-import { ask } from '../ask/transport';
+import { useStore, askStart, askAppend, askStep, applyProposal, dismissProposal, type AskEntry, type ProposalCard } from '../state/store';
+import { ask, research, agentCall, type AskEvent } from '../ask/transport';
 import { Icon } from './Icon';
 
 // The agent's final reply uses fixed section keywords (agent/README): ANSWER,
@@ -21,58 +21,49 @@ function splitFinal(text: string): { key: string; body: string }[] {
 }
 const LABEL: Record<string, string> = { STUDY: 'Study', CHECKS: 'Checks', ASSUMPTIONS: 'Assumptions', SOURCES: 'Sources', CAVEATS: 'Caveats', PROPOSAL: 'Proposed change, not applied' };
 
+function handler(id: number) {
+  return (ev: AskEvent) => {
+    if (ev.kind === 'started') askAppend(id, { runId: ev.runId });
+    else if (ev.kind === 'unavailable') askAppend(id, { state: 'unavailable', text: ev.text });
+    else if (ev.kind === 'done') { askAppend(id, { state: ev.ok ? 'done' : 'error', final: ev.text, proposals: (ev.proposals ?? []).map((p) => ({ p, state: 'open' as const })) }); useStore.setState({ askDrawer: true, resultsDrawer: false }); }
+    else if (ev.kind === 'step') askStep(id, ev.text);
+    else if (ev.kind === 'error') askStep(id, `! ${ev.text}`);
+    else askAppend(id, {}, ev.text ? `${ev.text}\n` : '');
+  };
+}
+export function startRun(kind: AskEntry['kind'], question: string) {
+  const id = askStart(question, kind);
+  void (kind === 'ask' ? ask : research)(question, handler(id)).then((h) => askAppend(id, { cancel: h.cancel }));
+}
+const reject = (runId: string, pid: string) => { void agentCall('agent.reject', { run_id: runId, id: pid }).catch(() => {}); };
+
+/** The one line above the Ask input: progress while running, a pointer to the answer when done. */
 export function AskBox() {
   const [q, setQ] = useState('');
   const entries = useStore((s) => s.ask);
-  const [open, setOpen] = useState(false);
-  const [showSteps, setShowSteps] = useState(false);
+  const drawerOpen = useStore((s) => s.askDrawer);
   const last = entries[entries.length - 1];
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const question = q.trim();
     if (!question) return;
-    setQ(''); setOpen(true); setShowSteps(false);
-    const id = askStart(question);
-    void ask(question, (ev) => {
-      if (ev.kind === 'unavailable') askAppend(id, { state: 'unavailable', text: ev.text });
-      else if (ev.kind === 'done') askAppend(id, { state: ev.ok ? 'done' : 'error', final: ev.text });
-      else if (ev.kind === 'step') askStep(id, ev.text);
-      else if (ev.kind === 'error') askStep(id, `! ${ev.text}`);
-      else askAppend(id, {}, ev.text ? `${ev.text}\n` : '');
-    }).then((h) => askAppend(id, { cancel: h.cancel }));
+    setQ('');
+    startRun('ask', question);
   };
-  const sections = last?.final ? splitFinal(last.final) : [];
   const lastNote = last?.text.trim().split('\n').filter(Boolean).pop();
+  const openDrawer = () => useStore.setState({ askDrawer: true, resultsDrawer: false });
   return (
     <div className="ask">
-      {open && last && (
-        <div className="ask-log" role="log">
-          <button className="ask-close" aria-label="Close" onClick={() => setOpen(false)}><Icon name="close" size={14} /></button>
-          <p className="ask-q">{last.question}</p>
-          {last.state === 'running' && (
-            <p className="ask-status">
-              <span className="ask-spin" aria-hidden />Working{last.steps.length ? `, ${last.steps.length} ${last.steps.length === 1 ? 'step' : 'steps'}` : ''}
-              {lastNote && <span className="ask-note"> · {lastNote.slice(0, 140)}</span>}
-              {last.cancel && <button className="ghost-btn" onClick={() => last.cancel?.()}>Stop</button>}
-            </p>
-          )}
-          {last.state === 'unavailable' && <p className="ask-a is-unavailable">{last.text}</p>}
-          {last.state === 'error' && <p className="ask-a is-error">{last.final || 'The agent run failed.'}</p>}
-          {last.state === 'done' && (
-            <div className="ask-final">
-              {sections.map((s, i) => (
-                s.key === 'ANSWER' || s.key === ''
-                  ? <p key={i} className="ask-answer">{s.body}</p>
-                  : <div key={i} className={`ask-sec ${s.key === 'PROPOSAL' ? 'is-proposal' : ''}`}><span>{LABEL[s.key]}</span><p>{s.body}</p></div>
-              ))}
-            </div>
-          )}
-          {last.steps.length > 0 && (
-            <>
-              <button className="link ask-steps-toggle" onClick={() => setShowSteps(!showSteps)}>{showSteps ? 'Hide steps' : `Show ${last.steps.length} steps`}</button>
-              {showSteps && <ol className="ask-steps">{last.steps.map((st, i) => <li key={i}>{st}</li>)}</ol>}
-            </>
-          )}
+      {last && !drawerOpen && (
+        <div className="ask-line" role="status">
+          {last.state === 'running' && <><span className="ask-spin" aria-hidden /><span>{last.kind === 'research' ? 'Researching' : 'Working'}{last.steps.length ? `, ${last.steps.length} ${last.steps.length === 1 ? 'step' : 'steps'}` : ''}</span>{lastNote && <span className="ask-note">{lastNote.slice(0, 120)}</span>}</>}
+          {last.state === 'done' && <span>Answer ready{last.proposals.some((c) => c.state === 'open') ? `, ${last.proposals.filter((c) => c.state === 'open').length} proposed ${last.proposals.filter((c) => c.state === 'open').length === 1 ? 'change' : 'changes'}` : ''}</span>}
+          {last.state === 'error' && <span className="is-error">The agent run failed</span>}
+          {last.state === 'unavailable' && <span className="is-unavailable">{last.text}</span>}
+          <span className="ask-line-actions">
+            {last.state === 'running' && last.cancel && <button className="ghost-btn" onClick={() => last.cancel?.()}>Stop</button>}
+            {last.state !== 'unavailable' && <button className="ghost-btn" onClick={openDrawer}>{last.state === 'running' ? 'Show' : 'Open answer'}</button>}
+          </span>
         </div>
       )}
       <form onSubmit={submit} className="ask-form">
@@ -80,5 +71,96 @@ export function AskBox() {
         <button type="submit" className="icon-btn" aria-label="Ask" disabled={!q.trim() || last?.state === 'running'}><Icon name="send" size={16} /></button>
       </form>
     </div>
+  );
+}
+
+/** Question, answer, proposals and steps of the latest run, in the right-hand drawer. */
+export function AskDrawer() {
+  const entries = useStore((s) => s.ask);
+  const [showSteps, setShowSteps] = useState(false);
+  const last = entries[entries.length - 1];
+  if (!last) return null;
+  const sections = last.final ? splitFinal(last.final).filter((x) => !(x.key === 'PROPOSAL' && last.proposals.length)) : [];
+  return (
+    <aside className="sheet drawer" aria-label="Answer">
+      <header className="sheet-head drawer-head">
+        <h1>{last.kind === 'research' ? 'Research' : 'Answer'}</h1>
+        <button className="icon-btn" aria-label="Close" title="Back to the model" onClick={() => useStore.setState({ askDrawer: false })}><Icon name="close" size={16} /></button>
+      </header>
+      <div className="drawer-body ask-body" role="log">
+        <p className="ask-q">{last.question}</p>
+        {last.state === 'running' && (
+          <p className="ask-status"><span className="ask-spin" aria-hidden />Working{last.steps.length ? `, ${last.steps.length} steps` : ''}{last.cancel && <button className="ghost-btn" onClick={() => last.cancel?.()}>Stop</button>}</p>
+        )}
+        {last.state === 'unavailable' && <p className="ask-a is-unavailable">{last.text}</p>}
+        {last.state === 'error' && <p className="ask-a is-error">{last.final || 'The agent run failed.'}</p>}
+        {last.state === 'done' && (
+          <div className="ask-final">
+            {sections.map((s, i) => (
+              s.key === 'ANSWER' || s.key === ''
+                ? <p key={i} className="ask-answer">{s.body}</p>
+                : <div key={i} className="ask-sec"><span>{LABEL[s.key]}</span><p>{s.body}</p></div>
+            ))}
+          </div>
+        )}
+        {last.state === 'done' && last.proposals.length > 0 && (
+          <div className="proposals">
+            {last.proposals.map((c) => <ProposalCardView key={c.p.id} entry={last} card={c} />)}
+          </div>
+        )}
+        {last.steps.length > 0 && (
+          <>
+            <button className="link ask-steps-toggle" onClick={() => setShowSteps(!showSteps)}>{showSteps ? 'Hide steps' : `Show ${last.steps.length} steps`}</button>
+            {showSteps && <ol className="ask-steps">{last.steps.map((st, i) => <li key={i}>{st}</li>)}</ol>}
+          </>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function describeCall(c: { method: string; params: unknown }): string {
+  const p = JSON.stringify(c.params ?? {});
+  return `${c.method} ${p.length > 90 ? `${p.slice(0, 90)}…` : p}`;
+}
+function describeOp(o: any): string {
+  const v = 'value' in o ? (typeof o.value === 'string' ? o.value : JSON.stringify(o.value)) : '';
+  const short = v.length > 70 ? `${v.slice(0, 70)}…` : v;
+  if (o.op === 'replace') return `set ${o.path} to ${short}`;
+  if (o.op === 'add') return `add ${short} at ${o.path}`;
+  if (o.op === 'remove') return `remove ${o.path}`;
+  if (o.op === 'move') return `move ${o.from} to ${o.path}`;
+  if (o.op === 'copy') return `copy ${o.from} to ${o.path}`;
+  return `check ${o.path} is ${short}`;
+}
+
+function ProposalCardView({ entry, card }: { entry: AskEntry; card: ProposalCard }) {
+  const p = card.p;
+  const done = card.state === 'applied' || card.state === 'dismissed';
+  const verb = p.kind === 'research' ? 'Research it' : 'Apply';
+  return (
+    <article className={`proposal is-${card.state}`}>
+      <header><span className="proposal-tag">Proposed, not applied yet</span><h3>{p.title}</h3></header>
+      {p.why && <p className="proposal-why">{p.why}</p>}
+      <ul className="proposal-ops">
+        {p.kind === 'calls' && p.calls.map((c, i) => <li key={i}>{describeCall(c)}</li>)}
+        {p.kind === 'study_patch' && p.patch.map((o, i) => <li key={i}>{p.study}: {describeOp(o)}</li>)}
+        {p.kind === 'research' && <li>agent.research: {p.question}</li>}
+      </ul>
+      {'sources' in p && p.sources?.length ? (
+        <p className="proposal-sources">Sources: {p.sources.map((u, i) => <a key={i} href={u} target="_blank" rel="noreferrer">{new URL(u, 'https://x').hostname || u}</a>)}</p>
+      ) : null}
+      {card.message && <p className={`proposal-msg is-${card.state}`}>{card.message}</p>}
+      {!done && (
+        <div className="proposal-actions">
+          <button className="solid-btn" disabled={card.state === 'applying'} onClick={() => void applyProposal(entry.id, p.id, (q) => startRun('research', q))}>
+            {card.state === 'applying' ? 'Applying…' : card.state === 'failed' ? `${verb} again` : verb}
+          </button>
+          <button className="ghost-btn" disabled={card.state === 'applying'} onClick={() => dismissProposal(entry.id, p.id, reject)}>Dismiss</button>
+        </div>
+      )}
+      {card.state === 'applied' && <p className="proposal-done">{p.kind === 'research' ? 'Research started' : 'Applied'}</p>}
+      {card.state === 'dismissed' && <p className="proposal-done">Dismissed</p>}
+    </article>
   );
 }

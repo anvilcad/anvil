@@ -21,7 +21,8 @@ export interface Probe { id: number; field: string; source: 'surface' | 'section
 export interface SectionState { axis: 'x' | 'y' | 'z'; offset: number; flip: boolean }
 export interface VectorView { arrows: boolean; deform: boolean; scale: number }
 export interface Toast { id: number; text: string; tone: 'info' | 'error' }
-export interface AskEntry { id: number; question: string; text: string; steps: string[]; final?: string; state: 'running' | 'done' | 'unavailable' | 'error'; cancel?: () => void }
+export interface ProposalCard { p: import('../ask/transport').Proposal; state: 'open' | 'applying' | 'applied' | 'dismissed' | 'failed'; message?: string }
+export interface AskEntry { id: number; kind: 'ask' | 'research'; runId?: string; question: string; text: string; steps: string[]; final?: string; proposals: ProposalCard[]; state: 'running' | 'done' | 'unavailable' | 'error'; cancel?: () => void }
 
 // Named planes, build123d conventions (contract section 9). Metres.
 export const NAMED_PLANES: Record<string, Frame> = {
@@ -53,6 +54,7 @@ interface State {
   timeIndex: number;
   probes: Probe[];
   resultsDrawer: boolean;
+  askDrawer: boolean;
   section: SectionState | null;
   sectionBlob: { key: string; blob: FieldBlob } | null;
   sectionStatus: 'idle' | 'loading' | 'unsupported' | 'error';
@@ -67,7 +69,7 @@ const initial: State = {
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, activeStudy: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, toasts: [], ask: [],
-  probes: [], resultsDrawer: false, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
+  probes: [], resultsDrawer: false, askDrawer: false, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
 export const useStore = create<State>(() => initial);
@@ -364,7 +366,7 @@ let askSeq = 0;
 export function askAppend(id: number, patch: Partial<AskEntry>, appendText?: string) {
   set((s) => ({ ask: s.ask.map((a) => (a.id === id ? { ...a, ...patch, text: appendText !== undefined ? a.text + appendText : patch.text ?? a.text } : a)) }));
 }
-export function askStart(question: string) { const id = ++askSeq; set((s) => ({ ask: [...s.ask, { id, question, text: '', steps: [], state: 'running' }] })); return id; }
+export function askStart(question: string, kind: AskEntry['kind'] = 'ask') { const id = ++askSeq; set((s) => ({ ask: [...s.ask, { id, kind, question, text: '', steps: [], proposals: [], state: 'running' }] })); return id; }
 export function askStep(id: number, step: string) { set((s) => ({ ask: s.ask.map((a) => (a.id === id ? { ...a, steps: [...a.steps, step] } : a)) })); }
 
 function cross(a: Vec3, b: Vec3): Vec3 { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
@@ -403,4 +405,56 @@ export async function fetchSection() {
     set({ sectionBlob: null, sectionStatus: unsupported ? 'unsupported' : 'error' });
     if (!unsupported) fail(e, 'section');
   }
+}
+
+// ---------- proposals (agent.done.final.proposals, agreed with the agent layer) ----------
+function setCard(entryId: number, pid: string, patch: Partial<ProposalCard>) {
+  set((s) => ({ ask: s.ask.map((a) => (a.id !== entryId ? a : { ...a, proposals: a.proposals.map((c) => (c.p.id === pid ? { ...c, ...patch } : c)) })) }));
+}
+async function revalidateAll(): Promise<string> {
+  const r = await rpc<any>('study.list');
+  const studies: StudySummary[] = Array.isArray(r) ? r : r?.studies ?? [];
+  const bad: string[] = [];
+  for (const st of studies) {
+    const v = await rpc<any>('study.validate', { id: st.id }).catch((e) => ({ valid: false, errors: [{ message: String(e.message ?? e) }] }));
+    if (v.valid === false) bad.push(`${st.id}: ${(v.errors ?? []).map((e: any) => e.message).join('; ')}`);
+  }
+  if (!studies.length) return 'No studies to re-validate.';
+  return bad.length ? `Applied, but ${bad.length} of ${studies.length} ${studies.length === 1 ? 'study does' : 'studies do'} not validate: ${bad.join(' | ')}` : `Applied. ${studies.length === 1 ? 'The study still validates' : `All ${studies.length} studies still validate`}.`;
+}
+export async function applyProposal(entryId: number, pid: string, startResearch: (q: string) => void) {
+  const entry = get().ask.find((a) => a.id === entryId);
+  const card = entry?.proposals.find((c) => c.p.id === pid);
+  if (!entry || !card || card.state === 'applying') return;
+  const p = card.p;
+  setCard(entryId, pid, { state: 'applying', message: undefined });
+  try {
+    if (p.kind === 'calls') {
+      for (const [i, c] of p.calls.entries()) {
+        try { await rpc(c.method, c.params); }
+        catch (e) { throw new Error(`step ${i + 1} of ${p.calls.length} (${c.method}) failed: ${(e as Error).message}${i ? '; earlier steps were applied' : ''}`); }
+      }
+      setCard(entryId, pid, { state: 'applied', message: await revalidateAll() });
+    } else if (p.kind === 'study_patch') {
+      const { applyPatch } = await import('../lib/jsonpatch');
+      const r = await rpc<any>('study.get', { id: p.study });
+      const doc = r?.study ?? r;
+      const next = applyPatch(doc, p.patch);
+      await rpc('study.put', { study: next });
+      const v = await rpc<any>('study.validate', { id: p.study });
+      if (v.valid === false) setCard(entryId, pid, { state: 'failed', message: `Patched, but ${p.study} does not validate: ${(v.errors ?? []).map((e: any) => `${e.where ? `${e.where}: ` : ''}${e.message}`).join('; ')}` });
+      else setCard(entryId, pid, { state: 'applied', message: `Applied to ${p.study}; it validates${(v.warnings ?? []).length ? ` with ${v.warnings.length} warning(s)` : ''}. Solve it again to see the effect.` });
+      await refreshStudies();
+    } else if (p.kind === 'research') {
+      startResearch(p.question);
+      setCard(entryId, pid, { state: 'applied', message: 'Research started below.' });
+    }
+  } catch (e) {
+    setCard(entryId, pid, { state: 'failed', message: (e as Error).message });
+  }
+}
+export function dismissProposal(entryId: number, pid: string, reject: (runId: string, id: string) => void) {
+  const entry = get().ask.find((a) => a.id === entryId);
+  setCard(entryId, pid, { state: 'dismissed' });
+  if (entry?.runId) reject(entry.runId, pid);
 }

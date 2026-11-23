@@ -4,11 +4,17 @@
 // box says so instead of pretending.
 import { EngineClient } from '../rpc/client';
 
+export type Proposal =
+  | { id: string; title: string; why?: string; kind: 'calls'; calls: { method: string; params: unknown }[]; sources?: string[] }
+  | { id: string; title: string; why?: string; kind: 'study_patch'; study: string; patch: import('../lib/jsonpatch').PatchOp[]; sources?: string[] }
+  | { id: string; title: string; why?: string; kind: 'research'; question: string };
+
 export type AskEvent =
+  | { kind: 'started'; runId: string }
   | { kind: 'text'; text: string }
   | { kind: 'step'; text: string }      // tool calls and results, one line each
   | { kind: 'error'; text: string }
-  | { kind: 'done'; text: string; ok: boolean }
+  | { kind: 'done'; text: string; ok: boolean; proposals?: Proposal[]; research?: { rows?: unknown[]; not_found?: unknown[] } }
   | { kind: 'unavailable'; text: string };
 
 let client: EngineClient | null = null;
@@ -24,7 +30,17 @@ async function open(): Promise<EngineClient | null> {
 
 const short = (x: unknown, n = 160) => { const s = typeof x === 'string' ? x : JSON.stringify(x); return s && s.length > n ? `${s.slice(0, n)}…` : s ?? ''; };
 
-export async function ask(question: string, onEvent: (e: AskEvent) => void): Promise<{ cancel: () => void }> {
+/** Calls on the agent service itself (agent.reject, agent.runs). */
+export async function agentCall<T = any>(method: string, params: unknown): Promise<T> {
+  const c = await open();
+  if (!c) throw new Error(`The agent service is not running (${agentUrl}).`);
+  return c.call<T>(method, params);
+}
+
+export function ask(question: string, onEvent: (e: AskEvent) => void) { return run('agent.ask', question, onEvent); }
+export function research(question: string, onEvent: (e: AskEvent) => void) { return run('agent.research', question, onEvent); }
+
+async function run(method: 'agent.ask' | 'agent.research', question: string, onEvent: (e: AskEvent) => void): Promise<{ cancel: () => void }> {
   const c = await open();
   if (!c) { onEvent({ kind: 'unavailable', text: `The agent service is not running (${agentUrl}). Start it with: anvil serve` }); return { cancel: () => {} }; }
   let runId: string | null = null;
@@ -39,7 +55,9 @@ export async function ask(question: string, onEvent: (e: AskEvent) => void): Pro
       else if (ev.type === 'source_audit' && ev.unverified?.length) onEvent({ kind: 'step', text: `unverified sources: ${short(ev.unverified)}` });
     } else if (method === 'agent.done') {
       const f = p.final ?? {};
-      onEvent(f.type === 'final' ? { kind: 'done', text: f.text ?? '', ok: !f.is_error } : { kind: 'done', text: f.message ?? 'agent run failed', ok: false });
+      onEvent(f.type === 'final'
+        ? { kind: 'done', text: f.text ?? '', ok: !f.is_error, proposals: Array.isArray(f.proposals) ? f.proposals : [], research: f.research }
+        : { kind: 'done', text: f.message ?? 'agent run failed', ok: false });
       offP(); offD();
     }
   };
@@ -47,12 +65,13 @@ export async function ask(question: string, onEvent: (e: AskEvent) => void): Pro
   const offP = c.on('agent.progress', route('agent.progress'));
   const offD = c.on('agent.done', route('agent.done'));
   try {
-    const r = await c.call<{ run_id: string }>('agent.ask', { question });
+    const r = await c.call<{ run_id: string }>(method, { question });
     runId = r.run_id;
+    onEvent({ kind: 'started', runId });
     for (const [m, p] of early) if (p.run_id === runId) handle(m, p);
   } catch (e) {
     offP(); offD();
-    onEvent({ kind: 'done', text: `agent.ask failed: ${(e as Error).message}`, ok: false });
+    onEvent({ kind: 'done', text: `${method} failed: ${(e as Error).message}`, ok: false });
   }
   return { cancel: () => { if (runId) void c.call('agent.cancel', { run_id: runId }).catch(() => {}); } };
 }

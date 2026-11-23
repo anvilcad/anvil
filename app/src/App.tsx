@@ -3,7 +3,7 @@ import { Viewport } from './viewport/Viewport';
 import { ToolStrip } from './panels/ToolStrip';
 import { ModelPanel } from './panels/ModelPanel';
 import { ResultsPanel, ResultsDrawer } from './panels/ResultsPanel';
-import { AskBox } from './panels/AskBox';
+import { AskBox, AskDrawer } from './panels/AskBox';
 import { fmtQty } from './lib/format';
 import { useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
 
@@ -15,11 +15,12 @@ export function App() {
   const selection = useStore((s) => s.selection);
   const toasts = useStore((s) => s.toasts);
   const drawer = useStore((s) => s.resultsDrawer && !!s.result);
+  const askDrawer = useStore((s) => s.askDrawer && s.ask.length > 0);
   return (
     <div className="app">
       <Viewport />
       <ToolStrip />
-      {drawer ? <ResultsDrawer /> : <ModelPanel />}
+      {askDrawer ? <AskDrawer /> : drawer ? <ResultsDrawer /> : <ModelPanel />}
       <ResultsPanel />
       <AskBox />
       <div className={`conn conn-${status}`} title={client?.url}>

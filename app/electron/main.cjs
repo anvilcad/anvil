@@ -1,5 +1,5 @@
 // Electron main process. Kept as plain CommonJS so it needs no build step.
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 
@@ -16,6 +16,9 @@ function createWindow() {
   win.webContents.on('console-message', (e) => console.log(`[renderer:${e.level}] ${e.message}`));
   win.webContents.on('render-process-gone', (_e, d) => console.log(`[renderer gone] ${d.reason}`));
   win.webContents.on('did-fail-load', (_e, code, desc, url) => console.log(`[load failed] ${code} ${desc} ${url}`));
+  // links (proposal sources) open in the system browser, never inside the app
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, url) => { if (url !== win.webContents.getURL()) { e.preventDefault(); if (/^https?:/.test(url)) void shell.openExternal(url); } });
   if (!process.env.ANVIL_NO_MAXIMIZE) win.maximize();
   if (DEV_URL) win.loadURL(DEV_URL);
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));

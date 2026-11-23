@@ -26,7 +26,7 @@ export function ResultsPanel() {
 
   const sketching = useStore((s) => !!s.sketch);
   const expanded = useStore((s) => s.resultsDrawer);
-  const setExpanded = (v: boolean) => useStore.setState({ resultsDrawer: v });
+  const setExpanded = (v: boolean) => useStore.setState({ resultsDrawer: v, ...(v ? { askDrawer: false } : {}) });
   const [confirmDel, setConfirmDel] = useState(false);
   if (!studies.length || sketching) return null;
   const failing = result ? result.checks.filter((c) => c.status === 'fail') : [];
