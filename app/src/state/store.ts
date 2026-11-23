@@ -20,7 +20,7 @@ export type SketchShape =
   | { type: 'line'; a: [number, number]; b: [number, number]; expr?: DimExpr };
 export interface SketchSession { part: string; plane: string; frame: Frame; shapes: SketchShape[] }
 export interface Highlight { faces: FaceRef[]; color: string; label?: string }
-export interface CameraWish { position?: Vec3; target?: Vec3; up?: Vec3; fitBox?: [Vec3, Vec3]; seq: number }
+export interface CameraWish { position?: Vec3; target?: Vec3; up?: Vec3; fitBox?: [Vec3, Vec3]; dir?: Vec3; seq: number }
 export interface LoadedField { name: string; blob: FieldBlob; info: Result['fields'][string] }
 /** A probe pin on a field: a point inside one triangle of the field mesh, with barycentric weights. */
 export interface Probe { id: number; field: string; source: 'surface' | 'section'; tri: [number, number, number]; w: [number, number, number]; pos: Vec3 }
@@ -299,6 +299,12 @@ export function fitAll() {
   let box: [Vec3, Vec3] | null = null;
   for (const part of Object.keys(get().meshes)) box = union(box, boxOfFaces(part, null));
   if (box) wishCamera({ fitBox: box });
+}
+/** Look along `dir` (from the camera towards the model) and fit everything. */
+export function viewFrom(dir: Vec3, up: Vec3 = [0, 0, 1]) {
+  let box: [Vec3, Vec3] | null = null;
+  for (const part of Object.keys(get().meshes)) box = union(box, boxOfFaces(part, null));
+  if (box) wishCamera({ fitBox: box, dir: [-dir[0], -dir[1], -dir[2]], up });
 }
 export function regionFaces(name: string): FaceRef[] {
   const out: FaceRef[] = [];

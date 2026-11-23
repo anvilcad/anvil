@@ -104,7 +104,7 @@ function CameraRig() {
     let toT = wish.target ? new THREE.Vector3(...wish.target) : fromT.clone();
     let toP = wish.position ? new THREE.Vector3(...wish.position) : fromP.clone();
     if (wish.fitBox) {
-      const f = fitPose(wish.fitBox, fromP.clone().sub(fromT), camera, size.width, size.height);
+      const f = fitPose(wish.fitBox, wish.dir ? new THREE.Vector3(...wish.dir) : fromP.clone().sub(fromT), camera, size.width, size.height);
       toT = f.target; toP = f.position;
       lastFit.current = { box: wish.fitBox, insets: insetsKey(size.width, size.height) };
     } else lastFit.current = null;

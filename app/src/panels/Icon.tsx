@@ -32,6 +32,7 @@ const paths: Record<string, string> = {
   isolate: 'M7 7h6v6H7zM3 3h2M15 3h2M3 17h2M15 17h2M3 3v2M17 3v2M3 15v2M17 15v2',
   eyeoff: 'M3 3l14 14M8.2 5a8 8 0 0 1 1.8-.5c4.5 0 7.5 5.5 7.5 5.5a14 14 0 0 1-2.2 2.8M12 15.2a7 7 0 0 1-2 .3C5.5 15.5 2.5 10 2.5 10a14 14 0 0 1 3-3.4',
   flip: 'M10 3v14M7 6L4 10l3 4M13 6l3 4-3 4',
+  keys: 'M3 6h14v9H3zM6 9h.01M9 9h.01M12 9h.01M15 9h.01M7 12h6',
   rollback: 'M3 10h14M7 6l-4 4 4 4',
 };
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {

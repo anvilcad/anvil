@@ -8,7 +8,9 @@ import { ResultsPanel, ResultsDrawer } from './panels/ResultsPanel';
 import { AskBox, AskDrawer } from './panels/AskBox';
 import { fmtQty } from './lib/format';
 import { Icon } from './panels/Icon';
-import { cyclePick, fmtMeasureQty, newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
+import { ACTIONS, actionFor, comboOf, keyHint } from './lib/keymap';
+import { KeySheet, toggleKeySheet, keySheetCapturing } from './panels/KeySheet';
+import { viewFrom, cyclePick, fmtMeasureQty, newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
 
 export function App() {
   useKeys();
@@ -26,6 +28,7 @@ export function App() {
       <Viewport />
       <ToolStrip />
       <CutBar />
+      <KeySheet />
       {askDrawer ? <AskDrawer /> : drawer ? <ResultsDrawer /> : <ModelPanel />}
       <ResultsPanel />
       <AskBox />
@@ -89,47 +92,63 @@ function HistoryButtons() {
   const who = (e: { source?: string } | null) => (e?.source && e.source !== 'ui' ? ` (by ${e.source})` : '');
   return (
     <div className="history-btns">
-      <button className="icon-btn" disabled={!u} onClick={() => void undo()} aria-label={u ? `Undo ${u.label}` : 'Nothing to undo'} title={u ? `Undo: ${u.label}${who(u)}  (Ctrl+Z)` : 'Nothing to undo'}><Icon name="undo" size={16} /></button>
-      <button className="icon-btn" disabled={!r} onClick={() => void redo()} aria-label={r ? `Redo ${r.label}` : 'Nothing to redo'} title={r ? `Redo: ${r.label}${who(r)}  (Ctrl+Shift+Z)` : 'Nothing to redo'}><Icon name="redo" size={16} /></button>
+      <button className="icon-btn" disabled={!u} onClick={() => void undo()} aria-label={u ? `Undo ${u.label}` : 'Nothing to undo'} title={u ? `Undo: ${u.label}${who(u)}  (${keyHint('edit.undo')})` : 'Nothing to undo'}><Icon name="undo" size={16} /></button>
+      <button className="icon-btn" disabled={!r} onClick={() => void redo()} aria-label={r ? `Redo ${r.label}` : 'Nothing to redo'} title={r ? `Redo: ${r.label}${who(r)}  (${keyHint('edit.redo')})` : 'Nothing to redo'}><Icon name="redo" size={16} /></button>
     </div>
   );
 }
 
 function useKeys() {
   useEffect(() => {
+    const run: Record<string, () => void> = {
+      'tool.select': () => useStore.setState({ tool: 'select' }),
+      'tool.move': () => { const s = useStore.getState(); useStore.setState({ tool: s.tool === 'move' ? 'select' : 'move' }); },
+      'tool.sketch': () => { const p = useStore.getState().selection?.pick; if (p?.frame) startSketch(p.ref, p.frame); else startSketch('XY', NAMED_PLANES.XY); },
+      'tool.measure': () => { const s = useStore.getState(); useStore.setState({ tool: s.tool === 'measure' ? 'select' : 'measure', measure: null }); },
+      'pick.cycle': () => cyclePick(),
+      'escape': () => {
+        const s = useStore.getState();
+        if (useView.getState().isolate && !s.selection && !s.edgeSel && s.tool === 'select') { toggleIsolate(); return; }
+        useStore.setState({ selection: null, highlights: [], edgeSel: null, measure: null, ...(s.tool === 'measure' || s.tool === 'move' ? { tool: 'select' } : {}) });
+      },
+      'ask.focus': () => (document.querySelector('input[aria-label="Ask the agent"]') as HTMLElement | null)?.focus(),
+      'sketch.rect': () => useStore.setState({ tool: 'rect' }),
+      'sketch.circle': () => useStore.setState({ tool: 'circle' }),
+      'sketch.line': () => useStore.setState({ tool: 'line' }),
+      'sketch.undo': () => undoSketchShape(),
+      'sketch.finish': () => void finishSketch(),
+      'sketch.cancel': () => cancelSketch(),
+      'view.fit': () => fitAll(),
+      'view.front': () => viewFrom([0, 1, 0]),
+      'view.right': () => viewFrom([-1, 0, 0]),
+      'view.top': () => viewFrom([0, 0, -1], [0, 1, 0]),
+      'view.iso': () => viewFrom([-1, 1, -0.8]),
+      'view.xray': () => toggleXray(),
+      'view.section': () => toggleCut(),
+      'view.isolate': () => toggleIsolate(),
+      'edit.undo': () => void undo(),
+      'edit.redo': () => void redo(),
+      'file.new': () => void newProject(),
+      'file.open': () => void openProject(),
+      'file.save': () => void saveProject(false),
+      'file.saveAs': () => void saveProject(true),
+      'help.keys': () => toggleKeySheet(),
+    };
     const h = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && ['s', 'S', 'o', 'n'].includes(e.key)) {
-        e.preventDefault();
-        if (e.key === 'o') void openProject(); else if (e.key === 'n') void newProject(); else void saveProject(e.shiftKey);
-        return;
-      }
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.defaultPrevented || keySheetCapturing()) return;
+      const combo = comboOf(e);
       const s = useStore.getState();
-      if (s.sketch) {
-        if (e.key === 'Enter') void finishSketch();
-        else if (e.key === 'Escape') cancelSketch();
-        else if ((e.ctrlKey || e.metaKey) && e.key === 'z') undoSketchShape();
-        else if (e.key === 'r') useStore.setState({ tool: 'rect' });
-        else if (e.key === 'c') useStore.setState({ tool: 'circle' });
-        else if (e.key === 'l') useStore.setState({ tool: 'line' });
-        return;
-      }
-      if (e.key === 'Tab' && (s.hover || s.edgeCandidate) && (s.tool === 'select' || s.tool === 'measure')) { e.preventDefault(); cyclePick(); return; }
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); void (e.shiftKey ? redo() : undo()); return; }
-      if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); void redo(); return; }
-      if (e.key === 'd') useStore.setState({ tool: s.tool === 'measure' ? 'select' : 'measure', measure: null });
-      if (e.key === 'm') useStore.setState({ tool: s.tool === 'move' ? 'select' : 'move' });
-      if (e.key === 'x' && !e.ctrlKey && !e.metaKey) { toggleXray(); return; }
-      if (e.key === 'X' && !e.ctrlKey && !e.metaKey) { toggleCut(); return; }
-      if (e.key === 'i' && !e.ctrlKey && !e.metaKey) { toggleIsolate(); return; }
-      if (e.key === 'Escape' && useView.getState().isolate && !s.selection && !s.edgeSel) { toggleIsolate(); return; }
-      if (e.key === 'f') fitAll();
-      else if (e.key === 'Escape') useStore.setState({ selection: null, highlights: [], edgeSel: null, measure: null, ...(s.tool === 'measure' || s.tool === 'move' ? { tool: 'select' } : {}) });
-      else if (e.key === 's') {
-        const p = s.selection?.pick;
-        if (p?.frame) startSketch(p.ref, p.frame); else startSketch('XY', NAMED_PLANES.XY);
-      }
+      const ctx = s.sketch ? 'sketch' : 'model';
+      const tag = (e.target as HTMLElement)?.tagName;
+      const typing = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+      const id = actionFor(combo, ctx);
+      if (!id) return;
+      // while typing, only project-level chords (Ctrl+S...) act; everything else is text
+      if (typing && !(combo.startsWith('Ctrl+') && ACTIONS.find((a) => a.id === id)?.when === 'any')) return;
+      // Tab only cycles when something is under the pointer; otherwise it keeps moving focus
+      if (id === 'pick.cycle' && !((s.hover || s.edgeCandidate) && (s.tool === 'select' || s.tool === 'measure'))) return;
+      e.preventDefault();
+      run[id]?.();
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
