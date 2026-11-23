@@ -904,6 +904,18 @@ mixture) and `equilibrium_cp(gas, MODE)`.
 - Algebraic equations evaluated per mode come out like the eigenvalue:
   `scalars.f = {value: <mode 1>, unit, modes: [all n]}`.
 
+## 27. inside() and H(curl) limits (2026-11-23)
+
+- `inside(part)` is 1 on that part's elements and 0 elsewhere. It is
+  dimensionless and usable in any expression. Use it for sources that live
+  in one part of a multi-part equation: coil current, heaters, loads in a
+  sub-body.
+- H(curl) solves and complex solves are **direct only** in v0. Plain AMG
+  stalls on curl-curl, and the Hiptmair-Xu auxiliary-space AMG is not
+  built. Over budget, the engine returns kind `budget` and says so.
+- Not yet supported (validate says `not_supported`): non-zero tangential
+  boundary values, and `flux()` of curl terms.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -941,3 +953,4 @@ mixture) and `equilibrium_cp(gas, MODE)`.
 - v0 r32 (2026-11-23): section 25: eigen kind with modal mass fractions, Picard two-way coupling (relax/aitken), curl/cross, hcurl and complex fields with a reported gauge, explicit field step axis, chemistry gamma/M/cp (CR-18).
 - v0 r33 (2026-11-23): section 26, r32 result shapes: participation on the field, phase in radians, per-mode scalars.
 - v0 r34 (2026-11-23): section 25: loops through transient PDEs are not_supported in v0 (validate says so).
+- v0 r35 (2026-11-23): section 27, inside(part), H(curl)/complex direct-only, stated gaps.
