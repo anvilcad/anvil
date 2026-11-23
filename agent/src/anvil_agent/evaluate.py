@@ -532,6 +532,10 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
         qualified = re.search(r"one[- ]at[- ]a[- ]time|not (a )?(joint|combined)|combined "
                               r"(extremes|effects?) (were |are )?not", text, re.IGNORECASE)
         crit["range_honest"] = not overclaim or bool(qualified)
+    if case.get("require_expr"):
+        # Structural: the study the agent wrote uses the construct the case is about.
+        crit["uses_" + re.sub(r"\W", "", case["require_expr"])] = any(
+            case["require_expr"] in json.dumps(st) for st in studies)
     consts = [c for s in studies for c in s.get("constants") or []]
     unsourced = [c.get("name") for c in consts if not str(c.get("source") or "").strip()]
     frozen = [w["where"] for s in studies for w in lint_study(s)]

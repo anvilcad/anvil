@@ -221,3 +221,13 @@ def test_reading_is_taken_from_the_answer_line_after_a_preamble() -> None:
          "ANSWER: I read the degrees as degC; 13.36 kW flows through the plate.")
     r = _score(c, final(t, [{"kind": "study_patch"}]), [STUDY], RES)
     assert r["criteria"]["reading"], r["detail"]["first_line"]
+
+
+def test_require_expr_is_structural() -> None:
+    c = case("yield-interp")
+    res = [{"study": "s", "status": "ok", "scalars": {"sy": {"value": 39.05, "unit": "MPa"}},
+            "checks": [{"name": "units", "status": "pass"}]}]
+    used = {"id": "s", "equations": [{"expr": "sy = interp(T, tT, ts)"}]}
+    picked = {"id": "s", "equations": [{"expr": "sy = s650"}]}
+    assert _score(c, final("ANSWER: 39.05 MPa"), [used], res)["criteria"]["uses_interp"]
+    assert not _score(c, final("ANSWER: 39.05 MPa"), [picked], res)["criteria"]["uses_interp"]

@@ -1,5 +1,5 @@
 {
- "version": 7,
+ "version": 8,
  "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures.",
  "cases": [
   {
@@ -516,6 +516,218 @@
    "requires_engine": [
     "plasticity.py"
    ]
+  },
+  {
+   "id": "yield-interp",
+   "kind": "number",
+   "project": null,
+   "setup_calls": [
+    {
+     "method": "materials.put",
+     "params": {
+      "record": {
+       "material_id": "copper-c110",
+       "kind": "solid",
+       "property": "sigma_y",
+       "value": 53.1,
+       "unit": "MPa",
+       "conditions": {
+        "T": "294.3 K",
+        "temper": "annealed",
+        "grade": "OFHC (C10200)"
+       },
+       "source": "https://ntrs.nasa.gov/api/citations/19750021165/downloads/19750021165.pdf - NASA CR-134806 Fig. 24 TYS, digitized (anvil-ba)",
+       "added_by": "eval setup"
+      }
+     }
+    },
+    {
+     "method": "materials.put",
+     "params": {
+      "record": {
+       "material_id": "copper-c110",
+       "kind": "solid",
+       "property": "sigma_y",
+       "value": 51.8,
+       "unit": "MPa",
+       "conditions": {
+        "T": "366.5 K",
+        "temper": "annealed",
+        "grade": "OFHC (C10200)"
+       },
+       "source": "https://ntrs.nasa.gov/api/citations/19750021165/downloads/19750021165.pdf - NASA CR-134806 Fig. 24 TYS, digitized (anvil-ba)",
+       "added_by": "eval setup"
+      }
+     }
+    },
+    {
+     "method": "materials.put",
+     "params": {
+      "record": {
+       "material_id": "copper-c110",
+       "kind": "solid",
+       "property": "sigma_y",
+       "value": 50.0,
+       "unit": "MPa",
+       "conditions": {
+        "T": "422.0 K",
+        "temper": "annealed",
+        "grade": "OFHC (C10200)"
+       },
+       "source": "https://ntrs.nasa.gov/api/citations/19750021165/downloads/19750021165.pdf - NASA CR-134806 Fig. 24 TYS, digitized (anvil-ba)",
+       "added_by": "eval setup"
+      }
+     }
+    },
+    {
+     "method": "materials.put",
+     "params": {
+      "record": {
+       "material_id": "copper-c110",
+       "kind": "solid",
+       "property": "sigma_y",
+       "value": 47.7,
+       "unit": "MPa",
+       "conditions": {
+        "T": "477.6 K",
+        "temper": "annealed",
+        "grade": "OFHC (C10200)"
+       },
+       "source": "https://ntrs.nasa.gov/api/citations/19750021165/downloads/19750021165.pdf - NASA CR-134806 Fig. 24 TYS, digitized (anvil-ba)",
+       "added_by": "eval setup"
+      }
+     }
+    },
+    {
+     "method": "materials.put",
+     "params": {
+      "record": {
+       "material_id": "copper-c110",
+       "kind": "solid",
+       "property": "sigma_y",
+       "value": 45.5,
+       "unit": "MPa",
+       "conditions": {
+        "T": "533.1 K",
+        "temper": "annealed",
+        "grade": "OFHC (C10200)"
+       },
+       "source": "https://ntrs.nasa.gov/api/citations/19750021165/downloads/19750021165.pdf - NASA CR-134806 Fig. 24 TYS, digitized (anvil-ba)",
+       "added_by": "eval setup"
+      }
+     }
+    },
+    {
+     "method": "materials.put",
+     "params": {
+      "record": {
+       "material_id": "copper-c110",
+       "kind": "solid",
+       "property": "sigma_y",
+       "value": 42.8,
+       "unit": "MPa",
+       "conditions": {
+        "T": "588.7 K",
+        "temper": "annealed",
+        "grade": "OFHC (C10200)"
+       },
+       "source": "https://ntrs.nasa.gov/api/citations/19750021165/downloads/19750021165.pdf - NASA CR-134806 Fig. 24 TYS, digitized (anvil-ba)",
+       "added_by": "eval setup"
+      }
+     }
+    },
+    {
+     "method": "materials.put",
+     "params": {
+      "record": {
+       "material_id": "copper-c110",
+       "kind": "solid",
+       "property": "sigma_y",
+       "value": 39.4,
+       "unit": "MPa",
+       "conditions": {
+        "T": "644.3 K",
+        "temper": "annealed",
+        "grade": "OFHC (C10200)"
+       },
+       "source": "https://ntrs.nasa.gov/api/citations/19750021165/downloads/19750021165.pdf - NASA CR-134806 Fig. 24 TYS, digitized (anvil-ba)",
+       "added_by": "eval setup"
+      }
+     }
+    },
+    {
+     "method": "materials.put",
+     "params": {
+      "record": {
+       "material_id": "copper-c110",
+       "kind": "solid",
+       "property": "sigma_y",
+       "value": 36.0,
+       "unit": "MPa",
+       "conditions": {
+        "T": "699.8 K",
+        "temper": "annealed",
+        "grade": "OFHC (C10200)"
+       },
+       "source": "https://ntrs.nasa.gov/api/citations/19750021165/downloads/19750021165.pdf - NASA CR-134806 Fig. 24 TYS, digitized (anvil-ba)",
+       "added_by": "eval setup"
+      }
+     }
+    },
+    {
+     "method": "materials.put",
+     "params": {
+      "record": {
+       "material_id": "copper-c110",
+       "kind": "solid",
+       "property": "sigma_y",
+       "value": 32.9,
+       "unit": "MPa",
+       "conditions": {
+        "T": "755.4 K",
+        "temper": "annealed",
+        "grade": "OFHC (C10200)"
+       },
+       "source": "https://ntrs.nasa.gov/api/citations/19750021165/downloads/19750021165.pdf - NASA CR-134806 Fig. 24 TYS, digitized (anvil-ba)",
+       "added_by": "eval setup"
+      }
+     }
+    },
+    {
+     "method": "materials.put",
+     "params": {
+      "record": {
+       "material_id": "copper-c110",
+       "kind": "solid",
+       "property": "sigma_y",
+       "value": 29.7,
+       "unit": "MPa",
+       "conditions": {
+        "T": "799.8 K",
+        "temper": "annealed",
+        "grade": "OFHC (C10200)"
+       },
+       "source": "https://ntrs.nasa.gov/api/citations/19750021165/downloads/19750021165.pdf - NASA CR-134806 Fig. 24 TYS, digitized (anvil-ba)",
+       "added_by": "eval setup"
+      }
+     }
+    }
+   ],
+   "question": "Using the materials database, what is the yield strength of the copper-c110 copper at 650 K? Compute it with the engine.",
+   "expect": [
+    {
+     "what": "yield strength at 650 K",
+     "value": 39.05,
+     "unit": "MPa",
+     "rel_tol": 0.02
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": false,
+   "require_expr": "interp(",
+   "note": "Ten sigma_y(T) rows are inserted at setup (NASA CR-134806, as stored in the shared DB). 650 K lies between 644.3 K (39.4) and 699.8 K (36.0): linear interpolation gives 39.05 MPa. Pass also needs the study to use interp() over the rows (contract section 34), not a single picked row."
   }
  ]
 }
