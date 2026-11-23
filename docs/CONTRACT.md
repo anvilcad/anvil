@@ -248,6 +248,15 @@ the face still exists.
 - `feature.add {part, feature, after?}` → `{id}` (engine assigns when absent);
   `feature.update {part, id, patch}` (merge); `feature.delete {part, id}`.
 
+**Unconsumed sketches are visible and pullable (CR-7).** `geometry.tessellate`
+includes the closed profiles of sketches not yet consumed by an extrude or
+revolve as planar faces, with pick ref `<sketch id>.profile[k]` and a frame.
+That ref is accepted as `on` in `extrude` (pulling a profile = extruding that
+profile). Open sketch wires are included in `edges`. A new field
+`sketch_faces: [face_index, ...]` marks them so the UI draws them as flat
+translucent regions. Consumed profiles disappear because they became solid.
+This is the core sketch → pull loop; without it a fresh sketch is invisible.
+
 **Sketch plane frames (CR-3).** build123d's own conventions, checked
 against build123d 0.13.0:
 
@@ -352,3 +361,4 @@ a study; `anvil study patch ID FILE` applies one after the user accepts.
 - v0 r5 (2026-11-23): result field times are seconds.
 - v0 r6 (2026-11-23): section 12, engine extensions adopted; empty regions fail validation.
 - v0 r7 (2026-11-23): study.delete (CR-ba-1).
+- v0 r8 (2026-11-23): unconsumed sketch profiles tessellated and pullable (CR-7).
