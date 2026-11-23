@@ -60,6 +60,15 @@ def _map(a: np.ndarray, f) -> np.ndarray:
     return out
 
 
+def _add(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Elementwise sum that stays an object array: numpy returns a bare
+    scalar for 0-d + 0-d, which loses the array wrapper downstream."""
+    out = np.empty(a.shape, dtype=object)
+    for idx in np.ndindex(a.shape):
+        out[idx] = a[idx] + b[idx]
+    return out
+
+
 def _arr(v) -> np.ndarray:
     a = np.empty((), dtype=object)
     a[()] = v
@@ -94,8 +103,8 @@ class LF:
             raise StudyError(f"adding shapes {self.shape} and {o.shape}")
         coef = {k: v.copy() for k, v in self.coef.items()}
         for k, v in o.coef.items():
-            coef[k] = coef[k] + v if k in coef else v
-        return LF(self.shape, self.const + o.const, coef, self.divs + o.divs)
+            coef[k] = _add(coef[k], v) if k in coef else v
+        return LF(self.shape, _add(self.const, o.const), coef, self.divs + o.divs)
 
     def scale(self, s) -> "LF":
         """Multiply by a known scalar expression s."""
@@ -293,13 +302,13 @@ class Lowerer:
             # grad(c u_i) = c grad(u_i) + u_i grad(c)
             gc = g(c)
             if not all(v == 0 for v in gc.flat):
-                coef[("u", i)] = coef.get(("u", i), _zeros(shape)) + gc
+                coef[("u", i)] = _add(coef.get(("u", i), _zeros(shape)), gc)
             for j in range(3):
                 arr = _zeros(shape)
                 for idx in np.ndindex(f.shape):
                     arr[idx + (j,)] = c[idx]
                 key = ("g", i, j)
-                coef[key] = coef.get(key, _zeros(shape)) + arr
+                coef[key] = _add(coef.get(key, _zeros(shape)), arr)
         return LF(shape, const, coef)
 
     def op_sym_grad(self, e) -> LF:

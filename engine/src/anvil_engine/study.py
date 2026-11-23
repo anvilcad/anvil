@@ -19,6 +19,7 @@ from .expr import (COORDS, REGION_PREFIX, RESERVED, DS, NotSupported, Parsed, St
                    find_ops, parse)
 from .lower import LF, _arr, compile_boundary, compile_pde
 from .post import integrate
+from .expr import LEN
 from .units import DIMENSIONLESS, Q_, UnitError, dim, fmt_dim, from_si, quantity, si, si_unit, ureg
 
 BALANCE_CHECKS = {"energy_balance", "mass_balance", "force_balance", "balance", "conservation"}
@@ -85,6 +86,12 @@ class Issues:
         self.err(e.where or where, str(e), e.kind)
 
 
+def probe(info: dict, points: np.ndarray, step: int = -1) -> np.ndarray:
+    """Field values at points (3, n) for a solved pde block."""
+    S = info["sol"]
+    return S.asm.basis.probes(np.asarray(points, dtype=float)) @ S.U[step]
+
+
 class StudyRun:
     def __init__(self, project, study: dict):
         self.project = project
@@ -99,6 +106,7 @@ class StudyRun:
 
     # ================================================================ validate
     def validate(self) -> dict:
+        self.issues, self.base, self.eqs, self.bcs, self.order, self.quantities = Issues(), {}, [], [], [], {}
         I = self.issues
         try:
             self._symbols()
@@ -183,8 +191,7 @@ class StudyRun:
         mid, prop = ref.split("#", 1)
         rec = self.project.db.prop(mid, prop)
         if rec is None:
-            raise StudyError(f"materials database has no {prop!r} for {mid!r}",
-                             hint=None) if False else StudyError(f"materials database has no {prop!r} for {mid!r}")
+            raise StudyError(f"materials database has no {prop!r} for {mid!r}")
         q = Q_(rec["value"], rec["unit"] or "").to_base_units()
         return float(q.magnitude), str(q.units)
 
@@ -250,15 +257,23 @@ class StudyRun:
             for key, rname in p.regions.items():
                 if not (self.project.is_part(rname) or self.project.has_region(rname)):
                     I.err(where, f"integral() over unknown region {rname!r}")
+                elif not self.project.is_part(rname):
+                    try:
+                        if not self.project.region_faces(rname):
+                            I.err(where, f"region {rname!r} resolves to no faces after the last rebuild",
+                                  hint="a later feature may have consumed the face; re-select the region")
+                    except StudyError as err:
+                        I.add(err, where)
             st = self._material_overlay(p.names, part, where)
-            if any(n not in st and n not in COORDS for n in p.names):
-                continue
+            if any(n not in st and n not in COORDS and n != "n" for n in p.names):
+                continue  # already reported by _material_overlay
             try:
                 a = check(p.lhs, st, where, self._region_dims(p))
                 b = check(p.rhs, st, where, self._region_dims(p))
-                if a.shape != b.shape:
+                if a.shape != b.shape and not (p.lhs == 0 or p.rhs == 0):
                     raise StudyError(f"left side is shape {a.shape} but right side is {b.shape}", where=where)
-                if a.d != b.d:
+                zero_side = p.lhs == 0 or p.rhs == 0
+                if a.d != b.d and not zero_side:
                     raise StudyError(f"dimension mismatch across '=': left is [{fmt_dim(a.d)}], right is [{fmt_dim(b.d)}]",
                                      where=where)
             except StudyError as err:
@@ -293,7 +308,8 @@ class StudyRun:
                 I.add(err, where)
                 continue
             if not faces:
-                I.err(where, f"region {on!r} selects no faces of part {eq.part!r}")
+                I.err(where, f"region {on!r} resolves to no faces of part {eq.part!r} after the last rebuild",
+                      hint="a later feature may have consumed the face; re-select the region")
                 continue
             entry = {"eq": eq, "type": alias[btype], "on": on, "faces": faces, "where": where, "doc": b}
             if alias[btype] != "natural":
@@ -435,18 +451,18 @@ class StudyRun:
                 I.err(where, f"a flux condition needs exactly one div() term in {e.id!r}, found {len(comp.vol.divs)}",
                       kind="not_supported")
                 continue
-            d0 = divs[0]
-            arg = d0.args[0] if type(d0).__name__ == "div" else sp.Function("grad")(d0.args[0])
             try:
-                F = check(arg, e.symtab, f"equations.{e.id}")
+                D = check(e.parsed.lhs if e.parsed.lhs != 0 else e.parsed.rhs, e.symtab, f"equations.{e.id}")
+                want_d = D.d * LEN
+                want_shape = D.shape
                 p = parse(str(txt), where)
                 g = check(p.residual, st, where)
-                want_shape = F.shape[:-1]
                 if g.shape != want_shape:
-                    raise StudyError(f"flux value is shape {g.shape} but n.F is shape {want_shape}", where=where)
-                if g.d != F.d:
-                    raise StudyError(f"flux has dimension [{fmt_dim(g.d)}] but n.({arg}) has [{fmt_dim(F.d)}]",
-                                     where=where)
+                    raise StudyError(f"flux value is shape {g.shape} but the equation is shape {want_shape}", where=where)
+                if g.d != want_d:
+                    raise StudyError(
+                        f"flux has dimension [{fmt_dim(g.d)}]; for this equation a flux (n.(a*F) for its term "
+                        f"a*div(F)) must be [{fmt_dim(want_d)}]", where=where)
                 b["lf"] = compile_boundary(p.residual, st, e.unknown, where)
             except StudyError as err:
                 I.add(err, where)
@@ -496,7 +512,7 @@ class StudyRun:
         prog = progress or (lambda f, m: None)
         checks_req = list(self.study.get("checks", []))
         t0 = _time.time()
-        base = self._run(1.0, lambda f, m: prog(0.05 + 0.55 * f if "mesh_convergence" in checks_req else 0.05 + 0.85 * f, m))
+        base = self.last_run = self._run(1.0, lambda f, m: prog(0.05 + 0.55 * f if "mesh_convergence" in checks_req else 0.05 + 0.85 * f, m))
         checks = []
         fine = None
         for c in checks_req:
@@ -964,51 +980,47 @@ def _tarjan(graph: dict[str, set]) -> list[list[str]]:
 
 def _pde_balance(info: dict, project) -> tuple[float, str]:
     """Integrate the residual with test function 1: storage + volume terms +
-    boundary fluxes should cancel. Dirichlet-face flux is recovered from the
-    solution gradient, so a coarse mesh shows up as imbalance."""
+    boundary fluxes should cancel. Each boundary condition is its own term so
+    inflow and outflow do not cancel inside one bucket. Dirichlet-face flux is
+    recovered from the solution gradient, and faces with no condition (F.n = 0
+    by construction) are measured from the solution too, so an under-resolved
+    mesh shows up as imbalance."""
     S = info["sol"]
     asm = S.asm
-    vm = info["vm"]
-    mesh = vm.mesh
+    mesh = info["vm"].mesh
     allbf = mesh.boundary_facets()
-    flux_f = np.concatenate([b.facets for b in info["bcs"] if b.kind == "flux"]) if any(
-        b.kind == "flux" for b in info["bcs"]) else np.zeros(0, dtype=np.int64)
-    dir_f = np.concatenate([b.facets for b in info["bcs"] if b.kind == "dirichlet"]) if any(
-        b.kind == "dirichlet" for b in info["bcs"]) else np.zeros(0, dtype=np.int64)
-    dir_f = np.setdiff1d(dir_f, flux_f)
-    nat_f = np.setdiff1d(allbf, np.concatenate([flux_f, dir_f]))
-    times = S.times
+    used = np.concatenate([b.facets for b in info["bcs"]]) if info["bcs"] else np.zeros(0, dtype=np.int64)
+    nat_f = np.setdiff1d(allbf, used)
     ncomp = len(asm.idx)
-    if len(times) == 1:
-        U = S.U[0]
-        vol = fem.volume_terms(asm, U, 0.0, "K")
-        bfl = fem.bc_flux(asm, U, 0.0)
-        dfl = fem.flux_through(asm, U, dir_f, 0.0) if len(dir_f) else np.zeros(ncomp)
-        nfl = fem.flux_through(asm, U, nat_f, 0.0) if len(nat_f) and asm.divs else np.zeros(ncomp)
-        parts = {"volume": vol, "flux_bc": bfl, "dirichlet": dfl}
-        total = vol + bfl + dfl
-    else:
-        store = fem.volume_terms(asm, S.U[-1], times[-1], "M") - fem.volume_terms(asm, S.U[0], 0.0, "M")
-        vol = np.zeros(ncomp)
-        bfl = np.zeros(ncomp)
-        dfl = np.zeros(ncomp)
-        for k in range(1, len(times)):
-            dt = times[k] - times[k - 1]
-            t = times[k]
-            U = S.U[k]  # backward-Euler consistent right-point rule
-            vol += dt * fem.volume_terms(asm, U, t, "K")
-            bfl += dt * fem.bc_flux(asm, U, t)
-            if len(dir_f):
-                dfl += dt * fem.flux_through(asm, U, dir_f, t)
-        parts = {"storage": store, "volume": vol, "flux_bc": bfl, "dirichlet": dfl}
-        total = store + vol + bfl + dfl
-    mag = np.max(np.abs(np.array(list(parts.values()))), axis=0)
-    rel = np.abs(total) / np.maximum(mag, 1e-300)
-    rel = np.where(mag > 1e-300, rel, 0.0)
+    times = S.times
+    steady = len(times) == 1
+    terms: dict[str, np.ndarray] = {}
+
+    def add(name, v):
+        terms[name] = terms.get(name, np.zeros(ncomp)) + v
+
+    flux_bcs = {id(b): i for i, (b, *_r) in enumerate(asm.flux)}
+    steps = [(0, 0.0, 1.0)] if steady else [(k, times[k], times[k] - times[k - 1]) for k in range(1, len(times))]
+    for k, t, w in steps:
+        U = S.U[k]  # backward-Euler consistent right-point rule
+        add("volume", w * fem.volume_terms(asm, U, t, "K"))
+        for b in info["bcs"]:
+            label = f"{b.kind}@{b.where}"
+            if b.kind == "dirichlet":
+                add(label, w * fem.flux_through(asm, U, b.facets, t))
+            else:
+                add(label, w * fem.bc_flux_one(asm, flux_bcs[id(b)], U, t))
+        if len(nat_f) and asm.divs:
+            add("no-condition faces", w * fem.flux_through(asm, U, nat_f, t))
+    if not steady:
+        terms["storage"] = fem.volume_terms(asm, S.U[-1], times[-1], "M") - fem.volume_terms(asm, S.U[0], 0.0, "M")
+    vals = np.array(list(terms.values()))
+    total = vals.sum(axis=0)
+    mag = np.abs(vals).max(axis=0)
+    rel = np.where(mag > 1e-300, np.abs(total) / np.maximum(mag, 1e-300), 0.0)
     worst = float(rel.max())
-    terms = ", ".join(f"{k} {np.array2string(v, precision=4)}" for k, v in parts.items() if np.any(v != 0))
-    return worst, (f"{info['eq'].id}: residual {100 * worst:.3g}% of the largest term ({terms}; "
-                   f"dirichlet-face flux from the solution gradient)")
+    desc = ", ".join(f"{k} {np.array2string(v, precision=4)}" for k, v in terms.items() if np.any(np.abs(v) > 0))
+    return worst, f"{info['eq'].id}: residual {100 * worst:.3g}% of the largest term ({desc})"
 
 
 def field_blob(info: dict, unit: str) -> tuple[bytes, list[float]]:

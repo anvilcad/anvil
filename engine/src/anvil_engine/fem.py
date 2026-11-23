@@ -5,8 +5,9 @@ with v and integrated by parts on the div terms:
 
   int v.(const + C_a atom_a)  -  sum_k s_k int F_k : grad v  +  sum_k s_k oint (F_k.n) v  = 0
 
-On a 'flux' boundary F.n is replaced by the given expression g(u) (so it needs
-exactly one div term); on boundaries without a condition F.n = 0; on
+On a 'flux' boundary the given expression g(u) is n.(|s| F) for the single div
+term s*div(F): for rho*cp*dt(T) = div(k*grad(T)) and for ... = k*laplacian(T)
+alike it is k dT/dn, the rate *into* the body per area; on boundaries without a condition F.n = 0; on
 'dirichlet' boundaries the dofs are fixed. Time: M dU/dt + K U + L(t) = 0,
 theta scheme (backward Euler by default).
 """
@@ -54,6 +55,14 @@ def _lam_arr(a: np.ndarray):
     for idx in np.ndindex(a.shape):
         out[idx] = _lam(a[idx])
     return out
+
+
+def _sgn(s) -> float:
+    """A flux condition prescribes n.(|a| F) for the term a*div(F), so the
+    sign of the equation's arrangement does not leak into the boundary value."""
+    if isinstance(s, float):
+        return 1.0 if s >= 0 else -1.0
+    raise NotSupported("a flux condition on a div() term whose factor varies in space or time")
 
 
 def _nz(v) -> bool:
@@ -162,7 +171,7 @@ class Assembler:
             @BilinearForm
             def ab(u, v, w, gC=gC, s=s):
                 tot = 0.0
-                sv = s if isinstance(s, float) else _ev(s, w, t, w.n)
+                sv = _sgn(s)
                 for i in idx:
                     vi = _val(v, i[0] if i else 0, sc)
                     for k, C in gC.items():
@@ -215,7 +224,7 @@ class Assembler:
             @LinearForm
             def lb(v, w, g0=g0, s=s):
                 tot = 0.0 * w.x[0]
-                sv = s if isinstance(s, float) else _ev(s, w, t, w.n)
+                sv = _sgn(s)
                 for i in idx:
                     if _nz(g0[i]):
                         tot = tot + sv * _ev(g0[i], w, t, w.n) * _val(v, i[0] if i else 0, sc)
@@ -445,4 +454,25 @@ def volume_terms(asm: Assembler, U: np.ndarray, t: float, which: str) -> np.ndar
             return r
 
         out.append(f.assemble(asm.basis, u=uh))
+    return np.array(out)
+
+
+def bc_flux_one(asm: Assembler, k: int, U: np.ndarray, t: float) -> np.ndarray:
+    """s oint g(u) over the k-th flux boundary condition, per component."""
+    sc, idx = asm.scalar, asm.idx
+    b, fb, g0, gC = asm.flux[k]
+    s = asm.divs[0][0]
+    uh = fb.interpolate(U)
+    out = []
+    for i in idx:
+        @Functional
+        def f(w, i=i):
+            sv = _sgn(s)
+            r = (_ev(g0[i], w, t, w.n) if _nz(g0[i]) else 0.0) + 0.0 * w.x[0]
+            for kk, C in gC.items():
+                if _nz(C[i]):
+                    r = r + _ev(C[i], w, t, w.n) * _atom(w["u"], kk, sc)
+            return sv * r
+
+        out.append(f.assemble(fb, u=uh))
     return np.array(out)

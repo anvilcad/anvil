@@ -311,3 +311,13 @@ class Project:
             if sd["id"] in self.results:
                 self.stale.add(sd["id"])
             return {"id": sd["id"]}
+
+    def study_delete(self, sid: str) -> dict:
+        with self.lock:
+            if sid not in self.studies:
+                raise StudyError(f"no study {sid!r}")
+            del self.studies[sid]
+            for d in (self.results, self.blobs, self.study_files):
+                d.pop(sid, None)
+            self.stale.discard(sid)
+            return {"id": sid, "deleted": True}

@@ -144,6 +144,13 @@ class Engine:
         self.changed("study", [])
         return r
 
+    def m_study_delete(self, id: str):
+        if id in self.solving and self.solving[id].is_alive():
+            raise RpcError(f"study {id!r} is solving; wait for study.done", "solver")
+        r = self.p.study_delete(id)
+        self.changed("study", [])
+        return r
+
     def m_study_list(self):
         return {"studies": [{"id": sid, "question": s.get("question"), "stale": sid in self.p.stale,
                              "has_result": sid in self.p.results,

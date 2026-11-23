@@ -485,16 +485,38 @@ class PartBuilder:
             raise GeometryError(f"{fid}: chamfer failed ({e})") from e
 
     def op_shell(self, feat, fid):
-        t = _len(feat["thickness"], self.params)
+        from build123d import Kind
+
+        t = abs(_len(feat["thickness"], self.params))
         open_faces = []
         for ref in feat.get("open", []):
             open_faces.extend(self.resolve_faces(ref))
+        prev_faces, prev_refs = self.current_refs()
         try:
-            from build123d import Kind
-
-            self.body = b_offset(self.body, amount=-abs(t), openings=open_faces, kind=Kind.INTERSECTION)
+            if open_faces:
+                self.body = b_offset(self.body, amount=-t, openings=open_faces, kind=Kind.INTERSECTION)
+            else:
+                # build123d's offset() with no openings returns the shrunk inner
+                # solid, not a hollow one, so cut that out of the body instead
+                inner = b_offset(self.body, amount=-t, kind=Kind.INTERSECTION)
+                self.body = self.body.cut(inner)
         except Exception as e:
             raise GeometryError(f"{fid}: shell failed ({e})") from e
+        # inner faces are named after the face they offset: sh1.inner.e1.side.0
+        for f in _faces(self.body):
+            sp_ = face_sample_point(f)
+            if any(_on_face(pf, f, sp_, _bbox(pf)) for pf in prev_faces):
+                continue  # untouched outer face keeps its ref
+            src = None
+            for pf, pr in zip(prev_faces, prev_refs):
+                if pf.geom_type == f.geom_type:
+                    try:
+                        if abs(pf.distance_to(sp_) - t) < 1e-6 + 1e-3 * t:
+                            src = pr
+                            break
+                    except Exception:
+                        continue
+            self.candidates.append(Candidate(fid, f"inner.{src}" if src else "rim", f))
 
     def op_boolean(self, feat, fid):
         tool_id = feat["tool"]
