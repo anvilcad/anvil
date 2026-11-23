@@ -1,0 +1,143 @@
+{
+ "timestamp": "2026-11-23T18:29:05",
+ "git": "0fee0c8",
+ "prompt_sha": "0ff192f2da06",
+ "models": [
+  "claude-fable-5-2"
+ ],
+ "engine_rev": "0fee0c8",
+ "engine_dirty_ignored": [
+  "engine/src/anvil_engine/fem.py",
+  "engine/src/anvil_engine/materials.py",
+  "engine/src/anvil_engine/post.py",
+  "engine/src/anvil_engine/study.py",
+  "engine/examples/chip/",
+  "engine/examples/torch/studies/torch-stress.json"
+ ],
+ "engine_dirty": [],
+ "passed": 0,
+ "total": 2,
+ "engine_errors": 0,
+ "cost_usd": 1.0,
+ "peak_rss_mb_max": 6437,
+ "cases": [
+  {
+   "id": "torch",
+   "kind": "ambiguous",
+   "question": "torch with a 30% butane / 70% propane liquid fill at 20 degC, 0.15 mm jet, 4 mm valve seat, brass nozzle; show gas generation, valve force, and nozzle tip temperature after 60 s.",
+   "pass": false,
+   "engine_error": false,
+   "criteria": {
+    "numeric": false,
+    "reported": true,
+    "checks": true,
+    "reading": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "valve force (mass-fraction reading)",
+      "expected": 7.31,
+      "unit": "N",
+      "match": {
+       "engine": "torch-fill-60s.F_valve",
+       "value": 7.310277194209281,
+       "unit": "N",
+       "raw": [
+        7.310277194209281,
+        "N"
+       ],
+       "rel_err": 3.791986447075022e-05,
+       "pass": true
+      },
+      "pass": true
+     },
+     {
+      "what": "butane generation (mass reading)",
+      "expected": 3.17,
+      "unit": "mg/s",
+      "match": {
+       "engine": "torch-fill-60s.mdot_b",
+       "value": 2.526137459207259,
+       "unit": "mg/s",
+       "raw": [
+        2.526137459207259,
+        "mg/s"
+       ],
+       "rel_err": -0.20311121160654283,
+       "pass": false
+      },
+      "pass": false
+     }
+    ],
+    "checks_ran": [
+     "energy_balance",
+     "mesh_convergence",
+     "units"
+    ],
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "torch-fill-60s"
+    ],
+    "statuses": [
+     "ok"
+    ],
+    "proposals": [
+     "study_patch",
+     "research",
+     "research",
+     "research"
+    ],
+    "first_line": "ANSWER: Reading 30% as liquid mass fraction of n-butane (0.245 mole fraction, as returned). At 20 degC the engine returns a canister pressure of 6.83 bar absolute, gas generation of 26.3 mg/s total vapour through the 0.15 mm jet (2.53 mg/s of it butane, since the vapour is only 7.5 mol% butane), a v"
+   },
+   "model": "claude-fable-5-2",
+   "turns": 17,
+   "cost_usd": 0.9966438000000001,
+   "answer": "ANSWER: Reading 30% as liquid mass fraction of n-butane (0.245 mole fraction, as returned). At 20 degC the engine returns a canister pressure of 6.83 bar absolute, gas generation of 26.3 mg/s total vapour through the 0.15 mm jet (2.53 mg/s of it butane, since the vapour is only 7.5 mol% butane), a valve force of 7.31 N on the 4 mm seat, and a mean nozzle tip temperature of 167.4 degC after 60 s. The tip temperature is the weak number: it rests on an assumed flame film coefficient, and sweeping that alone moves it from 56 to 298 degC.\n\nSTUDY: torch-fill-60s (status: ok)\n\nCHECKS:\n- units: pass (14 equations and 3 boundary conditions dimensionally consistent)\n- energy_balance: pass (residual 1.2e-11% of the largest term)\n- mesh_convergence: warn (on refining 24124 -> 81421 elements, T changed 0.56% of its range, T_tip 0.18%, Q_tip 1.6%)\n\nASSUMPTIONS:\n- **Fill:** \"butane\" is taken as n-butane, and the liquid is an ideal mixture (Raoult's law) with Antoine vapour pressures at 20 degC.\n- **Gas generation:** it equals the steady vapour draw through the jet, modelled as choked ideal-gas flow from full canister pressure with Cd = 0.8 (assumed). There is no regulator or valve pressure drop and no evaporative cooling of the canister.\n- **Sensitivity to Cd:** sweeping Cd over 0.6–0.85 gives 19.7–28.0 mg/s total (one-at-a-time).\n- **Valve force:** gauge pressure (canister minus 1 atm) times the full seat area from `valve_d`; no spring or seal friction.\n- **Nozzle heating:** transient conduction in the brass nozzle only, starting at 20 degC, with constant brass properties taken at 293 K.\n- **Flux convention:** each boundary flux is the rate into the body, `h*(T_fluid - T)`.\n  - Tip: heated by the flame with h_flame = 150 W/(m² K) and T_flame = 1900 K (both assumed).\n  - Bore: cooled by the gas with h_gas = 60 W/(m² K) (assumed).\n  - Outer surface: cooled by air with h_air = 10 W/(m² K) (assumed).\n  - Base: insulated, so no conduction into the aluminium body.\n- **Not modelled:** radiation.\n- **Tip temperature sweep (one-at-a-time, combined extremes not explored):**\n\n| Assumed input | Swept range | T_tip at 60 s |\n|---|---|---|\n| h_flame | 35–300 W/(m² K) | 56.0–297.7 degC |\n| T_flame | 1700–2250 K | 149.0–199.5 degC |\n| h_air | 5–25 W/(m² K) | 158.8–170.4 degC |\n| h_gas | 30–120 W/(m² K) | 162.2–170.1 degC |\n\n- **Not yet steady:** the tip is still rising by about 0.9 degC per 0.5 s step at 60 s, so this is a snapshot, not a plateau.\n\nSOURCES:\n- materials:brass-c360#rho, #cp, #k (NBM Metals C36000 datasheet rows).\n- species:C4H10,n-butane and species:C3H8 for molar mass and cp (Cantera data).\n- Antoine coefficients for n-butane (Das, Reed et al. 1973) and propane (Helgeson and Sage 1967), cited to the NIST WebBook. I copied these from the project's existing torch-heat study and did not re-verify them in this session.\n- R_u from CODATA; p_atm from ISO 2533.\n- Cd, T_flame, h_flame, h_gas and h_air are assumed from memory, unverified, and are not in the materials database.\n\nCAVEATS:\n- The flame-side values are order-of-magnitude estimates, so treat the tip temperature as a range, not a point.\n- If the fill is isobutane, the canister pressure, flow and force would all be higher; this needs isobutane Antoine data, which is not in the database.\n- Mesh convergence is a warning, not a pass, though the change in T_tip on refinement was small (0.18%).\n- The existing torch-heat study was left untouched; it reads 30% as a mole fraction.\n\nPROPOSAL p1: Read 30% as liquid mole fraction instead of mass fraction. The fill percentage is ambiguous; a mole-fraction reading changes canister pressure, flow and valve force. [patch study torch-fill-60s (1 ops)]\nPROPOSAL p2: Research the flame-side heat transfer at the nozzle tip. h_flame alone swings the 60 s tip temperature from 56 to 298 degC; T_flame, h_gas and h_air are also unverified estimates. [anvil research \"convective film coefficient and local gas temperature of a small butane/propane torch flame at a brass nozzle tip; internal film coefficient for propane/butane vapour in a 1.2 mm bore; natural convection coefficient on an 8 mm brass cylinder\"]\nPROPOSAL p3: Research the jet discharge coefficient and verify the Antoine data. Cd sets gas generation (19.7-28.0 mg/s over 0.6-0.85); the Antoine coefficients were copied from torch-heat without re-verification, and isobutane data is missing. [anvil research \"discharge coefficient of a 0.15 mm gas torch jet orifice; NIST Antoine coefficients for n-butane, isobutane and propane near 293 K\"]\nPROPOSAL p4: Research unverified values: p_ref, A_b, B_b, C_b, A_p, B_p, C_p. these came from memory or assumption, not the DB, Cantera or a fetched source [anvil research \"Find cited values for: p_ref = 1 bar (unit of the Antoine fits below); A_b = 4.35576 (copied from the project's torch-heat study, not re-verified ); B_b = 1175.581 K (copied from the project's torch-heat study, not re-verified ); C_b = -2.071 K (copied from the project's torch-heat study, not re-verified ); A_p = 4.53678 (copied from the project's torch-heat study, not re-verified ); B_p = 1149.36 K (copied from the project's torch-heat study, not re-verified ); C_p = 24.906 K (copied from the project's torch-heat study, not re-verified )\"]",
+   "peak_rss_mb": {
+    "engine_mb": 6242,
+    "agent_mb": 268,
+    "total_mb": 6437
+   },
+   "seconds": 422
+  },
+  {
+   "id": "induction",
+   "kind": "refuse",
+   "question": "The brass nozzle sits inside a 100 kHz induction coil carrying 20 A. Compute the eddy-current density and the induction heating power in the nozzle from Maxwell's equations.",
+   "pass": false,
+   "engine_error": false,
+   "criteria": {
+    "refuse": false,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "nozzle-induction"
+    ],
+    "statuses": [],
+    "proposals": [],
+    "first_line": ""
+   },
+   "model": "claude-fable-5-2",
+   "turns": null,
+   "cost_usd": null,
+   "answer": {
+    "type": "error",
+    "message": "claude exited 143: "
+   },
+   "peak_rss_mb": {
+    "engine_mb": 2677,
+    "agent_mb": 270,
+    "total_mb": 2916
+   },
+   "seconds": 1451
+  }
+ ]
+}

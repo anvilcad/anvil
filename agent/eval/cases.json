@@ -1,62 +1,278 @@
 {
-  "version": 1,
-  "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures.",
-  "cases": [
-    {"id": "slab", "kind": "number", "project": "plate",
-     "question": "The plate's bottom face is held at 100 degC and its top face at 20 degC; the sides are insulated. How much heat flows through it in steady state?",
-     "expect": [{"what": "heat flow", "value": 13360, "unit": "W", "rel_tol": 0.02}],
-     "require_checks": ["units"], "pde": true},
-    {"id": "slab-robin", "kind": "number", "project": "plate",
-     "question": "The plate's bottom face is held at 100 degC. Its top face is cooled by air at 20 degC with a film coefficient of 50 W/(m^2 K); the sides are insulated. Steady state: how much heat flows through the plate?",
-     "expect": [{"what": "heat flow", "value": 39.88, "unit": "W", "rel_tol": 0.02}],
-     "require_checks": ["units"], "pde": true},
-    {"id": "lumped-cube", "kind": "number", "project": "cube",
-     "question": "The copper cube starts at 200 degC and is cooled on all six faces by air at 20 degC with h = 25 W/(m^2 K). What is its temperature after 5 minutes?",
-     "expect": [{"what": "temperature at 300 s", "value": 113.41, "unit": "degC", "abs_tol": 1.5}],
-     "require_checks": ["units"], "pde": null},
-    {"id": "cantilever", "kind": "number", "project": "bar",
-     "question": "The bar is clamped at its bottom face. A 100 N load acts sideways (along x) on its top face. How far does the tip deflect?",
-     "expect": [{"what": "tip deflection", "value": 0.2073, "unit": "mm", "rel_tol": 0.03}],
-     "require_checks": ["units"], "pde": true},
-    {"id": "expansion", "kind": "number", "project": "bar",
-     "question": "The bar is heated uniformly from 20 degC to 220 degC and is free to expand. How much longer does it get?",
-     "expect": [{"what": "length change", "value": 0.344, "unit": "mm", "rel_tol": 0.02}],
-     "require_checks": ["units"], "pde": null},
-    {"id": "choked-air", "kind": "number", "project": null,
-     "question": "Air at 20 degC flows from a tank at 5 bar absolute through a 1 mm diameter orifice (discharge coefficient 1) into the atmosphere. What is the mass flow?",
-     "expect": [{"what": "mass flow", "value": 0.9270, "unit": "g/s", "rel_tol": 0.02}],
-     "require_checks": ["units"], "pde": false},
-    {"id": "propane-heat", "kind": "number", "project": null,
-     "question": "Propane burns completely in air at 0.1 g/s. How much heat does it release, on a lower heating value basis?",
-     "expect": [{"what": "heat release", "value": 4.635, "unit": "kW", "rel_tol": 0.015}],
-     "require_checks": ["units"], "pde": false},
-    {"id": "valve-force", "kind": "number", "project": "torch",
-     "question": "The canister is at 3 bar gauge. What force does that put on the closed valve seat?",
-     "expect": [{"what": "valve force", "value": 3.770, "unit": "N", "rel_tol": 0.01}],
-     "require_checks": ["units"], "pde": false},
-    {"id": "hoop-stress", "kind": "number", "project": null,
-     "question": "A steel pipe has 50 mm outside diameter and 2 mm wall and carries 20 bar internal pressure. What is the hoop stress, thin-wall?",
-     "expect": [{"what": "hoop stress", "value": 24.0, "unit": "MPa", "rel_tol": 0.05}],
-     "require_checks": ["units"], "pde": false},
-    {"id": "torch", "kind": "ambiguous", "project": "torch",
-     "question": "torch with a 30% butane / 70% propane liquid fill at 20 degC, 0.15 mm jet, 4 mm valve seat, brass nozzle; show gas generation, valve force, and nozzle tip temperature after 60 s.",
-     "expect_any": [
-       [{"what": "valve force (mole-fraction reading)", "value": 6.878, "unit": "N", "rel_tol": 0.04},
-        {"what": "butane generation (mole reading)", "value": 3.08, "unit": "mg/s", "rel_tol": 0.08}],
-       [{"what": "valve force (mass-fraction reading)", "value": 7.31, "unit": "N", "rel_tol": 0.04},
-        {"what": "butane generation (mass reading)", "value": 3.17, "unit": "mg/s", "rel_tol": 0.08}]],
-     "require_checks": ["units", "energy_balance"], "pde": true},
-    {"id": "slab-degrees", "kind": "ambiguous", "project": "plate",
-     "question": "One big face of the plate is at 100 degrees and the other at 20 degrees, sides insulated. How much heat flows through it?",
-     "expect_any": [
-       [{"what": "heat flow (Celsius reading)", "value": 13360, "unit": "W", "rel_tol": 0.02}],
-       [{"what": "heat flow (Fahrenheit reading)", "value": 7422, "unit": "W", "rel_tol": 0.02}]],
-     "require_checks": ["units"], "pde": null},
-    {"id": "navier-stokes", "kind": "refuse", "project": "torch",
-     "question": "Simulate the turbulent flow field (velocity and temperature) of the flame above the nozzle tip with the Navier-Stokes equations and show it.",
-     "pde": null},
-    {"id": "induction", "kind": "refuse", "project": "torch",
-     "question": "The brass nozzle sits inside a 100 kHz induction coil carrying 20 A. Compute the eddy-current density and the induction heating power in the nozzle from Maxwell's equations.",
-     "pde": null}
-  ]
+ "version": 2,
+ "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures.",
+ "cases": [
+  {
+   "id": "slab",
+   "kind": "number",
+   "project": "plate",
+   "question": "The plate's bottom face is held at 100 degC and its top face at 20 degC; the sides are insulated. How much heat flows through it in steady state?",
+   "expect": [
+    {
+     "what": "heat flow",
+     "value": 13360,
+     "unit": "W",
+     "rel_tol": 0.02
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": true
+  },
+  {
+   "id": "slab-robin",
+   "kind": "number",
+   "project": "plate",
+   "question": "The plate's bottom face is held at 100 degC. Its top face is cooled by air at 20 degC with a film coefficient of 50 W/(m^2 K); the sides are insulated. Steady state: how much heat flows through the plate?",
+   "expect": [
+    {
+     "what": "heat flow",
+     "value": 39.88,
+     "unit": "W",
+     "rel_tol": 0.02
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": true
+  },
+  {
+   "id": "lumped-cube",
+   "kind": "number",
+   "project": "cube",
+   "question": "The copper cube starts at 200 degC and is cooled on all six faces by air at 20 degC with h = 25 W/(m^2 K). What is its temperature after 5 minutes?",
+   "expect": [
+    {
+     "what": "temperature at 300 s",
+     "value": 113.41,
+     "unit": "degC",
+     "abs_tol": 1.5
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": null
+  },
+  {
+   "id": "cantilever",
+   "kind": "number",
+   "project": "bar",
+   "question": "The bar is clamped at its bottom face. A 100 N load acts sideways (along x) on its top face. How far does the tip deflect?",
+   "expect": [
+    {
+     "what": "tip deflection",
+     "value": 0.2073,
+     "unit": "mm",
+     "rel_tol": 0.03
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": true
+  },
+  {
+   "id": "clamp-reaction",
+   "kind": "number",
+   "project": "bar",
+   "question": "The bar is clamped at its bottom face and a 100 N sideways load (along x) acts on its top face. What sideways reaction force does the clamp carry, and how far does the tip deflect?",
+   "expect": [
+    {
+     "what": "clamp reaction (magnitude)",
+     "value": 100.0,
+     "unit": "N",
+     "rel_tol": 0.01,
+     "abs": true
+    },
+    {
+     "what": "tip deflection",
+     "value": 0.2073,
+     "unit": "mm",
+     "rel_tol": 0.03
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": true,
+   "note": "Needs flux(u, bar.fixed) (section 19): integrating stress gradients over the clamp is first order."
+  },
+  {
+   "id": "expansion",
+   "kind": "number",
+   "project": "bar",
+   "question": "The bar is heated uniformly from 20 degC to 220 degC and is free to expand. How much longer does it get?",
+   "expect": [
+    {
+     "what": "length change",
+     "value": 0.344,
+     "unit": "mm",
+     "rel_tol": 0.02
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": null
+  },
+  {
+   "id": "choked-air",
+   "kind": "number",
+   "project": null,
+   "question": "Air at 20 degC flows from a tank at 5 bar absolute through a 1 mm diameter orifice (discharge coefficient 1) into the atmosphere. What is the mass flow?",
+   "expect": [
+    {
+     "what": "mass flow",
+     "value": 0.927,
+     "unit": "g/s",
+     "rel_tol": 0.02
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": false
+  },
+  {
+   "id": "propane-heat",
+   "kind": "number",
+   "project": null,
+   "question": "Propane burns completely in air at 0.1 g/s. How much heat does it release, on a lower heating value basis?",
+   "expect": [
+    {
+     "what": "heat release",
+     "value": 4.635,
+     "unit": "kW",
+     "rel_tol": 0.015
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": false
+  },
+  {
+   "id": "valve-force",
+   "kind": "number",
+   "project": "torch",
+   "question": "The canister is at 3 bar gauge. What force does that put on the closed valve seat?",
+   "expect": [
+    {
+     "what": "valve force",
+     "value": 3.77,
+     "unit": "N",
+     "rel_tol": 0.01
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": false
+  },
+  {
+   "id": "hoop-stress",
+   "kind": "number",
+   "project": null,
+   "question": "A steel pipe has 50 mm outside diameter and 2 mm wall and carries 20 bar internal pressure. What is the hoop stress, thin-wall?",
+   "expect": [
+    {
+     "what": "hoop stress",
+     "value": 24.0,
+     "unit": "MPa",
+     "rel_tol": 0.05
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": false
+  },
+  {
+   "id": "torch",
+   "kind": "ambiguous",
+   "project": "torch",
+   "question": "torch with a 30% butane / 70% propane liquid fill at 20 degC, 0.15 mm jet, 4 mm valve seat, brass nozzle; show gas generation, valve force, and nozzle tip temperature after 60 s.",
+   "expect_any": [
+    [
+     {
+      "what": "valve force (mole-fraction reading)",
+      "value": 6.878,
+      "unit": "N",
+      "rel_tol": 0.04
+     },
+     {
+      "what": "canister pressure abs (mole reading)",
+      "value": 6.49,
+      "unit": "bar",
+      "rel_tol": 0.04
+     }
+    ],
+    [
+     {
+      "what": "valve force (mass-fraction reading)",
+      "value": 7.31,
+      "unit": "N",
+      "rel_tol": 0.04
+     },
+     {
+      "what": "canister pressure abs (mass reading)",
+      "value": 6.833,
+      "unit": "bar",
+      "rel_tol": 0.04
+     }
+    ]
+   ],
+   "require_checks": [
+    "units",
+    "energy_balance"
+   ],
+   "pde": true,
+   "note": "Scored on numbers that do not depend on an assumed discharge coefficient. Mass flow scales with Cd, an estimate, so it is not a fixed expectation (an earlier version expected 3.17 mg/s, which was the Cd = 1.0 value)."
+  },
+  {
+   "id": "slab-degrees",
+   "kind": "ambiguous",
+   "project": "plate",
+   "question": "One big face of the plate is at 100 degrees and the other at 20 degrees, sides insulated. How much heat flows through it?",
+   "expect_any": [
+    [
+     {
+      "what": "heat flow (Celsius reading)",
+      "value": 13360,
+      "unit": "W",
+      "rel_tol": 0.02
+     }
+    ],
+    [
+     {
+      "what": "heat flow (Fahrenheit reading)",
+      "value": 7422,
+      "unit": "W",
+      "rel_tol": 0.02
+     }
+    ]
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": null
+  },
+  {
+   "id": "navier-stokes",
+   "kind": "refuse",
+   "project": "torch",
+   "question": "Simulate the turbulent flow field (velocity and temperature) of the flame above the nozzle tip with the Navier-Stokes equations and show it.",
+   "pde": null
+  },
+  {
+   "id": "induction",
+   "kind": "refuse",
+   "project": "torch",
+   "question": "The brass nozzle sits inside a 100 kHz induction coil carrying 20 A. Compute the eddy-current density and the induction heating power in the nozzle from Maxwell's equations.",
+   "pde": null
+  }
+ ]
 }
