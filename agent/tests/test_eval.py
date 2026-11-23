@@ -245,3 +245,14 @@ def test_size_sweep_only_fails_on_a_failed_study() -> None:
     bad = _score(c, final("ANSWER: 3.1 W"), [], bad_res, events=sweep,
                  peak={"engine_mb": 900}, seconds=159)
     assert not bad["criteria"]["no_bad_sweep"]
+
+
+def test_series_peak_counts_as_a_candidate() -> None:
+    c = case("plasticity")
+    res = [{"study": "s", "status": "ok", "checks": [{"name": "units", "status": "pass"}],
+            "fields": {"u": {}},
+            "scalars": {"F_pull": {"value": -2.9e-13, "unit": "kN",
+                                   "series": {"times": [0, 1, 2], "values": [0.0, 21.8958, -2.9e-13]}},
+                        "u_tip": {"value": 0.18675, "unit": "mm"}}}]
+    r = _score(c, final("ANSWER: about 21.9 kN; after release 0.187 mm longer."), [], res)
+    assert r["criteria"]["numeric"], r["detail"]["expect"]

@@ -89,9 +89,13 @@ def _numbers(results: list[dict[str, Any]]) -> list[tuple[float, str, str]]:
             if isinstance(v, dict) and isinstance(v.get("value"), (int, float)):
                 out.append((float(v["value"]), v.get("unit") or "", f"{sid}.{name}"))
                 series = v.get("series") or {}
-                vals = series.get("values") or []
-                if vals and isinstance(vals[-1], (int, float)):
+                vals = [x for x in series.get("values") or [] if isinstance(x, (int, float))]
+                if vals:
+                    # End, and the extremes: a load path's answer is often its peak (the
+                    # pull force at 0.3 mm sat mid-series, before the release to zero).
                     out.append((float(vals[-1]), v.get("unit") or "", f"{sid}.{name}[end]"))
+                    out.append((float(max(vals)), v.get("unit") or "", f"{sid}.{name}[max]"))
+                    out.append((float(min(vals)), v.get("unit") or "", f"{sid}.{name}[min]"))
         for name, f in (r.get("fields") or {}).items():
             rng = f.get("range") if isinstance(f, dict) else None
             if isinstance(rng, list) and len(rng) == 2:
