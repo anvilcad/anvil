@@ -1,0 +1,153 @@
+"""The engine API from CONTRACT.md section 6, as data.
+
+One table drives both the CLI subcommands and the MCP tools, so the two
+cannot drift apart. Adding a method to the contract means adding one entry
+here.
+
+Each argument has a kind:
+  str    plain string
+  int    integer
+  any    a JSON value if it parses as one, else the string (param values like "6 mm")
+  json   a JSON object/array: a literal, '@file' / a path to a .json file, or '-' for stdin
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class Arg:
+    name: str
+    kind: str = "str"
+    help: str = ""
+    required: bool = True
+
+
+@dataclass(frozen=True)
+class Method:
+    name: str  # JSON-RPC method, e.g. "study.validate"
+    help: str
+    args: tuple[Arg, ...] = field(default_factory=tuple)
+    # A free-form params object (contract leaves the shape open, e.g. geometry.measure, ui.*).
+    open_params: bool = False
+
+    @property
+    def group(self) -> str:
+        return self.name.split(".", 1)[0]
+
+    @property
+    def verb(self) -> str:
+        return self.name.split(".", 1)[1]
+
+    @property
+    def tool_name(self) -> str:
+        # MCP / Claude tool names allow [A-Za-z0-9_-] only.
+        return self.name.replace(".", "_")
+
+
+METHODS: tuple[Method, ...] = (
+    Method("project.new", "Create an empty project", (Arg("name", required=False),)),
+    Method("project.open", "Open a *.anvil.json project", (Arg("path", help="project file"),)),
+    Method("project.save", "Save the open project", (Arg("path", required=False),)),
+    Method("project.get", "Return the full project document"),
+    Method(
+        "param.set",
+        "Change a project parameter and rebuild geometry",
+        (Arg("name"), Arg("value", "any", "e.g. '6 mm'")),
+    ),
+    Method(
+        "feature.add",
+        "Append a feature to a part's history",
+        (
+            Arg("part"),
+            Arg("feature", "json", "feature object (contract section 9)"),
+            Arg("after", help="insert after this feature id", required=False),
+        ),
+    ),
+    Method(
+        "feature.update",
+        "Merge a patch into a feature in a part's history",
+        (Arg("part"), Arg("id"), Arg("patch", "json", "fields to merge")),
+    ),
+    Method("feature.delete", "Delete a feature", (Arg("part"), Arg("id"))),
+    Method("part.add", "Add a part", (Arg("id"), Arg("material", required=False))),
+    Method("part.delete", "Delete a part", (Arg("id"),)),
+    Method(
+        "region.set",
+        "Define or redefine a named region",
+        (Arg("name"), Arg("part"), Arg("select", help="selector, e.g. faces_of:h1")),
+    ),
+    Method("region.list", "List named regions"),
+    Method(
+        "geometry.tessellate",
+        "Display mesh for a part",
+        (Arg("part"), Arg("upto", help="feature id: geometry as of that feature", required=False)),
+    ),
+    Method(
+        "geometry.pick",
+        "What a face index is, and which regions contain it",
+        (Arg("part"), Arg("face_index", "int")),
+    ),
+    Method("geometry.measure", "Distances, areas, volumes, mass", open_params=True),
+    Method("study.put", "Store (create or replace) a study document", (Arg("study", "json"),)),
+    Method("study.list", "List studies"),
+    Method("study.get", "Return a study document", (Arg("id"),)),
+    Method("study.validate", "Check units, symbols and scope without solving", (Arg("id"),)),
+    Method("study.solve", "Solve a study (streams study.progress)", (Arg("id"),)),
+    Method("study.result", "Return a study's results document", (Arg("id"),)),
+    Method(
+        "study.field",
+        "Field mesh blob of one result quantity, base64",
+        (Arg("id"), Arg("quantity")),
+    ),
+    Method("materials.get", "All property rows of one material", (Arg("id"),)),
+    Method("materials.search", "Search the materials database", (Arg("q"),)),
+    Method(
+        "materials.put",
+        "Write one cited property row to the materials database",
+        (Arg("record", "json", "material_id, kind, property, value, unit, conditions, source"),),
+    ),
+    Method(
+        "ui.camera",
+        "Move the UI camera: {position?, target?, up?, fit?: part id or region}",
+        open_params=True,
+    ),
+    Method(
+        "ui.highlight",
+        "Highlight in the UI: {regions?, faces?:[{part, face_index}], color?, label?, clear?}",
+        open_params=True,
+    ),
+    Method("ui.select", "Set the UI selection: {regions? | faces?}", open_params=True),
+    Method(
+        "ui.show_result",
+        "Show a study result in the UI",
+        (Arg("study"), Arg("time", "any", "time in s or a unit string", required=False)),
+    ),
+    Method("ui.state", "Last selection and camera the UI reported"),
+)
+
+BY_NAME: dict[str, Method] = {m.name: m for m in METHODS}
+BY_TOOL: dict[str, Method] = {m.tool_name: m for m in METHODS}
+
+
+def json_schema(method: Method) -> dict[str, object]:
+    """JSON Schema for a method's params, used as the MCP tool input schema."""
+    if method.open_params:
+        return {"type": "object", "additionalProperties": True}
+    props: dict[str, object] = {}
+    for a in method.args:
+        if a.kind == "int":
+            props[a.name] = {"type": "integer", "description": a.help}
+        elif a.kind == "json":
+            props[a.name] = {"type": "object", "description": a.help}
+        elif a.kind == "any":
+            props[a.name] = {"description": a.help}
+        else:
+            props[a.name] = {"type": "string", "description": a.help}
+    return {
+        "type": "object",
+        "properties": props,
+        "required": [a.name for a in method.args if a.required],
+        "additionalProperties": False,
+    }

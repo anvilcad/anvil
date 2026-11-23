@@ -1,0 +1,623 @@
+"""Mock anvil engine for testing the agent layer before the real engine serves.
+
+Speaks the CONTRACT.md section 6/9 API over ws://127.0.0.1:7878 (or --port).
+It is deliberately small but not fake where the agent loop needs a real "no":
+
+- study.validate really parses every equation with sympy, resolves every symbol
+  in the contract's order (quantities, study parameters, constants, material
+  properties of the equation's region part; project parameters last, see
+  CONTRACT question in agent/README) and checks dimensions with pint.
+- study.solve really solves the algebraic system with sympy and reports
+  equation residuals, so a wrong study gets a wrong-but-honest answer.
+- ode/pde, geometry and field blobs are not implemented: they fail with
+  data.kind = "not_supported" and say it is the mock.
+
+Run: uv run --extra dev python dev/mock_engine.py [--port 7878] [--data DIR]
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import re
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any
+
+import pint
+import sympy
+from websockets.asyncio.server import ServerConnection, serve
+
+ureg = pint.UnitRegistry()
+
+FUNCS = {"exp", "log", "ln", "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "sinh",
+         "cosh", "tanh", "Abs", "Min", "Max", "pi"}
+FIELD_OPS = {"dt", "grad", "div", "laplacian", "dot", "sym_grad", "tr", "integral"}
+
+
+class RpcError(Exception):
+    def __init__(self, message: str, kind: str, data: dict[str, Any] | None = None,
+                 code: int = -32000) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.data = data or {}
+        self.code = code
+
+
+# ---------------------------------------------------------------- materials DB
+
+SEED = [
+    # Mock seed only. Values from common handbooks, recorded from memory and not
+    # verified, which is why source says so. The real engine owns the real seed.
+    ("brass-c360", "solid", "k", 115.0, "W/(m*K)", {"T": "293 K"}),
+    ("brass-c360", "solid", "rho", 8500.0, "kg/m**3", {"T": "293 K"}),
+    ("brass-c360", "solid", "cp", 380.0, "J/(kg*K)", {"T": "293 K"}),
+    ("butane", "fluid", "lhv", 45.7, "MJ/kg", {}),
+    ("butane", "fluid", "M", 58.12, "g/mol", {}),
+    ("air", "fluid", "cp", 1005.0, "J/(kg*K)", {"T": "300 K"}),
+]
+
+
+def open_db(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    db.execute("""create table if not exists properties(
+        id integer primary key, material_id text not null, kind text, property text not null,
+        value real not null, unit text not null, conditions text default '{}',
+        source text not null, added_by text not null, added_at real)""")
+    if db.execute("select count(*) from properties").fetchone()[0] == 0:
+        for mid, kind, prop, val, unit, cond in SEED:
+            db.execute("insert into properties(material_id,kind,property,value,unit,conditions,"
+                       "source,added_by,added_at) values(?,?,?,?,?,?,?,?,?)",
+                       (mid, kind, prop, val, unit, json.dumps(cond),
+                        "mock seed: handbook value from memory, unverified", "seed", time.time()))
+        db.commit()
+    return db
+
+
+def row_dict(r: sqlite3.Row) -> dict[str, Any]:
+    d = dict(r)
+    d["conditions"] = json.loads(d.get("conditions") or "{}")
+    return d
+
+
+# ---------------------------------------------------------------- units
+
+def to_quantity(v: Any) -> pint.Quantity:
+    if isinstance(v, dict):
+        return ureg.Quantity(float(v["value"]), v.get("unit", "1") or "1")
+    if isinstance(v, (int, float)):
+        return ureg.Quantity(float(v), "")
+    if isinstance(v, str):
+        q = ureg.parse_expression(v)
+        return q if isinstance(q, pint.Quantity) else ureg.Quantity(float(q), "")
+    raise ValueError(f"not a quantity: {v!r}")
+
+
+def unit_q(unit: str) -> pint.Quantity:
+    return ureg.Quantity(1.0, unit or "")
+
+
+class DimError(Exception):
+    pass
+
+
+def dims_of(e: sympy.Expr, table: dict[str, pint.Quantity]) -> pint.Quantity:
+    """Dimension of a sympy expression, carried as a magnitude-1 pint quantity in SI."""
+    if isinstance(e, sympy.Symbol):
+        return table[e.name]
+    if e.is_Number or e in (sympy.pi, sympy.E):
+        return ureg.Quantity(1.0, "")
+    if isinstance(e, sympy.Add):
+        parts = [dims_of(a, table) for a in e.args]
+        first = parts[0]
+        for a, p in zip(e.args, parts):
+            if p.dimensionality != first.dimensionality:
+                raise DimError(f"cannot add [{first.dimensionality}] and "
+                               f"[{p.dimensionality}] (term {a})")
+        return first
+    if isinstance(e, sympy.Mul):
+        out = ureg.Quantity(1.0, "")
+        for a in e.args:
+            out = out * dims_of(a, table)
+        return out
+    if isinstance(e, sympy.Pow):
+        b = dims_of(e.base, table)
+        if e.exp.is_Number:
+            return b ** float(e.exp)
+        ex = dims_of(e.exp, table)
+        if not (b.dimensionless and ex.dimensionless):
+            raise DimError(f"non-numeric exponent needs dimensionless base and exponent: {e}")
+        return ureg.Quantity(1.0, "")
+    if isinstance(e, sympy.Function):
+        if type(e).__name__ in ("Min", "Max", "Abs"):
+            parts = [dims_of(a, table) for a in e.args]
+            return parts[0]
+        for a in e.args:
+            if not dims_of(a, table).dimensionless:
+                raise DimError(f"argument of {type(e).__name__} must be dimensionless: {a}")
+        return ureg.Quantity(1.0, "")
+    raise DimError(f"unsupported expression node {type(e).__name__}: {e}")
+
+
+# ---------------------------------------------------------------- engine
+
+class Engine:
+    def __init__(self, data_dir: Path) -> None:
+        self.db = open_db(data_dir / "materials.db")
+        self.project: dict[str, Any] = {"contract_version": 0, "name": "untitled",
+                                        "parameters": {}, "parts": [], "regions": {},
+                                        "studies": []}
+        self.path: Path | None = None
+        self.studies: dict[str, dict[str, Any]] = {}
+        self.results: dict[str, dict[str, Any]] = {}
+        self.ui_state: dict[str, Any] = {"selection": [], "camera": None}
+        self.clients: set[ServerConnection] = set()
+
+    async def broadcast(self, method: str, params: dict[str, Any]) -> None:
+        msg = json.dumps({"jsonrpc": "2.0", "method": method, "params": params})
+        for ws in list(self.clients):
+            try:
+                await ws.send(msg)
+            except Exception:  # noqa: BLE001 - a dead client must not break others
+                self.clients.discard(ws)
+
+    # -- project
+    def _part(self, pid: str) -> dict[str, Any]:
+        for p in self.project["parts"]:
+            if p["id"] == pid:
+                return p
+        raise RpcError(f"no part {pid!r}", "validation")
+
+    async def project_new(self, p: dict[str, Any]) -> Any:
+        self.project = {"contract_version": 0, "name": p.get("name") or "untitled",
+                        "parameters": {}, "parts": [], "regions": {}, "studies": []}
+        self.path = None
+        self.studies, self.results = {}, {}
+        return self.project
+
+    async def project_open(self, p: dict[str, Any]) -> Any:
+        path = Path(p["path"]).expanduser()
+        if not path.is_file():
+            raise RpcError(f"no such project file: {path}", "validation")
+        self.project = json.loads(path.read_text())
+        self.path = path
+        self.studies, self.results = {}, {}
+        for rel in self.project.get("studies", []):
+            sp = path.parent / rel
+            if sp.is_file():
+                s = json.loads(sp.read_text())
+                self.studies[s["id"]] = s
+        await self.broadcast("project.changed", {"parts": [x["id"] for x in self.project["parts"]],
+                                                 "reason": "part"})
+        return {"name": self.project.get("name"), "path": str(path),
+                "parts": [x["id"] for x in self.project["parts"]],
+                "regions": list(self.project.get("regions", {})), "studies": list(self.studies)}
+
+    async def project_save(self, p: dict[str, Any]) -> Any:
+        path = Path(p["path"]) if p.get("path") else self.path
+        if path is None:
+            raise RpcError("project has no path; pass one", "validation")
+        path.write_text(json.dumps(self.project, indent=2))
+        self.path = path
+        return {"path": str(path)}
+
+    async def project_get(self, p: dict[str, Any]) -> Any:
+        return {**self.project, "study_documents": self.studies}
+
+    async def param_set(self, p: dict[str, Any]) -> Any:
+        self.project.setdefault("parameters", {})[p["name"]] = p["value"]
+        self.results.clear()
+        await self.broadcast("project.changed", {"parts": [x["id"] for x in self.project["parts"]],
+                                                 "reason": "param"})
+        return {"ok": True, "stale_studies": list(self.studies)}
+
+    async def feature_add(self, p: dict[str, Any]) -> Any:
+        part = self._part(p["part"])
+        f = dict(p["feature"])
+        f.setdefault("id", f"{f.get('op', 'f')[0]}{len(part['features']) + 1}")
+        part["features"].append(f)
+        await self.broadcast("project.changed", {"parts": [part["id"]], "reason": "feature"})
+        return {"id": f["id"]}
+
+    async def feature_update(self, p: dict[str, Any]) -> Any:
+        part = self._part(p["part"])
+        for f in part["features"]:
+            if f.get("id") == p["id"]:
+                f.update(p["patch"])
+                return {"id": f["id"]}
+        raise RpcError(f"no feature {p['id']!r}", "validation")
+
+    async def feature_delete(self, p: dict[str, Any]) -> Any:
+        part = self._part(p["part"])
+        part["features"] = [f for f in part["features"] if f.get("id") != p["id"]]
+        return {"ok": True}
+
+    async def part_add(self, p: dict[str, Any]) -> Any:
+        self.project["parts"].append({"id": p["id"], "material": p.get("material"),
+                                      "features": []})
+        return {"id": p["id"]}
+
+    async def part_delete(self, p: dict[str, Any]) -> Any:
+        self.project["parts"] = [x for x in self.project["parts"] if x["id"] != p["id"]]
+        return {"ok": True}
+
+    async def region_set(self, p: dict[str, Any]) -> Any:
+        self.project.setdefault("regions", {})[p["name"]] = {"part": p["part"],
+                                                             "select": p["select"]}
+        return {"ok": True}
+
+    async def region_list(self, p: dict[str, Any]) -> Any:
+        return self.project.get("regions", {})
+
+    async def geometry_tessellate(self, p: dict[str, Any]) -> Any:
+        raise RpcError("mock engine has no geometry kernel", "not_supported")
+
+    geometry_pick = geometry_measure = geometry_tessellate
+
+    # -- materials
+    async def materials_get(self, p: dict[str, Any]) -> Any:
+        rows = self.db.execute("select * from properties where material_id=? order by property",
+                               (p["id"],)).fetchall()
+        if not rows:
+            raise RpcError(f"no material {p['id']!r}", "validation")
+        return {"id": p["id"], "rows": [row_dict(r) for r in rows]}
+
+    async def materials_search(self, p: dict[str, Any]) -> Any:
+        q = f"%{p.get('q', '')}%"
+        rows = self.db.execute("select * from properties where material_id like ? or property "
+                               "like ? or kind like ? order by material_id, property",
+                               (q, q, q)).fetchall()
+        return {"rows": [row_dict(r) for r in rows]}
+
+    async def materials_put(self, p: dict[str, Any]) -> Any:
+        r = p["record"]
+        missing = [k for k in ("material_id", "property", "value", "unit", "source") if not r.get(k)
+                   and r.get(k) != 0]
+        if missing:
+            raise RpcError(f"record missing {missing}", "validation")
+        try:
+            unit_q(r["unit"])
+        except Exception as exc:  # noqa: BLE001
+            raise RpcError(f"unit {r['unit']!r} does not parse: {exc}", "validation") from exc
+        cur = self.db.execute(
+            "insert into properties(material_id,kind,property,value,unit,conditions,source,"
+            "added_by,added_at) values(?,?,?,?,?,?,?,?,?)",
+            (r["material_id"], r.get("kind", "solid"), r["property"], float(r["value"]), r["unit"],
+             json.dumps(r.get("conditions") or {}), r["source"], r.get("added_by", "user"),
+             time.time()))
+        self.db.commit()
+        return {"row_id": cur.lastrowid}
+
+    # -- ui
+    async def _ui(self, command: str, p: dict[str, Any]) -> Any:
+        await self.broadcast("ui.command", {"command": command, "args": p})
+        return {"ok": True}
+
+    async def ui_camera(self, p: dict[str, Any]) -> Any:
+        return await self._ui("camera", p)
+
+    async def ui_highlight(self, p: dict[str, Any]) -> Any:
+        return await self._ui("highlight", p)
+
+    async def ui_select(self, p: dict[str, Any]) -> Any:
+        return await self._ui("select", p)
+
+    async def ui_show_result(self, p: dict[str, Any]) -> Any:
+        return await self._ui("show_result", p)
+
+    async def ui_report(self, p: dict[str, Any]) -> Any:
+        self.ui_state = p
+        return {"ok": True}
+
+    async def ui_state_(self, p: dict[str, Any]) -> Any:
+        return self.ui_state
+
+    # -- studies
+    async def study_put(self, p: dict[str, Any]) -> Any:
+        s = p["study"]
+        if not isinstance(s, dict) or not s.get("id"):
+            raise RpcError("study needs an id", "validation")
+        self.studies[s["id"]] = s
+        self.results.pop(s["id"], None)
+        await self.broadcast("project.changed", {"parts": [], "reason": "study"})
+        return {"id": s["id"]}
+
+    async def study_list(self, p: dict[str, Any]) -> Any:
+        return [{"id": k, "question": v.get("question", ""),
+                 "solved": k in self.results} for k, v in self.studies.items()]
+
+    def _study(self, sid: str) -> dict[str, Any]:
+        if sid not in self.studies:
+            raise RpcError(f"no study {sid!r}; study.put it first", "validation")
+        return self.studies[sid]
+
+    async def study_get(self, p: dict[str, Any]) -> Any:
+        return self._study(p["id"])
+
+    def _material_props(self, region: str | None) -> dict[str, pint.Quantity]:
+        if not region:
+            return {}
+        part_id = region
+        regs = self.project.get("regions", {})
+        if region in regs:
+            part_id = regs[region]["part"]
+        part = next((x for x in self.project["parts"] if x["id"] == part_id), None)
+        if part is None or not part.get("material"):
+            return {}
+        out: dict[str, pint.Quantity] = {}
+        for r in self.db.execute("select * from properties where material_id=? order by id",
+                                 (part["material"],)):
+            out[r["property"]] = ureg.Quantity(r["value"], r["unit"])  # last row wins
+        return out
+
+    def _analyze(self, s: dict[str, Any]) -> dict[str, Any]:
+        errors: list[dict[str, Any]] = []
+        warnings: list[dict[str, Any]] = []
+        known: dict[str, pint.Quantity] = {}
+        units: dict[str, pint.Quantity] = {}
+        unknowns: list[str] = []
+
+        for q in s.get("quantities", []):
+            try:
+                units[q["name"]] = unit_q(q.get("unit", "1")).to_base_units()
+            except Exception as exc:  # noqa: BLE001
+                errors.append({"where": f"quantity {q.get('name')}", "message": f"bad unit: {exc}"})
+                continue
+            if q.get("kind", "scalar") != "scalar":
+                errors.append({"where": f"quantity {q['name']}", "kind": "not_supported",
+                               "message": "mock engine: field quantities are not supported"})
+            unknowns.append(q["name"])
+        for name, v in (s.get("parameters") or {}).items():
+            try:
+                known.setdefault(name, to_quantity(v))
+            except Exception as exc:  # noqa: BLE001
+                errors.append({"where": f"parameter {name}", "message": f"does not parse: {exc}"})
+        for c in s.get("constants", []):
+            name = c.get("name")
+            src = str(c.get("source") or "")
+            if not src:
+                warnings.append({"where": f"constant {name}",
+                                 "message": "no source; every physical constant needs one"})
+            try:
+                if "value" in c:
+                    known.setdefault(name, to_quantity(c["value"]))
+                elif src.startswith("materials:"):
+                    mid, _, prop = src[len("materials:"):].partition("#")
+                    r = self.db.execute("select * from properties where material_id=? and "
+                                        "property=? order by id desc", (mid, prop)).fetchone()
+                    if r is None:
+                        raise ValueError(f"{src} not in the materials DB")
+                    known.setdefault(name, ureg.Quantity(r["value"], r["unit"]))
+                else:
+                    raise ValueError("constant needs a value or a materials: source")
+            except Exception as exc:  # noqa: BLE001
+                errors.append({"where": f"constant {name}", "message": str(exc)})
+            if src.startswith("materials:") and "value" in c:
+                mid, _, prop = src[len("materials:"):].partition("#")
+                r = self.db.execute("select * from properties where material_id=? and property=?",
+                                    (mid, prop)).fetchone()
+                if r is None:
+                    warnings.append({"where": f"constant {name}",
+                                     "message": f"cites {src}, which is not in the materials DB"})
+        project_params: dict[str, pint.Quantity] = {}
+        for name, v in (self.project.get("parameters") or {}).items():
+            try:
+                project_params[name] = to_quantity(v)
+            except Exception:  # noqa: BLE001 - expressions between params: not in the mock
+                pass
+
+        eqs: list[tuple[dict[str, Any], sympy.Expr]] = []
+        for e in s.get("equations", []):
+            eid = e.get("id", "?")
+            kind = e.get("kind", "algebraic")
+            if kind != "algebraic":
+                errors.append({"where": f"equation {eid}", "kind": "not_supported",
+                               "message": f"mock engine: {kind} equations are not supported; "
+                                          "only algebraic"})
+                continue
+            text = e.get("expr", "")
+            parts = re.split(r"(?<![=<>!])=(?!=)", text)
+            if len(parts) != 2:
+                errors.append({"where": f"equation {eid}", "message": "needs exactly one '='"})
+                continue
+            names = set(re.findall(r"[A-Za-z_]\w*", text))
+            used_ops = names & FIELD_OPS
+            if used_ops:
+                errors.append({"where": f"equation {eid}", "kind": "not_supported",
+                               "message": f"field operators {sorted(used_ops)} in an algebraic "
+                                          "equation"})
+                continue
+            local = {n: sympy.Symbol(n) for n in names - FUNCS}
+            local.update({"ln": sympy.log, "pi": sympy.pi})
+            try:
+                lhs = sympy.parse_expr(parts[0], local_dict=local)
+                rhs = sympy.parse_expr(parts[1], local_dict=local)
+            except Exception as exc:  # noqa: BLE001
+                errors.append({"where": f"equation {eid}", "message": f"does not parse: {exc}"})
+                continue
+            mats = self._material_props(e.get("region"))
+            table: dict[str, pint.Quantity] = {}
+            unresolved = []
+            for sym in (lhs - rhs).free_symbols:
+                n = sym.name
+                if n in units:
+                    table[n] = units[n]
+                elif n in known:
+                    table[n] = unit_q(str(known[n].units)).to_base_units()
+                elif n in mats:
+                    known[n] = mats[n]
+                    table[n] = unit_q(str(mats[n].units)).to_base_units()
+                    warnings.append({"where": f"equation {eid}",
+                                     "message": f"{n} taken from the material of region "
+                                                f"{e.get('region')}"})
+                elif n in project_params:
+                    known[n] = project_params[n]
+                    table[n] = unit_q(str(project_params[n].units)).to_base_units()
+                else:
+                    unresolved.append(n)
+            if unresolved:
+                errors.append({"where": f"equation {eid}",
+                               "message": f"symbols resolve nowhere: {sorted(unresolved)}",
+                               "hint": "declare them as quantities, parameters or constants, or "
+                                       "give the equation a region whose part has that material "
+                                       "property"})
+                continue
+            try:
+                dl, dr = dims_of(lhs, table), dims_of(rhs, table)
+                if dl.dimensionality != dr.dimensionality:
+                    raise DimError(f"left side is [{dl.dimensionality}], right side is "
+                                   f"[{dr.dimensionality}]")
+            except DimError as exc:
+                errors.append({"where": f"equation {eid}", "kind": "units",
+                               "message": f"dimension mismatch: {exc}"})
+                continue
+            eqs.append((e, lhs - rhs))
+
+        if not errors and len(eqs) != len(unknowns):
+            errors.append({"where": "study", "message": f"{len(eqs)} equations for "
+                           f"{len(unknowns)} unknown quantities {unknowns}; the mock needs a "
+                           "square algebraic system"})
+        out_names = {o.get("quantity") for o in s.get("outputs", [])}
+        for n in out_names - set(units):
+            errors.append({"where": "outputs", "message": f"output {n!r} is not a quantity"})
+        return {"errors": errors, "warnings": warnings, "eqs": eqs, "known": known,
+                "units": units, "unknowns": unknowns}
+
+    async def study_validate(self, p: dict[str, Any]) -> Any:
+        a = self._analyze(self._study(p["id"]))
+        return {"id": p["id"], "valid": not a["errors"], "errors": a["errors"],
+                "warnings": a["warnings"]}
+
+    async def study_solve(self, p: dict[str, Any], ws: ServerConnection | None = None) -> Any:
+        s = self._study(p["id"])
+        a = self._analyze(s)
+        if a["errors"]:
+            raise RpcError(f"study {p['id']} does not validate", "validation",
+                           {"errors": a["errors"]})
+        asyncio.get_running_loop().create_task(self._solve(s, a))
+        return {"id": s["id"], "status": "running"}
+
+    async def _solve(self, s: dict[str, Any], a: dict[str, Any]) -> None:
+        sid = s["id"]
+        await self.broadcast("study.progress", {"id": sid, "fraction": 0.1,
+                                                "message": "substituting knowns (SI)"})
+        subs = {sympy.Symbol(n): q.to_base_units().magnitude for n, q in a["known"].items()}
+        syms = [sympy.Symbol(n) for n in a["unknowns"]]
+        exprs = [ex.subs(subs) for _, ex in a["eqs"]]
+        await self.broadcast("study.progress", {"id": sid, "fraction": 0.4,
+                                                "message": f"solving {len(exprs)} equations"})
+        result: dict[str, Any] = {"study": sid, "scalars": {}, "fields": {}, "checks": []}
+        try:
+            sols = await asyncio.to_thread(sympy.solve, exprs, syms, dict=True)
+            real = [sl for sl in sols if all(complex(v).imag == 0 for v in sl.values())
+                    and len(sl) == len(syms)]
+            if not real:
+                sl = sympy.nsolve(exprs, syms, [1.0] * len(syms), dict=True)[0]
+                real = [sl]
+            pos = [sl for sl in real if all(float(complex(v).real) > 0 for v in sl.values())]
+            chosen = (pos or real)[0]
+            note = None
+            if len(real) > 1:
+                note = f"{len(real)} real solutions; reported the first " + \
+                       ("all-positive one" if pos else "one")
+            disp = {o["quantity"]: o.get("display_unit") for o in s.get("outputs", [])}
+            qunits = {q["name"]: q.get("unit", "1") for q in s.get("quantities", [])}
+            for sym in syms:
+                si = float(complex(chosen[sym]).real)
+                q = ureg.Quantity(si, a["units"][sym.name].units)
+                unit = disp.get(sym.name) or qunits[sym.name]
+                v = q.to(unit)
+                result["scalars"][sym.name] = {"value": float(v.magnitude), "unit": unit}
+            worst = 0.0
+            for (e, ex), raw in zip(a["eqs"], exprs):
+                r = float(abs(complex(raw.subs(chosen))))
+                scale = max(abs(float(t.subs(chosen))) for t in sympy.Add.make_args(raw)) or 1.0
+                worst = max(worst, r / scale)
+            checks = [{"name": "equation_residual", "status": "pass" if worst < 1e-9 else "fail",
+                       "detail": f"max relative residual {worst:.2e}"}]
+            if note:
+                checks.append({"name": "uniqueness", "status": "warn", "detail": note})
+            for c in s.get("checks", []):
+                if c == "units":
+                    checks.append({"name": "units", "status": "pass",
+                                   "detail": "all equations dimensionally consistent"})
+                else:
+                    checks.append({"name": c, "status": "not_run",
+                                   "detail": "mock engine does not implement this check"})
+            result["checks"] = checks
+            result["status"] = "failed_checks" if any(c["status"] == "fail" for c in checks) \
+                else "ok"
+        except Exception as exc:  # noqa: BLE001
+            result["status"] = "error"
+            result["error"] = f"solver failed: {exc}"
+        self.results[sid] = result
+        await self.broadcast("study.progress", {"id": sid, "fraction": 1.0, "message": "done"})
+        await self.broadcast("study.done", {"id": sid, "status": result["status"]})
+
+    async def study_result(self, p: dict[str, Any]) -> Any:
+        self._study(p["id"])
+        if p["id"] not in self.results:
+            raise RpcError(f"study {p['id']} has no result; solve it (results are dropped when "
+                           "the study or a parameter changes)", "validation")
+        return self.results[p["id"]]
+
+    async def study_field(self, p: dict[str, Any]) -> Any:
+        raise RpcError("mock engine produces no fields", "not_supported")
+
+
+async def handler(engine: Engine, ws: ServerConnection) -> None:
+    engine.clients.add(ws)
+    try:
+        async for raw in ws:
+            try:
+                msg = json.loads(raw)
+            except json.JSONDecodeError:
+                await ws.send(json.dumps({"jsonrpc": "2.0", "id": None,
+                                          "error": {"code": -32700, "message": "parse error"}}))
+                continue
+            mid = msg.get("id")
+            method = msg.get("method", "")
+            fn_name = method.replace(".", "_")
+            if fn_name == "ui_state":
+                fn_name = "ui_state_"
+            fn = getattr(engine, fn_name, None) if "." in method else None
+            try:
+                if fn is None:
+                    raise RpcError(f"method not found: {method}", "internal", code=-32601)
+                result = await fn(msg.get("params") or {})
+                reply: dict[str, Any] = {"jsonrpc": "2.0", "id": mid, "result": result}
+            except RpcError as exc:
+                reply = {"jsonrpc": "2.0", "id": mid, "error": {
+                    "code": exc.code, "message": str(exc), "data": {"kind": exc.kind, **exc.data}}}
+            except KeyError as exc:
+                reply = {"jsonrpc": "2.0", "id": mid, "error": {
+                    "code": -32602, "message": f"missing param {exc}",
+                    "data": {"kind": "validation"}}}
+            except Exception as exc:  # noqa: BLE001
+                reply = {"jsonrpc": "2.0", "id": mid, "error": {
+                    "code": -32603, "message": repr(exc), "data": {"kind": "internal"}}}
+            if mid is not None:
+                await ws.send(json.dumps(reply))
+    finally:
+        engine.clients.discard(ws)
+
+
+async def amain(port: int, data: Path) -> None:
+    engine = Engine(data)
+    async with serve(lambda ws: handler(engine, ws), "127.0.0.1", port, max_size=None):
+        print(f"mock engine on ws://127.0.0.1:{port} (data {data})", flush=True)
+        await asyncio.Future()
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=7878)
+    ap.add_argument("--data", default=os.environ.get("ANVIL_DATA",
+                                                     str(Path(__file__).parent / "data")))
+    a = ap.parse_args()
+    asyncio.run(amain(a.port, Path(a.data)))

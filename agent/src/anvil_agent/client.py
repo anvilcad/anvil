@@ -1,0 +1,157 @@
+"""JSON-RPC 2.0 over WebSocket client for the anvil engine (CONTRACT.md section 6)."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from collections.abc import Callable
+from typing import Any
+
+from websockets.exceptions import WebSocketException
+from websockets.sync.client import ClientConnection, connect
+
+DEFAULT_URL = "ws://127.0.0.1:7878"
+
+Notify = Callable[[str, dict[str, Any]], None]
+
+
+class EngineError(Exception):
+    """A JSON-RPC error from the engine, or a transport failure (kind='transport')."""
+
+    def __init__(self, message: str, *, code: int = 0, kind: str = "internal", data: Any = None):
+        super().__init__(message)
+        self.code = code
+        self.kind = kind
+        self.data = data
+
+    def to_json(self) -> dict[str, Any]:
+        return {"code": self.code, "message": str(self), "kind": self.kind, "data": self.data}
+
+
+def engine_url(explicit: str | None = None) -> str:
+    return explicit or os.environ.get("ANVIL_ENGINE_URL") or DEFAULT_URL
+
+
+class EngineClient:
+    """One WebSocket connection. Notifications that arrive while waiting go to `on_notify`."""
+
+    def __init__(self, url: str | None = None, *, on_notify: Notify | None = None,
+                 timeout: float = 600.0) -> None:
+        self.url = engine_url(url)
+        self.on_notify = on_notify
+        self.timeout = timeout
+        self._ws: ClientConnection | None = None
+        self._next_id = 1
+        self.backlog: list[tuple[str, dict[str, Any]]] = []
+
+    def __enter__(self) -> EngineClient:
+        self.connect()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def connect(self) -> None:
+        if self._ws is not None:
+            return
+        try:
+            # Field blobs come back base64 in one message; the default 1 MiB cap is too small.
+            self._ws = connect(self.url, max_size=512 * 1024 * 1024, open_timeout=5)
+        except (OSError, WebSocketException, TimeoutError) as exc:
+            raise EngineError(
+                f"cannot reach the engine at {self.url}: {exc}", kind="transport"
+            ) from exc
+
+    def close(self) -> None:
+        if self._ws is not None:
+            self._ws.close()
+            self._ws = None
+
+    def _recv(self, timeout: float | None) -> dict[str, Any]:
+        assert self._ws is not None
+        try:
+            raw = self._ws.recv(timeout=timeout)
+        except TimeoutError:
+            raise
+        except WebSocketException as exc:
+            self._ws = None
+            raise EngineError(f"engine connection lost: {exc}", kind="transport") from exc
+        msg = json.loads(raw)
+        if not isinstance(msg, dict):
+            raise EngineError(f"engine sent a non-object message: {raw!r:.200}", kind="transport")
+        return msg
+
+    def _dispatch(self, msg: dict[str, Any]) -> None:
+        method = msg.get("method", "")
+        params = msg.get("params") or {}
+        self.backlog.append((method, params))
+        if self.on_notify:
+            self.on_notify(method, params)
+
+    def call(self, method: str, params: dict[str, Any] | None = None) -> Any:
+        self.connect()
+        assert self._ws is not None
+        req_id = self._next_id
+        self._next_id += 1
+        self._ws.send(json.dumps(
+            {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params or {}}
+        ))
+        deadline = time.monotonic() + self.timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise EngineError(f"{method}: no reply in {self.timeout:.0f} s", kind="transport")
+            try:
+                msg = self._recv(remaining)
+            except TimeoutError:
+                continue
+            if "id" not in msg or msg.get("id") is None:
+                self._dispatch(msg)
+                continue
+            if msg["id"] != req_id:
+                continue
+            if "error" in msg:
+                err = msg["error"] or {}
+                data = err.get("data")
+                kind = data.get("kind", "internal") if isinstance(data, dict) else "internal"
+                raise EngineError(
+                    err.get("message", "engine error"), code=err.get("code", 0), kind=kind, data=data
+                )
+            return msg.get("result")
+
+    def wait_for(self, method: str, match: Callable[[dict[str, Any]], bool],
+                 timeout: float | None = None) -> dict[str, Any]:
+        """Block until a notification `method` whose params satisfy `match` arrives."""
+        for m, p in self.backlog:
+            if m == method and match(p):
+                return p
+        self.connect()
+        deadline = time.monotonic() + (timeout or self.timeout)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise EngineError(f"no {method} notification in time", kind="transport")
+            try:
+                msg = self._recv(remaining)
+            except TimeoutError:
+                continue
+            if msg.get("id") is not None:
+                continue
+            self._dispatch(msg)
+            if msg.get("method") == method and match(msg.get("params") or {}):
+                return msg.get("params") or {}
+
+    def solve(self, study_id: str) -> dict[str, Any]:
+        """study.solve, then wait until the study is done, then return study.result.
+
+        The contract does not say whether study.solve replies when solving starts
+        or when it ends, so this handles both: if the reply already carries a final
+        status it is trusted, otherwise we wait for study.done.
+        """
+        self.backlog.clear()
+        reply = self.call("study.solve", {"id": study_id})
+        status = reply.get("status") if isinstance(reply, dict) else None
+        if status in (None, "running", "queued", "started"):
+            self.wait_for("study.done", lambda p: p.get("id") == study_id)
+        return self.call("study.result", {"id": study_id})  # type: ignore[no-any-return]

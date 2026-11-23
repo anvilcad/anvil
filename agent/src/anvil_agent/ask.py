@@ -1,0 +1,243 @@
+"""`anvil ask` and `anvil research`: claude -p sessions driving the engine through MCP.
+
+claude runs keyless (the logged-in CLI, no API key), with:
+- the anvil MCP server as its only MCP server (--strict-mcp-config),
+- no built-in tools for ask (--tools ""): no shell, no file writes, so it cannot
+  hand-edit a result; research additionally gets WebSearch and WebFetch,
+- no user/project settings or CLAUDE.md (--setting-sources "", neutral cwd), so
+  the house rules of whoever runs it do not leak into the engine's author.
+
+Its stream-json output is turned into progress events:
+  {"type": "text"|"tool_call"|"tool_result"|"final"|"error", ...}
+which the CLI prints and the agent service forwards to the UI.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+from .client import EngineClient, EngineError, engine_url
+
+Event = dict[str, Any]
+OnEvent = Callable[[Event], None]
+
+
+class AskError(Exception):
+    pass
+
+
+def contract_text() -> str:
+    explicit = os.environ.get("ANVIL_CONTRACT")
+    if explicit:
+        return Path(explicit).read_text()
+    for parent in Path(__file__).resolve().parents:
+        cand = parent / "docs" / "CONTRACT.md"
+        if cand.is_file():
+            return cand.read_text()
+    raise AskError("cannot find docs/CONTRACT.md; set ANVIL_CONTRACT")
+
+
+def prompt(name: str) -> str:
+    return resources.files("anvil_agent").joinpath("prompts", name).read_text()
+
+
+def mcp_config(url: str | None) -> str:
+    return json.dumps({"mcpServers": {"anvil": {
+        "type": "stdio",
+        "command": sys.executable,
+        "args": ["-m", "anvil_agent", "mcp"],
+        "env": {"ANVIL_ENGINE_URL": engine_url(url)},
+    }}})
+
+
+def _short(obj: Any, n: int = 300) -> str:
+    s = obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False)
+    return s if len(s) <= n else s[: n - 3] + "..."
+
+
+def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: str,
+               model: str | None, max_turns: int, on_event: OnEvent,
+               transcript: str | None = None) -> Event:
+    claude = shutil.which("claude")
+    if claude is None:
+        raise AskError("claude CLI not found on PATH")
+    allowed = ["mcp__anvil"] + [t for t in tools.split(",") if t]
+    cmd = [claude, "-p", user_prompt,
+           "--output-format", "stream-json", "--verbose",
+           "--system-prompt", system_prompt,
+           "--mcp-config", mcp_config(url), "--strict-mcp-config",
+           "--tools", tools,
+           "--allowedTools", *allowed,
+           "--setting-sources", "",
+           "--no-session-persistence",
+           "--max-turns", str(max_turns)]
+    if model:
+        cmd += ["--model", model]
+    final: Event = {"type": "error", "message": "claude produced no result"}
+    tlog = open(transcript, "w") if transcript else None  # noqa: SIM115
+    # A neutral cwd: no project CLAUDE.md, nothing to read or write by accident.
+    with tempfile.TemporaryDirectory(prefix="anvil-ask-") as cwd:
+        proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, bufsize=1)
+        assert proc.stdout is not None
+        names: dict[str, str] = {}
+        for line in proc.stdout:
+            if tlog:
+                tlog.write(line)
+                tlog.flush()
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            et = ev.get("type")
+            if et == "system" and ev.get("subtype") == "init":
+                servers = ev.get("mcp_servers") or []
+                bad = [s for s in servers if s.get("status") != "connected"]
+                on_event({"type": "init", "model": ev.get("model"),
+                          "mcp_servers": servers})
+                if bad:
+                    on_event({"type": "error", "message": f"MCP server not connected: {bad}"})
+            elif et == "assistant":
+                for block in (ev.get("message") or {}).get("content") or []:
+                    if block.get("type") == "text" and block.get("text", "").strip():
+                        on_event({"type": "text", "text": block["text"]})
+                    elif block.get("type") == "tool_use":
+                        names[block.get("id", "")] = block.get("name", "")
+                        on_event({"type": "tool_call",
+                                  "tool": block.get("name", "").removeprefix("mcp__anvil__"),
+                                  "input": block.get("input")})
+            elif et == "user":
+                content = (ev.get("message") or {}).get("content")
+                for block in content if isinstance(content, list) else []:
+                    if block.get("type") != "tool_result":
+                        continue
+                    body = block.get("content")
+                    if isinstance(body, list):
+                        body = "".join(b.get("text", "") for b in body if isinstance(b, dict))
+                    on_event({"type": "tool_result",
+                              "tool": names.get(block.get("tool_use_id", ""), "")
+                              .removeprefix("mcp__anvil__"),
+                              "is_error": bool(block.get("is_error")),
+                              "output": body})
+            elif et == "result":
+                final = {"type": "final", "text": ev.get("result", ""),
+                         "is_error": bool(ev.get("is_error")), "subtype": ev.get("subtype"),
+                         "num_turns": ev.get("num_turns"),
+                         "duration_ms": ev.get("duration_ms"),
+                         "cost_usd": ev.get("total_cost_usd")}
+        proc.wait()
+        err = proc.stderr.read() if proc.stderr else ""
+    if tlog:
+        tlog.close()
+    if proc.returncode != 0 and final.get("type") != "final":
+        final = {"type": "error", "message": f"claude exited {proc.returncode}: {err[-2000:]}"}
+    on_event(final)
+    return final
+
+
+def _console(json_out: bool, log: Callable[[str], None]) -> OnEvent:
+    def on_event(ev: Event) -> None:
+        if json_out:
+            print(json.dumps(ev, ensure_ascii=False), flush=True)
+            return
+        t = ev["type"]
+        if t == "init":
+            names = [f"{s.get('name')}:{s.get('status')}" for s in ev.get("mcp_servers", [])]
+            log(f"· claude {ev.get('model')} · mcp {', '.join(names)}")
+        elif t == "text":
+            log(f"· {ev['text'].strip()}")
+        elif t == "tool_call":
+            log(f"→ {ev['tool']} {_short(ev.get('input'), 200)}")
+        elif t == "tool_result":
+            mark = "✗" if ev["is_error"] else "←"
+            log(f"  {mark} {_short(ev.get('output') or '', 300)}")
+        elif t == "error":
+            log(f"! {ev['message']}")
+    return on_event
+
+
+def _preflight(url: str | None, project: str | None) -> None:
+    with EngineClient(url) as c:
+        if project:
+            path = Path(project)
+            c.call("project.open", {"path": str(path.resolve()) if path.exists() else project})
+        else:
+            c.call("project.get")
+
+
+def ask(question: str, *, url: str | None = None, project: str | None = None,
+        model: str | None = None, max_turns: int = 60, transcript: str | None = None,
+        on_event: OnEvent) -> Event:
+    _preflight(url, project)
+    system = prompt("ask.md").replace("{contract}", contract_text())
+    return run_claude(question, system, url=url, tools="", model=model, max_turns=max_turns,
+                      on_event=on_event, transcript=transcript)
+
+
+def research(question: str, *, url: str | None = None, model: str | None = None,
+             max_turns: int = 60, transcript: str | None = None, study: str | None = None,
+             on_event: OnEvent) -> Event:
+    with EngineClient(url) as c:
+        c.call("materials.search", {"q": ""})
+    q = question
+    if study:
+        q += (f"\n\nAlso propose substitute materials and/or a changed physical model for study "
+              f"`{study}` (read it with study_get) as a proposal; do not modify it.")
+    return run_claude(q, prompt("research.md"), url=url, tools="WebSearch,WebFetch",
+                      model=model, max_turns=max_turns, on_event=on_event,
+                      transcript=transcript)
+
+
+def extract_json_block(text: str) -> Any:
+    blocks = re.findall(r"```json\s*(.*?)```", text, re.S)
+    for b in reversed(blocks):
+        try:
+            return json.loads(b)
+        except json.JSONDecodeError:
+            continue
+    return None
+
+
+def _finish(final: Event, json_out: bool) -> int:
+    if final["type"] != "final":
+        return 1
+    if not json_out:
+        print(final["text"])
+        cost = final.get("cost_usd")
+        print(f"[{final.get('num_turns')} turns, {final.get('duration_ms', 0) / 1000:.0f} s"
+              + (f", ${cost:.2f} equivalent" if cost else "") + "]", file=sys.stderr)
+    return 1 if final.get("is_error") else 0
+
+
+def run_ask(question: str, *, url: str | None, project: str | None, model: str | None,
+            max_turns: int, transcript: str | None, json_out: bool,
+            log: Callable[[str], None]) -> int:
+    try:
+        final = ask(question, url=url, project=project, model=model, max_turns=max_turns,
+                    transcript=transcript, on_event=_console(json_out, log))
+    except (EngineError, AskError) as exc:
+        print(f"anvil: ask: {exc}", file=sys.stderr)
+        return 1
+    return _finish(final, json_out)
+
+
+def run_research(question: str, *, url: str | None, model: str | None, max_turns: int,
+                 transcript: str | None, study: str | None, json_out: bool,
+                 log: Callable[[str], None]) -> int:
+    try:
+        final = research(question, url=url, model=model, max_turns=max_turns,
+                         transcript=transcript, study=study, on_event=_console(json_out, log))
+    except (EngineError, AskError) as exc:
+        print(f"anvil: research: {exc}", file=sys.stderr)
+        return 1
+    return _finish(final, json_out)

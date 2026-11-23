@@ -1,0 +1,227 @@
+"""Command-line interface for anvil: a thin JSON-RPC client of the engine.
+
+Subcommands mirror CONTRACT.md section 6 one to one (`anvil study validate ID`
+calls `study.validate {id}`); they are generated from methods.METHODS.
+
+stdout carries only the result (indented JSON, or compact raw JSON with
+--json). Progress, notifications and errors go to stderr.
+
+Exit codes: 0 success, 1 the engine (or claude) reported an error or the
+connection failed, 2 usage error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any, NoReturn
+
+from . import __version__
+from .client import EngineClient, EngineError
+from .methods import BY_NAME, METHODS, Arg, Method
+from .summarize import summarize
+
+
+class _UsageError(Exception):
+    pass
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        raise _UsageError(message)
+
+
+def _parse_json_arg(text: str, name: str) -> Any:
+    if text == "-":
+        text = sys.stdin.read()
+    elif text.startswith("@"):
+        text = Path(text[1:]).read_text()
+    elif not text.lstrip().startswith(("{", "[")) and Path(text).is_file():
+        text = Path(text).read_text()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise _UsageError(f"{name}: not valid JSON ({exc})") from exc
+
+
+def _parse_any(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def build_params(method: Method, ns: argparse.Namespace) -> dict[str, Any]:
+    if method.open_params:
+        raw = getattr(ns, "params", None)
+        return _parse_json_arg(raw, "params") if raw else {}
+    params: dict[str, Any] = {}
+    for a in method.args:
+        val = getattr(ns, a.name, None)
+        if val is None:
+            continue
+        if a.kind == "json":
+            val = _parse_json_arg(val, a.name)
+        elif a.kind == "any":
+            val = _parse_any(val)
+        elif a.kind == "int":
+            val = int(val)
+        params[a.name] = val
+    return params
+
+
+def _add_arg(p: argparse.ArgumentParser, a: Arg) -> None:
+    kw: dict[str, Any] = {"help": a.help or None}
+    if a.kind == "int":
+        kw["type"] = int
+    if a.required:
+        p.add_argument(a.name, **kw)
+    else:
+        p.add_argument(f"--{a.name.replace('_', '-')}", dest=a.name, **kw)
+
+
+def _common(defaults: bool) -> argparse.ArgumentParser:
+    # Global flags are accepted before or after the subcommand. On subparsers the
+    # default is SUPPRESS so a flag given before the subcommand is not reset.
+    p = argparse.ArgumentParser(add_help=False)
+    d: dict[str, Any] = {} if defaults else {"default": argparse.SUPPRESS}
+    p.add_argument("--url", help="engine URL (default $ANVIL_ENGINE_URL or ws://127.0.0.1:7878)",
+                   **({"default": None} if defaults else d))
+    p.add_argument("--json", action="store_true", help="print the raw result as compact JSON", **d)
+    p.add_argument("-v", "--verbose", action="store_true", help="print every notification", **d)
+    p.add_argument("-q", "--quiet", action="store_true", help="suppress progress output", **d)
+    return p
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = _ArgumentParser(prog="anvil", description="Drive the anvil engine.",
+                             parents=[_common(True)])
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    leaf = [_common(False)]
+    sub = parser.add_subparsers(dest="group", required=True, parser_class=_ArgumentParser)
+
+    groups: dict[str, argparse._SubParsersAction[Any]] = {}
+    for m in METHODS:
+        if m.group not in groups:
+            gp = sub.add_parser(m.group, help=f"{m.group}.* methods")
+            groups[m.group] = gp.add_subparsers(dest="verb", required=True,
+                                                parser_class=_ArgumentParser)
+        vp = groups[m.group].add_parser(m.verb.replace("_", "-"), help=m.help, description=m.help,
+                                            parents=leaf)
+        vp.set_defaults(method=m.name)
+        if m.open_params:
+            vp.add_argument("params", nargs="?", help="params as JSON, @file, or - for stdin")
+        for a in m.args:
+            _add_arg(vp, a)
+        if m.name == "study.solve":
+            vp.add_argument("--no-wait", action="store_true",
+                            help="return the study.solve reply instead of waiting for the result")
+
+    cp = sub.add_parser("call", help="call any method by name with JSON params", parents=leaf)
+    cp.add_argument("method_name", metavar="METHOD")
+    cp.add_argument("params", nargs="?", help="params as JSON, @file, or - for stdin")
+
+    sub.add_parser("mcp", help="run the MCP server on stdio (for claude -p and other agents)", parents=leaf)
+
+    ap = sub.add_parser("ask", help="answer a question by writing and solving a study with claude -p", parents=leaf)
+    ap.add_argument("question")
+    ap.add_argument("--project", help="project file to open first")
+    ap.add_argument("--model", default=None, help="claude model alias (default: claude's default)")
+    ap.add_argument("--max-turns", type=int, default=60)
+    ap.add_argument("--transcript", help="write the raw stream-json transcript here")
+
+    rp = sub.add_parser("research", help="research material properties into the DB with claude -p", parents=leaf)
+    rp.add_argument("question", help="a material or a question")
+    rp.add_argument("--model", default=None)
+    rp.add_argument("--max-turns", type=int, default=60)
+    rp.add_argument("--transcript")
+    rp.add_argument("--study", help="study id to propose substitutes/model changes for")
+
+    sp = sub.add_parser("serve", help="run the agent service for the UI (agent.ask over WebSocket)", parents=leaf)
+    sp.add_argument("--host", default="127.0.0.1")
+    sp.add_argument("--port", type=int, default=7879)
+    return parser
+
+
+def _emit(result: Any, method: str, raw: bool) -> None:
+    if raw:
+        print(json.dumps(result, separators=(",", ":")))
+    else:
+        print(json.dumps(summarize(method, result), indent=2, ensure_ascii=False))
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except _UsageError as exc:
+        print(f"anvil: error: {exc}", file=sys.stderr)
+        return 2
+
+    def log(message: str) -> None:
+        if not args.quiet:
+            print(message, file=sys.stderr, flush=True)
+
+    def on_notify(method: str, params: dict[str, Any]) -> None:
+        if method == "study.progress":
+            frac = params.get("fraction")
+            pct = f"{100 * frac:5.1f}%" if isinstance(frac, (int, float)) else "     "
+            log(f"[{pct}] {params.get('id', '')}: {params.get('message', '')}")
+        elif method == "study.done":
+            log(f"[done ] {params.get('id', '')}: {params.get('status', '')}")
+        elif args.verbose:
+            log(f"<- {method} {json.dumps(params)}")
+
+    if args.group == "mcp":
+        from .mcp_server import serve_stdio
+
+        return serve_stdio(args.url)
+    if args.group in ("ask", "research"):
+        from .ask import run_ask, run_research
+
+        if args.group == "ask":
+            return run_ask(args.question, url=args.url, project=args.project, model=args.model,
+                           max_turns=args.max_turns, transcript=args.transcript,
+                           json_out=args.json, log=log)
+        return run_research(args.question, url=args.url, model=args.model,
+                            max_turns=args.max_turns, transcript=args.transcript,
+                            study=args.study, json_out=args.json, log=log)
+    if args.group == "serve":
+        from .service import serve
+
+        return serve(args.host, args.port, engine_url=args.url, log=log)
+
+    try:
+        if args.group == "call":
+            method_name = args.method_name
+            params = _parse_json_arg(args.params, "params") if args.params else {}
+        else:
+            method_name = args.method
+            params = build_params(BY_NAME[method_name], args)
+        if method_name == "project.open" and Path(params.get("path", "")).exists():
+            # The engine may run in another cwd; send it an absolute path.
+            params["path"] = str(Path(params["path"]).resolve())
+    except (_UsageError, OSError) as exc:
+        print(f"anvil: error: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        with EngineClient(args.url, on_notify=on_notify) as client:
+            if method_name == "study.solve" and not getattr(args, "no_wait", False):
+                result = client.solve(params["id"])
+                method_name = "study.result"
+            else:
+                result = client.call(method_name, params)
+    except EngineError as exc:
+        print(f"anvil: {method_name}: {exc.kind} error: {exc}", file=sys.stderr)
+        if exc.data is not None:
+            print(json.dumps(exc.data, indent=2), file=sys.stderr)
+        return 1
+    _emit(result, method_name, args.json)
+    if method_name == "study.result" and isinstance(result, dict):
+        if result.get("status") not in (None, "ok"):
+            log(f"anvil: study status is {result.get('status')!r}; see checks")
+    return 0

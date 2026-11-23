@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "anvil-agent"
+version = "0.1.0"
+description = "Drive the anvil engine from a CLI, an MCP server, and claude -p."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "Bogdan Stamenovic" }]
+dependencies = [
+  "websockets>=14",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0,<10",
+  "pytest-cov>=5.0,<8",
+  "ruff>=0.6,<1",
+  "mypy>=1.11,<3",
+  "pint>=0.24",
+  "sympy>=1.13",
+]
+
+[project.scripts]
+anvil = "anvil_agent.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/anvil_agent"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.mypy]
+python_version = "3.12"
+warn_unused_ignores = true
+warn_redundant_casts = true

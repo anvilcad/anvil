@@ -1,0 +1,22 @@
+{
+  "contract_version": 0,
+  "name": "torch",
+  "parameters": { "nozzle_d": "6 mm", "body_len": "120 mm", "orifice_d": "0.2 mm" },
+  "parts": [
+    {
+      "id": "nozzle",
+      "material": "brass-c360",
+      "features": [
+        {"op": "sketch", "id": "s1", "plane": "XY",
+         "shapes": [{"type": "circle", "r": "nozzle_d/2 + 2 mm"}]},
+        {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "30 mm"},
+        {"op": "hole", "id": "h1", "on": "e1.top", "d": "nozzle_d", "through": true}
+      ]
+    }
+  ],
+  "regions": {
+    "nozzle.bore":  {"part": "nozzle", "select": "faces_of:h1"},
+    "nozzle.outer": {"part": "nozzle", "select": "faces_of:e1.side"}
+  },
+  "studies": []
+}
