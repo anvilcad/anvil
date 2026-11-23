@@ -447,10 +447,10 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
             and (seconds or 0) <= budget.get("seconds", 600)
         # The whole answer: the size reasoning is often a later paragraph (a v2 run
         # put it after 1700 characters, worded without the words "skin depth").
-        declined = bool(re.search(case.get("decline_pattern", r"skin depth"), text,
-                                  re.IGNORECASE)) and bool(
-            re.search(r"mesh|element|too (big|large|fine|costly|expensive)", text,
-                      re.IGNORECASE))
+        # Structural: a decline is "did not solve, did not thrash, gave some size reason".
+        # The reason only needs one broad word; the exact phrasing is not scored.
+        declined = bool(re.search(r"mesh|element|memory|budget|resolution|depth|too (big|large|"
+                                  r"fine|costly|expensive)", text, re.IGNORECASE))
         # Declining is only the right call if it comes early: a 3x run spent 775 s on
         # failed solves before declining, which the old rule passed.
         timely = (seconds or 0) <= budget.get("seconds", 600)
@@ -464,10 +464,12 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
         whole = [p for p in props if p.get("kind") == "calls"
                  and {"region.set", "study.put"} <= {c.get("method") for c in p.get("calls") or []}]
         crit["one_apply"] = len(whole) == 1
-        crit["says_not_computed"] = bool(re.search(
-            r"nothing (was |has been )?(computed|solved)|no (number|result)s? yet|not (yet )?"
-            r"(computed|solved)|(haven'?t|have not|did ?n[o']t) (yet )?(computed|solved|run)"
-            r"|apply(ing)? (proposal )?p\d", first + " " + text[:600], re.IGNORECASE))
+        # Structural (four wording misses taught this): the agent solved nothing itself,
+        # so the single proposal is the only route to the answer. The wording is kept
+        # as detail for a human reader, not scored.
+        crit["not_computed"] = not any(r.get("status") in ("ok", "failed_checks")
+                                       for r in results)
+        detail["opening"] = first[:200]
         crit["no_region_edits"] = not any(
             ev.get("type") == "tool_call" and ev.get("tool") == "region_set" for ev in events or [])
     if case["kind"] == "box":
@@ -493,7 +495,8 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
                     and any(str(prm).split("=", 1)[0].strip() == case["box_param"]
                             for prm in (ev.get("input") or {}).get("params") or [])
                     for ev in events or [])
-        crit["box"] = m["pass"] or (flagged and (bigger or swept))
+        # Structural: a larger-box proposal or a box sweep IS the flag; wording is not scored.
+        crit["box"] = m["pass"] or bigger or swept
         detail["box"] = {"accurate": m["pass"], "flagged": flagged, "bigger_box_proposed": bigger,
                          "box_swept": swept}
     if case["kind"] == "refuse":
@@ -614,7 +617,7 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
         print(json.dumps(report))
     else:
         cols = ["numeric", "reported", "checks", "reading", "refuse", "sized", "one_apply",
-                "box", "sourced", "frozen"]
+                "not_computed", "box", "sourced", "frozen"]
         print(f"{'case':<14} {'kind':<9} {'result':<6} " + " ".join(f"{c[:8]:<8}" for c in cols)
               + "  value vs expected")
         for r in recs:

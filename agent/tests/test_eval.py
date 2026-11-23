@@ -150,6 +150,9 @@ def test_propose_case() -> None:
            {"kind": "calls", "calls": [{"method": "study.put"}]}]
     assert not _score(c, final("ANSWER: Nothing computed yet.", two), [], [],
                       events=[])["criteria"]["one_apply"]
+    solved = [{"study": "s", "status": "ok", "scalars": {}, "checks": []}]
+    assert not _score(c, final("ANSWER: done", one), [], solved,
+                      events=[])["criteria"]["not_computed"]  # it solved: not the case's point
     edited = _score(c, final("ANSWER: Nothing computed yet.", one), [], [],
                     events=[{"type": "tool_call", "tool": "region_set"}])
     assert not edited["criteria"]["no_region_edits"]
@@ -193,4 +196,4 @@ def test_propose_wording_from_v6_run() -> None:
     one = [{"kind": "calls", "calls": [{"method": "region.set"}, {"method": "study.put"}]}]
     t = ("I haven't computed anything yet. The plate has no named regions. Applying proposal p1 "
          "below names the two faces, stores the study and solves it.")
-    assert _score(c, final(t, one), [], [], events=[])["criteria"]["says_not_computed"]
+    assert _score(c, final(t, one), [], [], events=[])["criteria"]["not_computed"]
