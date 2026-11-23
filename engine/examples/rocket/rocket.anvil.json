@@ -1,0 +1,102 @@
+{
+  "contract_version": 0,
+  "name": "rocket",
+  "parameters": {
+    "r_c": "20 mm",
+    "l_c": "20 mm",
+    "r_t": "10 mm",
+    "z_t": "45 mm",
+    "eps_area": "8",
+    "z_e": "105 mm",
+    "wall": "5 mm"
+  },
+  "parts": [
+    {
+      "id": "nozzle",
+      "material": "copper-c110",
+      "features": [
+        {
+          "op": "sketch",
+          "id": "s1",
+          "plane": "XZ",
+          "shapes": [
+            {
+              "type": "polygon",
+              "points": [
+                [
+                  "r_c",
+                  "0 mm"
+                ],
+                [
+                  "r_c",
+                  "l_c"
+                ],
+                [
+                  "r_t",
+                  "z_t"
+                ],
+                [
+                  "r_t*eps_area**0.5",
+                  "z_e"
+                ],
+                [
+                  "r_t*eps_area**0.5 + wall",
+                  "z_e"
+                ],
+                [
+                  "r_t + wall",
+                  "z_t"
+                ],
+                [
+                  "r_c + wall",
+                  "l_c"
+                ],
+                [
+                  "r_c + wall",
+                  "0 mm"
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "op": "revolve",
+          "id": "r1",
+          "sketch": "s1",
+          "axis": "Z"
+        }
+      ]
+    }
+  ],
+  "regions": {
+    "nozzle.hot": {
+      "part": "nozzle",
+      "select": "faces_of:r1.side.0|faces_of:r1.side.1|faces_of:r1.side.2"
+    },
+    "nozzle.outer": {
+      "part": "nozzle",
+      "select": "faces_of:r1.side.4|faces_of:r1.side.5|faces_of:r1.side.6"
+    },
+    "nozzle.flange": {
+      "part": "nozzle",
+      "select": "faces_of:r1.side.7"
+    },
+    "nozzle.lip": {
+      "part": "nozzle",
+      "select": "faces_of:r1.side.3"
+    }
+  },
+  "studies": [
+    "studies/rocket-perf.json",
+    "studies/rocket-wall.json"
+  ],
+  "requirements": [
+    {
+      "id": "no_melt",
+      "kind": "performance",
+      "hard": true,
+      "text": "The copper wall stays below the C11000 solidus, 1065 degC (Copper Development Association, C11000 melting range 1065-1083 degC)",
+      "expr": "max(T, nozzle) <= 1065 degC"
+    }
+  ]
+}

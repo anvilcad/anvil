@@ -50,7 +50,8 @@ COORDS = {"x": sp.Symbol("x"), "y": sp.Symbol("y"), "z": sp.Symbol("z"), "t": sp
 NORMAL = sp.Symbol("n")  # outward unit normal, boundary expressions only
 REGION_PREFIX = "__region_"
 RESERVED = set(OPS) | set(MATH) | set(COORDS) | {"I", "n", "j", "inside", "volume", "area", "length", "mean",
-                                                 "equilibrium_T", "equilibrium_p", "equilibrium_X", "flux"}
+                                                 "equilibrium_T", "equilibrium_p", "equilibrium_X", "equilibrium_gamma",
+                                                 "equilibrium_M", "equilibrium_cp", "flux"}
 _PY_KEYWORDS = {"lambda", "in", "is", "as", "if", "or", "and", "not", "for", "def", "del", "from", "with", "pass"}
 
 
@@ -152,7 +153,7 @@ def _rewrite_mean(text: str) -> str:
 
 
 CHEM_PREFIX = "__chem_"
-_CHEM_FN = re.compile(r"\b(equilibrium_T|equilibrium_p|equilibrium_X)\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z]+)\s*"
+_CHEM_FN = re.compile(r"\b(equilibrium_T|equilibrium_p|equilibrium_X|equilibrium_gamma|equilibrium_M|equilibrium_cp)\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z]+)\s*"
                       r"(?:,\s*([A-Za-z0-9_()+\-]+)\s*)?\)")
 _CHEM_DOT = re.compile(r"\b([A-Za-z_]\w*)\.(T|p|X_[A-Za-z0-9_]+)\b")
 

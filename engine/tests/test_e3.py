@@ -327,3 +327,77 @@ def test_flux_of_hcurl_field_is_not_supported(tmp_path):
                        {"id": "qq", "kind": "algebraic", "expr": "q = flux(A, bar.top)"}]}
     v = StudyRun(p, s).validate()
     assert any(e["kind"] == "not_supported" and "H(curl)" in e["message"] for e in v["errors"]), v["errors"]
+
+
+def test_equilibrium_gamma_M_cp_ideal_gas_identity(tmp_path):
+    """Frozen gamma, molar mass and cp at the equilibrium composition of CH4/O2 (stoichiometric,
+    20 bar). Not a Cantera re-run: the ideal-gas identity gamma = cp/(cp - R/M) is evaluated in the
+    study grammar, so a wrong unit on M (g/mol) or cp (molar basis) fails it."""
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p._invalidate()
+    s = {"id": "props",
+         "constants": [{"name": "Ru", "value": "8.314462618 J/(mol*K)", "source": "CODATA 2018"}],
+         "quantities": [{"name": "gas", "kind": "mixture", "mechanism": "gri30.yaml",
+                         "composition": "CH4:1, O2:2", "T": "298.15 K", "p": "20 bar"},
+                        {"name": "Tc", "kind": "scalar", "unit": "K"},
+                        {"name": "g", "kind": "scalar", "unit": "1"},
+                        {"name": "M", "kind": "scalar", "unit": "g/mol"},
+                        {"name": "cp", "kind": "scalar", "unit": "J/(kg*K)"},
+                        {"name": "g_ideal", "kind": "scalar", "unit": "1"}],
+         "equations": [{"id": "tc", "kind": "algebraic", "expr": "Tc = equilibrium_T(gas, HP)"},
+                       {"id": "g", "kind": "algebraic", "expr": "g = equilibrium_gamma(gas, HP)"},
+                       {"id": "m", "kind": "algebraic", "expr": "M = equilibrium_M(gas, HP)"},
+                       {"id": "cp", "kind": "algebraic", "expr": "cp = equilibrium_cp(gas, HP)"},
+                       {"id": "gi", "kind": "algebraic", "expr": "g_ideal = cp/(cp - Ru/M)"}],
+         "checks": ["units"]}
+    r, res = run(p, s)
+    sc = {k: v["value"] for k, v in res["scalars"].items()}
+    record("equilibrium_gamma_M_cp", Tc_K=sc["Tc"], gamma=sc["g"], M_g_per_mol=sc["M"], cp=sc["cp"],
+           gamma_identity=sc["g_ideal"])
+    assert abs(sc["g"] - sc["g_ideal"]) < 1e-6 * sc["g"]
+    assert 15 < sc["M"] < 30 and 1.05 < sc["g"] < 1.35  # sanity range for hot CH4/O2 products
+    assert all(c["status"] == "pass" for c in res["checks"])
+
+
+def _rocket(tmp_path):
+    import shutil
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    src = pathlib.Path(__file__).resolve().parents[1] / "examples" / "rocket"
+    shutil.copytree(src, tmp_path / "rocket")
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p.open(str(tmp_path / "rocket" / "rocket.anvil.json"))
+    return p
+
+
+def test_rocket_performance_vs_cantera_expansion(tmp_path):
+    """Quasi-1D frozen-gamma nozzle (examples/rocket, rocket-perf) against Cantera's own isentropic
+    expansion from the same chamber equilibrium to the same exit pressure: frozen composition with
+    temperature-dependent cp (the model's assumption without constant gamma), and shifting
+    equilibrium (an upper bound). Not the same calculation: Cantera integrates h(s, p) directly."""
+    import math as m
+    from anvil_engine import chem  # noqa: F401  (imports ruamel before cantera)
+    import cantera as ct
+    p = _rocket(tmp_path)
+    r, res = run(p, p.studies["rocket-perf"])
+    sc = {k: v["value"] for k, v in res["scalars"].items()}
+    pe = sc["pe"] * 1e5
+    out = {}
+    for shifting in (False, True):
+        g = ct.Solution("gri30.yaml")
+        g.TPX = 298.15, 20e5, "CH4:1, O2:1.7046"
+        g.equilibrate("HP")
+        h0, s0 = g.enthalpy_mass, g.entropy_mass
+        g.SP = s0, pe
+        if shifting:
+            g.equilibrate("SP")
+        out[shifting] = (g.T, m.sqrt(2 * (h0 - g.enthalpy_mass)))
+    ve_fr, ve_sh = out[False][1], out[True][1]
+    record("rocket_perf", Tc=sc["Tc"], gamma=sc["g"], Me=sc["Me"], pe_bar=sc["pe"], ve=sc["ve"],
+           ve_cantera_frozen=ve_fr, ve_cantera_shifting=ve_sh, rel_vs_frozen=(sc["ve"] - ve_fr) / ve_fr,
+           Te=sc["Te"], Te_cantera_frozen=out[False][0], F_N=sc["F"], Isp_s=sc["Isp"], mdot=sc["mdot"])
+    assert sc["Me"] > 1  # the supersonic root of the area-Mach relation
+    assert abs(sc["ve"] - ve_fr) / ve_fr < 0.015
+    assert sc["ve"] < ve_sh

@@ -1,0 +1,243 @@
+{
+  "id": "rocket-wall",
+  "question": "How long can the uncooled copper nozzle (heat-sink wall, 5 mm) run at 20 bar before the gas-side wall starts to melt, and what thermal stress does the heating cause with the flange clamped? Burn 1.2 s.",
+  "parameters": {
+    "Pc": "20 bar",
+    "n_ox": "1.7046",
+    "T0": "293.15 K",
+    "e_z": {
+      "value": [
+        0,
+        0,
+        1
+      ],
+      "unit": ""
+    }
+  },
+  "constants": [
+    {
+      "name": "Ru",
+      "value": "8.314462618 J/(mol*K)",
+      "source": "CODATA 2018"
+    },
+    {
+      "name": "mu_g",
+      "value": "1.0112e-4 Pa*s",
+      "source": "Cantera 3.2 gri30 mixture-averaged viscosity at the chamber equilibrium (20 bar, O/F 3.4, 3449 K), computed 2026-11-23; update if Pc or O/F change"
+    },
+    {
+      "name": "Pr_g",
+      "value": "0.6017",
+      "source": "Cantera 3.2 gri30 frozen Prandtl number at the same chamber state, computed 2026-11-23"
+    }
+  ],
+  "definitions": [
+    {
+      "name": "Rg",
+      "expr": "Ru/M"
+    },
+    {
+      "name": "Dt",
+      "expr": "2*r_t"
+    },
+    {
+      "name": "h_t",
+      "expr": "0.026/Dt**0.2*mu_g**0.2*cp_g/Pr_g**0.6*(Pc/cstar)**0.8*(Dt/(1.5*r_t))**0.1"
+    },
+    {
+      "name": "h_g",
+      "expr": "h_t*(r_t/sqrt(x**2 + y**2))**1.8"
+    },
+    {
+      "name": "lam",
+      "expr": "E*nu/((1 + nu)*(1 - 2*nu))"
+    },
+    {
+      "name": "mu",
+      "expr": "E/(2*(1 + nu))"
+    },
+    {
+      "name": "eps",
+      "expr": "sym_grad(u)"
+    },
+    {
+      "name": "sig",
+      "expr": "lam*tr(eps)*I + 2*mu*eps - (3*lam + 2*mu)*alpha*(T - T0)*I"
+    },
+    {
+      "name": "dev",
+      "expr": "sig - tr(sig)/3*I"
+    },
+    {
+      "name": "vm",
+      "expr": "sqrt(3/2*tr(dot(dev, dev)))"
+    }
+  ],
+  "quantities": [
+    {
+      "name": "gas",
+      "kind": "mixture",
+      "mechanism": "gri30.yaml",
+      "composition": "CH4:1, O2:n_ox",
+      "T": "298.15 K",
+      "p": "Pc"
+    },
+    {
+      "name": "Tc",
+      "kind": "scalar",
+      "unit": "K"
+    },
+    {
+      "name": "g",
+      "kind": "scalar",
+      "unit": "1"
+    },
+    {
+      "name": "M",
+      "kind": "scalar",
+      "unit": "g/mol"
+    },
+    {
+      "name": "cp_g",
+      "kind": "scalar",
+      "unit": "J/(kg*K)"
+    },
+    {
+      "name": "cstar",
+      "kind": "scalar",
+      "unit": "m/s"
+    },
+    {
+      "name": "h_throat",
+      "kind": "scalar",
+      "unit": "kW/(m**2*K)"
+    },
+    {
+      "name": "T",
+      "kind": "field",
+      "unit": "K",
+      "region": "nozzle",
+      "initial": "293.15 K"
+    },
+    {
+      "name": "u",
+      "kind": "field",
+      "unit": "m",
+      "region": "nozzle",
+      "shape": "vector"
+    },
+    {
+      "name": "T_hot",
+      "kind": "scalar",
+      "unit": "K"
+    },
+    {
+      "name": "vm_hot",
+      "kind": "scalar",
+      "unit": "MPa"
+    }
+  ],
+  "equations": [
+    {
+      "id": "tc",
+      "kind": "algebraic",
+      "expr": "Tc = equilibrium_T(gas, HP)"
+    },
+    {
+      "id": "gam",
+      "kind": "algebraic",
+      "expr": "g = equilibrium_gamma(gas, HP)"
+    },
+    {
+      "id": "mm",
+      "kind": "algebraic",
+      "expr": "M = equilibrium_M(gas, HP)"
+    },
+    {
+      "id": "cpg",
+      "kind": "algebraic",
+      "expr": "cp_g = equilibrium_cp(gas, HP)"
+    },
+    {
+      "id": "cs",
+      "kind": "algebraic",
+      "expr": "cstar = sqrt(Rg*Tc/g)*((g + 1)/2)**((g + 1)/(2*(g - 1)))"
+    },
+    {
+      "id": "ht",
+      "kind": "algebraic",
+      "expr": "h_throat = h_t"
+    },
+    {
+      "id": "heat",
+      "kind": "pde",
+      "region": "nozzle",
+      "expr": "rho*cp*dt(T) = div(k*grad(T))"
+    },
+    {
+      "id": "stress",
+      "kind": "pde",
+      "region": "nozzle",
+      "expr": "0 = div(sig)",
+      "at": [
+        "0.5 s",
+        "1.2 s"
+      ]
+    },
+    {
+      "id": "th",
+      "kind": "algebraic",
+      "expr": "T_hot = mean(T, nozzle.hot)"
+    },
+    {
+      "id": "vmh",
+      "kind": "algebraic",
+      "region": "nozzle",
+      "expr": "vm_hot = mean(vm, nozzle.hot)"
+    }
+  ],
+  "boundary_conditions": [
+    {
+      "equation": "heat",
+      "on": "nozzle.hot",
+      "type": "flux",
+      "expr": "h_g*(Tc - T)"
+    },
+    {
+      "equation": "stress",
+      "on": "nozzle.flange",
+      "type": "dirichlet",
+      "expr": "0"
+    }
+  ],
+  "time": {
+    "end": "1.2 s",
+    "steps": 60
+  },
+  "solver": {
+    "mesh_size": "2.5 mm"
+  },
+  "outputs": [
+    {
+      "quantity": "T",
+      "viz": "heatmap",
+      "display_unit": "degC"
+    },
+    {
+      "quantity": "T_hot",
+      "viz": "series"
+    },
+    {
+      "quantity": "vm_hot",
+      "viz": "series"
+    },
+    {
+      "quantity": "h_throat",
+      "viz": "value"
+    }
+  ],
+  "checks": [
+    "units",
+    "energy_balance"
+  ]
+}

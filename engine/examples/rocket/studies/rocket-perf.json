@@ -1,0 +1,44 @@
+{
+  "id": "rocket-perf",
+  "question": "Chamber temperature, exit Mach, thrust and specific impulse of a 20 bar CH4/O2 thruster (O/F 3.4) with an area ratio 8 nozzle, frozen flow from the chamber equilibrium, sea level",
+  "parameters": {"Pc": "20 bar", "pa": "1.01325 bar", "n_ox": "1.7046"},
+  "constants": [
+    {"name": "Ru", "value": "8.314462618 J/(mol*K)", "source": "CODATA 2018"},
+    {"name": "g0", "value": "9.80665 m/s**2", "source": "standard gravity (CGPM 1901)"}
+  ],
+  "definitions": [
+    {"name": "Rg", "expr": "Ru/M"},
+    {"name": "At", "expr": "pi*r_t**2"},
+    {"name": "Ae", "expr": "At*eps_area"},
+    {"name": "fM", "expr": "1 + (g - 1)/2*Me**2"}
+  ],
+  "quantities": [
+    {"name": "gas", "kind": "mixture", "mechanism": "gri30.yaml", "composition": "CH4:1, O2:n_ox", "T": "298.15 K", "p": "Pc"},
+    {"name": "Tc", "kind": "scalar", "unit": "K"},
+    {"name": "g", "kind": "scalar", "unit": "1"},
+    {"name": "M", "kind": "scalar", "unit": "g/mol"},
+    {"name": "cstar", "kind": "scalar", "unit": "m/s"},
+    {"name": "mdot", "kind": "scalar", "unit": "kg/s"},
+    {"name": "Me", "kind": "scalar", "unit": "1", "guess": "3"},
+    {"name": "pe", "kind": "scalar", "unit": "bar"},
+    {"name": "Te", "kind": "scalar", "unit": "K"},
+    {"name": "ve", "kind": "scalar", "unit": "m/s"},
+    {"name": "F", "kind": "scalar", "unit": "N"},
+    {"name": "Isp", "kind": "scalar", "unit": "s"}
+  ],
+  "equations": [
+    {"id": "tc", "kind": "algebraic", "expr": "Tc = equilibrium_T(gas, HP)"},
+    {"id": "gam", "kind": "algebraic", "expr": "g = equilibrium_gamma(gas, HP)"},
+    {"id": "mm", "kind": "algebraic", "expr": "M = equilibrium_M(gas, HP)"},
+    {"id": "cs", "kind": "algebraic", "expr": "cstar = sqrt(Rg*Tc/g)*((g + 1)/2)**((g + 1)/(2*(g - 1)))"},
+    {"id": "md", "kind": "algebraic", "expr": "mdot = Pc*At/cstar"},
+    {"id": "am", "kind": "algebraic", "expr": "eps_area = 1/Me*(2/(g + 1)*fM)**((g + 1)/(2*(g - 1)))"},
+    {"id": "pe", "kind": "algebraic", "expr": "pe = Pc*fM**(-g/(g - 1))"},
+    {"id": "te", "kind": "algebraic", "expr": "Te = Tc/fM"},
+    {"id": "ve", "kind": "algebraic", "expr": "ve = Me*sqrt(g*Rg*Te)"},
+    {"id": "f", "kind": "algebraic", "expr": "F = mdot*ve + (pe - pa)*Ae"},
+    {"id": "isp", "kind": "algebraic", "expr": "Isp = F/(mdot*g0)"}
+  ],
+  "outputs": [{"quantity": "F", "viz": "value"}, {"quantity": "Isp", "viz": "value"}, {"quantity": "Tc", "viz": "value"}],
+  "checks": ["units"]
+}

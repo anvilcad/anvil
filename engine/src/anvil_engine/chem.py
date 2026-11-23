@@ -131,6 +131,13 @@ def equilibrium_value(m: Mixture, fn: str, mode: str, species: str | None = None
         return float(g.P)
     if fn == "equilibrium_X":
         return float(g.X[g.species_index(resolve_species(m.mechanism, species))])
+    # frozen properties at the equilibrium composition (what frozen-flow nozzle relations use)
+    if fn == "equilibrium_gamma":
+        return float(g.cp_mass / g.cv_mass)
+    if fn == "equilibrium_M":
+        return float(g.mean_molecular_weight) / 1000.0  # kg/mol
+    if fn == "equilibrium_cp":
+        return float(g.cp_mass)  # J/(kg K)
     raise StudyError(f"unknown chemistry function {fn!r}")
 
 
