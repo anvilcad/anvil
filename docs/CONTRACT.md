@@ -1111,6 +1111,33 @@ varies along a quantity: σy(T), k(T), cp(T), h(T).
     typed inline gets the missing-source validate warning.
   - Lists taken from a sourced vector constant do not get the warning.
 
+## 35. Segmented time grids (CR-24, accepted 2026-11-23)
+
+For processes with two time scales, such as a burn then a cool-down, a load
+then a hold, or a ramp then a dwell:
+
+```json
+"time": {"segments": [{"end": "1.2 s", "steps": 60},
+                      {"end": "60 s", "steps": 60},
+                      {"end": "3 h", "steps": 60}]}
+```
+
+- **Grid.** An alternative to `{end, steps}`. Each segment is uniform. The
+  `end` values are absolute times and strictly increasing.
+- **Scheme at boundaries.** BDF2 restarts with one backward-Euler step at
+  each segment boundary, so it stays second order without variable-step
+  coefficients.
+- **Output axis.** The concatenated grid. Everything that walks the time
+  grid follows it: transient PDEs, within-step Picard loops, the
+  plasticity driver path, `at` selection, time-dependent loads.
+- **Step-jump warning.** Validate warns when a segment's step is more than
+  20x the previous segment's ("step jumps 20 ms -> 180 s = 9000x; add an
+  intermediate segment"). The first steps after a change are where the
+  transient is fastest.
+- **`time_convergence` check** (optional, like `mesh_convergence`):
+  re-solves with every segment's step count doubled and compares the
+  study's scalar outputs. The engine builder reports whether it is built.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -1160,3 +1187,4 @@ varies along a quantity: σy(T), k(T), cp(T), h(T).
 - v0 r44 (2026-11-23): section 32: elastoplasticity (J2, isotropic hardening) as a constitutive block, with cutback, limit-load report and history in the memory estimate (CR-22).
 - v0 r45 (2026-11-23): section 32: t-dependent load path, no cutback on a time grid, limit-load message on ramps, history 10 doubles; section 33: bdf2 is the default time scheme.
 - v0 r46 (2026-11-23): section 34: interp() tables with clamp reporting (interp_range check) and sources (CR-23).
+- v0 r47 (2026-11-23): section 35: segmented time grids, BE restart at boundaries, step-jump warning, optional time_convergence check (CR-24).
