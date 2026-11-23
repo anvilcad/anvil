@@ -247,6 +247,25 @@ the face still exists.
 - `feature.add {part, feature, after?}` → `{id}` (engine assigns when absent);
   `feature.update {part, id, patch}` (merge); `feature.delete {part, id}`.
 
+**Sketch plane frames (CR-3).** build123d's own conventions, checked
+against build123d 0.13.0:
+
+| plane | x_dir | y_dir | normal |
+|---|---|---|---|
+| XY | (1,0,0) | (0,1,0) | (0,0,1) |
+| XZ | (1,0,0) | (0,0,1) | (0,-1,0) |
+| YZ | (0,1,0) | (0,0,1) | (1,0,0) |
+
+Local y = normal × x_dir everywhere, including face frames from
+`geometry.pick`.
+
+**Per-feature rebuild errors (CR-3).** A feature that fails to rebuild (e.g.
+its `on` face vanished after a parameter change) is skipped and the rest of
+the part still builds. Features depending on a skipped one may fail in turn.
+`geometry.tessellate` returns `errors: {"<feature id>": {kind, message}}` for
+the part. A `feature.add`/`feature.update` that fails on the new feature
+itself returns a JSON-RPC error and is not applied.
+
 **ui.\*** methods: `ui.camera {position?, target?, up?, fit?}` (fit = part id
 or region name), `ui.highlight {regions?, faces?:[{part, face_index}], color?, label?, clear?}`,
 `ui.select {regions? | faces?}`, `ui.show_result {study, time?}`. The engine
@@ -270,3 +289,4 @@ vectors such as displacement; the UI draws magnitude and may warp.
 - v0 (2026-11-23): first draft.
 - v0 r1 (2026-11-23): section 9, wire details requested by the app builder (CR-1): tessellate/pick shapes, face refs, feature shapes, ui.*, exact blob bytes, study.field, notification payloads.
 - v0 r2 (2026-11-23): tessellate returns region -> face_index map (CR-2, app builder).
+- v0 r3 (2026-11-23): sketch plane frames; per-feature rebuild errors (CR-3, app builder).
