@@ -893,6 +893,16 @@ Two forms are valid:
 `equilibrium_M(gas, MODE)` (the mean molar mass of the equilibrium
 mixture) and `equilibrium_cp(gas, MODE)`.
 
+## 26. r32 result shapes pinned (2026-11-23)
+
+- Modal mass participation lives on the field info:
+  `fields.<u>.participation = [{x, y, z} per mode]`, each a fraction of
+  the total mass.
+- Complex scalar `phase` is a plain number in radians. Clients convert it
+  for display.
+- Algebraic equations evaluated per mode come out like the eigenvalue:
+  `scalars.f = {value: <mode 1>, unit, modes: [all n]}`.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -928,3 +938,4 @@ mixture) and `equilibrium_cp(gas, MODE)`.
 - v0 r30 (2026-11-23): 23.4 cut depth goes into the material; until may name another part's face (CR-17).
 - v0 r31 (2026-11-23): section 24, vector literals inline and as parameters, plus predefined e_x/e_y/e_z.
 - v0 r32 (2026-11-23): section 25: eigen kind with modal mass fractions, Picard two-way coupling (relax/aitken), curl/cross, hcurl and complex fields with a reported gauge, explicit field step axis, chemistry gamma/M/cp (CR-18).
+- v0 r33 (2026-11-23): section 26, r32 result shapes: participation on the field, phase in radians, per-mode scalars.
