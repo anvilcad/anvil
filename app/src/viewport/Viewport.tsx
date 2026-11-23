@@ -48,7 +48,14 @@ function Scene() {
   const activePart = useStore((s) => s.activePart);
   const field = showResult && activeField ? fields[activeField] : null;
   // the field's region is a part id or a region name; that part is drawn as the heatmap instead
-  const fieldPart = field ? (project?.parts.some((p) => p.id === field.info.region) ? field.info.region : project?.regions[field.info.region]?.part) : null;
+  // a field's region is a part, a named region, or a list of either (multi-part domains, contract r15)
+  const fieldParts = new Set<string>();
+  if (field) {
+    for (const r of Array.isArray(field.info.region) ? field.info.region : [field.info.region]) {
+      if (project?.parts.some((p) => p.id === r)) fieldParts.add(r);
+      else if (project?.regions[r]?.part) fieldParts.add(project.regions[r].part);
+    }
+  }
   const failed = !!result && (result.status !== 'ok' || result.checks.some((c) => c.status === 'fail'));
   return (
     <>
@@ -58,7 +65,7 @@ function Scene() {
       <directionalLight position={[-250, 200, 80]} intensity={0.45} />
       <FloorGrid />
       <FrameMarks />
-      {Object.values(meshes).map((t) => <PartView key={t.part} tess={t} ghost={!!field && t.part === fieldPart} />)}
+      {Object.values(meshes).map((t) => <PartView key={t.part} tess={t} ghost={!!field && fieldParts.has(t.part)} />)}
       {field && <Suspense fallback={null}><ResultView field={field} failed={failed} /></Suspense>}
       <SketchLayer />
       <EdgeLayer />

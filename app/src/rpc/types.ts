@@ -36,7 +36,7 @@ export interface Study { id: string; question?: string; outputs?: { quantity: st
 export type CheckStatus = 'pass' | 'fail' | string;
 export interface Check { name: string; status: CheckStatus; detail?: string }
 /** Contract r32/r33: a field steps over times (transient) or over modes (eigen); participation is per mode for displacement fields. */
-export interface FieldInfo { region: string; unit: string; mesh: string; times: number[]; range: [number, number]; axis?: 'times' | 'modes'; modes?: number[]; participation?: { x: number; y: number; z: number }[] }
+export interface FieldInfo { region: string | string[]; unit: string; mesh: string; times: number[]; range: [number, number]; axis?: 'times' | 'modes'; modes?: number[]; participation?: { x: number; y: number; z: number }[] }
 /** A scalar: real (optionally one value per mode, r32) or complex {re, im, abs, phase in radians} (r33). */
 export type ScalarValue = { value: number; unit: string; modes?: number[] } | { re: number; im: number; abs: number; phase: number; unit: string; value?: undefined };
 export interface CouplingReport { loop: string[]; iterations: number; residuals: number[]; relax: number | string }
