@@ -681,6 +681,24 @@ given as unit strings with the value's dimension. A value with a range is a
 - The ask agent puts a range on every assumed constant. Research proposals
   may tighten ranges, citing sources.
 
+## 22. Evaluation times and partial-domain fields (CR-13, 2026-11-23)
+
+**`"at"` on a steady equation fed by a transient field.**
+`"at": ["60 s", ...]` names the times at which the steady equation is solved.
+- The default is the final time only. `"at": "all"` opts in to every
+  saved time.
+- A time that is not on the saved grid gets the field interpolated
+  linearly between the two nearest steps. The result's field `times` are
+  exactly the requested times.
+- Reason: solving quasi-static stress at all 121 steps of a torch run
+  peaked at over 5 GiB and was not what anyone asked for.
+
+**Fields on part of a shared mesh.** Coupled equations solve on the union
+mesh of their parts. A solved field used over parts where it was not solved
+reads as zero there, e.g. the die's electric potential feeding heat over
+die + pad + heatsink. Because that zero is silent physics, `validate`
+**warns** and names the parts where the field is taken as zero.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -708,3 +726,4 @@ given as unit strings with the value's dimension. A value with a range is a
 - v0 r22 (2026-11-23): section 11: agent.sweep, one-at-a-time sensitivity sweeps on scratch copies; summaries say they are not joint ranges (CR-ba-3).
 - v0 r23 (2026-11-23): section 20, feature.preview (CR-12, app builder).
 - v0 r24 (2026-11-23): section 21, declared ranges on estimates (CR-ba-4).
+- v0 r25 (2026-11-23): section 22, "at" evaluation times (CR-13), partial-domain fields read zero with a validate warning.
