@@ -50,3 +50,8 @@ export function phaseBlob(re: FieldBlob, im: FieldBlob): FieldBlob | null {
   return { ...re, values };
 }
 export { stepScalars };
+
+/** "box_w = 140 mm, wall = 2 mm" for a what-if result's overrides (contract r37). */
+export function whatIfText(overrides: Record<string, string | number> | undefined): string {
+  return Object.entries(overrides ?? {}).map(([k, v]) => `${k} = ${typeof v === 'number' ? fmtNum(v) : v}`).join(', ');
+}

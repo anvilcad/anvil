@@ -150,13 +150,13 @@ export function createEngine({ log = () => {} } = {}) {
       res.coupling = [{ loop: ['T', 'B'], iterations: 7, residuals: [1, 0.31, 0.083, 0.021, 0.0052, 0.0013, 3.1e-4], relax: 'aitken' }];
     }
   }
-  async function solveInBackground(id) {
+  async function solveInBackground(id, outId = id, overrides = null) {
     const st = studies[id];
       const steps = Math.max(1, Math.min(60, Number(st.time?.steps) || 1));
     const end = st.time?.end ? evaluate(String(st.time.end).replace(/\bs\b/, ''), {}).v : 0;
     const times = st.time ? Array.from({ length: steps + 1 }, (_, i) => (end * i) / steps) : [0];
-    for (let k = 1; k <= 5; k++) { await new Promise((r) => setTimeout(r, 120)); notify('study.progress', { id, fraction: k / 5, message: `mock step ${k}/5` }); }
-    const res = { study: id, status: 'failed_checks', scalars: {}, fields: {}, checks: [] };
+    for (let k = 1; k <= 5; k++) { await new Promise((r) => setTimeout(r, 120)); notify('study.progress', { id: outId, fraction: k / 5, message: `mock step ${k}/5` }); }
+    const res = { study: outId, status: 'failed_checks', scalars: {}, fields: {}, checks: [] };
     const outs = st.outputs?.length ? st.outputs : st.quantities.map((q) => ({ quantity: q.name }));
     for (const o of outs) {
       const q = field(st, o.quantity); if (!q) continue;
@@ -168,21 +168,22 @@ export function createEngine({ log = () => {} } = {}) {
       const components = q.components || 1;
       const [lo, hi] = components === 3 ? [0, 2] : [20, 400];
       const { values, range } = fakeField(tess, { times, lo, hi, components });
-      sections[`${id}/${q.name}`] = { tess, opts: { times, lo, hi, components } };
-      blobs[`${id}/${q.name}`] = encodeFieldBlob({ positions: tess.positions, indices: tess.indices, values, timeSteps: times.length, components }).toString('base64');
+      sections[`${outId}/${q.name}`] = { tess, opts: { times, lo, hi, components } };
+      blobs[`${outId}/${q.name}`] = encodeFieldBlob({ positions: tess.positions, indices: tess.indices, values, timeSteps: times.length, components }).toString('base64');
       res.fields[q.name] = { region: pid, unit, mesh: `fields/${q.name}.mesh.bin`, times, range };
     }
-    if (st.mock === 'modes' || st.mock === 'complex') mockShapes(st, res, id);
+    if (st.mock === 'modes' || st.mock === 'complex') mockShapes(st, res, outId);
     for (const c of st.checks || []) res.checks.push({ name: c, status: 'not_run', detail: 'mock engine runs no checks' });
     res.checks.unshift({ name: 'mock_not_physics', status: 'fail', detail: 'mock engine: fields and scalars are synthetic' });
     // contract 23.1 shape; the numbers are invented (the mock solves nothing) and say so in the method
     res.resources = { peak_rss: 412 * 2 ** 20, peak_rss_over_start: 96 * 2 ** 20, budget: 6 * 2 ** 30, method: 'mock (nothing was solved)', dofs: 0, elements: 0, wall_s: 0.4,
       per_equation: [{ equation: 'mock', elements: 0, method: 'mock (nothing was solved)', dofs: 0, estimate_bytes: 0 }] };
-    results[id] = res;
-    notify('study.done', { id, status: res.status });
+    if (overrides) { res.what_if = true; res.overrides = overrides; res.warnings = [...(res.warnings || []), 'mock: overrides are recorded, not applied to the fake numbers']; }
+    results[outId] = res;
+    notify('study.done', { id: outId, status: res.status });
   }
 
-  let annotations = [], annotationSnapshot = null;
+  let annotations = [], annotationSnapshot = null, whatIfSeq = 0;
   // contract 23.2. The mock evaluates only volume(<part>) against a volume
   // limit; every other expression reports not_run, saying so.
   const VOL = { 'mm**3': 1e-9, 'cm**3': 1e-6, 'm**3': 1, l: 1e-3, ml: 1e-6 };
@@ -311,8 +312,14 @@ export function createEngine({ log = () => {} } = {}) {
     'study.get': ({ id }) => { const s = studies[id]; if (!s) throw new RpcError(`no study "${id}"`); return s; },
     'study.validate': ({ id }) => { if (!studies[id]) throw new RpcError(`no study "${id}"`); return { id, valid: true, errors: [], warnings: ['mock engine: nothing was validated'] }; },
     // contract section 10: reply at start, finish with study.done
-    'study.solve': ({ id }) => {
+    'study.solve': ({ id, overrides }) => {
       if (!studies[id]) throw new RpcError(`no study "${id}"`);
+      // contract r37: a what-if goes to a scratch result id and never replaces the study's own result
+      if (overrides && Object.keys(overrides).length) {
+        const scratch = `${id}~whatif-${++whatIfSeq}`;
+        solveInBackground(id, scratch, overrides).catch((e) => log(`what-if ${scratch} failed: ${e.stack}`));
+        return { id: scratch, started: true, what_if: true };
+      }
       solveInBackground(id).catch((e) => { log(`solve ${id} failed: ${e.stack}`); results[id] = { study: id, status: 'error', error: e.message, scalars: {}, fields: {}, checks: [] }; notify('study.done', { id, status: 'error' }); });
       return { id, started: true };
     },

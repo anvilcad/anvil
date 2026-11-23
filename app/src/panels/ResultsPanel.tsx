@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, lazy, Suspense } from 'react';
-import { useStore, selectStudy, solveStudy, deleteStudy, setSection, fetchSection, clearProbes, type SectionState } from '../state/store';
+import { useStore, selectStudy, solveStudy, deleteStudy, setSection, fetchSection, clearProbes, backToModelResult, parentStudy, type SectionState } from '../state/store';
 import type { PlotSeries } from './Plot';
 import { ResourcesSection } from './Resources';
 import { FieldPicker, ModePicker, ModesSection, CouplingSection } from './ModalView';
-import { isModes, isComplexScalar, scalarText } from '../lib/results';
+import { isModes, isComplexScalar, scalarText, whatIfText } from '../lib/results';
 const Plot = lazy(() => import('./Plot').then((m) => ({ default: m.Plot })));
 import { rangeText } from './sweepText';
 const Sensitivity = lazy(() => import('./Sensitivity').then((m) => ({ default: m.Sensitivity })));
@@ -61,6 +61,12 @@ export function ResultsPanel() {
             {studies.map((s) => <option key={s.id} value={s.id}>{s.id}</option>)}
           </select>
         </label>
+        {result?.what_if && (
+          <span className="whatif-chip" title="A what-if solve: the study was solved with these parameter values on a copy. Nothing in the model changed.">
+            what if {whatIfText(result.overrides) || 'overrides'}
+            <button className="link" onClick={() => void backToModelResult()}>back to the model's result</button>
+          </span>
+        )}
         {active && (confirmDel
           ? <span className="confirm-del"><button className="ghost-btn danger is-armed" onClick={() => { setConfirmDel(false); void deleteStudy(active); }}>Delete {active} and its results</button><button className="ghost-btn" onClick={() => setConfirmDel(false)}>Keep</button></span>
           : <button className="icon-btn" aria-label={`Delete study ${active}`} title="Delete study" onClick={() => setConfirmDel(true)}><Icon name="trash" size={15} /></button>)}
@@ -280,10 +286,17 @@ export function ResultsDrawer() {
   return (
     <aside className="sheet drawer" aria-label="Result details">
       <header className="sheet-head drawer-head">
-        <h1>{result.study}</h1>
+        <h1>{result.what_if ? `${parentStudy(result.study)}, what if` : result.study}</h1>
         <button className="icon-btn" aria-label="Close details" title="Back to the model" onClick={() => useStore.setState({ resultsDrawer: false })}><Icon name="close" size={16} /></button>
       </header>
       <div className="drawer-body">
+        {result.what_if && (
+          <div className="whatif-banner" role="note">
+            <strong>What if {whatIfText(result.overrides) || 'the overrides'}</strong>
+            <span>A what-if solve on a copy: nothing in the model changed, and this is not the study's own result.</span>
+            <button className="ghost-btn" onClick={() => void backToModelResult()}>Back to the model's result</button>
+          </div>
+        )}
         {study?.question && <p className="study-q">{study.question}</p>}
         {flagged && (
           <div className="flag" role="alert">

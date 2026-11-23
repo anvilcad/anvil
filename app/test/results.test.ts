@@ -49,3 +49,11 @@ describe('readable mode and check summaries', () => {
     expect(passText(['units', 'energy_balance', 'mesh_convergence'])).toBe('All checks passed');
   });
 });
+
+import { whatIfText } from '../src/lib/results';
+describe('what-if labels', () => {
+  it('lists the overrides', () => {
+    expect(whatIfText({ box_w: '140 mm', n: 3 })).toBe('box_w = 140 mm, n = 3');
+    expect(whatIfText(undefined)).toBe('');
+  });
+});

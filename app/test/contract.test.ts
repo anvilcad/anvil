@@ -201,3 +201,15 @@ describe('extrude options (23.4, mock)', () => {
     await expect(pv({ through_all: true, mode: 'cut' })).rejects.toMatchObject({ kind: 'not_supported' });
   });
 });
+
+describe('what-if solves (r37, mock)', () => {
+  it('store a scratch result and leave the study\'s own result alone', async () => {
+    const r = await c.call<any>('study.solve', { id: 'mock-heat', overrides: { body_len: '140 mm' } });
+    expect(r.id).toMatch(/^mock-heat~whatif-\d+$/);
+    await new Promise<void>((res) => { const off = c.on('study.done', (p: any) => { if (p.id === r.id) { off(); res(); } }); });
+    const w = await c.call<any>('study.result', { id: r.id });
+    expect(w).toMatchObject({ what_if: true, overrides: { body_len: '140 mm' } });
+    const field = Object.keys(w.fields)[0];
+    expect((await c.call<any>('study.field', { id: r.id, quantity: field })).data_b64.length).toBeGreaterThan(100);
+  });
+});

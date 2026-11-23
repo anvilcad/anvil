@@ -55,6 +55,8 @@ interface State {
   studies: StudySummary[];
   progress: Record<string, { fraction: number; message?: string }>;
   activeStudy: string | null;
+  /** the result id actually loaded: the study's own, or a what-if scratch id <study>~whatif-<k> (r37) */
+  resultId: string | null;
   study: Study | null;
   result: Result | null;
   fields: Record<string, LoadedField>;
@@ -90,7 +92,7 @@ interface State {
 const initial: State = {
   client: null, status: 'closed', project: null, meshes: {}, scrub: {}, activePart: null,
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
-  studies: [], progress: {}, activeStudy: null, study: null, result: null, fields: {}, activeField: null,
+  studies: [], progress: {}, activeStudy: null, resultId: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, toasts: [], ask: [],
   probes: [], resultsDrawer: false, askDrawer: false, preview: { part: '', supported: true }, facePickHook: null, sweeps: {}, pickCycle: 0, edgeCandidate: null, measure: null, hoverEdge: null, edgeSel: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
@@ -357,7 +359,7 @@ export async function applyUiCommand(cmd: UiCommand) {
       break;
     }
     case 'show_result':
-      set({ activeStudy: a.study, showResult: true });
+      set({ activeStudy: parentStudy(a.study), showResult: true });
       await loadResult(a.study, { fit: false }); // an agent's own ui.camera wins
       if (typeof a.time === 'number') {
         const f = Object.values(get().fields)[0];
@@ -382,7 +384,7 @@ export async function refreshStudies() {
   } catch (e) { fail(e, 'listing studies'); }
 }
 export async function selectStudy(id: string) {
-  set({ activeStudy: id, result: null, fields: {}, activeField: null, timeIndex: 0, study: null });
+  set({ activeStudy: id, resultId: null, result: null, fields: {}, activeField: null, timeIndex: 0, study: null });
   try { const r = await rpc<any>('study.get', { id }); set({ study: (r?.study ?? r) as Study }); } catch { /* optional */ }
   const s = get().studies.find((x) => x.id === id);
   if (s?.has_result) await loadResult(id);
@@ -435,7 +437,8 @@ export async function loadResult(id: string, opts: { fit?: boolean } = {}) {
     set({ probes: [], sectionBlob: null });
     // transients open on the last time; mode results open on mode 1 (the lowest frequency)
     const modal = keep ? fields[keep].info.axis === 'modes' : false;
-    set({ activeStudy: id, result, fields, activeField: keep, timeIndex: modal ? 0 : Math.min(get().timeIndex, steps - 1) || steps - 1 });
+    // a what-if result (r37) belongs to its parent study: the parent stays selected, the scratch id is what was loaded
+    set({ activeStudy: parentStudy(id), resultId: id, result, fields, activeField: keep, timeIndex: modal ? 0 : Math.min(get().timeIndex, steps - 1) || steps - 1 });
     // the whole model stays in view when a result opens; the heatmap is on one part of it
     if (keep && opts.fit !== false) fitAll();
     if (!get().study || get().study?.id !== id) rpc<any>('study.get', { id }).then((r) => set({ study: (r?.study ?? r) as Study })).catch(() => {});
@@ -471,7 +474,8 @@ export function setSection(sec: SectionState | null) {
 }
 /** Ask the engine for the interior cut (contract r13 study.section). Called on release, not per frame. */
 export async function fetchSection() {
-  const { section, activeStudy, activeField } = get();
+  const { section, activeField } = get();
+  const activeStudy = get().resultId ?? get().activeStudy; // a what-if's interior is its own scratch result
   if (!section || !activeStudy || !activeField) return;
   const plane = sectionPlane(section);
   const key = `${activeStudy}/${activeField}/${plane.origin.join(',')}/${plane.normal.join(',')}`;
@@ -771,4 +775,15 @@ export function requestPreview(part: string, feature: Record<string, unknown> | 
     };
     if (pvInFlight) pvQueued = go; else void go();
   }, 120);
+}
+
+/** <study>~whatif-<k> belongs to <study> (contract r37). */
+export function parentStudy(id: string): string { const i = id.indexOf('~whatif-'); return i < 0 ? id : id.slice(0, i); }
+/** Leave a what-if result: show the study's own result again, or nothing if it has none. */
+export async function backToModelResult() {
+  const id = get().activeStudy;
+  if (!id) return;
+  const s = get().studies.find((x) => x.id === id);
+  if (s?.has_result) await loadResult(id);
+  else set({ result: null, resultId: null, fields: {}, activeField: null });
 }

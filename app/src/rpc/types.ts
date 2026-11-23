@@ -51,6 +51,9 @@ export interface Result {
   stale?: boolean;
   resources?: Resources;
   coupling?: CouplingReport[];
+  /** contract r37: a what-if solve, with the project parameter values it assumed */
+  what_if?: boolean;
+  overrides?: Record<string, string | number>;
 }
 
 /** Contract 23.1: what a solve cost. Bytes and seconds. */

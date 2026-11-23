@@ -533,3 +533,10 @@ button.part-swatch { border: 0; padding: 0; }
 .boundary { position: absolute; right: 16px; top: 16px; width: 320px; z-index: 6; display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; background: var(--panel-solid); border: 1px solid rgb(229 72 77 / .55); border-radius: var(--r-lg); color: #ffd1d2; font-size: 13px; }
 .mass-pct { margin-left: 6px; font-size: 12px; color: var(--text); font-variant-numeric: tabular-nums; }
 .mass-pair { color: var(--faint); }
+
+/* what-if results (contract r37): never mistaken for the model's own */
+.whatif-chip { display: inline-flex; align-items: center; gap: 8px; padding: 3px 10px; border-radius: 999px; border: 1px dashed #c39bff; color: #d8c2ff; font-size: 12.5px; white-space: nowrap; }
+.whatif-chip .link { color: var(--muted); background: none; border: 0; padding: 0; font: inherit; text-decoration: underline; cursor: pointer; }
+.whatif-banner { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; margin: 4px 0 10px; border: 1px dashed #c39bff; border-radius: 8px; background: rgb(195 155 255 / .07); font-size: 13px; color: var(--muted); }
+.whatif-banner strong { color: #d8c2ff; }
+.whatif-banner .ghost-btn { align-self: flex-start; }
