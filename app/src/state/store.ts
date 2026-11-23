@@ -162,12 +162,8 @@ async function onProjectChanged(p: { parts?: string[]; reason?: string; revision
   try {
     const project = await getProject();
     set({ project });
+    // contract r21: project.changed names every part whose geometry or consumed_by changed
     const parts = p.parts?.length ? [...p.parts] : project.parts.map((q) => q.id);
-    // a boolean on one part changes another part's consumed_by: refresh those too
-    for (const q of project.parts as any[]) {
-      const had = get().meshes[q.id]?.consumed_by ?? null;
-      if ((q.consumed_by ?? null) !== had && !parts.includes(q.id)) parts.push(q.id);
-    }
     await Promise.all(parts.filter((id) => project.parts.some((q) => q.id === id)).map(tessellatePart));
     set((s) => { const m = { ...s.meshes }; for (const id of Object.keys(m)) if (!project.parts.some((q) => q.id === id)) delete m[id]; return { meshes: m }; });
     // face indices may have shifted: re-pick the selection rather than trust it
@@ -645,19 +641,23 @@ export async function measurePick(mp: Omit<MeasurePick, 'pick' | 'edge'>) {
     } else {
       const [a, b] = picks;
       lines.push(`straight line between the picked points: ${fmtNumStore(len3(sub3(a.point, b.point)))} mm`);
-      const fa = a.pick?.frame, fb = b.pick?.frame;
-      if (a.pick && b.pick && a.part === b.part) {
-        const r = await rpc<any>('geometry.measure', { part: a.part, faces: [a.face_index, b.face_index] }).catch(() => null);
-        if (r?.distance) lines.push(`minimum distance between the faces (engine): ${fmtQtyStore(r.distance)}`);
+      const ref = (p: MeasurePick) => ({ part: p.part, ...(p.face_index !== undefined ? { face: p.face_index } : {}), ...(p.edge_index !== undefined ? { edge: p.edge_index } : {}) });
+      const r = await rpc<any>('geometry.measure', { a: ref(a), b: ref(b) }).catch(() => null);
+      if (r?.distance) lines.push(`minimum distance (engine): ${fmtQtyStore(r.distance)}`);
+      if (r?.angle !== undefined && r.angle !== null) lines.push(`angle (engine): ${typeof r.angle === 'string' ? r.angle : `${fmtNumStore(r.angle)} deg`}`);
+      if (!r) {
+        // older engine without two-entity measure (contract r19 item 4): same-part face distance, parallel-plane gap from frames
+        const fa = a.pick?.frame, fb = b.pick?.frame;
+        if (a.pick && b.pick && a.part === b.part) {
+          const rr = await rpc<any>('geometry.measure', { part: a.part, faces: [a.face_index, b.face_index] }).catch(() => null);
+          if (rr?.distance) lines.push(`minimum distance between the faces (engine): ${fmtQtyStore(rr.distance)}`);
+        }
+        if (fa && fb) {
+          const c = Math.abs(dot3(fa.normal, fb.normal));
+          lines.push(`angle between the faces: ${fmtNumStore(deg(Math.acos(Math.min(1, c))))} deg`);
+          if (c > 0.9999 && a.part !== b.part) lines.push(`gap between the parallel planes (from face frames): ${fmtNumStore(Math.abs(dot3(fa.normal, sub3(fb.origin, fa.origin))) * 1000)} mm`);
+        }
       }
-      if (fa && fb) {
-        const c = Math.abs(dot3(fa.normal, fb.normal));
-        lines.push(`angle between the faces: ${fmtNumStore(deg(Math.acos(Math.min(1, c))))} deg`);
-        if (c > 0.9999 && a.part !== b.part) lines.push(`gap between the parallel planes (from face frames): ${fmtNumStore(Math.abs(dot3(fa.normal, sub3(fb.origin, fa.origin))) * 1000)} mm`);
-      }
-      const la = a.edge?.line, lb = b.edge?.line;
-      if (la && lb) lines.push(`angle between the edges: ${fmtNumStore(deg(Math.acos(Math.min(1, Math.abs(dot3(la.dir, lb.dir)) / (len3(la.dir) * len3(lb.dir))))))} deg`);
-      if (a.part !== b.part && !(fa && fb)) lines.push('minimum distance across parts needs the engine (contract r19 item 4, pending)');
     }
     set({ measure: { picks, lines, partInfo, busy: false } });
   } catch (e) { fail(e, 'measure'); set({ measure: { picks, lines: [], busy: false } }); }

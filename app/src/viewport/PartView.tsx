@@ -270,7 +270,13 @@ function RevolveWidget({ tess, face, sketchId }: { tess: Tessellation; face: num
   const tris = useMemo(() => faceTriangles(tess, new Set([face])), [tess, face]);
   const c = useMemo(() => centroid(tris), [tris]);
   const [open, setOpen] = useState(false);
-  const [axis, setAxis] = useState<'X' | 'Y' | 'Z'>('Z');
+  const [axis, setAxis] = useState<string>('Z');
+  // lines drawn in this sketch can be the axis (contract r19 item 2): "<sketch>.line[k]"
+  const sketchFeat = useStore((s) => s.project?.parts.find((p) => p.id === tess.part)?.features.find((q) => q.id === sketchId));
+  const lineAxes = useMemo(() => {
+    const shapes = ((sketchFeat?.shapes as { type?: string }[] | undefined) ?? []);
+    return shapes.filter((x) => x.type === 'line').map((_, k) => `${sketchId}.line[${k}]`);
+  }, [sketchFeat, sketchId]);
   const [angle, setAngle] = useState('360');
   const knob = (ev: React.PointerEvent<HTMLSpanElement>) => {
     ev.stopPropagation(); ev.preventDefault();
@@ -300,9 +306,9 @@ function RevolveWidget({ tess, face, sketchId }: { tess: Tessellation; face: num
   return (
     <Html position={c} zIndexRange={[3, 0]} className="vp-edgeop">
       <form onSubmit={(e) => { e.preventDefault(); void go(); }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()}
-        title={`Revolves every closed profile of ${sketchId} about the ${axis} axis through the origin`}>
+        title={`Revolves every closed profile of ${sketchId} about ${axis.includes('.line[') ? `the sketch line ${axis}` : `the ${axis} axis through the origin`}`}>
         <span className="edgeop-unit">Revolve {sketchId} about</span>
-        <span className="seg">{(['X', 'Y', 'Z'] as const).map((a) => <button type="button" key={a} className={axis === a ? 'is-on' : ''} onClick={() => setAxis(a)}>{a}</button>)}</span>
+        <span className="seg">{['X', 'Y', 'Z', ...lineAxes].map((a) => <button type="button" key={a} className={axis === a ? 'is-on' : ''} onClick={() => setAxis(a)} title={a.includes('.line[') ? `the line ${a} drawn in this sketch` : `the ${a} axis through the origin`}>{a.includes('.line[') ? `line ${Number(a.match(/\[(\d+)\]/)![1]) + 1}` : a}</button>)}</span>
         <span className="edgeop-knob" onPointerDown={knob} title="Drag sideways (Shift: 1 degree steps)">°</span>
         <input aria-label="Revolve angle in degrees" value={angle} onChange={(e) => setAngle(e.target.value)} />
         <button type="submit" className="solid-btn">Revolve</button>

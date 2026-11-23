@@ -143,14 +143,9 @@ function PartHistory({ part, features, material, active }: { part: string; featu
   );
 }
 
-/**
- * Boolean with another part: adds {op:"boolean", tool, mode} to THIS part.
- * The engine builds parts in document order, so only parts listed before this
- * one can be the tool; the others are shown disabled with the reason.
- */
+/** Boolean with another part: adds {op:"boolean", tool, mode} to THIS part (the engine builds in dependency order, r21). */
 function CombineMenu({ part, onClose }: { part: string; onClose: () => void }) {
   const parts = useStore((s) => s.project?.parts ?? []);
-  const me = parts.findIndex((p) => p.id === part);
   const run = async (tool: string, mode: 'union' | 'cut' | 'intersect') => {
     const id = await addFeatureFromPanel(part, { op: 'boolean', tool, mode });
     if (id) onClose();
@@ -158,16 +153,12 @@ function CombineMenu({ part, onClose }: { part: string; onClose: () => void }) {
   return (
     <div className="combine">
       <p className="popover-note">Combine {part} with:</p>
-      {parts.filter((p) => p.id !== part).map((p) => {
-        const before = parts.findIndex((q) => q.id === p.id) < me;
-        return (
-          <div key={p.id} className={`combine-row ${before ? '' : 'is-off'}`}>
-            <span className="combine-name">{p.id}</span>
-            {before ? (['union', 'cut', 'intersect'] as const).map((m) => <button key={m} className="ghost-btn" onClick={() => void run(p.id, m)}>{m === 'union' ? 'Union' : m === 'cut' ? 'Cut away' : 'Intersect'}</button>)
-              : <span className="combine-why">comes after {part}; combine from {p.id} instead</span>}
-          </div>
-        );
-      })}
+      {parts.filter((p) => p.id !== part).map((p) => (
+        <div key={p.id} className="combine-row">
+          <span className="combine-name">{p.id}</span>
+          {(['union', 'cut', 'intersect'] as const).map((m) => <button key={m} className="ghost-btn" onClick={() => void run(p.id, m)}>{m === 'union' ? 'Union' : m === 'cut' ? 'Cut away' : 'Intersect'}</button>)}
+        </div>
+      ))}
       <button className="ghost-btn" onClick={onClose}>Cancel</button>
     </div>
   );
