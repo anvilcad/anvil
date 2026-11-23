@@ -745,6 +745,23 @@ Project-level `locks`: `[{target: "part:<id>" | "feature:<part>#<id>" | "param:<
 - The agent layer also refuses, in its own validation, any proposal that
   would change a locked target or break a hard requirement.
 
+**Methods (CR-16).**
+
+| Method | Reply / behaviour |
+|---|---|
+| `requirements.put {requirement: {id, text, expr?, kind, hard}}` | upserts by id |
+| `requirements.list` | `{requirements}` |
+| `requirements.delete {id}` | removes the requirement |
+| `requirements.eval` | `{status: [{id, status: pass\|fail\|warn\|not_run\|guidance, value?, detail?}]}`; `guidance` means the requirement has no `expr` |
+| `locks.set {target, locked: bool}` | `{locks}` |
+| `locks.list` | `{locks}` |
+
+- A connection is an agent connection if its `engine.hello` client is
+  `agent`. A connection that never sent hello is treated as `ui`.
+- The user applying a proposal is the user's own edit, so it is not
+  blocked by locks. The card warns before Apply. The agent layer must not
+  emit such proposals in the first place.
+
 ### 23.3 Annotations (draw to show the agent)
 
 `ui.annotations` (UI → engine, stored in the session, not the document):
@@ -827,3 +844,4 @@ records the model the `init` event reports. Earlier measurements used
 - v0 r26 (2026-11-23): section 23, from Bogdan: memory budget and iterative solvers, requirements and locks, annotations, extrude options plus sweep/loft, the agent model pinned to Opus 5.5.
 - v0 r27 (2026-11-23): 23.6 part display colours in the document (CR-14).
 - v0 r28 (2026-11-23): 23.3 snapshot transport via annotations.set/list (CR-15).
+- v0 r29 (2026-11-23): 23.2 requirement and lock methods, eval reply shape, agent-connection rule (CR-16).
