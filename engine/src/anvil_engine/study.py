@@ -651,11 +651,8 @@ class StudyRun:
                 if kind != "pde" or eigen is not None:
                     I.err(where, "plasticity is a constitutive option of a (non-eigen) pde")
                     continue
-                if len(parts) != 1:
-                    I.err(where, "plasticity on an equation spanning several parts: not_supported in v0 (one part, "
-                                 "one material)", kind="not_supported")
-                    continue
-                if not self._plastic_dims(plast, symtabs[parts[0]], where):
+                # several parts: each part's material resolves the block's names (E, sigma_y, ...)
+                if not all(self._plastic_dims(plast, symtabs[pt], where) for pt in parts):
                     continue
             self.eqs.append(eq_)
 
@@ -1653,20 +1650,29 @@ class StudyRun:
 
         pl = e.plast
         blk = pl["block"]
-        st = self._symtab_with(e.symtabs[e.parts[0]], {})
-        lw = Lowerer(st, e.unknown, f"equations.{e.id}.plasticity")
 
-        def low(k, default=None):
-            txt = blk.get(k, default)
-            if txt in (None, ""):
-                return None
-            lf = lw.lower(self._parse(str(txt), f"equations.{e.id}.plasticity.{k}").lhs)
-            if not lf.is_known:
-                raise NotSupported(f"plasticity {k} depends on the displacement", where=f"equations.{e.id}")
-            return lf.const[()] if lf.const.shape == () else lf.const
+        def spec_for(pt):
+            st = self._symtab_with(e.symtabs[pt], {})
+            lw = Lowerer(st, e.unknown, f"equations.{e.id}.plasticity")
 
-        spec = fem.PlasticSpec(low("E"), low("nu"), low("yield"), low("hardening", "0") if blk.get("hardening")
-                               not in (None, "") else 0, low("eigenstrain"), pl["increments"])
+            def low(k):
+                txt = blk.get(k)
+                if txt in (None, ""):
+                    return None
+                pk = self._parse(str(txt), f"equations.{e.id}.plasticity.{k}")
+                for n in pk.names:  # tables and the like named only inside the block
+                    if n not in lw.symtab:
+                        lw.symtab.update(self._material_overlay({n}, pt, f"equations.{e.id}.plasticity.{k}"))
+                lf = lw.lower(pk.lhs)
+                if not lf.is_known:
+                    raise NotSupported(f"plasticity {k} depends on the displacement", where=f"equations.{e.id}")
+                return lf.const[()] if lf.const.shape == () else lf.const
+
+            H = low("hardening")
+            return fem.PlasticSpec(low("E"), low("nu"), low("yield"), 0 if H is None else H, low("eigenstrain"),
+                                   pl["increments"])
+
+        spec = [(vm.part_tets[pt], spec_for(pt)) for pt in e.parts]
         try:
             S, rep, q = fem.solve_plastic(P, spec, prog)
         except StudyError:

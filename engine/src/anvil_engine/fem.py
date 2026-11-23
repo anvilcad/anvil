@@ -1284,7 +1284,7 @@ def _T(a):
     return np.moveaxis(a, (-2, -1), (0, 1))
 
 
-def solve_plastic(P: Problem, spec: PlasticSpec, prog=None) -> tuple[Solution, dict, dict]:
+def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
     """J2 plasticity on the equation's parts. P is the equation compiled with the
     ELASTIC stress in place of the J2 stress, so loads, tractions, Dirichlet
     values and every other term come from the generic assembler unchanged.
@@ -1312,6 +1312,15 @@ def solve_plastic(P: Problem, spec: PlasticSpec, prog=None) -> tuple[Solution, d
         raise StudyError(f"plastic history needs about {hist_bytes / 2**30:.2f} GiB at {nel * nq} quadrature points, "
                          f"over the {avail / 2**30:.2f} GiB left in the memory budget; use a coarser mesh_size", "budget")
     asm.slog.estimate = max(asm.slog.estimate, hist_bytes)
+    # one material spec per part: [(element ids, PlasticSpec)]; a bare spec covers every element
+    specs = spec if isinstance(spec, list) else [(tets, spec)]
+    spec = specs[0][1]  # increments and the like are equation-wide
+    pos = {int(t_): i for i, t_ in enumerate(tets)}
+    masks = []
+    for els, sp_ in specs:
+        m_ = np.zeros(len(tets), dtype=bool)
+        m_[[pos[int(t_)] for t_ in np.asarray(els)]] = True
+        masks.append((m_[:, None], sp_))
     xq = pb.global_coordinates().value  # (3, nel, nq)
     wq = np.asarray(pb.dx)  # quadrature weights x |J|: volume per point
     vol = float(wq.sum())
@@ -1329,17 +1338,22 @@ def solve_plastic(P: Problem, spec: PlasticSpec, prog=None) -> tuple[Solution, d
 
     def params(t, tindex, lam_f):
         ctx.tindex = tindex
-        E_, nu_ = qp(spec.E, t), qp(spec.nu, t)
+        E_, nu_, sy_, H_ = (np.zeros((nel, nq)) for _ in range(4))
+        es = None
+        for m_, sp_ in masks:
+            E_ = np.where(m_, qp(sp_.E, t), E_)
+            nu_ = np.where(m_, qp(sp_.nu, t), nu_)
+            sy_ = np.where(m_, qp(sp_.sy, t), sy_)
+            H_ = np.where(m_, qp(sp_.H, t), H_)
+            if sp_.eigen is not None:
+                es = np.zeros((nel, nq, 3, 3)) if es is None else es
+                for i in range(3):
+                    for j in range(3):
+                        if sp.sympify(sp_.eigen[i, j]) != 0:
+                            es[..., i, j] = np.where(m_, qp(sp_.eigen[i, j], t), es[..., i, j])
         lam_ = E_ * nu_ / ((1 + nu_) * (1 - 2 * nu_))
         mu_ = E_ / (2 * (1 + nu_))
-        sy_, H_ = qp(spec.sy, t), qp(spec.H, t)
-        es = None
-        if spec.eigen is not None:
-            es = np.zeros((nel, nq, 3, 3))
-            for i in range(3):
-                for j in range(3):
-                    if sp.sympify(spec.eigen[i, j]) != 0:
-                        es[..., i, j] = qp(spec.eigen[i, j], t)
+        if es is not None:
             es = es * lam_f
         return lam_, mu_, sy_, H_, es
 
@@ -1384,7 +1398,7 @@ def solve_plastic(P: Problem, spec: PlasticSpec, prog=None) -> tuple[Solution, d
 
     # K_el changes only when E or nu read a field or t; otherwise assemble it once (it was rebuilt on
     # every Newton call and every increment's stiffness check: 216 s for a 2078-dof bar)
-    el_varies = any(sp.sympify(x).free_symbols for x in (spec.E, spec.nu))
+    el_varies = any(sp.sympify(x).free_symbols for _m, sp_ in masks for x in (sp_.E, sp_.nu))
     kel_cache: dict = {}
 
     def k_el(prm, key=None):

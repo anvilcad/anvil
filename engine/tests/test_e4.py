@@ -435,3 +435,66 @@ def test_interp_conductivity_kirchhoff(tmp_path):
     assert abs(Tm - Tm_exact) < 0.05
     assert rc[0]["status"] == "pass"
     assert rc2[0]["status"] == "warn" and 0.05 < rc2[0]["value"] < 0.5 and abs(rc2[0]["x_max"] - 600) < 1e-6
+
+
+def test_plasticity_two_parts_in_series(tmp_path):
+    """Contract section 32 on a multi-part equation: two quarter bars in series (A yields, B stays
+    elastic), the block's names resolved per part (here via inside()). The same stress runs through
+    both: d = L_A (s/E + (s - sy)/H) + L_B s/E. Not exactly homogeneous at the joint (A's plastic flow is
+    incompressible, B contracts elastically), so the tolerance is 1 % and the deviation is recorded."""
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p.doc = {"contract_version": 0, "name": "series", "parameters": {"a": "5 mm", "L": "50 mm"}, "studies": [],
+             "parts": [
+                 {"id": "a", "material": "steel-304", "features": [
+                     {"op": "sketch", "id": "s1", "shapes": [{"type": "rect", "w": "a", "h": "a", "c": ["a/2", "a/2"]}]},
+                     {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "L"}]},
+                 {"id": "b", "material": "steel-304", "features": [
+                     {"op": "sketch", "id": "s1", "shapes": [{"type": "rect", "w": "a", "h": "a", "c": ["a/2", "a/2"]}]},
+                     {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "L"},
+                     {"op": "transform", "id": "t1", "translate": ["0 mm", "0 mm", "L"]}]}],
+             "regions": {}}
+    p._invalidate()
+    reg = {}
+    for pid in ("a", "b"):
+        for i, f in enumerate(p.built(pid).faces):
+            c = f.center()
+            for nm, ok in (("x0", abs(c.X) < 1e-9), ("y0", abs(c.Y) < 1e-9), ("bottom", abs(c.Z) < 1e-9),
+                           ("top", abs(c.Z - 0.1) < 1e-9)):
+                if ok:
+                    reg.setdefault(f"{pid}.{nm}", {"part": pid, "select": f"face:{i}"})
+    p.doc["regions"] = reg
+    p._invalidate()
+    s = {"id": "ser", "parameters": {"Ey": "200 GPa", "sya": "250 MPa", "syb": "2000 MPa", "Hh": "2 GPa",
+                                     "d": "0.2 mm"},
+         "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": ["a", "b"], "shape": "vector"},
+                        {"name": "F", "kind": "scalar", "unit": "N"},
+                        {"name": "epa", "kind": "scalar", "unit": "1"}, {"name": "epb", "kind": "scalar", "unit": "1"}],
+         "equations": [{"id": "el", "kind": "pde", "region": ["a", "b"], "expr": "0 = div(sp)", "solve_for": "u",
+                        "plasticity": {"stress": "sp", "E": "Ey", "nu": "0.3",
+                                       "yield": "inside(a)*sya + inside(b)*syb", "hardening": "Hh",
+                                       "increments": 10, "outputs": {"plastic_strain": "ep"}}},
+                       {"id": "f", "kind": "algebraic", "expr": "F = dot(flux(u, b.top), e_z)"},
+                       {"id": "ma", "kind": "algebraic", "expr": "epa = mean(ep, a)"},
+                       {"id": "mb", "kind": "algebraic", "expr": "epb = mean(ep, b)"}],
+         "boundary_conditions": [
+             {"equation": "el", "on": pt + ".x0", "type": "dirichlet", "expr": "[0, 0, 0]", "components": ["x"]}
+             for pt in ("a", "b")] + [
+             {"equation": "el", "on": pt + ".y0", "type": "dirichlet", "expr": "[0, 0, 0]", "components": ["y"]}
+             for pt in ("a", "b")] + [
+             {"equation": "el", "on": "a.bottom", "type": "dirichlet", "expr": "[0, 0, 0]", "components": ["z"]},
+             {"equation": "el", "on": "b.top", "type": "dirichlet", "expr": "[0, 0, d]", "components": ["z"]}],
+         "solver": {"mesh_size": "2.5 mm"}}
+    r, res = run(p, s)
+    La = Lb = 0.05
+    sig = (0.2e-3 + La * SY / H) / (La / E + La / H + Lb / E)
+    F_ex = A * sig
+    ep_ex = (sig - SY) / H
+    sc = {k: v["value"] for k, v in res["scalars"].items()}
+    record("plastic_two_parts", F=sc["F"], F_series=F_ex, rel_dev=(sc["F"] - F_ex) / F_ex, ep_a=sc["epa"],
+           ep_a_series=ep_ex, ep_b=sc["epb"], sigma_MPa=sig / 1e6)
+    assert abs(sc["F"] - F_ex) / F_ex < 0.01
+    # B cannot yield (2000 MPa against ~253); its mean plastic strain is not zero only because the P1
+    # output is continuous: vertices on the joint plane average in A's values (measured 0.17 % of A's)
+    assert abs(sc["epa"] - ep_ex) / ep_ex < 0.05 and sc["epb"] < 0.01 * ep_ex
