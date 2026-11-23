@@ -147,7 +147,9 @@ export function createEngine({ log = () => {} } = {}) {
         blobs[`${id}/B.${k}`] = encodeFieldBlob({ positions: P, indices: tess.indices, values: arr, timeSteps: 1, components: 1 }).toString('base64');
       }
       res.scalars = { Z: { re: 1.8, im: 2.4, abs: 3.0, phase: Math.atan2(2.4, 1.8), unit: 'ohm' } };
-      res.coupling = [{ loop: ['T', 'B'], iterations: 7, residuals: [1, 0.31, 0.083, 0.021, 0.0052, 0.0013, 3.1e-4], relax: 'aitken' }];
+      const per = Array.from({ length: 40 }, (_, k) => (k === 0 ? 9 : 3 + (k % 7 === 3 ? 2 : 0)));
+      res.coupling = [{ loop: ['T', 'B'], iterations: 7, residuals: [1, 0.31, 0.083, 0.021, 0.0052, 0.0013, 3.1e-4], relax: 'aitken', tol: 1e-3 },
+        { loop: ['T', 'sigma'], transient: true, steps: per.length, iterations_per_step: per, mean_iterations: per.reduce((a, b) => a + b, 0) / per.length, max_iterations: 9, step0_iterations: 9, worst_step: 0, residuals: [1, 0.4, 0.15, 0.05, 0.018, 0.006, 0.002, 7e-4, 2.4e-4], relax: 1, tol: 1e-3 }];
     }
   }
   async function solveInBackground(id, outId = id, overrides = null) {

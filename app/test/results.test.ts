@@ -57,3 +57,12 @@ describe('what-if labels', () => {
     expect(whatIfText(undefined)).toBe('');
   });
 });
+
+import { couplingSummary } from '../src/panels/ModalView';
+describe('coupling summaries (r32, r43)', () => {
+  it('steady and transient', () => {
+    expect(couplingSummary({ loop: ['T', 'B'], iterations: 7, residuals: [1, 3.1e-4], relax: 'aitken' })).toMatch(/^T ↔ B: 7 iterations, last change/);
+    expect(couplingSummary({ loop: ['T', 's'], transient: true, steps: 40, iterations_per_step: [], mean_iterations: 3.3, max_iterations: 9, step0_iterations: 9, worst_step: 0, residuals: [1], relax: 1 }))
+      .toBe('T ↔ s: 40 steps, 3.3 iterations per step on average, at most 9 at step 0; step 0 took 9. Relaxation 1.');
+  });
+});

@@ -39,7 +39,12 @@ export interface Check { name: string; status: CheckStatus; detail?: string }
 export interface FieldInfo { region: string | string[]; unit: string; mesh: string; times: number[]; range: [number, number]; axis?: 'times' | 'modes'; modes?: number[]; participation?: { x: number; y: number; z: number }[] }
 /** A scalar: real (optionally one value per mode, r32) or complex {re, im, abs, phase in radians} (r33). */
 export type ScalarValue = { value: number; unit: string; modes?: number[] } | { re: number; im: number; abs: number; phase: number; unit: string; value?: undefined };
-export interface CouplingReport { loop: string[]; iterations: number; residuals: number[]; relax: number | string }
+/** Picard loop report (r32); transient loops (r43) report per time step, residuals then belong to worst_step. */
+export interface CouplingReport {
+  loop: string[]; residuals: number[]; relax: number | string; tol?: number;
+  iterations?: number;
+  transient?: boolean; steps?: number; iterations_per_step?: number[]; mean_iterations?: number; max_iterations?: number; step0_iterations?: number; worst_step?: number;
+}
 export interface Result {
   study: string; status: 'ok' | 'failed_checks' | 'error' | string;
   scalars: Record<string, ScalarValue>;

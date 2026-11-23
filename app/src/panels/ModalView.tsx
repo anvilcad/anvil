@@ -126,24 +126,49 @@ export function ModesSection({ result, field }: { result: Result; field: LoadedF
   );
 }
 
-/** Picard loops (r32): iterations, converged or not, residual history on a log scale. */
+/** Picard loops (r32, transient r43): iterations, the residual history on a log scale, per-step iterations for transients. */
 export function CouplingSection({ coupling }: { coupling: CouplingReport[] }) {
   if (!coupling.length) return null;
   return (
     <section className="sheet-section flush">
       <h2>Two-way coupling</h2>
-      {coupling.map((c, i) => {
-        const r = c.residuals.filter((x) => x > 0);
-        const lo = Math.log10(Math.min(...r)), hi = Math.log10(Math.max(...r));
-        const W = 240, H = 48;
-        const pts = r.map((x, k) => `${(k / Math.max(1, r.length - 1)) * W},${H - ((Math.log10(x) - lo) / Math.max(1e-9, hi - lo)) * H}`).join(' ');
-        return (
-          <div key={i} className="coupling">
-            <p className="results-line">{c.loop.join(' ↔ ')}: {c.iterations} {c.iterations === 1 ? 'iteration' : 'iterations'}, last change {fmtNum(c.residuals[c.residuals.length - 1] ?? NaN, 2)}, relaxation {String(c.relax)}</p>
-            {r.length > 1 && <svg width={W} height={H} role="img" aria-label="Residual per iteration, log scale"><polyline points={pts} fill="none" stroke="var(--accent)" strokeWidth={1.5} /></svg>}
-          </div>
-        );
-      })}
+      {coupling.map((c, i) => <CouplingEntry key={i} c={c} />)}
     </section>
+  );
+}
+
+function ResidualPlot({ residuals, label }: { residuals: number[]; label: string }) {
+  const r = residuals.filter((x) => x > 0);
+  if (r.length < 2) return null;
+  const lo = Math.log10(Math.min(...r)), hi = Math.log10(Math.max(...r));
+  const W = 240, H = 48;
+  const pts = r.map((x, k) => `${(k / (r.length - 1)) * W},${H - ((Math.log10(x) - lo) / Math.max(1e-9, hi - lo)) * H}`).join(' ');
+  return <svg width={W} height={H} role="img" aria-label={label}><polyline points={pts} fill="none" stroke="var(--accent)" strokeWidth={1.5} /></svg>;
+}
+
+export function couplingSummary(c: CouplingReport): string {
+  const loop = c.loop.join(' ↔ ');
+  const last = c.residuals[c.residuals.length - 1];
+  if (c.transient) {
+    const worst = c.worst_step !== undefined ? ` at step ${c.worst_step}` : '';
+    return `${loop}: ${c.steps ?? c.iterations_per_step?.length ?? '?'} steps, ${fmtNum(c.mean_iterations ?? NaN, 2)} iterations per step on average, at most ${c.max_iterations ?? '?'}${worst}; step 0 took ${c.step0_iterations ?? '?'}. Relaxation ${String(c.relax)}.`;
+  }
+  return `${loop}: ${c.iterations ?? '?'} ${c.iterations === 1 ? 'iteration' : 'iterations'}, last change ${fmtNum(last ?? NaN, 2)}, relaxation ${String(c.relax)}`;
+}
+
+function CouplingEntry({ c }: { c: CouplingReport }) {
+  const per = c.iterations_per_step ?? [];
+  const max = Math.max(1, ...per);
+  return (
+    <div className="coupling">
+      <p className="results-line">{couplingSummary(c)}</p>
+      {c.transient && per.length > 0 && (
+        <div className="iter-bars" role="img" aria-label="Picard iterations per time step">
+          {per.map((n, k) => <i key={k} className={k === c.worst_step ? 'is-worst' : ''} title={`step ${k}: ${n} iterations`} style={{ height: `${(n / max) * 100}%` }} />)}
+        </div>
+      )}
+      <ResidualPlot residuals={c.residuals} label={c.transient ? `Change per iteration at step ${c.worst_step ?? '?'}, log scale` : 'Change per iteration, log scale'} />
+      {c.transient && <p className="results-line muted">The curve is the slowest step ({c.worst_step ?? '?'}); tolerance {c.tol !== undefined ? fmtNum(c.tol, 2) : 'not stated'}.</p>}
+    </div>
   );
 }
