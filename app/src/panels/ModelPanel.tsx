@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useState, lazy, Suspense } from 'react';
 import type { Feature, Value } from '../rpc/types';
 import { addFeature as addFeatureFromPanel, isDirtyState, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc, toast } from '../state/store';
@@ -100,11 +101,16 @@ const REF_KEYS = new Set(['on', 'sketch', 'plane', 'target', 'tool']);
 const SKIP_KEYS = new Set(['op', 'id', 'shapes', 'suppressed']);
 const SUMMARY_ORDER = ['distance', 'thickness', 'd', 'r', 'radius', 'angle', 'translate', 'rotate'];
 
-function ColorPop({ part, current, override, onClose }: { part: string; current: string; override: boolean; onClose: () => void }) {
+function ColorPop({ part, current, override, at, onClose }: { part: string; current: string; override: boolean; at: DOMRect; onClose: () => void }) {
   const [hex, setHex] = useState(current);
+  // fixed to the window: the history list scrolls in its own box and would clip it; opens upward near the bottom
+  const H = 190, W = 216;
+  const top = at.bottom + 4 + H > window.innerHeight ? Math.max(8, at.top - 4 - H) : at.bottom + 4;
+  const left = Math.min(window.innerWidth - W - 8, Math.max(8, at.right - W));
   const pick = (c: string | null) => { void setPartColor(part, c).catch((e) => toast(`Could not set the colour: ${(e as Error).message ?? e}`, 'error')); onClose(); };
-  return (
-    <div className="popover color-pop" role="dialog" aria-label={`Colour of ${part}`}>
+  // portalled: the sheet's backdrop-filter makes it the containing block for position:fixed, and it clips
+  return createPortal(
+    <div className="popover color-pop" role="dialog" aria-label={`Colour of ${part}`} style={{ position: 'fixed', top, left, right: 'auto' }}>
       <div className="color-grid">
         {SWATCHES.map((s) => <button key={s.color + s.label} className={`color-cell ${s.color === current ? 'is-on' : ''}`} style={{ background: s.color }} title={s.label} aria-label={s.label} onClick={() => pick(s.color)} />)}
       </div>
@@ -116,7 +122,8 @@ function ColorPop({ part, current, override, onClose }: { part: string; current:
         <button className="ghost-btn" disabled={!override} onClick={() => pick(null)}>Automatic</button>
         <button className="ghost-btn" onClick={onClose}>Cancel</button>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -137,7 +144,7 @@ function PartHistory({ part, features, material, active }: { part: string; featu
   const [open, setOpen] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [combining, setCombining] = useState(false);
-  const [coloring, setColoring] = useState(false);
+  const [coloring, setColoring] = useState<DOMRect | null>(null);
   const consumed = useStore((s) => s.meshes[part]?.consumed_by);
   const mode = useView((v) => v.parts[part] ?? 'shown');
   const isolated = useView((v) => v.isolate === part);
@@ -158,8 +165,8 @@ function PartHistory({ part, features, material, active }: { part: string; featu
         <span className="toolstrip-anchor">
           <button className={`part-swatch ${override ? 'is-override' : ''}`} style={{ background: color }} aria-label={`Colour of ${part}`}
             title={override ? 'Own colour; click to change' : `Colour ${fam ? `of ${fam}` : '(material not recognised)'}; click to pick your own`}
-            onClick={() => setColoring(!coloring)} />
-          {coloring && <ColorPop part={part} current={color} override={override} onClose={() => setColoring(false)} />}
+            onClick={(e) => setColoring(coloring ? null : (e.currentTarget as HTMLElement).getBoundingClientRect())} />
+          {coloring && <ColorPop part={part} current={color} override={override} at={coloring} onClose={() => setColoring(null)} />}
         </span>
         <button className={`part-mat ${material ? '' : 'is-missing'}`} title="Material: click to change" onClick={() => setPicking(!picking)}>{material ?? 'Set material'}</button>
       </div>

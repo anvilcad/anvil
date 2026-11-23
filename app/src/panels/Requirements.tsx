@@ -37,8 +37,9 @@ function ReqRow({ r }: { r: Requirement }) {
       <div className="req-body">
         <span className="req-text">{r.text}</span>
         {r.expr && <code className="req-expr">{r.expr}</code>}
-        <span className="req-meta">{WORD[s] ?? s}{st?.value ? `: ${st.value}` : ''} · {r.kind} · {r.hard ? 'hard' : 'soft'}</span>
-        {st?.detail && s !== 'pass' && <span className="req-detail">{st.detail}</span>}
+        {/* the engine's value is a bare SI number; its detail names the quantity, the limit and the margin */}
+        <span className="req-meta">{WORD[s] ?? s}{typeof st?.value === 'string' ? `: ${st.value}` : ''} · {r.kind} · {r.hard ? 'hard' : 'soft'}</span>
+        {st?.detail && st.detail !== r.text && <span className="req-detail">{st.detail}</span>}
       </div>
       <button className="icon-btn req-del" title="Remove this requirement" aria-label={`Remove requirement ${r.text}`} onClick={() => void deleteRequirement(r.id)}><Icon name="trash" size={14} /></button>
     </li>

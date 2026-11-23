@@ -44,6 +44,15 @@ export interface Result {
   error?: string | { kind?: string; message?: string };
   warnings?: string[];
   stale?: boolean;
+  resources?: Resources;
+}
+
+/** Contract 23.1: what a solve cost. Bytes and seconds. */
+export interface EquationResources { equation: string; elements: number; method: string; dofs: number; estimate_bytes: number; tol?: number; max_iterations?: number }
+export interface Resources {
+  peak_rss: number; peak_rss_over_start: number; budget: number; method: string; dofs: number; elements: number; wall_s: number;
+  per_equation: EquationResources[];
+  refined?: { refine_factor: number; peak_rss: number; per_equation: EquationResources[] };
 }
 
 export type UiCommand =

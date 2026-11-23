@@ -499,3 +499,16 @@ button.part-swatch { border: 0; padding: 0; }
 .empty-start .link:hover { text-decoration: underline; }
 .empty-start kbd { font: 500 11.5px var(--mono, ui-monospace, monospace); color: var(--muted); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 1px 5px; margin-left: 4px; }
 .empty-hint { margin: 14px 0 0; color: var(--faint); font-size: 13px; }
+
+/* solve cost (contract 23.1) */
+.res-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13.5px; }
+.res-grid dt { color: var(--muted); }
+.res-grid dd { margin: 0; color: var(--text); }
+.res-bar { display: block; height: 4px; background: rgb(255 255 255 / .08); border-radius: 2px; margin-top: 4px; overflow: hidden; }
+.res-bar i { display: block; height: 100%; background: var(--accent); }
+.res-bar.is-high i { background: #f0c674; }
+.res-eq { width: 100%; margin-top: 8px; font-size: 12.5px; border-collapse: collapse; }
+.res-eq th { text-align: left; color: var(--faint); font-weight: 500; padding: 2px 6px 2px 0; }
+.res-eq td { padding: 2px 6px 2px 0; border-top: 1px solid var(--line-soft); }
+/* many requirements must not squeeze History: the list scrolls in its own box */
+.reqs { max-height: 26vh; overflow-y: auto; }

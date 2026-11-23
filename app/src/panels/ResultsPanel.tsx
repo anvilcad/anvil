@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, lazy, Suspense } from 'react';
 import { useStore, selectStudy, solveStudy, deleteStudy, setSection, fetchSection, clearProbes, type SectionState } from '../state/store';
 import type { PlotSeries } from './Plot';
+import { ResourcesSection } from './Resources';
 const Plot = lazy(() => import('./Plot').then((m) => ({ default: m.Plot })));
 import { rangeText } from './sweepText';
 const Sensitivity = lazy(() => import('./Sensitivity').then((m) => ({ default: m.Sensitivity })));
@@ -313,6 +314,7 @@ export function ResultsDrawer() {
           <h2>Over time</h2>
           <Plots fieldName={field?.name} />
         </section>
+        {result.resources && <ResourcesSection r={result.resources} />}
       </div>
     </aside>
   );
