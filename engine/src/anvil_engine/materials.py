@@ -189,6 +189,7 @@ _ct_cache: dict = {}
 
 def _species_list():
     if "all" not in _ct_cache:
+        import ruamel.yaml  # noqa: F401  (see species())
         import cantera as ct
 
         allsp = []
@@ -218,6 +219,7 @@ def _find_species(name: str):
 
 def species(name: str, T: float = 298.15) -> dict | None:
     """Thermo of one species from Cantera's bundled data (ideal gas, 1 atm)."""
+    import ruamel.yaml  # noqa: F401  cantera 3.2.0 segfaults when it is the first extension imported
     import cantera as ct
 
     hit = _find_species(name)

@@ -299,3 +299,63 @@ def test_radiating_cube_transient(tmp_path):
     assert errs[480] < 0.2  # K on a ~200 K drop
     assert 1.8 < rate < 2.2  # backward Euler: first order in dt
     assert checks(res)["energy_balance"] == "pass"
+
+
+def _empty_project(tmp):
+    from anvil_engine.project import Project as P_
+    p = P_(MaterialsDB(tmp / "m.db"))
+    p._invalidate()
+    return p
+
+
+def test_adiabatic_flame_temperature_propane(tmp_path):
+    p = _empty_project(tmp_path)
+    s = {"id": "tad", "parameters": {"phi": {"value": 1.0, "unit": "1"}},
+         "quantities": [{"name": "gas", "kind": "mixture", "mechanism": "gri30.yaml",
+                         "composition": "C3H8:phi, O2:5, N2:18.8", "basis": "mole", "T": "298.15 K", "p": "1 atm"},
+                        {"name": "T_ad", "kind": "scalar", "unit": "K"},
+                        {"name": "x_co2", "kind": "scalar", "unit": "1"}],
+         "equations": [{"id": "tad", "kind": "algebraic", "expr": "T_ad = equilibrium_T(gas, HP)"},
+                       {"id": "co2", "kind": "algebraic", "expr": "x_co2 = equilibrium_X(gas, HP, CO2)"}],
+         "checks": ["units"]}
+    r, res = run(p, s)
+    T = res["scalars"]["T_ad"]["value"]
+    ref = 2250.0  # Engineering Toolbox, stoichiometric propane/air, 298 K, 1 atm (dissociation treatment unstated)
+    record("flame_T_propane", T_ad=T, T_ref_engineering_toolbox=ref, rel_diff=(T - ref) / ref,
+           x_CO2=res["scalars"]["x_co2"]["value"], chemistry=json.dumps(res["chemistry"]))
+    assert abs(T - ref) / ref < 0.01
+    assert res["chemistry"]["mechanisms"] == ["gri30.yaml"] and res["chemistry"]["cantera"]
+
+
+def test_reactor_reaches_equilibrium(tmp_path):
+    p = _empty_project(tmp_path)
+    s = {"id": "burn",
+         "quantities": [{"name": "gas", "kind": "mixture", "mechanism": "gri30.yaml",
+                         "composition": "CH4:1, O2:2, N2:7.52", "T": "1400 K", "p": "1 atm"},
+                        {"name": "T_eq", "kind": "scalar", "unit": "K"},
+                        {"name": "X_eq", "kind": "scalar", "unit": "1"},
+                        {"name": "rise", "kind": "scalar", "unit": "K"}],
+         "parameters": {"T_init": "1400 K"},
+         "equations": [{"id": "burn", "kind": "reactor", "mixture": "gas", "model": "const_pressure"},
+                       {"id": "eq", "kind": "algebraic", "expr": "T_eq = equilibrium_T(gas, HP)"},
+                       {"id": "xeq", "kind": "algebraic", "expr": "X_eq = equilibrium_X(gas, HP, CO2)"},
+                       {"id": "rise", "kind": "algebraic", "expr": "rise = gas.T - T_init + 0*gas.X_CO2"}],
+         "time": {"end": "0.2 s", "steps": 200}}
+    r, res = run(p, s)
+    sc = res["scalars"]
+    Tend, Teq = sc["gas.T"]["value"], sc["T_eq"]["value"]
+    record("reactor_methane", T_end=Tend, T_eq=Teq, abs_diff_K=abs(Tend - Teq),
+           X_CO2_end=sc["gas.X_CO2"]["value"], X_CO2_eq=sc["X_eq"]["value"], rise_end=sc["rise"]["value"])
+    assert abs(Tend - Teq) < 2.0
+    assert abs(sc["gas.X_CO2"]["value"] - sc["X_eq"]["value"]) < 2e-3
+    assert len(sc["rise"]["series"]["values"]) == 201 and sc["rise"]["series"]["values"][0] == 0.0
+
+
+def test_unknown_species_lists_candidates(tmp_path):
+    from anvil_engine.study import StudyRun
+    p = _empty_project(tmp_path)
+    s = {"id": "bad", "quantities": [{"name": "gas", "kind": "mixture", "composition": "C3H9:1, O2:5"},
+                                     {"name": "T_ad", "kind": "scalar", "unit": "K"}],
+         "equations": [{"id": "t", "kind": "algebraic", "expr": "T_ad = equilibrium_T(gas, HP)"}]}
+    v = StudyRun(p, s).validate()
+    assert any("C3H9" in e["message"] and "candidates" in e["message"] for e in v["errors"]), v

@@ -7,6 +7,7 @@ study. Results whose checks fail are returned flagged (status failed_checks).
 from __future__ import annotations
 
 import math
+import re
 import time as _time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -111,6 +112,7 @@ class StudyRun:
     def validate(self) -> dict:
         self.issues, self.base, self.eqs, self.bcs, self.order, self.quantities = Issues(), {}, [], [], [], {}
         self.ifaces = []
+        self._mixture_docs, self.mixtures, self.implicit_units, self.reactor_outputs = {}, {}, {}, {}
         I = self.issues
         self._definitions()
         try:
@@ -137,8 +139,12 @@ class StudyRun:
                 I.err(where, f"bad or reserved quantity name {n!r}")
                 continue
             kind = q.get("kind", "scalar")
+            if kind == "mixture":
+                self.quantities[n] = q
+                self._mixture_docs[n] = q
+                continue
             if kind not in ("scalar", "field"):
-                I.err(where, f"quantity kind must be scalar or field, not {kind!r}")
+                I.err(where, f"quantity kind must be scalar, field or mixture, not {kind!r}")
                 continue
             try:
                 dim(q.get("unit", ""))
@@ -183,10 +189,84 @@ class StudyRun:
             if not src:
                 I.warn(where, f"constant {n!r} has no source; every physical value should carry one")
             self.base[n] = Sym(n, "constant", u, np.shape(val), val, source=src)
+        self._mixtures(pp)
         for n, q in pp.items():
             if n not in self.base and n not in RESERVED:
                 b = q.to_base_units()
                 self.base[n] = Sym(n, "parameter", str(b.units), (), float(b.magnitude), source="project parameter")
+
+    def _mixtures(self, pp):
+        """Build mixture states from parameters; register reactor outputs."""
+        if not self._mixture_docs:
+            return
+        from . import chem
+
+        qp = dict(pp)
+        for n, v in (self.study.get("parameters") or {}).items():
+            try:
+                qp[n] = quantity(v, pp)
+            except Exception:
+                pass
+        for n, q in self._mixture_docs.items():
+            try:
+                self.mixtures[n] = chem.mixture_from(q, qp)
+            except StudyError as err:
+                self.issues.add(err, f"quantities.{n}")
+        texts = [str(e.get("expr", "")) for e in self.study.get("equations", [])]
+        texts += [str(d.get("expr", "")) for d in self.study.get("definitions", [])]
+        for k, e in enumerate(self.study.get("equations", [])):
+            if e.get("kind") != "reactor":
+                continue
+            m = e.get("mixture")
+            where = f"equations.{e.get('id') or f'eq{k}'}"
+            if m not in self.mixtures:
+                if m not in self._mixture_docs:
+                    self.issues.err(where, f"reactor needs a mixture quantity; {m!r} is not one")
+                continue
+            mix = self.mixtures[m]
+            outs = {f"{m}__T": "K", f"{m}__p": "Pa"}
+            for t in texts:
+                for spn in re.findall(rf"\b{re.escape(m)}\.X_([A-Za-z0-9_]+)\b", t):
+                    try:
+                        canon = chem.resolve_species(mix.mechanism, spn)
+                    except StudyError as err:
+                        self.issues.add(err, where)
+                        continue
+                    if canon != spn:
+                        self.issues.err(where, f"write {m}.X_{canon}, the mechanism's name for {spn!r}")
+                        continue
+                    outs[f"{m}__X_{canon}"] = ""
+            for name, unit in outs.items():
+                self.base[name] = Sym(name, "scalar", unit)
+                self.implicit_units[name] = unit
+            self.reactor_outputs[m] = list(outs)
+
+    def _chem_syms(self, p: Parsed, st: dict, where: str) -> dict:
+        if not p.chem:
+            return st
+        from . import chem
+
+        units = {"equilibrium_T": "K", "equilibrium_p": "Pa", "equilibrium_X": ""}
+        for key, (fn, mix, mode, spc) in p.chem.items():
+            if mix not in self.mixtures:
+                self.issues.err(where, f"{fn}: {mix!r} is not a mixture quantity" if mix not in self._mixture_docs
+                                else f"{fn}: mixture {mix!r} is invalid")
+                continue
+            if fn == "equilibrium_X" and not spc:
+                self.issues.err(where, "equilibrium_X(gas, MODE, species) needs a species")
+                continue
+            try:
+                v = chem.equilibrium_value(self.mixtures[mix], fn, mode, spc)
+            except StudyError as err:
+                self.issues.add(err, where)
+                continue
+            except Exception as err:
+                self.issues.err(where, f"Cantera {fn}({mix}, {mode}) failed: {err}", kind="solver")
+                continue
+            m = self.mixtures[mix]
+            st[key] = Sym(key, "chem", units[fn], (), v,
+                          source=f"Cantera {chem.version()} {m.mechanism} equilibrium {mode} of {mix}")
+        return st
 
     def _lookup_source(self, src: str):
         ref = src
@@ -292,8 +372,22 @@ class StudyRun:
             eid = e.get("id") or f"eq{k}"
             where = f"equations.{eid}"
             kind = e.get("kind")
+            if kind == "reactor":
+                m = e.get("mixture")
+                if m in self.reactor_outputs:
+                    if e.get("model", "const_pressure") not in ("const_pressure", "const_volume"):
+                        I.err(where, f"reactor model {e.get('model')!r}; use const_pressure or const_volume")
+                        continue
+                    if not self.study.get("time"):
+                        I.err(where, "a reactor integrates over the study time; add a time block")
+                        continue
+                    pz = Parsed("", sp.Integer(0), sp.Integer(0), set())
+                    eq = Eq(eid, "reactor", pz, None, None, {}, doc=e)
+                    eq.outputs = self.reactor_outputs[m]
+                    self.eqs.append(eq)
+                continue
             if kind not in ("algebraic", "ode", "pde"):
-                I.err(where, f"equation kind must be algebraic, ode or pde, not {kind!r}")
+                I.err(where, f"equation kind must be algebraic, ode, pde or reactor, not {kind!r}")
                 continue
             try:
                 p = self._parse(e.get("expr", ""), where)
@@ -332,7 +426,7 @@ class StudyRun:
                         I.add(err, where)
             symtabs, ok = {}, True
             for pt in (parts or [None]):
-                st = self._geo_syms(p, self._material_overlay(p.names, pt, where), where)
+                st = self._chem_syms(p, self._geo_syms(p, self._material_overlay(p.names, pt, where), where), where)
                 if any(n not in st and n not in COORDS and n != "n" for n in p.names):
                     ok = False  # already reported by _material_overlay, naming the part
                     continue
@@ -604,6 +698,11 @@ class StudyRun:
         for e in self.eqs:
             if e.kind == "pde":
                 continue
+            if e.kind == "reactor":
+                e.unknown = e.outputs[0]
+                for n in e.outputs:
+                    assigned[n] = e
+                continue
             if e.kind == "ode":
                 dts = [a.args[0] for a in find_ops(e.parsed.residual, "dt")]
                 us = {s.name for d in dts for s in d.free_symbols if s.name in scalars}
@@ -837,6 +936,7 @@ class StudyRun:
 
     def _run(self, refine: float, prog) -> dict:
         self._refine = refine
+        self._chem_used = {m.mechanism for m in self.mixtures.values()}
         if not hasattr(self, "_meshes"):
             self._meshes = {}
         st = self.study
@@ -851,6 +951,21 @@ class StudyRun:
         for bi, comp in enumerate(self.order):
             kinds = {e.kind for e in comp}
             frac = bi / n_blocks
+            if kinds == {"reactor"}:
+                from . import chem
+
+                e = comp[0]
+                m = e.doc["mixture"]
+                mix = self.mixtures[m]
+                prog(frac, f"reactor {e.id}: {mix.mechanism}")
+                specs = [n.split("__X_", 1)[1] for n in e.outputs if "__X_" in n]
+                try:
+                    out = chem.run_reactor(mix, e.doc.get("model", "const_pressure"), tgrid, specs)
+                except Exception as err:
+                    raise StudyError(f"reactor {e.id!r} failed: {err}", "solver") from err
+                known.update({f"{m}__{k}": np.array(v) for k, v in out.items()})
+                self._chem_used.add(mix.mechanism)
+                continue
             if kinds == {"pde"}:
                 e = comp[0]
                 prog(frac, f"pde {e.id}: meshing")
@@ -974,7 +1089,7 @@ class StudyRun:
     def _env(self, st: dict, known: dict, ti: int | None) -> dict:
         env = {}
         for n, s in st.items():
-            if s.role in ("parameter", "constant", "material", "geometry"):
+            if s.role in ("parameter", "constant", "material", "geometry", "chem"):
                 env[n] = s.value
             elif s.role == "scalar" and n in known:
                 v = known[n]
@@ -1228,12 +1343,14 @@ class StudyRun:
         scalars = {}
         for n, v in run["scalars"].items():
             q = self.quantities.get(n, {})
-            unit = outs.get(n, {}).get("display_unit") or q.get("unit") or ""
+            shown = n.replace("__", ".", 1) if n in self.implicit_units else n
+            unit = (outs.get(shown, {}).get("display_unit") or q.get("unit")
+                    or self.implicit_units.get(n, "") or "")
             conv = lambda a: from_si(a, unit) if unit else a
             entry = {"value": float(conv(v[-1] if isinstance(v, np.ndarray) else v)), "unit": unit}
             if isinstance(v, np.ndarray):
                 entry["series"] = {"times": run["tgrid"].tolist(), "values": np.asarray(conv(v), dtype=float).tolist()}
-            scalars[n] = entry
+            scalars[shown] = entry
         fields, blobs, sections = {}, {}, {}
         for info in run["pde"]:
             n = info["eq"].unknown
@@ -1254,6 +1371,10 @@ class StudyRun:
             sections[n] = section_data(info, unit)
         res = {"study": self.sid, "status": status, "scalars": scalars, "fields": fields, "checks": checks,
                "order": [e.id for comp in self.order for e in comp]}
+        if self.mixtures:
+            from . import chem
+
+            res["chemistry"] = {"cantera": chem.version(), "mechanisms": sorted(self._chem_used)}
         self.blobs = blobs
         self.sections = sections
         return res

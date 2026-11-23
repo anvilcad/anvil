@@ -49,7 +49,8 @@ MATH = {
 COORDS = {"x": sp.Symbol("x"), "y": sp.Symbol("y"), "z": sp.Symbol("z"), "t": sp.Symbol("t")}
 NORMAL = sp.Symbol("n")  # outward unit normal, boundary expressions only
 REGION_PREFIX = "__region_"
-RESERVED = set(OPS) | set(MATH) | set(COORDS) | {"I", "n", "volume", "area", "length", "mean"}
+RESERVED = set(OPS) | set(MATH) | set(COORDS) | {"I", "n", "volume", "area", "length", "mean",
+                                                 "equilibrium_T", "equilibrium_p", "equilibrium_X"}
 _PY_KEYWORDS = {"lambda", "in", "is", "as", "if", "or", "and", "not", "for", "def", "del", "from", "with", "pass"}
 
 
@@ -131,6 +132,23 @@ def _rewrite_mean(text: str) -> str:
         i = k
 
 
+CHEM_PREFIX = "__chem_"
+_CHEM_FN = re.compile(r"\b(equilibrium_T|equilibrium_p|equilibrium_X)\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z]+)\s*"
+                      r"(?:,\s*([A-Za-z0-9_()+\-]+)\s*)?\)")
+_CHEM_DOT = re.compile(r"\b([A-Za-z_]\w*)\.(T|p|X_[A-Za-z0-9_]+)\b")
+
+
+def _replace_chem(text: str, calls: dict) -> str:
+    """equilibrium_*(gas, HP[, CO2]) -> placeholder symbols; reactor outputs
+    gas.T / gas.p / gas.X_CO2 -> gas__T etc. (a dot would read as attribute access)."""
+    def sub(mt):
+        key = f"{CHEM_PREFIX}{len(calls)}"
+        calls[key] = (mt.group(1), mt.group(2), mt.group(3), mt.group(4))
+        return key
+    text = _CHEM_FN.sub(sub, text)
+    return _CHEM_DOT.sub(lambda mt: f"{mt.group(1)}__{mt.group(2)}", text)
+
+
 @dataclass
 class Parsed:
     text: str
@@ -139,6 +157,7 @@ class Parsed:
     names: set[str]
     regions: dict[str, str] = field(default_factory=dict)  # placeholder -> region name
     geo: dict[str, tuple[str, str]] = field(default_factory=dict)  # placeholder -> (fn, region)
+    chem: dict = field(default_factory=dict)  # placeholder -> (fn, mixture, mode, species)
 
     @property
     def residual(self):
@@ -150,7 +169,8 @@ def parse(text: str, where: str = "") -> Parsed:
         raise StudyError("empty expression", where=where)
     regions: dict[str, str] = {}
     geo: dict[str, tuple[str, str]] = {}
-    t = _replace_geo(_rewrite_mean(text), geo)
+    chem: dict = {}
+    t = _replace_geo(_rewrite_mean(_replace_chem(text, chem)), geo)
     t = _replace_integral_regions(t, regions)
     t = t.replace("^", "**")
     for kw in _PY_KEYWORDS:
@@ -175,7 +195,8 @@ def parse(text: str, where: str = "") -> Parsed:
     except Exception as e:
         raise StudyError(f"cannot parse {text!r}: {e}", where=where) from e
     names = {n for n in idents if n not in OPF and n not in MATH and n != "I" and not n.startswith(REGION_PREFIX)}
-    return Parsed(text, exprs[0], exprs[1] if len(exprs) == 2 else None, names, regions, geo)
+    names = {n for n in names if not n.startswith(CHEM_PREFIX)}
+    return Parsed(text, exprs[0], exprs[1] if len(exprs) == 2 else None, names, regions, geo, chem)
 
 
 # ------------------------------------------------------------------ symbols

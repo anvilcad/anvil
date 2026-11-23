@@ -75,5 +75,20 @@
     "max_abs_err_K": 2.4749576994054223e-05,
     "newton_iterations": 5,
     "checks": "{\"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
+  },
+  "flame_T_propane": {
+    "T_ad": 2265.701269069165,
+    "T_ref_engineering_toolbox": 2250.0,
+    "rel_diff": 0.00697834180851775,
+    "x_CO2": 0.10271079502930995,
+    "chemistry": "{\"cantera\": \"3.2.0\", \"mechanisms\": [\"gri30.yaml\"]}"
+  },
+  "reactor_methane": {
+    "T_end": 2697.8832324969208,
+    "T_eq": 2697.8832325060916,
+    "abs_diff_K": 9.170889825327322e-09,
+    "X_CO2_end": 0.05304942957567483,
+    "X_CO2_eq": 0.053049429575878035,
+    "rise_end": 1297.8832324969208
   }
 }
