@@ -48,7 +48,7 @@ def test_unreachable_engine_exit_1(capsys: pytest.CaptureFixture[str]) -> None:
 def test_round_trip(capsys: pytest.CaptureFixture[str], engine_url: str, torch_project: Path,
                     tmp_path: Path) -> None:
     code, out, _ = run(capsys, engine_url, "--json", "project", "open", str(torch_project))
-    assert code == 0 and json.loads(out)["parts"] == ["nozzle"]
+    assert code == 0 and [p["id"] for p in json.loads(out)["document"]["parts"]] == ["nozzle"]
     study = tmp_path / "fuel.json"
     study.write_text(json.dumps(FUEL))
     assert run(capsys, engine_url, "study", "put", str(study))[0] == 0
@@ -77,7 +77,9 @@ def test_dimension_error_is_reported(capsys: pytest.CaptureFixture[str], engine_
 
 def test_call_and_open_params(capsys: pytest.CaptureFixture[str], engine_url: str) -> None:
     code, out, _ = run(capsys, engine_url, "--json", "call", "materials.search", '{"q":"brass"}')
-    assert code == 0 and len(json.loads(out)["rows"]) == 3
+    res = json.loads(out)["results"]
+    assert code == 0 and res == [{"id": "brass-c360", "kind": "solid", "name": "brass-c360",
+                                  "properties": 3}]
     code, _, _ = run(capsys, engine_url, "ui", "highlight", '{"regions":["nozzle.bore"]}')
     assert code == 0
 
@@ -93,7 +95,7 @@ def test_study_patch(capsys: pytest.CaptureFixture[str], engine_url: str, tmp_pa
                        str(tmp_path / "p.json"))
     assert code == 0 and json.loads(out)["parameters"]["mdot"] == "0.2 g/s"
     _, out, _ = run(capsys, engine_url, "--json", "study", "get", "patchme")
-    assert json.loads(out)["checks"] == ["units", "energy_balance"]
+    assert json.loads(out)["study"]["checks"] == ["units", "energy_balance"]
     bad = [{"op": "remove", "path": "/nope"}]
     code, _, err = run(capsys, engine_url, "study", "patch", "patchme", json.dumps(bad))
     assert code == 1 and "unchanged" in err

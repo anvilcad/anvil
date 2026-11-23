@@ -194,9 +194,7 @@ class Engine:
                 self.studies[s["id"]] = s
         await self.broadcast("project.changed", {"parts": [x["id"] for x in self.project["parts"]],
                                                  "reason": "part"})
-        return {"name": self.project.get("name"), "path": str(path),
-                "parts": [x["id"] for x in self.project["parts"]],
-                "regions": list(self.project.get("regions", {})), "studies": list(self.studies)}
+        return await self.project_get({})
 
     async def project_save(self, p: dict[str, Any]) -> Any:
         path = Path(p["path"]) if p.get("path") else self.path
@@ -207,7 +205,10 @@ class Engine:
         return {"path": str(path)}
 
     async def project_get(self, p: dict[str, Any]) -> Any:
-        return {**self.project, "study_documents": self.studies}
+        # Reply shapes follow CONTRACT.md section 13.
+        return {"document": {**self.project, "studies": list(self.studies)},
+                "path": str(self.path) if self.path else None,
+                "stale_studies": [], "revision": 0}
 
     async def param_set(self, p: dict[str, Any]) -> Any:
         self.project.setdefault("parameters", {})[p["name"]] = p["value"]
@@ -235,7 +236,7 @@ class Engine:
     async def feature_delete(self, p: dict[str, Any]) -> Any:
         part = self._part(p["part"])
         part["features"] = [f for f in part["features"] if f.get("id") != p["id"]]
-        return {"ok": True}
+        return {"id": p["id"]}
 
     async def part_add(self, p: dict[str, Any]) -> Any:
         self.project["parts"].append({"id": p["id"], "material": p.get("material"),
@@ -244,15 +245,16 @@ class Engine:
 
     async def part_delete(self, p: dict[str, Any]) -> Any:
         self.project["parts"] = [x for x in self.project["parts"] if x["id"] != p["id"]]
-        return {"ok": True}
+        return {"id": p["id"]}
 
     async def region_set(self, p: dict[str, Any]) -> Any:
         self.project.setdefault("regions", {})[p["name"]] = {"part": p["part"],
                                                              "select": p["select"]}
-        return {"ok": True}
+        return {"name": p["name"], "faces": []}  # the mock has no geometry
 
     async def region_list(self, p: dict[str, Any]) -> Any:
-        return self.project.get("regions", {})
+        return {"regions": [{"name": k, **v, "faces": []}
+                            for k, v in self.project.get("regions", {}).items()]}
 
     async def geometry_tessellate(self, p: dict[str, Any]) -> Any:
         raise RpcError("mock engine has no geometry kernel", "not_supported")
@@ -272,7 +274,12 @@ class Engine:
         rows = self.db.execute("select * from properties where material_id like ? or property "
                                "like ? or kind like ? order by material_id, property",
                                (q, q, q)).fetchall()
-        return {"rows": [row_dict(r) for r in rows]}
+        mats: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            m = mats.setdefault(r["material_id"], {"id": r["material_id"], "kind": r["kind"],
+                                                   "name": r["material_id"], "properties": 0})
+            m["properties"] += 1
+        return {"results": list(mats.values())}
 
     async def materials_put(self, p: dict[str, Any]) -> Any:
         r = p["record"]
@@ -332,11 +339,13 @@ class Engine:
         del self.studies[p["id"]]
         self.results.pop(p["id"], None)
         await self.broadcast("project.changed", {"parts": [], "reason": "study"})
-        return {"ok": True}
+        return {"id": p["id"], "deleted": True}
 
     async def study_list(self, p: dict[str, Any]) -> Any:
-        return [{"id": k, "question": v.get("question", ""),
-                 "solved": k in self.results} for k, v in self.studies.items()]
+        return {"studies": [{"id": k, "question": v.get("question", ""), "stale": False,
+                             "has_result": k in self.results,
+                             "status": self.results.get(k, {}).get("status")}
+                            for k, v in self.studies.items()]}
 
     def _study(self, sid: str) -> dict[str, Any]:
         if sid not in self.studies:
@@ -344,7 +353,7 @@ class Engine:
         return self.studies[sid]
 
     async def study_get(self, p: dict[str, Any]) -> Any:
-        return self._study(p["id"])
+        return {"study": self._study(p["id"])}
 
     def _material_props(self, region: str | None) -> dict[str, pint.Quantity]:
         if not region:

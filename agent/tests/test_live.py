@@ -82,3 +82,20 @@ def test_mcp_against_live_engine() -> None:
                        capture_output=True, text=True, timeout=60, check=False)
     r = {x["id"]: x for x in map(json.loads, p.stdout.splitlines())}[2]["result"]
     assert not r["isError"], r
+
+
+def test_study_patch_and_delete_live(capsys: pytest.CaptureFixture[str]) -> None:
+    from anvil_agent.cli import main
+
+    s = {"id": "agent-test-patch", "question": "agent test: patch",
+         "parameters": {"mdot": "0.1 g/s"},
+         "constants": [{"name": "LHV", "value": "45.7 MJ/kg", "source": "test fixture"}],
+         "quantities": [{"name": "Q", "kind": "scalar", "unit": "W"}],
+         "equations": [{"id": "e", "kind": "algebraic", "expr": "Q = mdot * LHV"}],
+         "outputs": [{"quantity": "Q", "viz": "value"}], "checks": ["units"]}
+    assert main(["--url", str(URL), "-q", "study", "put", json.dumps(s)]) == 0
+    capsys.readouterr()
+    patch = [{"op": "replace", "path": "/parameters/mdot", "value": "0.2 g/s"}]
+    assert main(["--url", str(URL), "--json", "study", "patch", s["id"], json.dumps(patch)]) == 0
+    assert json.loads(capsys.readouterr().out)["parameters"]["mdot"] == "0.2 g/s"
+    assert main(["--url", str(URL), "-q", "study", "delete", s["id"]]) == 0

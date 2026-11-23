@@ -59,6 +59,6 @@ End with exactly one fenced ```json block:
 `proposal`, only when asked for substitutes or a model change, is
 `{"summary": "...", "substitutes": [{"for": "<material>", "use": "<material>",
 "why": "..."}], "study_id": "<id>", "patch": [<RFC 6902 JSON Patch ops on that
-study document>]}`. The patch must apply to the study as `study_get` returned
-it. Rows in `rows` must be exactly what `materials_put` accepted (with the
+study document>]}`. Patch paths are relative to the study document
+itself (the `study` object inside `study_get`'s reply), e.g. `/constants/0/value`. Rows in `rows` must be exactly what `materials_put` accepted (with the
 returned row id).

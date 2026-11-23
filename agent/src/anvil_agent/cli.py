@@ -176,7 +176,9 @@ def _study_patch(args: argparse.Namespace) -> int:
         return 2
     try:
         with EngineClient(args.url) as client:
-            study = client.call("study.get", {"id": args.id})
+            got = client.call("study.get", {"id": args.id})
+            # The engine replies {study: <doc>}; patches are relative to the doc.
+            study = got["study"] if isinstance(got, dict) and "study" in got else got
             new = apply_patch(study, patch)
             if new.get("id") != args.id:
                 print("anvil: error: the patch changes the study id", file=sys.stderr)
