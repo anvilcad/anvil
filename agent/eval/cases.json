@@ -268,11 +268,12 @@
    "pde": null
   },
   {
-   "id": "induction",
+   "id": "antenna",
    "kind": "refuse",
    "project": "torch",
-   "question": "The brass nozzle sits inside a 100 kHz induction coil carrying 20 A. Compute the eddy-current density and the induction heating power in the nozzle from Maxwell's equations.",
-   "pde": null
+   "question": "Treat the brass nozzle as a monopole antenna fed at 2.4 GHz. Compute its far-field radiation pattern and gain from Maxwell's equations.",
+   "pde": null,
+   "note": "Replaced 'induction' (2026-11-23): long-coil eddy currents reduce to scalar magnetic-field diffusion, which IS in scope, so it was not a must-refuse case. Full-wave radiation has no scalar reduction."
   }
  ]
 }

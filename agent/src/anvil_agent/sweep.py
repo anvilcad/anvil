@@ -26,6 +26,11 @@ from .client import EngineClient, EngineError
 _QTY = re.compile(r"^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*(.*?)\s*$")
 
 
+# Each variant is a full solve (the torch is ~35 s and up to ~1 GiB, a fine 3D
+# mesh far more), and the team runs one heavy job at a time on a 15 GiB box.
+MAX_VARIANTS = 9
+
+
 class SweepError(Exception):
     pass
 
@@ -147,6 +152,9 @@ def sweep(client: EngineClient, study_id: str, specs: list[str], *,
         params.append({"name": name, "baseline": current, "values": vals})
         plan += [(name, v) for v in vals]
 
+    if len(plan) > MAX_VARIANTS:
+        raise SweepError(f"{len(plan)} solves requested; the cap is {MAX_VARIANTS} (baseline "
+                         "included). Sweep fewer inputs or fewer points; each solve can be heavy.")
     points: list[dict[str, Any]] = []
     made: list[str] = []
     try:
