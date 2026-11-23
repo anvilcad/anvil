@@ -33,6 +33,10 @@ const paths: Record<string, string> = {
   eyeoff: 'M3 3l14 14M8.2 5a8 8 0 0 1 1.8-.5c4.5 0 7.5 5.5 7.5 5.5a14 14 0 0 1-2.2 2.8M12 15.2a7 7 0 0 1-2 .3C5.5 15.5 2.5 10 2.5 10a14 14 0 0 1 3-3.4',
   flip: 'M10 3v14M7 6L4 10l3 4M13 6l3 4-3 4',
   keys: 'M3 6h14v9H3zM6 9h.01M9 9h.01M12 9h.01M15 9h.01M7 12h6',
+  stroke: 'M3 14c2-4 4-6 6-3s3 2 5-2 3-3 3-3',
+  pin: 'M10 17s5-5 5-9a5 5 0 0 0-10 0c0 4 5 9 5 9zM10 6.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3z',
+  arrow: 'M4 16L15 5M15 5H9M15 5v6',
+  markup: 'M4 16l2.5-.6 8.3-8.3-1.9-1.9-8.3 8.3zM3 6c2-1.5 4-1.5 5 0',
   rollback: 'M3 10h14M7 6l-4 4 4 4',
 };
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {

@@ -34,7 +34,25 @@ function projectKey(): string {
 }
 /** Called when a project is loaded: bring back its colour overrides. */
 export function loadProjectColors() { useView.setState({ colors: loadPrefs().colors?.[projectKey()] ?? {} }); }
-export function setPartColor(part: string, color: string | null) {
+/**
+ * Contract r27: the document holds display colours (part.set_color, undoable).
+ * An engine without the method keeps them in this machine's localStorage instead.
+ */
+let engineColors = true;
+export async function setPartColor(part: string, color: string | null) {
+  if (engineColors) {
+    try {
+      await useStore.getState().client!.call('part.set_color', { id: part, color });
+      if (useView.getState().colors[part]) setLocalColor(part, null); // the document has it now
+      return;
+    } catch (e) {
+      if ((e as { code?: number }).code !== -32601) throw e;
+      engineColors = false;
+    }
+  }
+  setLocalColor(part, color);
+}
+function setLocalColor(part: string, color: string | null) {
   const colors = { ...useView.getState().colors };
   if (color) colors[part] = color; else delete colors[part];
   useView.setState({ colors });
@@ -101,8 +119,10 @@ export function setCut(p: Partial<SectionState>) {
 /** The colour a part is drawn in: override, else by material or by part order. */
 export function colorOf(part: string): string {
   const v = useView.getState();
-  if (v.colors[part]) return v.colors[part];
   const parts = useStore.getState().project?.parts ?? [];
+  const doc = (parts.find((p) => p.id === part) as { color?: string } | undefined)?.color;
+  if (doc) return doc;
+  if (v.colors[part]) return v.colors[part];
   if (v.colorMode === 'part') return partColor(parts.findIndex((p) => p.id === part));
   const p = parts.find((q) => q.id === part);
   return materialLook(p?.material).color;
@@ -111,6 +131,7 @@ export function colorOf(part: string): string {
 export function usePartColor(part: string): string {
   useView((v) => v.colors[part] ?? v.colorMode);
   useStore((s) => s.project?.parts.find((p) => p.id === part)?.material ?? '');
+  useStore((s) => (s.project?.parts.find((p) => p.id === part) as { color?: string } | undefined)?.color ?? '');
   useStore((s) => s.project?.parts.length ?? 0);
   return colorOf(part);
 }

@@ -13,6 +13,7 @@ export const ACTIONS: KeyAction[] = [
   { id: 'tool.measure', label: 'Measure', group: 'Tools', keys: ['D'], when: 'model' },
   { id: 'pick.cycle', label: 'Cycle what a click picks: edge, face, whole part', group: 'Tools', keys: ['Tab'], when: 'model' },
   { id: 'escape', label: 'Clear the selection, leave the tool', group: 'Tools', keys: ['Escape'], when: 'model' },
+  { id: 'markup.toggle', label: 'Mark up the model for the agent', group: 'Tools', keys: ['A'], when: 'model' },
   { id: 'ask.focus', label: 'Type a question to the agent', group: 'Tools', keys: ['/'], when: 'model' },
 
   { id: 'sketch.rect', label: 'Rectangle', group: 'Sketch', keys: ['R'], when: 'sketch' },

@@ -43,7 +43,8 @@ export async function agentCall<T = any>(method: string, params: unknown): Promi
   return c.call<T>(method, params);
 }
 
-export function ask(question: string, onEvent: (e: AskEvent) => void) { return run('agent.ask', question, onEvent); }
+/** `snapshot: true` asks the agent to look at the marked-up viewport the UI just stored with annotations.set (contract 23.3). */
+export function ask(question: string, onEvent: (e: AskEvent) => void, opts: { snapshot?: boolean } = {}) { return run('agent.ask', question, onEvent, opts.snapshot ? { question, snapshot: true } : undefined); }
 export function research(question: string, onEvent: (e: AskEvent) => void) { return run('agent.research', question, onEvent); }
 export function sweep(study: string, params: string[], onEvent: (e: AskEvent) => void, outputs?: string[]) { return run('agent.sweep', study, onEvent, { study, params, ...(outputs ? { outputs } : {}) }); }
 

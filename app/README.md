@@ -71,6 +71,27 @@ Interactions:
 - **Agents drive it**: `ui.camera` (position/target/up or `fit` a part or
   region), `ui.highlight` (faces or regions, colour, label, clear), `ui.select`,
   `ui.show_result`. The UI sends `ui.report` (selection + camera, metres) on change.
+- **Look inside**: each part row cycles shown / x-ray / hidden; X x-rays
+  every part, I isolates the active part (the rest become faint ghosts that
+  cannot be picked), Shift+X opens a modelling section with a hatched cap on
+  every cut solid (stencil method). All of it is display only.
+- **Shortcuts**: one table (`src/lib/keymap.ts`) drives the key handler, the
+  tooltips and the `?` sheet. Click a key in the sheet and press another to
+  remap; a colliding action in the same context loses that key and the sheet
+  says so. Remaps are per machine (localStorage).
+- **Colours**: parts are drawn in their material's colour, matched on the
+  material id and name (`src/lib/colors.ts`), or by part with the toggle in
+  the history header. A swatch per part sets its own colour through
+  `part.set_color` (contract r27); an engine without it keeps the colour in
+  localStorage.
+- **Mark up for the agent** (contract 23.3): A, or the pen in the Ask bar,
+  opens circle / arrow / stroke / pin tools. Every point is cast onto the
+  model and stored in metres with the faces it touches (`geometry.pick` gives
+  the refs); a miss lands on a camera-facing plane through the model's
+  centre. Asking with marks sends `annotations.set {items, snapshot}` and then
+  `agent.ask {question, snapshot: true}`. The snapshot is the WebGL canvas
+  itself, cropped to the part no panel covers, so the picture cannot drift
+  from what was drawn. The Answer drawer shows it next to the question.
 
 The field heatmap uses viridis because it is perceptually uniform and reads
 under the common colour-vision deficiencies. The accent is "layout-dye blue",
@@ -115,13 +136,12 @@ Other limits:
 
 - Push/pull needs a **flat** face. Curved faces are selectable and pickable,
   but there is no gizmo for them.
-- Sketch tools are rect, circle and line only. No arcs, constraints,
-  dimensions-as-constraints, trimming, or editing a shape by dragging it;
-  shape values are edited in the history panel.
+- Sketch tools are rect, circle and line only. Dimensions can be typed or
+  bound to parameters, but there are no arcs, geometric constraints,
+  trimming, or editing a shape by dragging it.
 - Lines form a closed profile only if their endpoints coincide exactly
   (the 1 mm snap makes that easy; typed values must match).
-- One field is shown at a time. Vector fields are drawn as magnitude; no
-  warped/deformed display yet.
+- One field is shown at a time.
 - Field time values are assumed to be seconds; the contract does not carry a
   time unit.
 - Face refs for history "on face" links are resolved by picking every face
@@ -137,3 +157,16 @@ Other limits:
   to the engine it was started with.
 - The mock's kernel has no booleans: a pull draws an overlapping prism, and a
   push only works on a prism's top cap. These are mock limits, not app ones.
+- **Markup is not yet wired to a real agent.** As of 2026-11-23 the engine
+  has no `annotations.*` and the agent service no `snapshot`; the round trip
+  is exercised against `dev/mock-engine` and `dev/mock-agent` (a service with
+  no model that reports what it received). How the PNG reaches the engine
+  (`annotations.set {snapshot: <base64>}`) is this app's proposal; the
+  contract only says the UI renders it and the engine stores it.
+- Marks are session state: not saved with the project and not undoable.
+- The model section is axis-aligned only (X, Y, Z), with a slider; there is
+  no drag handle in the viewport. Caps need closed solids: a part that is an
+  open sheet would cap wrongly (the mock engine's prisms show speckle for
+  that reason; real engine meshes are closed).
+- Material colours are matched on names; an unfamiliar material is drawn
+  neutral grey until it gets a colour of its own.

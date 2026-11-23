@@ -90,6 +90,7 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
     <group matrixAutoUpdate={!previewMatrix} matrix={previewMatrix ?? undefined} key={previewMatrix ? 'preview' : 'live'}>
       <mesh
         geometry={geom}
+        userData={{ markPart: part, tess, ghost }}
         onPointerMove={(e) => {
           if (sketching || ghost) return;
           const f = faceOf(e);

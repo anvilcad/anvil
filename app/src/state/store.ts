@@ -29,7 +29,7 @@ export interface VectorView { arrows: boolean; deform: boolean; scale: number }
 export interface SweepRun { study: string; params: string[]; total: number; points: import('../ask/transport').SweepPoint[]; final?: import('../ask/transport').SweepFinal; state: 'running' | 'done' | 'error' | 'unavailable'; error?: string; cancel?: () => void; stale?: boolean }
 export interface Toast { id: number; text: string; tone: 'info' | 'error' }
 export interface ProposalCard { p: import('../ask/transport').Proposal; state: 'open' | 'applying' | 'applied' | 'dismissed' | 'failed'; message?: string }
-export interface AskEntry { id: number; kind: 'ask' | 'research'; runId?: string; question: string; text: string; steps: string[]; final?: string; proposals: ProposalCard[]; state: 'running' | 'done' | 'unavailable' | 'error'; cancel?: () => void }
+export interface AskEntry { id: number; kind: 'ask' | 'research'; runId?: string; question: string; text: string; steps: string[]; final?: string; proposals: ProposalCard[]; state: 'running' | 'done' | 'unavailable' | 'error'; cancel?: () => void; snapshot?: string; marks?: { n: number; notes: string[] } }
 
 // Named planes, build123d conventions (contract section 9). Metres.
 export const NAMED_PLANES: Record<string, Frame> = {

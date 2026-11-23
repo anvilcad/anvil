@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 import { Viewport } from './viewport/Viewport';
 import { useView, toggleXray, toggleCut, toggleIsolate } from './state/view';
 import { CutBar } from './panels/CutBar';
+import { MarkupBar } from './panels/MarkupBar';
+import { useMarkup, toggleMarkup, setMarkTool } from './state/markup';
 import { ToolStrip } from './panels/ToolStrip';
 import { ModelPanel } from './panels/ModelPanel';
 import { ResultsPanel, ResultsDrawer } from './panels/ResultsPanel';
@@ -29,6 +31,7 @@ export function App() {
       <ToolStrip />
       <CutBar />
       <KeySheet />
+      <MarkupBar />
       {askDrawer ? <AskDrawer /> : drawer ? <ResultsDrawer /> : <ModelPanel />}
       <ResultsPanel />
       <AskBox />
@@ -106,7 +109,9 @@ function useKeys() {
       'tool.sketch': () => { const p = useStore.getState().selection?.pick; if (p?.frame) startSketch(p.ref, p.frame); else startSketch('XY', NAMED_PLANES.XY); },
       'tool.measure': () => { const s = useStore.getState(); useStore.setState({ tool: s.tool === 'measure' ? 'select' : 'measure', measure: null }); },
       'pick.cycle': () => cyclePick(),
+      'markup.toggle': () => toggleMarkup(),
       'escape': () => {
+        if (useMarkup.getState().tool) { setMarkTool(null); return; }
         const s = useStore.getState();
         if (useView.getState().isolate && !s.selection && !s.edgeSel && s.tool === 'select') { toggleIsolate(); return; }
         useStore.setState({ selection: null, highlights: [], edgeSel: null, measure: null, ...(s.tool === 'measure' || s.tool === 'move' ? { tool: 'select' } : {}) });

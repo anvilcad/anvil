@@ -136,3 +136,19 @@ describe('field blob parser', () => {
     expect(stepScalars(parseFieldBlob(buf), 0)[0]).toBeCloseTo(5);
   });
 });
+
+describe('annotations (23.3, mock)', () => {
+  it('stores marks and the snapshot for the session', async () => {
+    const item = { id: 'm1', kind: 'circle', points: [[0, 0, 0.12], [0.01, 0, 0.12]], faces: [{ part: 'body', ref: 'e1.top' }], note: 'here' };
+    const r = await c.call<any>('annotations.set', { items: [item], snapshot: Buffer.from('png').toString('base64') });
+    expect(r).toEqual({ count: 1, snapshot: true });
+    const l = await c.call<any>('annotations.list');
+    expect(l.items[0].note).toBe('here');
+    expect(l.snapshot.bytes).toBe(3);
+    await c.call('annotations.clear');
+    expect((await c.call<any>('annotations.list')).items).toEqual([]);
+  });
+  it('rejects points that are not metres triples', async () => {
+    await expect(c.call('annotations.set', { items: [{ id: 'x', kind: 'pin', points: [[1, 2]], faces: [] }] })).rejects.toThrow(/metres/);
+  });
+});

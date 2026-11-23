@@ -1,3 +1,5 @@
+import { useMarkup, syncMarks, setMarkTool, toggleMarkup } from '../state/markup';
+import { keyHint } from '../lib/keymap';
 import { useEffect, useState } from 'react';
 import { rpc, useStore, askStart, askAppend, askStep, applyProposal, dismissProposal, type AskEntry, type ProposalCard } from '../state/store';
 import { ask, research, agentCall, type AskEvent } from '../ask/transport';
@@ -36,6 +38,19 @@ function handler(id: number) {
 }
 export function startRun(kind: AskEntry['kind'], question: string) {
   const id = askStart(question, kind);
+  const marks = useMarkup.getState().items;
+  if (kind === 'ask' && marks.length) {
+    // marks go with the question: annotations.set with the picture, then agent.ask {snapshot: true}
+    setMarkTool(null);
+    void (async () => {
+      await new Promise((r) => requestAnimationFrame(() => r(null))); // let the scene redraw without the cursor/tool state
+      const png = await syncMarks({ snapshot: true });
+      askAppend(id, { snapshot: png ?? undefined, marks: { n: marks.length, notes: marks.map((m, i) => `${i + 1}: ${m.kind}${m.note ? ` "${m.note}"` : ''}${m.faces.length ? ` on ${m.faces.map((f) => `${f.part} ${f.ref}`).join(', ')}` : ''}`) } });
+      const h = await ask(question, handler(id), { snapshot: true });
+      askAppend(id, { cancel: h.cancel });
+    })();
+    return;
+  }
   void (kind === 'ask' ? ask : research)(question, handler(id)).then((h) => askAppend(id, { cancel: h.cancel }));
 }
 const reject = (runId: string, pid: string) => { void agentCall('agent.reject', { run_id: runId, id: pid }).catch(() => {}); };
@@ -43,6 +58,8 @@ const reject = (runId: string, pid: string) => { void agentCall('agent.reject', 
 /** The one line above the Ask input: progress while running, a pointer to the answer when done. */
 export function AskBox() {
   const [q, setQ] = useState('');
+  const markTool = useMarkup((s) => s.tool);
+  const nMarks = useMarkup((s) => s.items.length);
   const entries = useStore((s) => s.ask);
   const drawerOpen = useStore((s) => s.askDrawer);
   const last = entries[entries.length - 1];
@@ -58,6 +75,7 @@ export function AskBox() {
   return (
     <div className="ask">
       <form onSubmit={submit} className="ask-form">
+        <button type="button" className={`icon-btn ask-mark ${markTool ? 'is-on' : ''}`} title={`Mark up the model to show the agent (${keyHint('markup.toggle')})`} aria-label="Mark up the model" aria-pressed={!!markTool} onClick={toggleMarkup}><Icon name="markup" size={16} />{nMarks > 0 && <span className="ask-mark-n">{nMarks}</span>}</button>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about this model, e.g. how hot does the nozzle tip get after a minute?" aria-label="Ask the agent" />
         {last && !drawerOpen && (
         <div className="ask-line" role="status">
@@ -92,6 +110,14 @@ export function AskDrawer() {
       </header>
       <div className="drawer-body ask-body" role="log">
         <p className="ask-q">{last.question}</p>
+        {last.marks && (
+          <figure className="ask-marks">
+            {last.snapshot && <img src={last.snapshot} alt={`The view sent with the question, with ${last.marks.n} marks`} />}
+            <figcaption>{last.marks.n} {last.marks.n === 1 ? 'mark' : 'marks'} sent with the question{last.snapshot ? ', with this picture' : ''}
+              <ul>{last.marks.notes.map((t) => <li key={t}>{t}</li>)}</ul>
+            </figcaption>
+          </figure>
+        )}
         {last.state === 'running' && (
           <p className="ask-status"><span className="ask-spin" aria-hidden />Working{last.steps.length ? `, ${last.steps.length} steps` : ''}{last.cancel && <button className="ghost-btn" onClick={() => last.cancel?.()}>Stop</button>}</p>
         )}

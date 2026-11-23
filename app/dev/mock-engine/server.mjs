@@ -133,6 +133,7 @@ export function createEngine({ log = () => {} } = {}) {
     notify('study.done', { id, status: res.status });
   }
 
+  let annotations = [], annotationSnapshot = null;
   const methods = {
     'project.new': ({ name } = {}) => { project = { contract_version: 0, name: name || 'untitled', parameters: {}, parts: [], regions: {}, studies: [] }; studies = {}; changed([], 'part'); return project; },
     'project.open': ({ path }) => { project = JSON.parse(fs.readFileSync(path, 'utf8')); projectPath = path; changed(project.parts.map((p) => p.id), 'part'); return project; },
@@ -159,6 +160,20 @@ export function createEngine({ log = () => {} } = {}) {
       return { id: f.id };
     },
     // contract r23: tessellate as if the feature were applied; nothing is committed
+    // contract 23.3: session-only marks from the UI. `snapshot` (base64 PNG) is the
+    // app's proposal for how the picture reaches the engine; see app/README.
+    'annotations.set': ({ items, snapshot }) => {
+      if (!Array.isArray(items)) throw new RpcError('items must be a list');
+      for (const a of items) {
+        if (!['circle', 'arrow', 'stroke', 'pin'].includes(a.kind)) throw new RpcError(`unknown annotation kind ${a.kind}`);
+        if (!Array.isArray(a.points) || !a.points.every((p) => Array.isArray(p) && p.length === 3)) throw new RpcError(`annotation ${a.id}: points must be [x,y,z] in metres`);
+      }
+      annotations = items;
+      if (snapshot !== undefined) annotationSnapshot = snapshot || null;
+      return { count: items.length, snapshot: !!annotationSnapshot };
+    },
+    'annotations.list': () => ({ items: annotations, snapshot: annotationSnapshot ? { mime: 'image/png', bytes: Buffer.from(annotationSnapshot, 'base64').length } : null }),
+    'annotations.clear': () => { annotations = []; annotationSnapshot = null; return { ok: true }; },
     'feature.preview': ({ part: pid, feature, after, replace }) => {
       const p = part(pid);
       const feats = p.features.map((f) => ({ ...f }));

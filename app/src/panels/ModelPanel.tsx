@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Feature, Value } from '../rpc/types';
-import { addFeature as addFeatureFromPanel, isDirtyState, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc } from '../state/store';
+import { addFeature as addFeatureFromPanel, isDirtyState, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc, toast } from '../state/store';
 import { Icon } from './Icon';
 import { MaterialPicker } from './MaterialPicker';
 import { useView, cyclePartMode, usePartColor, setPartColor, setColorMode } from '../state/view';
@@ -99,7 +99,7 @@ const SUMMARY_ORDER = ['distance', 'thickness', 'd', 'r', 'radius', 'angle', 'tr
 
 function ColorPop({ part, current, override, onClose }: { part: string; current: string; override: boolean; onClose: () => void }) {
   const [hex, setHex] = useState(current);
-  const pick = (c: string | null) => { setPartColor(part, c); onClose(); };
+  const pick = (c: string | null) => { void setPartColor(part, c).catch((e) => toast(`Could not set the colour: ${(e as Error).message ?? e}`, 'error')); onClose(); };
   return (
     <div className="popover color-pop" role="dialog" aria-label={`Colour of ${part}`}>
       <div className="color-grid">
@@ -139,7 +139,9 @@ function PartHistory({ part, features, material, active }: { part: string; featu
   const mode = useView((v) => v.parts[part] ?? 'shown');
   const isolated = useView((v) => v.isolate === part);
   const color = usePartColor(part);
-  const override = useView((v) => !!v.colors[part]);
+  const localOverride = useView((v) => !!v.colors[part]);
+  const docColor = useStore((s) => !!(s.project?.parts.find((p) => p.id === part) as { color?: string } | undefined)?.color);
+  const override = localOverride || docColor;
   const fam = materialLook(material).family;
   return (
     <div className={`part ${active ? 'is-active' : ''}`}>
