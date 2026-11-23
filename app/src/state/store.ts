@@ -244,7 +244,11 @@ export function startSketch(plane: string, frameMetres: Frame) {
   preSketchCamera = lastCamera;
   set({ sketch: { part, plane, frame: frameMetres, shapes: [] }, tool: 'rect', selection: null });
   const o = frameMetres.origin.map((x) => x * 1000) as Vec3, n = frameMetres.normal;
-  const dist = 160;
+  // stand back far enough to clear the whole model along the normal, not a fixed 160 mm
+  let box: [Vec3, Vec3] | null = null;
+  for (const id of Object.keys(get().meshes)) box = union(box, boxOfFaces(id, null));
+  const reach = box ? Math.max(...[0, 1, 2].map((a) => Math.max(Math.abs(box![0][a] - o[a]), Math.abs(box![1][a] - o[a])))) : 0;
+  const dist = Math.max(160, reach * 2.2);
   // look straight down the plane normal; keep the sketch's x axis pointing right
   const up = cross(n, frameMetres.x_dir);
   wishCamera({ target: o, position: [o[0] + n[0] * dist, o[1] + n[1] * dist, o[2] + n[2] * dist], up });

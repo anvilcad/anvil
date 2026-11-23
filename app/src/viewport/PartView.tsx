@@ -11,7 +11,9 @@ import { useClipPlanes, isClipped } from './clip';
 interface Props { tess: Tessellation; ghost?: boolean }
 
 export function PartView({ tess, ghost: ghostProp }: Props) {
-  const ghost = ghostProp || !!tess.consumed_by;
+  // while sketching every part is see-through, so the sketch plane and strokes are never hidden behind a solid
+  const sketchingNow = useStore((s) => !!s.sketch);
+  const ghost = ghostProp || !!tess.consumed_by || sketchingNow;
   const geom = useMemo(() => {
     const g = partGeometry(tess);
     // Contract r8/r10: sketch profiles come after the solid's faces, so they form
@@ -103,6 +105,7 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
         }}
       >
         <meshStandardMaterial
+          key={ghost ? 'ghost' : 'solid'} /* three does not recompile when `transparent` flips; a new material does */
           attach="material-0"
           clippingPlanes={clip} clipShadows side={clip.length ? THREE.DoubleSide : THREE.FrontSide}
           color={palette.clay} roughness={0.62} metalness={0.08}
@@ -259,6 +262,7 @@ function PushPull({ tess, face }: { tess: Tessellation; face: number }) {
 function RevolveWidget({ tess, face, sketchId }: { tess: Tessellation; face: number; sketchId: string }) {
   const tris = useMemo(() => faceTriangles(tess, new Set([face])), [tess, face]);
   const c = useMemo(() => centroid(tris), [tris]);
+  const [open, setOpen] = useState(false);
   const [axis, setAxis] = useState<'X' | 'Y' | 'Z'>('Z');
   const [angle, setAngle] = useState('360');
   const knob = (ev: React.PointerEvent<HTMLSpanElement>) => {
@@ -275,6 +279,11 @@ function RevolveWidget({ tess, face, sketchId }: { tess: Tessellation; face: num
     const id = await addFeature(tess.part, { op: 'revolve', sketch: sketchId, axis, angle: `${a} deg` });
     if (id) useStore.setState({ selection: null });
   };
+  if (!open) return (
+    <Html position={c} zIndexRange={[3, 0]} className="vp-edgeop">
+      <button className="ghost-btn revolve-open" onPointerDown={(e) => e.stopPropagation()} onClick={() => setOpen(true)} title="Revolve this sketch about an axis">Revolve…</button>
+    </Html>
+  );
   return (
     <Html position={c} zIndexRange={[3, 0]} className="vp-edgeop">
       <form onSubmit={(e) => { e.preventDefault(); void go(); }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()}

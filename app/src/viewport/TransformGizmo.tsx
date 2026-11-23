@@ -36,11 +36,13 @@ function snapMove(part: string, axis: number, d: number): { d: number; note?: st
     if (other === part) continue;
     const ob = boxOf(other);
     if (!ob) continue;
-    for (const [mine, mineName] of [[me.min[a], 'bottom'], [me.max[a], 'top']] as const) {
-      for (const [theirs, theirName] of [[ob.min[a], 'min'], [ob.max[a], 'max']] as const) {
+    for (const [mine, mineName] of [[me.min[a], 'min'], [me.max[a], 'max'], [(me.min[a] + me.max[a]) / 2, 'centre']] as const) {
+      for (const [theirs, theirName] of [[ob.min[a], 'min'], [ob.max[a], 'max'], [(ob.min[a] + ob.max[a]) / 2, 'centre']] as const) {
+        // centres align with centres; extents go flush with extents
+        if ((mineName === 'centre') !== (theirName === 'centre')) continue;
         const target = theirs - mine;
         const err = Math.abs(target - d);
-        if (err < tol && (!best || err < best.err)) best = { d: target, err, note: `${mineName === 'bottom' ? 'min' : 'max'} ${a} flush with ${other} ${theirName} ${a}` };
+        if (err < tol && (!best || err < best.err)) best = { d: target, err, note: mineName === 'centre' ? `centred on ${other} in ${a}` : `${mineName} ${a} flush with ${other} ${theirName} ${a}` };
       }
     }
   }
