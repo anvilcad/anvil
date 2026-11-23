@@ -995,8 +995,20 @@ class StudyRun:
             if len(comp) > 1 and any(e.kind == "pde" for e in comp):
                 tr = [e.id for e in comp if getattr(e, "compiled", None) is not None and e.compiled.has_dt]
                 if tr:
-                    I.err(f"equations.{tr[0]}", f"loops through transient PDEs: not_supported in v0 ({tr} in the "
-                          f"loop {[e.id for e in comp]})", kind="not_supported")
+                    # within-step Picard: PDE members only (a time-varying scalar cannot feed a PDE yet)
+                    loop = [e.id for e in comp]
+                    for e in comp:
+                        why = None
+                        if e.kind != "pde":
+                            why = f"{e.kind} equation {e.id!r} inside a loop through transient PDEs {loop}"
+                        elif getattr(e, "eigen", None):
+                            why = f"eigenproblem {e.id!r} inside a transient loop"
+                        elif getattr(self.base.get(e.unknown), "space", "h1") != "h1":
+                            why = f"H(curl) field {e.unknown!r} inside a transient loop"
+                        elif e.doc.get("at"):
+                            why = f"'at' on {e.id!r} inside a transient loop (it is solved at every step)"
+                        if why:
+                            I.err(f"equations.{e.id}", f"{why}: not_supported in v0", kind="not_supported")
         self._mesh_groups()
 
     def _mesh_groups(self):
@@ -1277,7 +1289,8 @@ class StudyRun:
                 out[n] = s
         return out
 
-    def _solve_pde(self, e: Eq, known: dict, refine: float, t_end, steps, prog, fields: dict | None = None) -> dict:
+    def _solve_pde(self, e: Eq, known: dict, refine: float, t_end, steps, prog, fields: dict | None = None,
+                   build_only: bool = False):
         fields = fields or {}
         sol_cfg = self.study.get("solver", {})
         vm = self._mesh(getattr(e, "mesh_parts", e.parts), refine)
@@ -1367,6 +1380,8 @@ class StudyRun:
         P = fem.Problem(subs, vm.mesh, bcs, order, init, t_end, steps, float(sol_cfg.get("theta", 1.0)), prog,
                         known_fields, rigid, contacts, float(nw.get("tol", 1e-8)), int(nw.get("max_iter", 30)), guess,
                         mesh_h=vm.size, space=getattr(self.base[e.unknown], "space", "h1"))
+        if build_only:
+            return P, {"eq": e, "comp": comp, "vm": vm, "bcs": bcs}
         try:
             S = fem.solve(P)
         except StudyError:
@@ -1412,10 +1427,9 @@ class StudyRun:
         w = 1.0 if aitken else float(relax)
         pdes = [e for e in comp if e.kind == "pde"]
         algs = [e for e in comp if e.kind == "algebraic"]
-        for e in pdes:
-            if getattr(e, "compiled", None) is not None and e.compiled.has_dt:
-                raise NotSupported(f"a two-way loop through the transient {e.id!r} (Picard runs on steady loops; "
-                                   "within-step iteration is not built yet)", where=f"equations.{e.id}")
+        if any(getattr(e, "compiled", None) is not None and e.compiled.has_dt for e in pdes):
+            return self._picard_transient(comp, known, fields, pde_info, refine, t_end, steps, prog,
+                                          tol, max_iter, aitken, w)
         for e in pdes:
             fields.setdefault(e.unknown, self._guess_info(e, refine))
         hist, r_prev, x_prev = [], None, None
@@ -1459,6 +1473,106 @@ class StudyRun:
             pde_info.append(fields[e.unknown])
         self._coupling.append({"loop": [e.id for e in comp], "iterations": len(hist), "residuals": hist,
                                "relax": "aitken" if aitken else w, "tol": tol})
+
+    def _picard_transient(self, comp, known, fields, pde_info, refine, t_end, steps, prog, tol, max_iter, aitken, w0):
+        """Two-way coupling through transient PDEs: within each time step, the
+        loop's equations are solved in turn (each sees its partners' latest
+        values at that step) until the largest relative change of any member's
+        step value is below tol; then the step is accepted. Steady members are
+        solved quasi-statically at every step."""
+        pdes = list(comp)
+        # 1. placeholder histories: partners reference these list objects, which the steppers fill in place
+        for e in pdes:
+            fields[e.unknown] = self._guess_info(e, refine)
+        steppers, infos = {}, {}
+        for e in pdes:
+            P, info = self._solve_pde(e, known, refine, t_end, steps, lambda f, m: None, fields, build_only=True)
+            steppers[e.unknown] = fem.Stepper(P, Us=fields[e.unknown]["sol"].U)
+            infos[e.unknown] = info
+        # 2. point every partner reference at the real element, active parts and time list
+        for e in pdes:
+            for kf in steppers[e.unknown].P.known:
+                st = steppers.get(kf.name)
+                if st is None:
+                    continue
+                kf.elem, kf.times = st.asm.elem, st.times
+                act = st.asm.active_tets
+                kf.active = None
+                if len(act) < st.asm.basis.mesh.nelements:
+                    kf.active = np.zeros(st.asm.basis.mesh.nelements, dtype=bool)
+                    kf.active[act] = True
+        for e in pdes:
+            fields[e.unknown] = {**infos[e.unknown], "sol": steppers[e.unknown].solution,
+                                 "ndofs": steppers[e.unknown].asm.basis.N, "nelem": infos[e.unknown]["vm"].mesh.nelements}
+        order = [steppers[e.unknown] for e in pdes]
+
+        def change(new, old):
+            return max(float(np.abs(a - b).max()) / max(float(np.abs(a).max()), 1e-300) for a, b in zip(new, old))
+
+        # 3. step 0: steady members against their partners' initial values (iterated if they couple)
+        steady = [st for st in order if not st.transient]
+        it0 = 0
+        if steady:
+            for it0 in range(1, max_iter + 1):
+                old = [st.Us[0].copy() for st in steady]
+                for st in steady:
+                    st.redo_initial()
+                if change([st.Us[0] for st in steady], old) < tol:
+                    break
+            else:
+                raise StudyError(f"the coupled loop {[e.id for e in pdes]} did not converge at t = 0 in {max_iter} "
+                                 "iterations", "solver")
+        for st in order:
+            if st.transient and not st.asm.nonlinear:
+                st.asm.ctx.forget(0)
+                st.asm.ctx.tindex = 0
+                st.K, st.L_old = st.asm.stiffness(0.0), st.asm.load(0.0)
+        # 4. march: within-step fixed-point iteration
+        per_step, worst = [], (0, [])
+        for n in range(1, steps + 1):
+            w, r_prev = w0, None
+            hist = []
+            prev_it = [st.Us[n - 1].copy() for st in order]  # the first iterate starts from the last step
+            for it in range(1, max_iter + 1):
+                for st in order:
+                    st.step(n)
+                new = [st.Us[n] for st in order]
+                r = np.concatenate([a - b for a, b in zip(new, prev_it)])
+                if aitken and r_prev is not None:
+                    dr = r - r_prev
+                    den = float(dr @ dr)
+                    if den > 0:
+                        w = float(min(max(-w * float(r_prev @ dr) / den, 0.05), 2.0))
+                r_prev = r
+                if w != 1.0 and it > 1:
+                    for st, b in zip(order, prev_it):
+                        st.Us[n] = b + w * (st.Us[n] - b)
+                    new = [st.Us[n] for st in order]
+                c = change(new, prev_it)
+                hist.append(c)
+                if c < tol:
+                    break
+                prev_it = [u.copy() for u in new]
+            else:
+                raise StudyError(f"the coupled loop {[e.id for e in pdes]} did not converge at step {n} "
+                                 f"(t = {n * t_end / steps:.4g} s) in {max_iter} iterations; change history "
+                                 f"{[round(h, 12) for h in hist]}", "solver")
+            for st in order:
+                st.accept(n)
+            per_step.append(len(hist))
+            if len(hist) > len(worst[1]):
+                worst = (n, [round(h, 12) for h in hist])
+            if n % max(1, steps // 20) == 0:
+                prog(0.1 + 0.85 * n / steps, f"step {n}/{steps}: {len(hist)} loop iterations")
+        for e in pdes:
+            st = steppers[e.unknown]
+            fields[e.unknown]["newton"] = getattr(st.asm, "newton_log", None)
+            pde_info.append(fields[e.unknown])
+        self._coupling.append({"loop": [e.id for e in pdes], "transient": True, "steps": steps,
+                               "iterations_per_step": per_step, "max_iterations": max(per_step) if per_step else 0,
+                               "mean_iterations": float(np.mean(per_step)) if per_step else 0.0,
+                               "step0_iterations": it0, "worst_step": worst[0], "residuals": worst[1],
+                               "relax": "aitken" if aitken else w0, "tol": tol})
 
     def _solve_eigen(self, e: Eq, subs, vm, bcs, order, known_fields, prog) -> dict:
         lamn, nm, shift = e.eigen

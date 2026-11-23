@@ -253,9 +253,14 @@ What works today is listed above. What does not exist yet:
 
 - **PDE scope.**
   - Covered: scalar and vector PDEs, linear or nonlinear (Newton); elasticity; eigenproblems; complex
-    (time-harmonic) fields; H(curl) fields (lowest-order Nedelec); steady two-way coupling via Picard loops.
-  - Refused by validate with `not_supported`: loops through transient PDEs; nonlinear equations for an H(curl)
-    field; `flux()` of an H(curl) field.
+    (time-harmonic) fields; H(curl) fields (lowest-order Nedelec); two-way coupling via Picard loops, steady
+    or transient. In a transient loop the members iterate within each time step; steady members are solved
+    quasi-statically at every step.
+  - Refused by validate with `not_supported`: algebraic equations, eigenproblems, H(curl) fields and `at`
+    inside a loop through transient PDEs; nonlinear equations for an H(curl) field; `flux()` of an H(curl)
+    field.
+  - A transient loop costs (iterations per step) x (one solve per member) per step. In the Joule-heating
+    test that is 5.5 iterations per step on average, so about 11 solves per step.
   - Not built: fluids, combustion as a PDE.
 - **H(curl) and complex solves are direct only.** There is no curl-curl (auxiliary-space) AMG, so a large
   H(curl) mesh is a budget error rather than a slow solve.

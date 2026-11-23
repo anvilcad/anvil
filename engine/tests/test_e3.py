@@ -159,22 +159,81 @@ def test_picard_nonconvergence_is_an_error(tmp_path):
     assert ei.value.kind == "solver" and "did not converge" in str(ei.value)
 
 
-def test_transient_loop_is_refused_at_validate(tmp_path):
-    from anvil_engine.study import StudyRun
+def _joule_transient(tmp_path, steps, extra_eqs=None):
+    tmp_path.mkdir(parents=True, exist_ok=True)
     p = box_project(tmp_path)
     s = {"id": "tl", "quantities": [{"name": "V", "kind": "field", "unit": "V", "region": "bar"},
                                     {"name": "T", "kind": "field", "unit": "K", "region": "bar", "initial": "300 K"}],
-         "parameters": {"V0": "0.1 V", "T0": "300 K", "dT1": "100 K"},
-         "constants": [{"name": "s0", "value": "1.4e6 S/m", "source": "t"}],
-         "equations": [{"id": "c", "kind": "pde", "region": "bar", "expr": "0 = div(s0/(1 + (T - T0)/dT1)*grad(V))", "solve_for": "V"},
-                       {"id": "h", "kind": "pde", "region": "bar", "expr": "rho*cp*dt(T) = div(k*grad(T)) + s0*dot(grad(V), grad(V))",
-                        "solve_for": "T"}],
+         "parameters": {"V0": "0.1 V", "T0": "300 K"},
+         "constants": [{"name": "s0", "value": "1.4e6 S/m", "source": "test input"},
+                       {"name": "a_T", "value": "4e-3 1/K", "source": "test input"},
+                       {"name": "kw", "value": "16.2 W/(m*K)", "source": "test input"},
+                       {"name": "rc", "value": "4e6 J/(m**3*K)", "source": "test input"}],
+         "definitions": [{"name": "se", "expr": "s0/(1 + a_T*(T - T0))"}],
+         "equations": [{"id": "c", "kind": "pde", "region": "bar", "expr": "0 = div(se*grad(V))", "solve_for": "V"},
+                       {"id": "h", "kind": "pde", "region": "bar",
+                        "expr": "rc*dt(T) = div(kw*grad(T)) + se*dot(grad(V), grad(V))", "solve_for": "T"}]
+                      + (extra_eqs or []),
          "boundary_conditions": [{"equation": "c", "on": "bar.bottom", "type": "dirichlet", "expr": "V0"},
-                                 {"equation": "c", "on": "bar.top", "type": "dirichlet", "expr": "0"}],
-         "time": {"end": "1 s", "steps": 2}}
+                                 {"equation": "c", "on": "bar.top", "type": "dirichlet", "expr": "0"},
+                                 {"equation": "h", "on": "bar.bottom", "type": "dirichlet", "expr": "T0"},
+                                 {"equation": "h", "on": "bar.top", "type": "dirichlet", "expr": "T0"}],
+         "time": {"end": "600 s", "steps": steps},
+         "solver": {"mesh_size": "2.5 mm", "order": 2, "picard": {"tol": 1e-9}}}
+    return p, s
+
+
+def _joule_reference(t_end=600.0, n=401):
+    """Independent 1D method of lines: the current is uniform along the bar, j = V0/int(dz/sigma(T)),
+    so only T needs a grid; BDF in time at rtol 1e-10."""
+    from scipy.integrate import solve_ivp
+    L, V0, T0, s0, a, k, rc = 0.1, 0.1, 300.0, 1.4e6, 4e-3, 16.2, 4e6
+    z = np.linspace(0, L, n)
+    h = z[1] - z[0]
+
+    def rhs(t, Ti):
+        T = np.concatenate([[T0], Ti, [T0]])
+        sig = s0 / (1 + a * (T - T0))
+        j = V0 / np.trapezoid(1 / sig, z)
+        lap = (T[2:] - 2 * T[1:-1] + T[:-2]) / h ** 2
+        return (k * lap + j ** 2 / sig[1:-1]) / rc
+    sol = solve_ivp(rhs, (0, t_end), np.full(n - 2, T0), method="BDF", rtol=1e-10, atol=1e-8)
+    assert sol.success
+    return float(sol.y[(n - 2) // 2, -1])
+
+
+def test_transient_picard_joule_heating(tmp_path):
+    """Within-step Picard through a transient loop (contract section 25): nonlinear transient heat
+    (backward Euler + Newton) <-> quasi-static current with sigma(T). Against an independent 1D
+    method-of-lines reference; backward Euler is first order, so the error must halve with dt."""
+    from helpers import pde
+    ref = _joule_reference()
+    errs, out = {}, {}
+    for steps in (15, 30):
+        p, s = _joule_transient(tmp_path / str(steps), steps)
+        r, res = run(p, s)
+        info = pde(r, "T")
+        Tmid = (info["sol"].asm.basis.probes(np.array([[0.0], [0.0], [0.05]])) @ info["sol"].U[-1]).item()
+        cp = res["coupling"][0]
+        errs[steps] = Tmid - ref
+        out[steps] = (Tmid, cp["mean_iterations"], cp["max_iterations"], cp["step0_iterations"])
+        assert cp["transient"] and set(cp["loop"]) == {"c", "h"} and len(cp["iterations_per_step"]) == steps
+    record("transient_picard_joule", T_mid_ref=ref, rise_ref=ref - 300.0,
+           T_mid_15=out[15][0], err_15=errs[15], T_mid_30=out[30][0], err_30=errs[30],
+           err_ratio=errs[15] / errs[30], mean_iter_30=out[30][1], max_iter_30=out[30][2], step0_iter=out[30][3])
+    # measured at 30/60 steps: errors -0.758/-0.379 K (ratio 2.001), 0.44% of the 85.5 K rise at 60 steps
+    assert abs(errs[30]) < 0.015 * (ref - 300.0)
+    assert 1.6 < errs[15] / errs[30] < 2.4            # first order in time: the error halves
+
+
+def test_transient_loop_with_algebraic_member_is_refused(tmp_path):
+    from anvil_engine.study import StudyRun
+    p, s = _joule_transient(tmp_path, 4, [{"id": "q", "kind": "algebraic", "expr": "Tm = mean(T, bar)"}])
+    s["quantities"].append({"name": "Tm", "kind": "scalar", "unit": "K"})
+    s["definitions"][0]["expr"] = "s0/(1 + a_T*(Tm - T0))"
     v = StudyRun(p, s).validate()
-    assert any(e["kind"] == "not_supported" and "loops through transient PDEs: not_supported in v0" in e["message"]
-               for e in v["errors"]), v
+    assert any(e["kind"] == "not_supported" and "inside a loop through transient PDEs" in e["message"]
+               for e in v["errors"]), v["errors"]
 
 
 def test_skin_depth_complex(tmp_path):

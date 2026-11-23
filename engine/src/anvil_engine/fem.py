@@ -102,6 +102,12 @@ class Ctx:
         st = self._state_vals(basis) if self.state_ncomp else []
         return self._known_vals(basis) + st
 
+    def forget(self, tindex: int):
+        """Drop cached known-field values of one step: a coupled partner's
+        values at that step changed (within-step Picard iteration)."""
+        for k in [k for k in self._cache if k[1] == tindex]:
+            del self._cache[k]
+
     def _known_vals(self, basis) -> list:
         if not self.known:
             return []
@@ -812,24 +818,7 @@ def solve(P: Problem) -> Solution:
             return Solution(asm, [0.0], [U])
         if P.theta != 1.0:
             raise NotSupported("theta != 1 for a nonlinear transient (backward Euler only)")
-        dt = P.t_end / P.steps
-        U = asm.initial_dofs(P.initial)
-        D, xD = asm.dirichlet(0.0)
-        U[D] = xD
-        times, Us = [0.0], [U.copy()]
-        asm.ctx.set_state(U, None, None)
-        for n in range(1, P.steps + 1):
-            t = n * dt
-            asm.ctx.tindex = n
-            asm.ctx.set_state(U, U, dt)
-            M = asm.mass()
-            U, hist = _newton(asm, U, t, U_old=Us[-1], dt=dt, M=M)
-            asm.newton_log.append(hist)
-            times.append(t)
-            Us.append(U.copy())
-            if n % max(1, P.steps // 20) == 0:
-                prog(0.1 + 0.8 * n / P.steps, f"step {n}/{P.steps} ({len(hist)} Newton iterations)")
-        return Solution(asm, times, Us)
+        return _march(Stepper(P, asm=asm), prog)
     if not P.comp.has_dt:
         transient_inputs = [kf for kf in P.known if len(kf.times) > 1]
         if transient_inputs:
@@ -860,53 +849,127 @@ def solve(P: Problem) -> Solution:
             return Solution(asm, list(times), Us)
         prog(0.1, "assembling")
         return Solution(asm, [0.0], [_steady(asm, 0.0)])
-    if P.t_end is None or P.steps <= 0:
-        raise StudyError("equation has dt() but the study has no time block {end, steps}")
-    M = asm.mass()
-    dt = P.t_end / P.steps
-    th = P.theta
-    U = asm.initial_dofs(P.initial)
-    D, xD = asm.dirichlet(0.0)
-    U[D] = xD
-    times, Us = [0.0], [U.copy()]
-    asm.ctx.tindex = 0
-    K = asm.stiffness(0.0)
-    L_old = asm.load(0.0)
-    lu = None
-    I = None
-    redo = asm.time_dep or asm.field_dep
-    for n in range(1, P.steps + 1):
-        t = n * dt
-        asm.ctx.tindex = n
-        if redo:
-            K_new = asm.stiffness(t)
-            L_new = asm.load(t)
+    return _march(Stepper(P, asm=asm), prog)
+
+
+def _march(st: "Stepper", prog) -> Solution:
+    for n in range(1, st.steps + 1):
+        st.step(n)
+        st.accept(n)
+        if n % max(1, st.steps // 20) == 0:
+            extra = f" ({len(st.asm.newton_log[-1])} Newton iterations)" if st.asm.nonlinear else ""
+            prog(0.1 + 0.8 * n / st.steps, f"step {n}/{st.steps}{extra}")
+    return st.solution
+
+
+class Stepper:
+    """One equation's march in time, a step at a time. step(n) computes (or,
+    called again, recomputes) U_n from the accepted U_{n-1} and the current
+    values of the known fields at step n; accept(n) fixes it. Coupled loops
+    call step(n) repeatedly while partners update their own U_n (within-step
+    Picard, contract section 25). `Us` may be a list a partner already holds
+    a reference to: it is filled in place so that reference stays live.
+
+    Transient equations: theta scheme (linear) or backward Euler + Newton
+    (nonlinear). Steady equations inside a transient loop: quasi-static, a
+    steady solve at every step."""
+
+    def __init__(self, P: Problem, asm: "Assembler | None" = None, Us: list | None = None):
+        if P.t_end is None or P.steps <= 0:
+            raise StudyError("equation has dt() but the study has no time block {end, steps}")
+        self.P = P
+        self.asm = asm = asm or Assembler(P)
+        self.steps = P.steps
+        self.dt = P.t_end / P.steps
+        self.transient = bool(P.comp.has_dt)
+        self.N = asm.basis.N
+        self.Us = Us if Us is not None else []
+        self.times = [0.0]
+        if asm.nonlinear:
+            asm.newton_log = []
+        asm.ctx.tindex = 0
+        if self.transient:
+            U = asm.initial_dofs(P.initial)
+            D, xD = asm.dirichlet(0.0)
+            U[D] = xD
         else:
-            K_new, L_new = K, L_old
-        A = M / dt + th * K_new
-        rhs = (M / dt - (1 - th) * K) @ U - th * L_new - (1 - th) * L_old
-        D, xD = asm.dirichlet(t)
-        Inew = np.setdiff1d(np.arange(N), D)
-        if lu is None or redo or I is None or len(Inew) != len(I) or np.any(Inew != I):
-            I = Inew
-            AII = A[I][:, I].tocsc()
-            lu = _factor(asm, AII, I) if AII.shape[0] else None
-            AID = A[I][:, D]
-        Un = np.zeros(N, dtype=asm.dtype)
-        Un[D] = xD
-        if lu is not None:
-            Un[I] = lu.solve(rhs[I] - AID @ xD)
-        U = Un
+            U = self._steady_at(0, 0.0, None)
+        self.Us[:] = [U.copy()]
+        self.solution = Solution(asm, self.times, self.Us)
+        self._lu = self._I = None
+        if self.transient and not asm.nonlinear:
+            self.M = asm.mass()
+            self.th = P.theta
+            self.K = asm.stiffness(0.0)
+            self.L_old = asm.load(0.0)
+            self.redo = asm.time_dep or asm.field_dep
+        elif self.transient:
+            self.M = None
+
+    def _steady_at(self, n, t, U_guess):
+        asm = self.asm
+        asm.ctx.tindex = n
+        if asm.nonlinear:
+            U0 = U_guess if U_guess is not None else asm.initial_dofs(self.P.guess)
+            U, hist = _newton(asm, U0, t)
+            asm.newton_log.append(hist)
+            return U
+        return _steady(asm, t)
+
+    def redo_initial(self):
+        """A steady member's step-0 value again (its partners' initial values changed)."""
+        if not self.transient:
+            self.asm.ctx.forget(0)
+            self.Us[0] = self._steady_at(0, 0.0, self.Us[0])
+
+    def step(self, n: int) -> np.ndarray:
+        asm, t = self.asm, n * self.dt
+        asm.ctx.forget(n)
+        asm.ctx.tindex = n
+        prev = self.Us[n - 1]
+        if not self.transient:
+            U = self._steady_at(n, t, self.Us[n] if len(self.Us) > n else prev)
+        elif asm.nonlinear:
+            asm.ctx.set_state(prev, prev, self.dt)
+            if self.M is None:
+                self.M = asm.mass()
+            U, hist = _newton(asm, self.Us[n] if len(self.Us) > n else prev, t, U_old=prev, dt=self.dt, M=self.M)
+            if len(asm.newton_log) >= n:  # a recomputed step replaces its Newton history
+                asm.newton_log[n - 1] = hist
+            else:
+                asm.newton_log.append(hist)
+        else:
+            if self.redo:
+                K_new, L_new = asm.stiffness(t), asm.load(t)
+            else:
+                K_new, L_new = self.K, self.L_old
+            th, dt = self.th, self.dt
+            A = self.M / dt + th * K_new
+            rhs = (self.M / dt - (1 - th) * self.K) @ prev - th * L_new - (1 - th) * self.L_old
+            D, xD = asm.dirichlet(t)
+            Inew = np.setdiff1d(np.arange(self.N), D)
+            if self._lu is None or self.redo or self._I is None or len(Inew) != len(self._I) or np.any(Inew != self._I):
+                self._I = Inew
+                AII = A[Inew][:, Inew].tocsc()
+                self._lu = _factor(asm, AII, Inew) if AII.shape[0] else None
+                self._AID = A[Inew][:, D]
+            U = np.zeros(self.N, dtype=asm.dtype)
+            U[D] = xD
+            if self._lu is not None:
+                U[Inew] = self._lu.solve(rhs[Inew] - self._AID @ xD)
+            self._KL_new = (K_new, L_new)
         if not np.all(np.isfinite(U)):
             raise StudyError(f"time step {n} produced non-finite values", kind="solver")
-        K, L_old = K_new, L_new
-        times.append(t)
-        Us.append(U.copy())
-        if n % max(1, P.steps // 20) == 0:
-            prog(0.1 + 0.8 * n / P.steps, f"step {n}/{P.steps}")
-    return Solution(asm, times, Us)
+        if len(self.Us) > n:
+            self.Us[n] = U
+        else:
+            self.Us.append(U)
+            self.times.append(t)
+        return U
 
-
+    def accept(self, n: int):
+        if self.transient and not self.asm.nonlinear:
+            self.K, self.L_old = self._KL_new
 # ---------------------------------------------------------------- post-processing
 
 def surface(mesh, skip=None, tets=None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
