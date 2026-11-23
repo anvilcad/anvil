@@ -81,3 +81,79 @@ def test_free_free_axial_modes_scalar(tmp_path):
            f1_Hz=math.sqrt(lam[1]) / (2 * math.pi), f1_exact_Hz=math.sqrt(exact[0]) / (2 * math.pi))
     assert abs(lam[0]) < 1e-6 * exact[0]
     assert max(errs) < 1e-3
+
+
+@pytest.mark.parametrize("relax", [1.0, "aitken"])
+def test_self_heating_conductor_picard(tmp_path, relax):
+    """sigma_e(T) = sigma0/(1 + a (T - T0)) with Joule heating: a two-way loop.
+    Reference: the 1D BVP (constant current density J) by scipy solve_bvp."""
+    from scipy.integrate import solve_bvp
+    p = box_project(tmp_path)
+    s0, a, k, T0, V0, L = 1.4e6, 4e-3, 16.2, 300.0, 0.1, 0.1
+    s = {"id": "wire", "quantities": [
+            {"name": "V", "kind": "field", "unit": "V", "region": "bar"},
+            {"name": "T", "kind": "field", "unit": "K", "region": "bar", "guess": "300 K"},
+            {"name": "I_in", "kind": "scalar", "unit": "A"}],
+         "parameters": {"V0": "0.1 V", "T0": "300 K"},
+         "constants": [{"name": "s0", "value": "1.4e6 S/m", "source": "test input"},
+                       {"name": "a_T", "value": "4e-3 1/K", "source": "test input"},
+                       {"name": "kw", "value": "16.2 W/(m*K)", "source": "test input"}],
+         "definitions": [{"name": "se", "expr": "s0/(1 + a_T*(T - T0))"}],
+         "equations": [{"id": "current", "kind": "pde", "region": "bar", "expr": "0 = div(se*grad(V))", "solve_for": "V"},
+                       {"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(kw*grad(T)) + se*dot(grad(V), grad(V))",
+                        "solve_for": "T"},
+                       {"id": "i", "kind": "algebraic", "expr": "I_in = flux(V, bar.bottom)"}],
+         "boundary_conditions": [{"equation": "current", "on": "bar.bottom", "type": "dirichlet", "expr": "V0"},
+                                 {"equation": "current", "on": "bar.top", "type": "dirichlet", "expr": "0"},
+                                 {"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "T0"},
+                                 {"equation": "heat", "on": "bar.top", "type": "dirichlet", "expr": "T0"}],
+         "solver": {"mesh_size": "2 mm", "order": 2, "picard": {"tol": 1e-9, "relax": relax}}}
+    r, res = run(p, s)
+    from helpers import pde
+    # reference in dimensionless form: the raw states (V ~ 0.1, J ~ 1e6) are too
+    # far apart in scale for solve_bvp's tolerance
+    dT = s0 * V0 ** 2 / k
+
+    def sig(th):
+        return 1 / (1 + a * dT * th)
+
+    def f(xi, y):  # y = [v, theta, dtheta/dxi, j]
+        v, th, g, j = y
+        return np.vstack([-j / sig(th), g, -j ** 2 / sig(th), 0 * j])
+
+    def bc(ya, yb):
+        return np.array([ya[0] - 1, yb[0], ya[1], yb[1]])
+    xi = np.linspace(0, 1, 101)
+    y0 = np.vstack([1 - xi, 0.1 * xi * (1 - xi), 0.1 * (1 - 2 * xi), np.ones_like(xi)])
+    ref = solve_bvp(f, bc, xi, y0, tol=1e-10, max_nodes=200000)
+    assert ref.success
+    Tmid_ref = float(T0 + dT * ref.sol(0.5)[1])
+    I_ref = float(ref.sol(0)[3] * s0 * V0 / L) * 1e-4
+    info = pde(r, "T")
+    Tmid = (info["sol"].asm.basis.probes(np.array([[0.0], [0.0], [L / 2]])) @ info["sol"].U[-1]).item()
+    I = res["scalars"]["I_in"]["value"]
+    cp = res["coupling"][0]
+    record(f"self_heating_picard_{relax}", T_mid=Tmid, T_mid_ref=Tmid_ref, abs_err_K=abs(Tmid - Tmid_ref),
+           rise_K=Tmid_ref - T0, I=I, I_ref=I_ref, rel_err_I=abs(I - I_ref) / I_ref,
+           iterations=cp["iterations"], residuals=json.dumps(cp["residuals"][:8]))
+    assert abs(Tmid - Tmid_ref) < 0.05 and abs(I - I_ref) / I_ref < 1e-4
+    assert set(cp["loop"]) == {"current", "heat"}
+
+
+def test_picard_nonconvergence_is_an_error(tmp_path):
+    from anvil_engine.expr import StudyError
+    p = box_project(tmp_path)
+    s = {"id": "bad", "quantities": [{"name": "V", "kind": "field", "unit": "V", "region": "bar"},
+                                     {"name": "T", "kind": "field", "unit": "K", "region": "bar", "guess": "300 K"}],
+         "parameters": {"V0": "0.1 V", "T0": "300 K", "dT1": "1 K"},
+         "constants": [{"name": "s0", "value": "1.4e6 S/m", "source": "t"}, {"name": "kw", "value": "16.2 W/(m*K)", "source": "t"}],
+         "equations": [{"id": "c", "kind": "pde", "region": "bar", "expr": "0 = div(s0/(1 + (T - T0)/dT1)*grad(V))", "solve_for": "V"},
+                       {"id": "h", "kind": "pde", "region": "bar", "expr": "0 = div(kw*grad(T)) + s0*dot(grad(V), grad(V))", "solve_for": "T"}],
+         "boundary_conditions": [{"equation": "c", "on": "bar.bottom", "type": "dirichlet", "expr": "V0"},
+                                 {"equation": "c", "on": "bar.top", "type": "dirichlet", "expr": "0"},
+                                 {"equation": "h", "on": "bar.bottom", "type": "dirichlet", "expr": "T0"},
+                                 {"equation": "h", "on": "bar.top", "type": "dirichlet", "expr": "T0"}],
+         "solver": {"mesh_size": "5 mm", "picard": {"tol": 1e-12, "max_iter": 3}}}
+    with pytest.raises(StudyError) as ei:
+        run(p, s)
+    assert ei.value.kind == "solver" and "did not converge" in str(ei.value)

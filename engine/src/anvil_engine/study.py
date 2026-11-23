@@ -919,8 +919,11 @@ class StudyRun:
         for comp in self.order:
             kinds = {e.kind for e in comp}
             if "pde" in kinds and len(comp) > 1:
-                I.err(f"equations.{comp[0].id}", "a PDE coupled in a loop with other equations ("
-                      + ", ".join(e.id for e in comp) + ")", kind="not_supported")
+                # two-way coupling: Picard iteration (section 25); not for ode/reactor/eigen loops
+                bad = [e.id for e in comp if e.kind not in ("pde", "algebraic") or getattr(e, "eigen", None)]
+                if bad:
+                    I.err(f"equations.{comp[0].id}", f"a loop through {bad} cannot be iterated (only pde and "
+                          "algebraic equations)", kind="not_supported")
             if "ode" in kinds and "algebraic" in kinds:
                 pass  # handled by symbolic elimination; failures surface at solve
         # compile every PDE symbolically now: scope errors belong to validate
@@ -1160,6 +1163,7 @@ class StudyRun:
         self._refine = refine
         self._series_times = {}
         self._series_axis = {}
+        self._coupling = []
         tb_ = self.study.get("time")
         self._tgrid = (np.linspace(0.0, si(tb_["end"], expect="s"), int(tb_.get("steps", 100)) + 1) if tb_ else None)
         from .post import clear_bases
@@ -1180,6 +1184,11 @@ class StudyRun:
         for bi, comp in enumerate(self.order):
             kinds = {e.kind for e in comp}
             frac = bi / n_blocks
+            if "pde" in kinds and len(comp) > 1:
+                prog(frac, "coupled loop " + ",".join(e.id for e in comp))
+                self._picard(comp, known, fields, pde_info, refine, t_end, steps, tgrid,
+                             lambda f, m: prog(frac + f / n_blocks, m))
+                continue
             if kinds == {"reactor"}:
                 from . import chem
 
@@ -1327,6 +1336,89 @@ class StudyRun:
         return {"eq": e, "comp": comp, "vm": vm, "sol": S, "bcs": bcs,
                 "ndofs": S.asm.basis.N, "nelem": vm.mesh.nelements,
                 "newton": getattr(S.asm, "newton_log", None)}
+
+    def _guess_info(self, e: Eq, refine: float) -> dict:
+        """A loop field before its first solve: its guess/initial value, frozen."""
+        from types import SimpleNamespace
+
+        from skfem import Basis, ElementTetP1, ElementTetP2, ElementVector
+
+        u = self.base[e.unknown]
+        q = self.quantities[e.unknown]
+        vm = self._mesh(getattr(e, "mesh_parts", e.parts), refine)
+        order = int(self.study.get("solver", {}).get("order", 1 if u.shape == () else 2))
+        el = ElementTetP2() if order == 2 else ElementTetP1()
+        if u.shape != ():
+            el = ElementVector(el)
+        basis = Basis(vm.mesh, el)
+        g = q.get("guess", q.get("initial"))
+        U = np.zeros(basis.N)
+        if g is not None:
+            lf = self._bc_value(g, self._symtab_with(e.symtab, {}), e, u.dim, u.shape, f"quantities.{e.unknown}")
+            if u.shape == ():
+                U[:] = float(sp.sympify(lf.const[()]).subs({x: 0 for x in sp.sympify(lf.const[()]).free_symbols}))
+        asm = SimpleNamespace(elem=el, basis=basis, active_tets=np.arange(vm.mesh.nelements))
+        return {"eq": e, "vm": vm, "sol": fem.Solution(asm, [0.0], [U]),
+                "comp": SimpleNamespace(ncomp=1 if u.shape == () else u.shape[0]), "guess": True}
+
+    def _picard(self, comp, known, fields, pde_info, refine, t_end, steps, tgrid, prog):
+        """Two-way coupling: solve the loop's equations in turn until the largest
+        relative change of any loop field or scalar is below tol."""
+        cfg = self.study.get("solver", {}).get("picard", {}) or {}
+        tol = float(cfg.get("tol", 1e-6))
+        max_iter = int(cfg.get("max_iter", 50))
+        relax = cfg.get("relax", 1.0)
+        aitken = relax == "aitken"
+        w = 1.0 if aitken else float(relax)
+        pdes = [e for e in comp if e.kind == "pde"]
+        algs = [e for e in comp if e.kind == "algebraic"]
+        for e in pdes:
+            if getattr(e, "compiled", None) is not None and e.compiled.has_dt:
+                raise NotSupported(f"a two-way loop through the transient {e.id!r} (Picard runs on steady loops; "
+                                   "within-step iteration is not built yet)", where=f"equations.{e.id}")
+        for e in pdes:
+            fields.setdefault(e.unknown, self._guess_info(e, refine))
+        hist, r_prev, x_prev = [], None, None
+        for it in range(1, max_iter + 1):
+            old = {e.unknown: fields[e.unknown]["sol"].U[-1].copy() for e in pdes}
+            old_s = {e.unknown: np.atleast_1d(np.asarray(known.get(e.unknown, 0.0), dtype=float)).copy() for e in algs}
+            for e in pdes:
+                fields[e.unknown] = self._solve_pde(e, known, refine, t_end, steps, lambda f, m: None, fields)
+            if algs:
+                known.update(self._solve_alg(algs, known, fields, tgrid))
+            # stacked update vector r = new - old, for the change and for Aitken
+            parts_new = [fields[e.unknown]["sol"].U[-1] for e in pdes] + [np.atleast_1d(np.asarray(known[e.unknown], float)) for e in algs]
+            parts_old = [old[e.unknown] for e in pdes] + [old_s[e.unknown] for e in algs]
+            changes = []
+            for a, b in zip(parts_new, parts_old):
+                scale = max(float(np.abs(a).max()), 1e-300)
+                changes.append(float(np.abs(a - b).max()) / scale)
+            r = np.concatenate([a - b for a, b in zip(parts_new, parts_old)])
+            if aitken and r_prev is not None:
+                dr = r - r_prev
+                den = float(dr @ dr)
+                if den > 0:
+                    w = -w * float(r_prev @ dr) / den
+                    w = float(min(max(w, 0.05), 2.0))
+            r_prev = r
+            if w != 1.0 and it > 1:
+                for e, b in zip(pdes, parts_old[:len(pdes)]):
+                    S = fields[e.unknown]["sol"]
+                    S.U[-1] = b + w * (S.U[-1] - b)
+                for e, b in zip(algs, parts_old[len(pdes):]):
+                    v = np.atleast_1d(np.asarray(known[e.unknown], float))
+                    known[e.unknown] = (b + w * (v - b)) if v.size > 1 else float((b + w * (v - b))[0])
+            hist.append(round(max(changes), 12))
+            prog(min(0.95, it / max_iter), f"coupled loop iteration {it}: change {max(changes):.2e}")
+            if max(changes) < tol:
+                break
+        else:
+            raise StudyError(f"the coupled loop {[e.id for e in comp]} did not converge in {max_iter} iterations; "
+                             f"change history {hist}", "solver")
+        for e in pdes:
+            pde_info.append(fields[e.unknown])
+        self._coupling.append({"loop": [e.id for e in comp], "iterations": len(hist), "residuals": hist,
+                               "relax": "aitken" if aitken else w, "tol": tol})
 
     def _solve_eigen(self, e: Eq, subs, vm, bcs, order, known_fields, prog) -> dict:
         lamn, nm, shift = e.eigen
@@ -1795,6 +1887,8 @@ class StudyRun:
             sections[n] = section_data(info, unit)
         res = {"study": self.sid, "status": status, "scalars": scalars, "fields": fields, "checks": checks,
                "order": [e.id for comp in self.order for e in comp]}
+        if getattr(self, "_coupling", None):
+            res["coupling"] = self._coupling
         if self.mixtures:
             from . import chem
 
