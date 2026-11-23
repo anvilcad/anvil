@@ -201,7 +201,7 @@ def snapshot(root: Path, rev: str, dest: Path) -> Path:
     dest.mkdir(parents=True, exist_ok=True)
     arch = subprocess.run(["git", "-C", str(root), "archive", rev, "engine/src", "agent/src",
                            "agent/eval/cases.json", "agent/eval/projects", "docs/CONTRACT.md",
-                           "engine/examples/torch", "engine/examples/solenoid"],
+                           "engine/examples"],
                           capture_output=True, check=True).stdout
     subprocess.run(["tar", "-x", "-C", str(dest)], input=arch, check=True)
     return dest
@@ -296,9 +296,9 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
                 time.sleep(0.5)
         proj = case.get("project")
         with EngineClient(url, client_name="cli") as c:
-            if proj in ("torch", "solenoid"):
-                c.call("project.open", {"path": str(
-                    (snap or root) / "engine" / "examples" / proj / f"{proj}.anvil.json")})
+            example = (snap or root) / "engine" / "examples" / str(proj) / f"{proj}.anvil.json"
+            if proj and example.exists():
+                c.call("project.open", {"path": str(example)})
             elif proj:
                 base = (snap / "agent") if snap else Path(str(resources.files("anvil_agent"))).parents[1]
                 path = base / "eval" / "projects"
