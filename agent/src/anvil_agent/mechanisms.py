@@ -36,10 +36,24 @@ def _download(url: str) -> bytes:
     return data
 
 
+def cut_transport(transport: bytes) -> tuple[bytes, int]:
+    """Keep a transport file up to its first END line; return (kept, dropped line count).
+
+    Some published files (USC Mech II) append a pairwise-diffusion block after
+    END, closed by ENDDIFF, which the Chemkin transport reader rejects. The
+    lines dropped are reported in the stored source, never silently.
+    """
+    lines = transport.splitlines(keepends=True)
+    for i, ln in enumerate(lines):
+        if ln.strip().upper() == b"END":
+            return b"".join(lines[: i + 1]), len(lines) - i - 1
+    return transport, 0
+
+
 def _ck2yaml(root: Path, chem: bytes, thermo: bytes | None, transport: bytes | None) -> str:
-    tool = root / "engine" / ".venv" / "bin" / "ck2yaml"
-    if not tool.exists():
-        raise MechanismError("Chemkin input needs Cantera's ck2yaml, which is not installed")
+    py = root / "engine" / ".venv" / "bin" / "python"
+    if not py.exists():
+        raise MechanismError("Chemkin input needs Cantera's ck2yaml (engine venv), not found")
     # Strip a UTF-8 byte-order mark: ck2yaml rejects it, and USC Mech II's
     # thermdat.txt (a widely mirrored copy) starts with one.
     bom = b"\xef\xbb\xbf"
@@ -49,8 +63,12 @@ def _ck2yaml(root: Path, chem: bytes, thermo: bytes | None, transport: bytes | N
     with tempfile.TemporaryDirectory(prefix="anvil-ck-") as d:
         dp = Path(d)
         (dp / "chem.inp").write_bytes(chem)
-        args = [str(tool), f"--input={dp / 'chem.inp'}", f"--output={dp / 'out.yaml'}",
-                "--permissive"]
+        # Not the ck2yaml script: on this Cantera 3.2.0 / CPython 3.14 / numpy 2.5 wheel
+        # `import cantera` as the first extension import segfaults (exit 139, no
+        # message); importing ruamel.yaml first avoids it (see engine chem.py).
+        args = [str(py), "-c", "import ruamel.yaml, sys; from cantera import ck2yaml; "
+                "sys.argv[0] = 'ck2yaml'; ck2yaml.main()",
+                f"--input={dp / 'chem.inp'}", f"--output={dp / 'out.yaml'}", "--permissive"]
         if thermo:
             (dp / "therm.dat").write_bytes(thermo)
             args.append(f"--thermo={dp / 'therm.dat'}")
@@ -59,7 +77,8 @@ def _ck2yaml(root: Path, chem: bytes, thermo: bytes | None, transport: bytes | N
             args.append(f"--transport={dp / 'tran.dat'}")
         p = subprocess.run(args, capture_output=True, text=True, timeout=300, check=False)
         if p.returncode != 0 or not (dp / "out.yaml").exists():
-            raise MechanismError("ck2yaml failed: " + (p.stderr or p.stdout)[-800:])
+            msg = (p.stdout + p.stderr).strip()[-1200:] or f"exit {p.returncode}, no output"
+            raise MechanismError(f"ck2yaml failed: {msg}")
         return (dp / "out.yaml").read_text()
 
 
@@ -76,10 +95,15 @@ def fetch_and_store(client: Any, root: Path, *, name: str, url: str, source: str
     else:
         thermo = _download(thermo_url) if thermo_url else None
         transport = _download(transport_url) if transport_url else None
-        yaml = _ck2yaml(root, data, thermo, transport)
         how = "converted from Chemkin with Cantera ck2yaml"
-    rec: dict[str, Any] = {"name": name, "yaml": yaml, "source": source, "url": url,
-                           "licence": licence or "unknown"}
+        if transport:
+            transport, dropped = cut_transport(transport)
+            if dropped:
+                how += (f"; transport file cut at its first END ({dropped} lines of a "
+                        "non-Chemkin pairwise-diffusion block dropped)")
+        yaml = _ck2yaml(root, data, thermo, transport)
+    rec: dict[str, Any] = {"name": name, "yaml": yaml, "source": f"{source} [{how}]",
+                           "url": url, "licence": licence or "unknown"}
     if citation:
         rec["citation"] = citation
     got = client.call("mechanisms.put", rec)

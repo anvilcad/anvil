@@ -192,7 +192,15 @@ def test_ck2yaml_input_has_bom_stripped(monkeypatch, tmp_path) -> None:  # type:
 
     tool = tmp_path / "engine" / ".venv" / "bin"
     tool.mkdir(parents=True)
-    (tool / "ck2yaml").write_text("")
+    (tool / "python").write_text("")
     monkeypatch.setattr(M.subprocess, "run", fake_run)
     M._ck2yaml(tmp_path, b"ELEMENTS", b"\xef\xbb\xbfTHERMO", None)
     assert seen["thermo"] == b"THERMO"
+
+
+def test_cut_transport_handles_crlf_and_reports() -> None:
+    from anvil_agent.mechanisms import cut_transport
+
+    kept, dropped = cut_transport(b"H2 1 38.0\r\nEND\r\nH2 H2 -9.9 2.0\r\nENDDIFF\r\n")
+    assert kept.endswith(b"END\r\n") and dropped == 2
+    assert cut_transport(b"H2 1 38.0\nEND\n") == (b"H2 1 38.0\nEND\n", 0)
