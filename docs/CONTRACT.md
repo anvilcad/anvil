@@ -177,6 +177,7 @@ runs checks, and returns results the UI draws generically.
 | `param.set {name, value}` | change a parameter, rebuild |
 | `feature.add {part, feature}` / `feature.update` / `feature.delete` | history edits |
 | `part.add {id, material}` / `part.delete` | parts |
+| `part.set_material {id, material}` | change a part's material; one history entry |
 | `region.set {name, part, select}` / `region.list` | named regions |
 | `geometry.tessellate {part}` | display mesh for the viewport |
 | `geometry.pick {part, face_index}` | what the user clicked, plus region names it belongs to |
@@ -561,3 +562,4 @@ database, not a domain module.
 - v0 r13 (2026-11-23): section 15: study.section, engine-side history and undo, engine.hello, saved_revision (CR-8).
 - v0 r14 (2026-11-23): section 11: structured proposals on agent.done.final (calls, study_patch, research), agent.reject, event and final shapes (CR-ba-2).
 - v0 r15 (2026-11-23): section 16: multi-part domains and interfaces, sequential coupling, Newton for nonlinear terms, definitions, rigid, mean(), mixture/reactor chemistry (CR-9).
+- v0 r16 (2026-11-23): part.set_material listed (already implemented).
