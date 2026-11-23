@@ -4,6 +4,7 @@ import { ToolStrip } from './panels/ToolStrip';
 import { ModelPanel } from './panels/ModelPanel';
 import { ResultsPanel } from './panels/ResultsPanel';
 import { AskBox } from './panels/AskBox';
+import { fmtQty } from './lib/format';
 import { useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
 
 export function App() {
@@ -28,7 +29,7 @@ export function App() {
         <div className="pick-info">
           <span className="pick-ref">{selection.pick.ref}</span>
           <span>{selection.pick.surface}</span>
-          <span>{selection.pick.area.replace('mm**2', 'mm²')}</span>
+          <span>{fmtQty(selection.pick.area)}</span>
           {selection.pick.regions.map((r) => <span key={r} className="pick-region">{r}</span>)}
           {selection.pick.frame ? <span className="pick-hint">Drag the face or type a distance to push/pull</span> : <span className="pick-hint">Curved face: push/pull needs a flat face</span>}
         </div>

@@ -15,6 +15,8 @@ JSON-RPC call (`docs/CONTRACT.md`); it holds no model state of its own.
 | `src/ask/transport.ts` | the one function the Ask box uses: JSON-RPC to `anvil serve` (ws://127.0.0.1:7879) |
 | `dev/mock-engine/` | **MOCK engine, test fixture only**: prism kernel, FAKE results |
 | `test/` | vitest: the app's client code against the mock over a real socket |
+| `dev/drive-ui.mjs` | call engine methods (e.g. `ui.camera`, `ui.highlight`) the way an agent would |
+| `dev/roundtrip-refs.mjs` | integration probe: pick every face, push/pull each planar ref 5 mm, delete it. Destructive; point it at a private engine |
 
 Interactions:
 
@@ -69,8 +71,11 @@ Environment: `ANVIL_ENGINE_URL`, `ANVIL_AGENT_URL`, `ANVIL_CAPTURE=out.png`
 
 ## Limitations
 
-What works today is exercised against the mock engine only (screenshots in
-`docs/screens/`). Against the real engine: not yet.
+Exercised against the mock (screenshots `docs/screens/01`–`15`) and against
+the real engine (`20`–`23`: connect, pick, push/pull through `on: e1.top`,
+generic history rows). Not yet exercised against the real engine: sketch
+(needs CR-7 sketch faces from the engine), results drawing (no verified
+solver yet), `ui.*` from an agent.
 
 - Push/pull needs a **flat** face. Curved faces are selectable and pickable,
   but there is no gizmo for them.

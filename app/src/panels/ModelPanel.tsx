@@ -67,8 +67,12 @@ function NewPart({ onDone }: { onDone: () => void }) {
   );
 }
 
-// Fields of a feature that are editable inline. Everything else is shown read-only.
-const EDITABLE: Record<string, string[]> = { extrude: ['distance'], hole: ['d'], fillet: ['r'], chamfer: ['d'] };
+// The editor knows no feature op: every scalar field is an inline edit, arrays
+// of scalars edit per component, booleans toggle. References to other
+// geometry (on, sketch, plane) are shown, not edited.
+const REF_KEYS = new Set(['on', 'sketch', 'plane', 'target', 'tool']);
+const SKIP_KEYS = new Set(['op', 'id', 'shapes', 'suppressed']);
+const SUMMARY_ORDER = ['distance', 'thickness', 'd', 'r', 'radius', 'angle', 'translate', 'rotate'];
 
 function PartHistory({ part, features, material, active }: { part: string; features: Feature[]; material?: string; active: boolean }) {
   const scrub = useStore((s) => s.scrub[part] ?? null);
@@ -110,17 +114,37 @@ function PartHistory({ part, features, material, active }: { part: string; featu
 }
 
 function FeatureEditor({ part, f }: { part: string; f: Feature }) {
-  const fields = EDITABLE[f.op] ?? [];
   const shapes = (f.shapes as any[]) ?? [];
+  const keys = Object.keys(f).filter((k) => !SKIP_KEYS.has(k) && !REF_KEYS.has(k));
   return (
     <div className="feat-edit">
-      {fields.map((k) => (
-        <label key={k} className="param"><span className="param-name">{k}</span>
-          <InlineEdit value={String(f[k] ?? '')} onCommit={(v) => updateFeature(part, f.id, { [k]: v })} ariaLabel={`${f.id} ${k}`} />
-        </label>
+      {keys.map((k) => {
+        const v = f[k];
+        if (typeof v === 'string' || typeof v === 'number') return (
+          <label key={k} className="param"><span className="param-name">{k}</span>
+            <InlineEdit value={String(v)} onCommit={(nv) => updateFeature(part, f.id, { [k]: typeof v === 'number' && Number.isFinite(Number(nv)) ? Number(nv) : nv })} ariaLabel={`${f.id} ${k}`} />
+          </label>
+        );
+        if (typeof v === 'boolean') return (
+          <label key={k} className="param"><span className="param-name">{k}</span>
+            <input type="checkbox" className="feat-check" checked={v} onChange={(e) => void updateFeature(part, f.id, { [k]: e.target.checked })} />
+          </label>
+        );
+        if (Array.isArray(v) && v.length && v.every((x) => typeof x === 'string' || typeof x === 'number')) return (
+          <div key={k} className="shape-edit"><span className="shape-type">{k}</span>
+            {v.map((x, i) => (
+              <label key={i} className="shape-field"><span>{v.length === 3 ? 'xyz'[i] : i}</span>
+                <InlineEdit value={String(x)} ariaLabel={`${f.id} ${k} ${i}`} onCommit={(nv) => updateFeature(part, f.id, { [k]: v.map((y, j) => (j === i ? nv : y)) })} />
+              </label>
+            ))}
+          </div>
+        );
+        if (Array.isArray(v) && !v.length) return <p key={k} className="feat-meta">{k}: none</p>;
+        return <p key={k} className="feat-meta">{k}: {JSON.stringify(v)}</p>;
+      })}
+      {[...REF_KEYS].filter((k) => typeof f[k] === 'string').map((k) => (
+        <p key={k} className="feat-meta">{k} {k === 'on' ? <button className="link" onClick={() => highlightRef(part, f.on as string)}>{f.on as string}</button> : String(f[k])}</p>
       ))}
-      {f.op === 'extrude' && typeof f.on === 'string' && <p className="feat-meta">on face <button className="link" onClick={() => highlightRef(part, f.on as string)}>{f.on}</button></p>}
-      {f.op === 'sketch' && <p className="feat-meta">plane {String(f.plane)}</p>}
       {f.op === 'sketch' && shapes.map((s, i) => (
         <div key={i} className="shape-edit">
           <span className="shape-type">{s.type}</span>
@@ -165,8 +189,10 @@ function opLabel(f: Feature) {
 }
 function summary(f: Feature): string {
   if (f.op === 'sketch') { const s = (f.shapes as any[]) ?? []; return `${s.length} ${s.length === 1 ? 'shape' : 'shapes'} on ${f.plane}`; }
-  if (f.op === 'extrude') return String(f.distance ?? '');
-  return '';
+  const k = SUMMARY_ORDER.find((x) => f[x] !== undefined);
+  if (!k) return '';
+  const v = f[k];
+  return Array.isArray(v) ? `${k} ${v.join(', ')}` : f.op === 'extrude' ? String(v) : `${k} ${v}`;
 }
 
 export function InlineEdit({ value, onCommit, ariaLabel }: { value: string; onCommit: (v: string) => Promise<boolean> | void; ariaLabel: string }) {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useStore, selectStudy, solveStudy } from '../state/store';
+import { useStore, selectStudy, solveStudy, deleteStudy } from '../state/store';
 import { cssGradient, viridis } from '../lib/colormap';
 import { fmtNum, fmtUnit } from '../lib/format';
 import { Icon } from './Icon';
@@ -23,6 +23,7 @@ export function ResultsPanel() {
 
   const sketching = useStore((s) => !!s.sketch);
   const [expanded, setExpanded] = useState(false);
+  const [confirmDel, setConfirmDel] = useState(false);
   if (!studies.length || sketching) return null;
   const failing = result ? result.checks.filter((c) => c.status === 'fail') : [];
   const flagged = !!result && (result.status !== 'ok' || failing.length > 0);
@@ -45,6 +46,9 @@ export function ResultsPanel() {
             {studies.map((s) => <option key={s.id} value={s.id}>{s.id}</option>)}
           </select>
         </label>
+        {active && (confirmDel
+          ? <span className="confirm-del"><button className="ghost-btn danger is-armed" onClick={() => { setConfirmDel(false); void deleteStudy(active); }}>Delete {active} and its results</button><button className="ghost-btn" onClick={() => setConfirmDel(false)}>Keep</button></span>
+          : <button className="icon-btn" aria-label={`Delete study ${active}`} title="Delete study" onClick={() => setConfirmDel(true)}><Icon name="trash" size={15} /></button>)}
         {status && (
           <button className={`status-pill tone-${status.tone}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
             title={flagged ? 'Treat these numbers as unverified. Click for details.' : 'Show checks and values'}>

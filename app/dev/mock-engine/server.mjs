@@ -112,7 +112,7 @@ export function createEngine({ log = () => {} } = {}) {
     'project.new': ({ name } = {}) => { project = { contract_version: 0, name: name || 'untitled', parameters: {}, parts: [], regions: {}, studies: [] }; studies = {}; changed([], 'part'); return project; },
     'project.open': ({ path }) => { project = JSON.parse(fs.readFileSync(path, 'utf8')); projectPath = path; changed(project.parts.map((p) => p.id), 'part'); return project; },
     'project.save': ({ path } = {}) => { const p = path || projectPath; if (!p) throw new RpcError('project.save: no path yet; pass {path}'); fs.writeFileSync(p, JSON.stringify(project, null, 2)); projectPath = p; return { path: p }; },
-    'project.get': () => ({ ...project, feature_errors: featureErrors(), mock: true }),
+    'project.get': () => ({ document: project, path: projectPath, mock: true }),
     'param.set': ({ name, value }) => {
       const old = project.parameters[name];
       project.parameters[name] = value;
@@ -144,7 +144,7 @@ export function createEngine({ log = () => {} } = {}) {
     },
     'feature.delete': ({ part: pid, id }) => { const p = part(pid); p.features = p.features.filter((q) => q.id !== id); changed([pid], 'feature'); return { ok: true }; },
     'region.set': ({ name, part: pid, select }) => { part(pid); project.regions[name] = { part: pid, select }; changed([pid], 'region'); return { ok: true }; },
-    'region.list': () => project.regions,
+    'region.list': () => ({ regions: Object.entries(project.regions).map(([name, r]) => ({ name, ...r })) }),
     'geometry.tessellate': ({ part: pid, upto }) => tessellate(pid, built(part(pid), upto), project.regions),
     'geometry.pick': ({ part: pid, face_index }) => {
       const b = built(part(pid)); const fc = b.faces[face_index];
@@ -161,7 +161,7 @@ export function createEngine({ log = () => {} } = {}) {
       return { part: pid, bbox_size: size.map((x) => `${(x * 1000).toFixed(3)} mm`), volume: `${(volume(b) * 1e9).toPrecision(5)} mm**3`, note: 'mock: overlapping prisms are summed' };
     },
     'study.put': ({ study }) => { studies[study.id] = study; if (!project.studies.includes(study.id)) project.studies.push(study.id); changed([], 'study'); return { id: study.id }; },
-    'study.list': () => Object.values(studies).map((s) => ({ id: s.id, question: s.question, has_result: !!results[s.id], stale: !!results[s.id]?.stale })),
+    'study.list': () => ({ studies: Object.values(studies).map((s) => ({ id: s.id, question: s.question, has_result: !!results[s.id], stale: !!results[s.id]?.stale })) }),
     'study.get': ({ id }) => { const s = studies[id]; if (!s) throw new RpcError(`no study "${id}"`); return s; },
     'study.validate': ({ id }) => { if (!studies[id]) throw new RpcError(`no study "${id}"`); return { id, valid: true, errors: [], warnings: ['mock engine: nothing was validated'] }; },
     // contract section 10: reply at start, finish with study.done
@@ -171,6 +171,7 @@ export function createEngine({ log = () => {} } = {}) {
       return { id, started: true };
     },
 
+    'study.delete': ({ id }) => { if (!studies[id]) throw new RpcError(`no study "${id}"`); delete studies[id]; delete results[id]; for (const k of Object.keys(blobs)) if (k.startsWith(`${id}/`)) delete blobs[k]; project.studies = project.studies.filter((s) => s !== id); changed([], 'study'); return { ok: true }; },
     'study.result': ({ id }) => { const r = results[id]; if (!r) throw new RpcError(`study "${id}" has no result yet`); return r; },
     'study.field': ({ id, quantity }) => { const b = blobs[`${id}/${quantity}`]; if (!b) throw new RpcError(`no field ${quantity} for ${id}`); return { data_b64: b }; },
     'materials.get': ({ id }) => ({ id, kind: 'solid', properties: {}, note: 'mock: no materials DB' }),

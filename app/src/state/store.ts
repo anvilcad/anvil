@@ -91,9 +91,14 @@ export async function connect(url: string) {
   c.connect();
 }
 
+/** project.get returns {document, ...} on the real engine; the bare document is accepted too. */
+async function getProject(): Promise<Project> {
+  const r = await rpc<any>('project.get');
+  return (r && r.document ? r.document : r) as Project;
+}
 export async function refreshAll() {
   try {
-    const project = await rpc<Project>('project.get');
+    const project = await getProject();
     const activePart = get().activePart && project.parts.some((p) => p.id === get().activePart) ? get().activePart : project.parts[0]?.id ?? null;
     set({ project, activePart });
     await Promise.all(project.parts.map((p) => tessellatePart(p.id)));
@@ -106,7 +111,7 @@ export async function refreshAll() {
 
 async function onProjectChanged(p: { parts?: string[]; reason?: string }) {
   try {
-    const project = await rpc<Project>('project.get');
+    const project = await getProject();
     set({ project });
     const parts = p.parts?.length ? p.parts : project.parts.map((q) => q.id);
     await Promise.all(parts.filter((id) => project.parts.some((q) => q.id === id)).map(tessellatePart));
@@ -285,8 +290,10 @@ const nearest = (arr: number[], x: number) => arr.reduce((best, v, i) => (Math.a
 // ---------- studies & results ----------
 export async function refreshStudies() {
   try {
-    const studies = await rpc<StudySummary[]>('study.list');
+    const r = await rpc<any>('study.list');
+    const studies: StudySummary[] = Array.isArray(r) ? r : r?.studies ?? [];
     set({ studies });
+    if (get().activeStudy && !studies.some((x) => x.id === get().activeStudy)) set({ activeStudy: null, result: null, fields: {}, activeField: null, study: null });
     const active = get().activeStudy;
     if (!active && studies.length) { set({ activeStudy: studies[0].id }); if (studies[0].has_result) await loadResult(studies[0].id); }
   } catch (e) { fail(e, 'listing studies'); }
@@ -313,6 +320,14 @@ export async function solveStudy(id: string) {
     if (r && r.status && !r.started) { clear(); await loadResult(id); await refreshStudies(); }
     else set({ activeStudy: id });
   } catch (e) { fail(e, `solving ${id}`); clear(); }
+}
+export async function deleteStudy(id: string) {
+  try {
+    await rpc('study.delete', { id });
+    if (get().activeStudy === id) set({ activeStudy: null, result: null, fields: {}, activeField: null, study: null });
+    toast(`Deleted study ${id}`);
+    await refreshStudies();
+  } catch (e) { fail(e, `deleting ${id}`); }
 }
 export async function loadResult(id: string) {
   try {

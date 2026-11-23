@@ -73,6 +73,8 @@ kbd { margin-left: 8px; color: var(--muted); font: inherit; font-size: 12px; }
 .ghost-btn { display: inline-flex; align-items: center; gap: 6px; background: none; border: 1px solid transparent; color: var(--muted); padding: 4px 8px; border-radius: var(--r-sm); font-size: 13px; }
 .ghost-btn:hover { color: var(--text); border-color: var(--line); }
 .ghost-btn.is-on { color: var(--text); }
+.confirm-del { display: inline-flex; gap: 4px; }
+.ghost-btn.danger.is-armed { color: #ffd1d2; border-color: rgb(229 72 77 / .6); background: var(--fail-soft); }
 .ghost-btn.danger:hover { color: var(--fail); border-color: var(--fail-soft); }
 .solid-btn { background: var(--accent); border: 0; color: white; padding: 6px 14px; border-radius: var(--r-sm); font-weight: 500; font-variant-numeric: tabular-nums; }
 .solid-btn:disabled { background: var(--raise); color: var(--muted); cursor: default; }
@@ -103,6 +105,7 @@ kbd { margin-left: 8px; color: var(--muted); font: inherit; font-size: 12px; }
 .feat.is-error .feat-op { color: var(--fail); }
 .feat-err { margin: 0 0 6px 28px; color: #ff9b9e; font-size: 13px; }
 .feat-edit { margin: 2px 0 10px 28px; padding: 8px 10px; border-left: 2px solid var(--accent); background: rgb(0 0 0 / .16); border-radius: 0 var(--r-sm) var(--r-sm) 0; display: flex; flex-direction: column; gap: 4px; }
+.feat-check { justify-self: end; accent-color: var(--accent); width: 16px; height: 16px; }
 .feat-meta { margin: 2px 0; color: var(--muted); font-size: 13px; }
 .shape-edit { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px 8px; padding: 6px 0; border-top: 1px solid var(--line-soft); }
 .shape-type { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }

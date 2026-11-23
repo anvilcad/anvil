@@ -58,7 +58,7 @@ describe('mock engine via EngineClient', () => {
 
   it('rejects unsupported ops with a typed error and does not apply them', async () => {
     await expect(c.call('feature.add', { part: 'body', feature: { op: 'extrude', on: 'e1.side', distance: '5 mm' } })).rejects.toMatchObject({ kind: 'not_supported' });
-    const p = await c.call<any>('project.get');
+    const p = (await c.call<any>('project.get')).document;
     expect(p.parts[0].features.length).toBe(2);
   });
 
@@ -93,6 +93,16 @@ describe('mock engine via EngineClient', () => {
     expect(n.params.args.regions).toEqual(['nozzle.tip']);
     await c.call('ui.report', { selection: [], camera: { position: [0, 0, 1], target: [0, 0, 0] } });
     expect((await c.call<any>('ui.state')).camera.position).toEqual([0, 0, 1]);
+  });
+});
+
+describe('study.delete', () => {
+  it('removes the study and its result', async () => {
+    await c.call('study.put', { study: { id: 'tmp', quantities: [], equations: [] } });
+    await c.call('study.delete', { id: 'tmp' });
+    const l = await c.call<any>('study.list');
+    expect(l.studies.some((s: any) => s.id === 'tmp')).toBe(false);
+    await expect(c.call('study.result', { id: 'tmp' })).rejects.toBeInstanceOf(RpcError);
   });
 });
 

@@ -11,3 +11,12 @@ export function fmtUnit(u: string): string {
     .replace(/degC/g, '°C').replace(/degF/g, '°F').replace(/\*/g, '·');
 }
 export const mm = (m: number) => `${Number((m * 1000).toFixed(3))} mm`;
+/** "0.000753982 m**2" -> "754 mm²"; lengths/areas/volumes in metres are shown in mm. Other units pass through. */
+export function fmtQty(q: string): string {
+  const m = /^\s*([-+0-9.eE]+)\s*(.*)$/.exec(q ?? '');
+  if (!m) return q;
+  let v = parseFloat(m[1]); let u = m[2].trim();
+  const scale: Record<string, [number, string]> = { 'm': [1e3, 'mm'], 'm**2': [1e6, 'mm**2'], 'm^2': [1e6, 'mm**2'], 'm**3': [1e9, 'mm**3'], 'm^3': [1e9, 'mm**3'] };
+  if (scale[u]) { v *= scale[u][0]; u = scale[u][1]; }
+  return `${fmtNum(v)} ${fmtUnit(u)}`;
+}
