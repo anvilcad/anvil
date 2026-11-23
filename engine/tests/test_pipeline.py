@@ -293,7 +293,8 @@ def test_requirements_geometry_and_performance(tmp_path):
     p.requirements_put({"id": "cool", "expr": "max(T, bar) <= 90 degC", "kind": "performance"})
     p.requirements_put({"id": "note", "text": "keep it machinable", "kind": "geometry"})
     st = {x["id"]: x for x in p.requirements_eval()["status"]}
-    assert st["light"]["status"] == "pass" and abs(st["light"]["value"] - 0.08) < 1e-9   # 8000 kg/m3 * 1e-5 m3
+    assert st["light"]["status"] == "pass" and abs(st["light"]["value_si"] - 0.08) < 1e-9
+    assert st["light"]["value"] == "80 g", st["light"]["value"]   # 8000 kg/m3 * 1e-5 m3
     assert st["long"]["status"] == "warn"  # 40 mm perimeter, soft
     assert st["cool"]["status"] == "not_run" and st["note"]["status"] == "guidance"
     s = json.loads(json.dumps(HEAT))

@@ -1513,8 +1513,9 @@ class StudyRun:
                 continue
             ev = evaluate(r, ctx)
             c = {"name": f"req:{r['id']}", "status": ev["status"], "detail": ev.get("detail", "")}
-            if "value" in ev:
-                c["value"] = ev["value"]
+            for k_ in ("value", "value_si"):
+                if k_ in ev:
+                    c[k_] = ev[k_]
             out.append(c)
         return out
 

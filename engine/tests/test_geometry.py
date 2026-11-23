@@ -197,3 +197,19 @@ def test_sweep_and_loft():
     exact = 0.02 / 3 * (1e-4 + 1.6e-5 + math.sqrt(1e-4 * 1.6e-5))  # frustum
     assert abs(b.shape.volume - exact) / exact < 1e-9
     assert {"l1.start", "l1.end"} <= set(b.refs) and sum(r.startswith("l1.side.") for r in b.refs) == 4
+
+
+def test_new_part_naming_and_preview():
+    from anvil_engine.project import Project
+    from anvil_engine.materials import MaterialsDB
+    import tempfile, pathlib
+    p = Project(MaterialsDB(pathlib.Path(tempfile.mkdtemp()) / "m.db"))
+    p.doc = {"contract_version": 0, "name": "np", "parameters": {}, "regions": {}, "studies": [], "parts": [plate()]}
+    p._invalidate()
+    p.feature_add("p", {"op": "sketch", "id": "s2", "plane": "e1.top", "shapes": [{"type": "rect", "w": "4 mm", "h": "4 mm"}]})
+    pv = p.feature_preview("p", {"op": "extrude", "sketch": "s2", "distance": "5 mm", "mode": "new_part"})
+    assert pv.part == "p-s2" and abs(pv.shape.volume - 8e-8) < 1e-15 and not p.is_part("p-s2")
+    a = p.feature_add("p", {"op": "extrude", "sketch": "s2", "distance": "5 mm", "mode": "new_part"})
+    b = p.feature_add("p", {"op": "extrude", "sketch": "s2", "distance": "7 mm", "mode": "new_part"})
+    assert a["part"] == "p-s2" and b["part"] == "p-s2-2"
+    assert abs(p.built("p-s2-2").shape.bounding_box().max.Z - 0.017) < 1e-9

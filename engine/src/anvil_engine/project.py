@@ -245,6 +245,8 @@ class Project:
     def feature_preview(self, part: str, feature: dict, after: str | None = None, replace: str | None = None):
         """Section 20: the part as if `feature` were inserted (or replaced
         `replace`), with nothing committed. Raises like feature.add would."""
+        if replace is None and feature.get("op") == "extrude" and feature.get("mode") == "new_part":
+            return self._extrude_new_part(part, feature, commit=False)
         with self.lock:
             pd = copy.deepcopy(self.part_doc(part))
             params = self.param_quantities()
@@ -280,9 +282,10 @@ class Project:
             fid = f["id"]
         return G.build_part(pd, params, others, strict=fid)
 
-    def _extrude_new_part(self, part: str, feature: dict) -> dict:
+    def _extrude_new_part(self, part: str, feature: dict, commit: bool = True):
         """mode new_part (23.4): a new part holding a copy of the sketch, its
-        plane frozen to an explicit frame so the new part stands alone."""
+        plane frozen to an explicit frame so the new part stands alone.
+        commit=False returns the would-be part's Built (feature.preview)."""
         with self.lock:
             sk = feature.get("sketch")
             if not sk:
@@ -302,15 +305,20 @@ class Project:
                 if fr is None:
                     raise G.GeometryError(f"cannot freeze sketch plane {plane!r}")
                 skf["plane"] = fr
-            pid = feature.get("new_part_id") or f"{part}-{feature.get('id') or 'e'}"
-            k = 2
-            while self.is_part(pid):
-                pid = f"{part}-{feature.get('id') or 'e'}{k}"
-                k += 1
             ext = {kk: v for kk, v in feature.items() if kk not in ("mode", "new_part_id")}
             ext["id"] = ext.get("id") or "e1"
+            # name from the source sketch, unique: tube-s2, tube-s2-2, ...
+            stem = feature.get("new_part_id") or f"{part}-{sk}"
+            pid, k = stem, 2
+            while self.is_part(pid):
+                pid = f"{stem}-{k}"
+                k += 1
+            new_part = {"id": pid, "material": pd.get("material"), "features": [skf, ext]}
+            if not commit:
+                others = {k_: v for k_, v in self.built_all().items()}
+                return G.build_part(new_part, self.param_quantities(), others, strict=ext["id"])
             new_doc = copy.deepcopy(self.doc)
-            new_doc["parts"].append({"id": pid, "material": pd.get("material"), "features": [skf, ext]})
+            new_doc["parts"].append(new_part)
             self._try(new_doc, pid, ext["id"])
             return {"id": ext["id"], "part": pid}
 
@@ -419,8 +427,9 @@ class Project:
                 for c in res.get("checks", []):
                     if c.get("name") == f"req:{r['id']}":
                         hit = {"id": r["id"], "status": c["status"], "detail": f"{c.get('detail', '')} (study {sid})"}
-                        if "value" in c:
-                            hit["value"] = c["value"]
+                        for k_ in ("value", "value_si"):
+                            if k_ in c:
+                                hit[k_] = c[k_]
             out.append(hit or {"id": r["id"], "status": "not_run", "detail": "no solved study uses it yet"})
         return {"status": out}
 

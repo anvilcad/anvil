@@ -104,7 +104,7 @@ class Engine:
         return r
 
     def m_feature_preview(self, part: str, feature: dict, after: str | None = None, replace: str | None = None):
-        b = self.p.feature_preview(part, feature, after, replace)
+        b = self.p.feature_preview(part, feature, after, replace)  # new_part: the would-be part
         out = G.tessellate(b)
         out["regions"] = {}  # regions describe the committed model, not a preview
         out["preview"] = True
@@ -450,6 +450,14 @@ def _label(method: str, params: dict, res) -> str:
         return f"Set {p.get('name')} = {p.get('value')}"
     if method in ("part.add", "part.delete"):
         return f"{'Add' if method == 'part.add' else 'Delete'} part {p.get('id')}"
+    if method == "requirements.put":
+        r = p.get("requirement") or {}
+        return f"Requirement {r.get('id')}"
+    if method == "requirements.delete":
+        return f"Delete requirement {p.get('id')}"
+    if method == "locks.set":
+        tgt = str(p.get("target", ""))
+        return f"{'Lock' if p.get('locked', True) else 'Unlock'} {tgt.split(':', 1)[-1]}"
     if method == "part.set_color":
         return f"Colour of {p.get('id')}"
     if method == "part.set_material":

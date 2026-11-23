@@ -82,6 +82,12 @@ def evaluate(req: dict, ctx) -> dict:
         a, op, b = split(expr)
         va, da = _side(a, ctx)
         vb, db = _side(b, ctx)
+        lit_unit = None
+        for side in (b, a):
+            q = _literal(side, ctx.params)
+            if q is not None and not re.search(r"\b(mass|max|min|area|volume|length|mean)\(", side):
+                lit_unit = str(q.units)
+                break
         if da != db:
             raise StudyError(f"the two sides have different dimensions: [{fmt_dim(da)}] vs [{fmt_dim(db)}]")
         ok = {"<=": va <= vb, ">=": va >= vb, "<": va < vb, ">": va > vb,
@@ -89,7 +95,17 @@ def evaluate(req: dict, ctx) -> dict:
         margin = (vb - va) if op in ("<=", "<") else (va - vb)
         rel = margin / max(abs(vb), 1e-300)
         status = "pass" if ok else ("fail" if req.get("hard", True) else "warn")
-        return {"id": rid, "status": status, "value": va,
+        from .study import _unit_for
+        from .units import from_si
+
+        unit = _unit_for(da)
+        shown = f"{va:.6g} {unit}".strip()
+        if lit_unit:
+            try:  # in the unit the requirement was written in (offset units like degC included)
+                shown = f"{float(from_si(va, lit_unit)):.6g} {lit_unit}"
+            except Exception:
+                pass
+        return {"id": rid, "status": status, "value": shown, "value_si": va,
                 "detail": f"{a} = {va:.6g} (SI) {op} {b} = {vb:.6g} (SI); margin {100 * rel:+.3g}%"}
     except (StudyError, UnitError, ValueError) as err:
         return {"id": rid, "status": "not_run", "detail": str(err)}
