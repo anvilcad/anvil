@@ -51,12 +51,15 @@ def prompt(name: str) -> str:
     return resources.files("anvil_agent").joinpath("prompts", name).read_text()
 
 
-def mcp_config(url: str | None) -> str:
+def mcp_config(url: str | None, hide_studies: list[str] | None = None) -> str:
+    env = {"ANVIL_ENGINE_URL": engine_url(url)}
+    if hide_studies:
+        env["ANVIL_MCP_HIDE_STUDIES"] = ",".join(hide_studies)
     return json.dumps({"mcpServers": {"anvil": {
         "type": "stdio",
         "command": sys.executable,
         "args": ["-m", "anvil_agent", "mcp"],
-        "env": {"ANVIL_ENGINE_URL": engine_url(url)},
+        "env": env,
     }}})
 
 
@@ -68,7 +71,8 @@ def _short(obj: Any, n: int = 300) -> str:
 def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: str,
                model: str | None, max_turns: int, on_event: OnEvent,
                transcript: str | None = None,
-               on_proc: Callable[[subprocess.Popen[str]], None] | None = None) -> Event:
+               on_proc: Callable[[subprocess.Popen[str]], None] | None = None,
+               hide_studies: list[str] | None = None) -> Event:
     claude = shutil.which("claude")
     if claude is None:
         raise AskError("claude CLI not found on PATH")
@@ -76,7 +80,7 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
     cmd = [claude, "-p", user_prompt,
            "--output-format", "stream-json", "--verbose",
            "--system-prompt", system_prompt,
-           "--mcp-config", mcp_config(url), "--strict-mcp-config",
+           "--mcp-config", mcp_config(url, hide_studies), "--strict-mcp-config",
            "--tools", tools,
            "--allowedTools", *allowed,
            "--setting-sources", "",
@@ -184,7 +188,8 @@ def _preflight(url: str | None, project: str | None) -> None:
 
 def ask(question: str, *, url: str | None = None, project: str | None = None,
         model: str | None = None, max_turns: int = 60, transcript: str | None = None,
-        on_event: OnEvent, on_proc: Callable[[Any], None] | None = None) -> Event:
+        on_event: OnEvent, on_proc: Callable[[Any], None] | None = None,
+        hide_studies: list[str] | None = None) -> Event:
     _preflight(url, project)
     system = prompt("ask.md").replace("{contract}", contract_text())
 
@@ -194,7 +199,8 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
         on_event(ev)
 
     return run_claude(question, system, url=url, tools="", model=model, max_turns=max_turns,
-                      on_event=tee, transcript=transcript, on_proc=on_proc)
+                      on_event=tee, transcript=transcript, on_proc=on_proc,
+                      hide_studies=hide_studies)
 
 
 def _attach_proposals(final: Event, *, kind: str, on_event: OnEvent) -> None:
@@ -301,10 +307,11 @@ def _finish(final: Event, json_out: bool) -> int:
 
 def run_ask(question: str, *, url: str | None, project: str | None, model: str | None,
             max_turns: int, transcript: str | None, json_out: bool,
-            log: Callable[[str], None]) -> int:
+            log: Callable[[str], None], hide_studies: list[str] | None = None) -> int:
     try:
         final = ask(question, url=url, project=project, model=model, max_turns=max_turns,
-                    transcript=transcript, on_event=_console(json_out, log))
+                    transcript=transcript, on_event=_console(json_out, log),
+                    hide_studies=hide_studies)
     except (EngineError, AskError) as exc:
         print(f"anvil: ask: {exc}", file=sys.stderr)
         return 1

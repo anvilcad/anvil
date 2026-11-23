@@ -14,6 +14,7 @@ study.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from typing import Any
 
@@ -44,8 +45,15 @@ def tool_list() -> list[dict[str, Any]]:
     return tools
 
 
+_STUDY_ARG = {"study.get", "study.result", "study.field", "study.validate", "study.solve",
+              "study.delete", "study.patch"}
+
+
 class Server:
     def __init__(self, url: str | None) -> None:
+        # Studies this session may not see (comma list), e.g. a reference study
+        # the agent is being measured against. Enforced here, not by prompt.
+        self.hidden = {x for x in os.environ.get("ANVIL_MCP_HIDE_STUDIES", "").split(",") if x}
         self.progress: list[str] = []
         self.client = EngineClient(url, on_notify=self._notify, client_name="agent")
 
@@ -66,6 +74,9 @@ class Server:
             return _text({"error": f"unknown tool {name}"}, error=True)
         args = dict(arguments or {})
         full = bool(args.pop("full", False))
+        if self.hidden and self._touches_hidden(m.name, args):
+            return _text({"error": {"kind": "validation", "message":
+                                    "that study id is not available in this session"}}, error=True)
         try:
             if m.name == "study.solve":
                 self.progress = []
@@ -82,7 +93,26 @@ class Server:
             return _text({"error": exc.to_json()}, error=True)
         except KeyError as exc:
             return _text({"error": f"missing argument {exc}"}, error=True)
-        return _text(out)
+        return _text(self._filter(m.name, out) if self.hidden else out)
+
+    def _touches_hidden(self, method: str, args: dict[str, Any]) -> bool:
+        if method in _STUDY_ARG and args.get("id") in self.hidden:
+            return True
+        if method == "study.put" and isinstance(args.get("study"), dict):
+            return args["study"].get("id") in self.hidden
+        return method == "ui.show_result" and args.get("study") in self.hidden
+
+    def _filter(self, method: str, out: Any) -> Any:
+        if method == "study.list" and isinstance(out, dict):
+            return {**out, "studies": [x for x in out.get("studies", [])
+                                       if x.get("id") not in self.hidden]}
+        if method in ("project.get", "project.open", "project.new") and isinstance(out, dict):
+            doc = dict(out.get("document") or {})
+            doc["studies"] = [x for x in doc.get("studies", []) if x not in self.hidden]
+            return {**out, "document": doc,
+                    "stale_studies": [x for x in out.get("stale_studies", [])
+                                      if x not in self.hidden]}
+        return out
 
     def handle(self, msg: dict[str, Any]) -> dict[str, Any] | None:
         method = msg.get("method")

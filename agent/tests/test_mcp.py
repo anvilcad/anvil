@@ -57,3 +57,27 @@ def test_source_audit_flags_unfetched_citation() -> None:
     ev = a.event()
     assert [r["fetched"] for r in ev["rows"]] == [False, True]
     assert ev["unverified"][0]["source_url"] == "https://never-opened.org/x"
+
+
+def test_hidden_study_is_invisible(engine_url: str) -> None:
+    import os
+    study = {"id": "secret", "quantities": [], "equations": []}
+    msgs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+         "params": {"name": "study_put", "arguments": {"study": study}}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+         "params": {"name": "study_get", "arguments": {"id": "secret"}}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+         "params": {"name": "study_list", "arguments": {}}},
+    ]
+    # Put it with an unrestricted session first, then look with a restricted one.
+    subprocess.run([sys.executable, "-m", "anvil_agent", "--url", engine_url, "mcp"],
+                   input=json.dumps(msgs[0]) + "\n", capture_output=True, text=True,
+                   timeout=60, check=True)
+    env = {**os.environ, "ANVIL_MCP_HIDE_STUDIES": "secret"}
+    p = subprocess.run([sys.executable, "-m", "anvil_agent", "--url", engine_url, "mcp"],
+                       input="".join(json.dumps(m) + "\n" for m in msgs[1:]), env=env,
+                       capture_output=True, text=True, timeout=60, check=False)
+    r = {x["id"]: x["result"] for x in map(json.loads, p.stdout.splitlines())}
+    assert r[2]["isError"] and "not available" in r[2]["content"][0]["text"]
+    assert "secret" not in r[3]["content"][0]["text"]
