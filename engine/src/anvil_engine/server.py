@@ -275,6 +275,8 @@ class Engine:
                 self._autosave(blobs=True)
                 self.notify("study.done", {"id": id, "status": res["status"]})
             except StudyError as e:
+                if getattr(e, "trace", None):
+                    log.error("solve %s failed in the child:\n%s", id, e.trace)
                 self.p.results[id] = {"study": id, "status": "error", "error": e.to_dict(), "scalars": {},
                                       "fields": {}, "checks": []}
                 self.notify("study.done", {"id": id, "status": "error", "error": e.to_dict()})

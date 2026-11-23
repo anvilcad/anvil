@@ -266,9 +266,15 @@ def _as_nonlinear(R: LF, ncomp: int) -> LF:
 
 
 class SubForms:
-    def __init__(self, sub: Sub, elem, mesh, ctx: Ctx, intorder: int, nonlinear: bool = False):
+    def __init__(self, sub: Sub, elem, mesh, ctx: Ctx, intorder: int, nonlinear: bool = False, whole=None):
         self.sub = sub
-        self.basis = Basis(mesh, elem, elements=sub.elements, intorder=intorder)
+        # a skfem Basis stores every shape function at every quadrature point
+        # (P2 vector, 25k tets, 11 points: ~790 MB); a part that is the whole
+        # mesh reuses the global one instead of building a second
+        if whole is not None and len(sub.elements) == mesh.nelements:
+            self.basis = whole
+        else:
+            self.basis = Basis(mesh, elem, elements=sub.elements, intorder=intorder)
         R = sub.comp.vol
         if nonlinear and not sub.comp.nonlinear:
             R = _as_nonlinear(R, sub.comp.ncomp)
@@ -295,7 +301,10 @@ class Assembler:
         if not self.scalar:
             e = ElementVector(e)
         self.elem = e
-        self.intorder = 2 * P.order
+        # quadrature: stiffness of degree-p elements has degree 2(p-1) integrands,
+        # exact at order 2 for p <= 2 with constant coefficients; the mass matrix
+        # needs 2p. Fewer points is also far less memory per Basis.
+        self.intorder = 2 * P.order if c.has_dt else max(2, 2 * P.order - 2)
         self.basis = Basis(P.mesh, e, intorder=self.intorder)
         self.idx = list(np.ndindex(c.shape)) if c.shape else [()]
         self.nonlinear = any(s.comp.nonlinear for s in P.subs) or any(
@@ -303,7 +312,7 @@ class Assembler:
         if self.nonlinear and P.contacts:
             raise NotSupported("contact interfaces in a nonlinear problem")
         self.ctx = Ctx(P.known, P.mesh, c.ncomp if self.nonlinear else None)
-        self.subs = [SubForms(s, e, P.mesh, self.ctx, self.intorder, self.nonlinear) for s in P.subs]
+        self.subs = [SubForms(s, e, P.mesh, self.ctx, self.intorder, self.nonlinear, self.basis) for s in P.subs]
         self.flux = []
         for b in [b for b in P.bcs if b.kind == "flux"]:
             if self.nonlinear and not getattr(b.g, "nonlinear", False):

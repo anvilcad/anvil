@@ -84,6 +84,8 @@ class Issues:
         self.errors.append(d)
 
     def warn(self, where, message):
+        if any(w["message"] == message for w in self.warnings):
+            return  # the same material row warns once, not once per equation
         self.warnings.append({"where": where, "message": message})
 
     def add(self, e: StudyError, where):
@@ -1119,6 +1121,12 @@ class StudyRun:
 
     def _run(self, refine: float, prog) -> dict:
         self._refine = refine
+        self._series_times = {}
+        tb_ = self.study.get("time")
+        self._tgrid = (np.linspace(0.0, si(tb_["end"], expect="s"), int(tb_.get("steps", 100)) + 1) if tb_ else None)
+        from .post import clear_bases
+
+        clear_bases()
         self._chem_used = {m.mechanism for m in self.mixtures.values()}
         if not hasattr(self, "_meshes"):
             self._meshes = {}
@@ -1276,14 +1284,28 @@ class StudyRun:
                 "newton": getattr(S.asm, "newton_log", None)}
 
     # -------------------------------------------------------------- scalars
-    def _env(self, st: dict, known: dict, ti: int | None) -> dict:
+    def _env(self, st: dict, known: dict, ti: int | None, t: float | None = None) -> dict:
+        """Values at one evaluation point. Series are looked up by TIME when t
+        is given (series may live on different grids: a quasi-static field
+        solved only "at" 2 times next to a 61-step transient), else by index."""
         env = {}
+        grid0 = getattr(self, "_tgrid", None)
         for n, s in st.items():
             if s.role in ("parameter", "constant", "material", "geometry", "chem"):
                 env[n] = s.value
             elif s.role == "scalar" and n in known:
                 v = known[n]
-                env[n] = v[ti] if isinstance(v, np.ndarray) and ti is not None else (v if not isinstance(v, np.ndarray) else v[-1])
+                if not isinstance(v, np.ndarray) or v.ndim != 1:
+                    env[n] = v
+                    continue
+                g = self._series_times.get(n) if hasattr(self, "_series_times") else None
+                g = np.asarray(g if g is not None else grid0) if (g is not None or grid0 is not None) else None
+                if t is not None and g is not None and len(g) == len(v):
+                    env[n] = float(np.interp(t, g, v))
+                elif ti is not None and ti < len(v):
+                    env[n] = v[ti]
+                else:
+                    env[n] = v[-1]
         return env
 
     def _integrals(self, e: Eq, fields: dict, known: dict, tgrid) -> tuple[sp.Expr, dict]:
@@ -1331,13 +1353,21 @@ class StudyRun:
             elements = vm.part_tets[part] if vol else None
             st = self._material_overlay({s.name for s in inner.free_symbols}, part, f"equations.{e.id}")
             out = []
-            others = [fields[n] for n in fnames[1:]]
-            for ti, (t, U) in enumerate(zip(S.times, S.U)):
-                env = self._env(st, known, ti if len(S.times) > 1 else None)
-                more = [(n, o["sol"].asm.elem, o["sol"].U[min(ti, len(o["sol"].U) - 1)]) for n, o in zip(fnames[1:], others)]
+            # fields on different time grids (a quasi-static field solved only
+            # "at" some times): integrate on the shortest grid, the others
+            # interpolated linearly in time onto it
+            infos = [fields[n] for n in fnames]
+            grid_info = min(infos, key=lambda i: len(i["sol"].times))
+            times = list(grid_info["sol"].times)
+            for ti, t in enumerate(times):
+                U = _field_at(S, t)
+                env = self._env(st, known, ti if len(times) > 1 else None, t if len(times) > 1 else None)
+                more = [(n, o["sol"].asm.elem, _field_at(o["sol"], t)) for n, o in zip(fnames[1:], infos[1:])]
                 out.append(integrate(inner, vm.mesh, S.asm.basis.elem, U, facets, env, fld, t, elements=elements,
                                      more=more))
             vals[sym.name] = np.array(out) if len(out) > 1 else out[0]
+            if len(times) > 1:
+                self._series_times[sym.name] = times
         return e.parsed.residual.xreplace(repl), vals
 
     def _solve_alg(self, comp: list[Eq], known: dict, fields: dict, tgrid) -> dict:
@@ -1357,12 +1387,19 @@ class StudyRun:
         series = [n for n in list(known) + list(extra)
                   if isinstance((known | extra).get(n), np.ndarray) and n not in vector_extra]
         used_series = [n for n in series if any(sp.Symbol(n) in r.free_symbols for r in residuals)]
-        nt = len(tgrid) if (used_series and tgrid is not None) else None
-        if used_series and nt is None:
-            nt = len(next((known | extra)[n] for n in used_series))
+        nt = None
+        grid = None
+        if used_series:
+            grids = [np.asarray(self._series_times.get(n, tgrid)) for n in used_series]
+            grid = min(grids, key=len)
+            nt = len(grid)
+            for n, g in zip(used_series, grids):
+                if len(g) != nt or not np.allclose(g, grid):
+                    src = known if n in known else extra
+                    src[n] = np.interp(grid, g, np.asarray(src[n], dtype=float))
 
         def subs_at(ti):
-            env = self._env(st_all, known, ti)
+            env = self._env(st_all, known, ti, float(grid[ti]) if (grid is not None and ti is not None) else None)
             for n, v in extra.items():
                 if isinstance(v, np.ndarray) and v.ndim == 2:  # (times, components)
                     env[n] = v[ti if ti is not None else -1]
@@ -1421,6 +1458,8 @@ class StudyRun:
             x = solve_once(subs_at(ti), guess)
             out[ti] = x
             guess = np.where(x != 0, x, guess)
+        for n in unknowns:
+            self._series_times[n] = list(grid)
         return {n: out[:, j] for j, n in enumerate(unknowns)}
 
     def _solve_ode(self, comp: list[Eq], known: dict, fields: dict, tgrid) -> dict:
@@ -1614,7 +1653,9 @@ class StudyRun:
             conv = lambda a: from_si(a, unit) if unit else a
             entry = {"value": float(conv(v[-1] if isinstance(v, np.ndarray) else v)), "unit": unit}
             if isinstance(v, np.ndarray):
-                entry["series"] = {"times": run["tgrid"].tolist(), "values": np.asarray(conv(v), dtype=float).tolist()}
+                tt = self._series_times.get(n)
+                entry["series"] = {"times": [float(x) for x in (tt if tt is not None else run["tgrid"])],
+                                   "values": np.asarray(conv(v), dtype=float).tolist()}
             scalars[shown] = entry
         fields, blobs, sections = {}, {}, {}
         for info in run["pde"]:
@@ -1830,8 +1871,16 @@ def _pde_balance(info: dict, project) -> tuple[float, str, float]:
     def add(d, name, v):
         d[name] = d.get(name, np.zeros(ncomp)) + v
 
+    if M is None and not steady:
+        # quasi-static (no dt): each saved time is its own steady balance; judge the last
+        k_last = len(times) - 1
+        asm.ctx.tindex = k_last
+        S1 = type(S)(asm, [times[k_last]], [S.U[k_last]])
+        sub = dict(info)
+        sub["sol"] = S1
+        return _pde_balance(sub, project)
     if steady:
-        steps = [(0, 0.0, 1.0)]
+        steps = [(0, times[0] if times else 0.0, 1.0)]
     else:
         steps = [(k, times[k], times[k] - times[k - 1]) for k in range(1, len(times))]
     K_prev = L_prev = None
@@ -1976,6 +2025,17 @@ def _at_times(e, times: list, Us: list):
         a = (t - tarr[j - 1]) / (tarr[j] - tarr[j - 1])
         out.append((1 - a) * Us[j - 1] + a * Us[j])
     return [float(t) for t in req], out
+
+
+def _field_at(S, t: float):
+    """A solved field's dof vector at time t (linear between saved steps)."""
+    times = np.asarray(S.times)
+    if len(times) == 1:
+        return S.U[0]
+    j = int(np.clip(np.searchsorted(times, t), 1, len(times) - 1))
+    a = (t - times[j - 1]) / (times[j] - times[j - 1])
+    a = min(max(a, 0.0), 1.0)
+    return (1 - a) * S.U[j - 1] + a * S.U[j]
 
 
 def _unit_for(d) -> str:

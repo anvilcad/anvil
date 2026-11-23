@@ -146,7 +146,7 @@
       "id": "free",
       "kind": "algebraic",
       "region": "nozzle",
-      "expr": "growth_free = alpha*(T_mean - T0)*length(nozzle.bore)/2"
+      "expr": "growth_free = alpha*(T_mean - T0)*nozzle_len"
     }
   ],
   "boundary_conditions": [

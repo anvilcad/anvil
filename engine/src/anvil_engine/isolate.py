@@ -112,7 +112,9 @@ def solve_in_child(project, study: dict, progress, lock=None):
                 else:
                     proc.join(10)
                     err = msg[1]
-                    raise StudyError(err.get("message", "solve failed"), err.get("kind", "internal"), err.get("where"))
+                    exc = StudyError(err.get("message", "solve failed"), err.get("kind", "internal"), err.get("where"))
+                    exc.trace = err.get("trace")  # internal errors: the child's traceback, for the log
+                    raise exc
             elif not proc.is_alive():
                 break
     finally:

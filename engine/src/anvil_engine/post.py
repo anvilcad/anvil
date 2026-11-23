@@ -90,18 +90,44 @@ def numeval(e, w, env: dict, field, fdat, normal=None, t: float = 0.0):
     return rec(e)
 
 
-def integrate(e, mesh, element, U, facets, env, field, t=0.0, intorder=4, elements=None, more=None) -> float:
-    """integral of scalar e over the volume (facets None; optionally only `elements`) or over facets.
-    `more`: further fields on the same mesh, [(name, element, U)], interpolated at the same points."""
-    if facets is None:
+_BASES: dict = {}
+
+
+def clear_bases():
+    _BASES.clear()
+
+
+def _basis(mesh, element, facets, elements, intorder, like=None):
+    """Bases are expensive (a P2 vector basis on 24k tets at intorder 4 holds
+    ~760 MB of shape values) and an integral is evaluated per time step, so
+    they are built once per (mesh, element, region) and reused."""
+    key = (id(mesh), type(element).__name__, getattr(element, "elem", None).__class__.__name__,
+           None if facets is None else (len(facets), int(np.asarray(facets).sum())),
+           None if elements is None else (len(elements), int(np.asarray(elements).sum())), intorder,
+           None if like is None else id(like))
+    hit = _BASES.get(key)
+    if hit is not None and hit[0] is mesh:
+        return hit[1]
+    if like is not None:
+        b = (Basis(mesh, element, elements=like.tind, quadrature=like.quadrature) if facets is None
+             else FacetBasis(mesh, element, facets=like.find, quadrature=like.quadrature))
+    elif facets is None:
         b = Basis(mesh, element, intorder=intorder, elements=elements)
     else:
         b = FacetBasis(mesh, element, facets=facets, intorder=intorder)
+    _BASES[key] = (mesh, b)
+    return b
+
+
+def integrate(e, mesh, element, U, facets, env, field, t=0.0, intorder=2, elements=None, more=None) -> float:
+    """integral of scalar e over the volume (facets None; optionally only `elements`) or over facets.
+    `more`: further fields on the same mesh, [(name, element, U)], interpolated at the same points.
+    intorder 2: these are screens and reductions, not the solve; it keeps P2 bases affordable."""
+    b = _basis(mesh, element, facets, elements, intorder)
     uh = b.interpolate(U) if U is not None else None
     extra = {}
     for name, el, Um in (more or []):
-        bb = (Basis(mesh, el, elements=b.tind, quadrature=b.quadrature) if facets is None
-              else FacetBasis(mesh, el, facets=b.find, quadrature=b.quadrature))
+        bb = _basis(mesh, el, facets, elements, intorder, like=b)
         extra[f"__m_{name}"] = bb.interpolate(Um)
 
     @Functional
