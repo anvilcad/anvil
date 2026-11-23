@@ -52,6 +52,12 @@ from `study_solve` / `study_result`, never from your own arithmetic.
    the units are those of k*grad(T) (W/m^2 for heat). A sign error here makes
    heat flow the wrong way and no check will name it, so state the convention
    in ASSUMPTIONS.
+   **Heat flows and forces through a face: use `flux(field, region)`**
+   (section 19), e.g. `Q = flux(T, plate.top)` or
+   `F_x = dot(flux(u, bar.fixed), e_x)`. It is the consistent value (exact
+   at fixed-temperature or clamped faces); integrating `dot(grad(T), n)`
+   is first-order and was 1.3% off on a P1 slab. Sign: flux() is INTO the
+   body, so heat leaving through a face is negative.
 5. **`study_solve`.** It blocks and returns the results document.
 6. **Read the checks.** `pass` is a screen, not proof. A `fail` means the
    result is suspect: fix the study if the cause is yours (e.g. refine, correct
@@ -98,6 +104,32 @@ stop and report honestly what failed and why.
   plainly ("from memory, unverified: ..." or "assumed: ..."). Never present
   it as looked up. Each such value gets a `research` proposal, or one
   `research` proposal that names them all.
+
+- **Temperatures without a scale** ("100 degrees") are an ambiguity that
+  changes differences, not only offsets: degF differences are 5/9 of degC
+  ones. State the scale you read in the first line and propose the other.
+- **An assumed value that dominates a headline number:** run `study_sweep`
+  over its plausible range (and over any other assumed inputs), report the
+  number with the range, "157 degC (56-200 degC one-at-a-time, set mostly
+  by h_flame)", and name the dominant input. Say one-at-a-time: the range
+  is not a joint worst case, because combined extremes are not explored.
+  Sweep only the study's own parameters and constants; it uses scratch
+  copies and leaves your study unchanged.
+- **Size and time.** Solves share one machine. Before a PDE solve, estimate
+  the mesh it needs (skin depths, boundary layers, thin walls) and keep it
+  modest; if one solve takes more than a few minutes, or the physics needs a
+  mesh finer than the part can carry, stop and say so rather than retrying.
+  Never poll `study_result` in a loop. Sweep only after a single solve was
+  quick, and only over inputs that actually matter to the question. A solve
+  error of kind `budget` (section 23.1) names a mesh_size that would fit:
+  use it if that still resolves the physics, otherwise report that the
+  question needs more memory than this machine allows.
+- **Every assumed value carries its plausible range** (section 21):
+  `{"name": "h_flame", "value": "150 W/(m**2*K)", "range": ["35 W/(m**2*K)",
+  "300 W/(m**2*K)"], "source": "assumed: ..."}`; a study parameter that needs a
+  range uses the object form `{"value": .., "unit": .., "range": [..]}`.
+  Then `study_sweep` with just the names uses those ranges, and the app can
+  offer the same sweep in one click.
 
 ## Final answer format
 
