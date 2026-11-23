@@ -1,0 +1,58 @@
+// The one function the Ask box talks through: JSON-RPC to the agent service
+// (`anvil serve`, contract section 11, default ws://127.0.0.1:7879). The
+// socket is opened on first use and reused; if the service is not running the
+// box says so instead of pretending.
+import { EngineClient } from '../rpc/client';
+
+export type AskEvent =
+  | { kind: 'text'; text: string }
+  | { kind: 'step'; text: string }      // tool calls and results, one line each
+  | { kind: 'error'; text: string }
+  | { kind: 'done'; text: string; ok: boolean }
+  | { kind: 'unavailable'; text: string };
+
+let client: EngineClient | null = null;
+let agentUrl = 'ws://127.0.0.1:7879';
+export function setAgentUrl(url: string) { agentUrl = url; }
+
+async function open(): Promise<EngineClient | null> {
+  if (!client) { client = new EngineClient(agentUrl); client.connect(); }
+  if (client.status === 'open') return client;
+  await new Promise<void>((r) => { const t = setTimeout(r, 1500); const off = client!.onStatus((s) => { if (s === 'open') { clearTimeout(t); off(); r(); } }); });
+  return (client.status as string) === 'open' ? client : null;
+}
+
+const short = (x: unknown, n = 160) => { const s = typeof x === 'string' ? x : JSON.stringify(x); return s && s.length > n ? `${s.slice(0, n)}…` : s ?? ''; };
+
+export async function ask(question: string, onEvent: (e: AskEvent) => void): Promise<{ cancel: () => void }> {
+  const c = await open();
+  if (!c) { onEvent({ kind: 'unavailable', text: `The agent service is not running (${agentUrl}). Start it with \`anvil serve\`.` }); return { cancel: () => {} }; }
+  let runId: string | null = null;
+  const early: any[] = [];
+  const handle = (method: string, p: any) => {
+    if (method === 'agent.progress') {
+      const ev = p.event ?? {};
+      if (ev.type === 'text') onEvent({ kind: 'text', text: ev.text });
+      else if (ev.type === 'tool_call') onEvent({ kind: 'step', text: `→ ${ev.tool} ${short(ev.input, 120)}` });
+      else if (ev.type === 'tool_result' && ev.is_error) onEvent({ kind: 'step', text: `✗ ${ev.tool}: ${short(ev.output)}` });
+      else if (ev.type === 'error') onEvent({ kind: 'error', text: ev.message ?? 'error' });
+      else if (ev.type === 'source_audit' && ev.unverified?.length) onEvent({ kind: 'step', text: `unverified sources: ${short(ev.unverified)}` });
+    } else if (method === 'agent.done') {
+      const f = p.final ?? {};
+      onEvent(f.type === 'final' ? { kind: 'done', text: f.text ?? '', ok: !f.is_error } : { kind: 'done', text: f.message ?? 'agent run failed', ok: false });
+      offP(); offD();
+    }
+  };
+  const route = (method: string) => (p: any) => { if (runId === null) early.push([method, p]); else if (p.run_id === runId) handle(method, p); };
+  const offP = c.on('agent.progress', route('agent.progress'));
+  const offD = c.on('agent.done', route('agent.done'));
+  try {
+    const r = await c.call<{ run_id: string }>('agent.ask', { question });
+    runId = r.run_id;
+    for (const [m, p] of early) if (p.run_id === runId) handle(m, p);
+  } catch (e) {
+    offP(); offD();
+    onEvent({ kind: 'done', text: `agent.ask failed: ${(e as Error).message}`, ok: false });
+  }
+  return { cancel: () => { if (runId) void c.call('agent.cancel', { run_id: runId }).catch(() => {}); } };
+}

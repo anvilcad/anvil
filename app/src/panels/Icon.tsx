@@ -1,0 +1,29 @@
+// 20px stroke icons, drawn for this app.
+const paths: Record<string, string> = {
+  select: 'M5 3l10 6-4.5 1.5L13 16l-2 1-2.5-5.5L5 15z',
+  sketch: 'M3 17l3.5-1 9-9-2.5-2.5-9 9zM12 5.5l2.5 2.5',
+  rect: 'M4 6h12v8H4z',
+  circle: 'M10 4a6 6 0 1 0 0 12a6 6 0 1 0 0-12z',
+  line: 'M4 15L16 5M4 15h.01M16 5h.01',
+  undo: 'M7 6L4 9l3 3M4 9h8a4 4 0 0 1 0 8h-3',
+  check: 'M4 10.5l4 4 8-9',
+  close: 'M5 5l10 10M15 5L5 15',
+  fit: 'M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4',
+  sketchOp: 'M4 16l3-1 8-8-2-2-8 8z',
+  extrude: 'M5 14h10M10 14V4M6.5 7.5L10 4l3.5 3.5',
+  part: 'M10 3l6 3.5v7L10 17l-6-3.5v-7zM10 10l6-3.5M10 10v7M10 10L4 6.5',
+  trash: 'M5 6h10M8 6V4h4v2M6.5 6l.7 10h5.6l.7-10',
+  play: 'M7 5l8 5-8 5z',
+  pause: 'M7 5v10M13 5v10',
+  send: 'M4 10h11M11 6l4 4-4 4',
+  plus: 'M10 4v12M4 10h12',
+  eye: 'M2.5 10s3-5.5 7.5-5.5S17.5 10 17.5 10 14.5 15.5 10 15.5 2.5 10 2.5 10zM10 8a2 2 0 1 0 0 4a2 2 0 1 0 0-4z',
+  rollback: 'M3 10h14M7 6l-4 4 4 4',
+};
+export function Icon({ name, size = 20 }: { name: string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d={paths[name] ?? paths.part} />
+    </svg>
+  );
+}

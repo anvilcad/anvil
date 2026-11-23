@@ -1,0 +1,172 @@
+import { useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { useThree, type ThreeEvent } from '@react-three/fiber';
+import { Html } from '@react-three/drei';
+import type { Tessellation } from '../rpc/types';
+import { useStore, selectFace, addFeature } from '../state/store';
+import { partGeometry, edgeGeometry, faceTriangles, geometryFromTriangles, centroid, extrudePreview } from './meshes';
+import { palette } from '../theme';
+
+interface Props { tess: Tessellation; ghost?: boolean }
+
+export function PartView({ tess, ghost }: Props) {
+  const geom = useMemo(() => partGeometry(tess), [tess]);
+  const edges = useMemo(() => edgeGeometry(tess), [tess]);
+  const hover = useStore((s) => s.hover);
+  const selection = useStore((s) => s.selection);
+  const sketching = useStore((s) => !!s.sketch);
+  const highlights = useStore((s) => s.highlights);
+  const part = tess.part;
+  const faceOf = (e: ThreeEvent<PointerEvent | MouseEvent>) => (e.faceIndex == null ? null : tess.face_ids[e.faceIndex] ?? null);
+
+  const hoverFace = hover?.part === part ? hover.face_index : null;
+  const selFace = selection?.part === part ? selection.face_index : null;
+
+  return (
+    <group>
+      <mesh
+        geometry={geom}
+        onPointerMove={(e) => {
+          if (sketching || ghost) return;
+          e.stopPropagation();
+          const f = faceOf(e);
+          const h = useStore.getState().hover;
+          if (f !== null && (h?.part !== part || h.face_index !== f)) useStore.setState({ hover: { part, face_index: f } });
+        }}
+        onPointerOut={() => { if (useStore.getState().hover?.part === part) useStore.setState({ hover: null }); }}
+        onClick={(e) => {
+          if (sketching || ghost || e.delta > 4) return;
+          e.stopPropagation();
+          const f = faceOf(e);
+          if (f !== null) void selectFace({ part, face_index: f });
+        }}
+      >
+        <meshStandardMaterial
+          color={palette.clay} roughness={0.62} metalness={0.08}
+          transparent={ghost} opacity={ghost ? 0.12 : 1} depthWrite={!ghost}
+          polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1}
+        />
+      </mesh>
+      <lineSegments geometry={edges}>
+        <lineBasicMaterial color={palette.edge} transparent opacity={ghost ? 0.25 : 0.9} />
+      </lineSegments>
+      {hoverFace !== null && hoverFace !== selFace && <FaceOverlay tess={tess} faces={[hoverFace]} color={palette.hover} opacity={0.35} />}
+      {selFace !== null && <FaceOverlay tess={tess} faces={[selFace]} color={palette.accent} opacity={0.55} />}
+      {highlights.map((h, i) => {
+        const faces = h.faces.filter((f) => f.part === part).map((f) => f.face_index);
+        return faces.length ? <FaceOverlay key={i} tess={tess} faces={faces} color={h.color} opacity={0.6} label={h.label} /> : null;
+      })}
+      {selFace !== null && selection?.pick?.frame && !sketching && !ghost && <PushPull tess={tess} face={selFace} />}
+    </group>
+  );
+}
+
+function FaceOverlay({ tess, faces, color, opacity, label }: { tess: Tessellation; faces: number[]; color: string; opacity: number; label?: string }) {
+  const key = faces.join(',');
+  const tris = useMemo(() => faceTriangles(tess, new Set(faces)), [tess, key]);
+  const g = useMemo(() => geometryFromTriangles(tris), [tris]);
+  const c = useMemo(() => centroid(tris), [tris]);
+  return (
+    <group>
+      <mesh geometry={g} raycast={() => null} renderOrder={2}>
+        <meshBasicMaterial color={color} transparent opacity={opacity} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} />
+      </mesh>
+      {label && <Html position={c} center className="vp-label" style={{ borderColor: color }}>{label}</Html>}
+    </group>
+  );
+}
+
+// Push/pull: drag the selected planar face (or its arrow) along its normal.
+// Releasing emits feature.add {op:"extrude", on:<face ref>, distance}.
+function PushPull({ tess, face }: { tess: Tessellation; face: number }) {
+  const pick = useStore((s) => s.selection?.pick);
+  const { camera, gl, controls } = useThree() as any;
+  const tris = useMemo(() => faceTriangles(tess, new Set([face])), [tess, face]);
+  const c = useMemo(() => centroid(tris), [tris]);
+  const n = useMemo(() => new THREE.Vector3(...(pick?.frame?.normal ?? [0, 0, 1])).normalize(), [pick]);
+  const [d, setD] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [typed, setTyped] = useState<string | null>(null);
+  const preview = useMemo(() => (Math.abs(d) > 1e-6 ? extrudePreview(tris, n, d) : null), [tris, n, d]);
+  const quat = useMemo(() => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n), [n]);
+  const size = useMemo(() => { const b = new THREE.Box3().setFromArray(tris); return Math.max(6, Math.min(30, b.getSize(new THREE.Vector3()).length() * 0.35)); }, [tris]);
+  const anchor = useRef<THREE.Vector3 | null>(null);
+
+  const commit = async (dist: number) => {
+    if (!pick || Math.abs(dist) < 0.01) { setD(0); return; }
+    const distance = `${Number(dist.toFixed(3))} mm`;
+    await addFeature(tess.part, { op: 'extrude', on: pick.ref, distance });
+    setD(0);
+  };
+
+  const distanceAt = (ev: PointerEvent) => {
+    const rect = gl.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
+    const ray = new THREE.Raycaster(); ray.setFromCamera(ndc, camera);
+    // closest point on the normal line through the anchor to the mouse ray
+    const P0 = anchor.current!, dir = ray.ray.direction, Q0 = ray.ray.origin;
+    const w0 = P0.clone().sub(Q0);
+    const b = n.dot(dir), dd = n.dot(w0), e = dir.dot(w0);
+    const den = 1 - b * b;
+    if (den < 1e-6) return d;
+    const t = (b * e - dd) / den;
+    const step = ev.shiftKey ? 0.1 : 0.5;
+    return Math.round(t / step) * step;
+  };
+
+  const begin = (e: ThreeEvent<PointerEvent>) => {
+    e.stopPropagation();
+    anchor.current = c.clone();
+    setDragging(true);
+    if (controls) controls.enabled = false;
+    let last = 0;
+    const move = (ev: PointerEvent) => { last = distanceAt(ev); setD(last); };
+    const up = () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+      setDragging(false);
+      if (controls) controls.enabled = true;
+      void commit(last);
+    };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  };
+
+  const tip = c.clone().addScaledVector(n, Math.max(0, d) + size);
+  return (
+    <group>
+      {/* the face itself is a drag handle */}
+      <mesh geometry={useMemo(() => geometryFromTriangles(tris), [tris])} onPointerDown={begin} renderOrder={3}>
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
+      <group position={c.clone().addScaledVector(n, Math.max(0, d))} quaternion={quat}>
+        <mesh position={[0, size * 0.45, 0]} onPointerDown={begin}>
+          <cylinderGeometry args={[size * 0.035, size * 0.035, size * 0.9, 12]} />
+          <meshBasicMaterial color={palette.accent} />
+        </mesh>
+        <mesh position={[0, size * 0.95, 0]} onPointerDown={begin}>
+          <coneGeometry args={[size * 0.11, size * 0.26, 20]} />
+          <meshBasicMaterial color={palette.accent} />
+        </mesh>
+      </group>
+      {preview && (
+        <mesh geometry={preview} raycast={() => null} renderOrder={4}>
+          <meshStandardMaterial color={d < 0 ? palette.cut : palette.accent} transparent opacity={0.38} depthWrite={false} side={THREE.DoubleSide} />
+        </mesh>
+      )}
+      <Html position={tip} className="vp-pushpull" zIndexRange={[20, 0]}>
+        <form
+          onSubmit={(ev) => { ev.preventDefault(); const v = parseFloat(typed ?? ''); setTyped(null); if (Number.isFinite(v)) void commit(v); }}
+          onPointerDown={(ev) => ev.stopPropagation()}
+        >
+          <input
+            aria-label="Push/pull distance in millimetres"
+            value={typed ?? (dragging || d ? d.toFixed(1) : '')}
+            placeholder="0.0"
+            onChange={(ev) => { setTyped(ev.target.value); const v = parseFloat(ev.target.value); setD(Number.isFinite(v) ? v : 0); }}
+            onKeyDown={(ev) => { if (ev.key === 'Escape') { setTyped(null); setD(0); (ev.target as HTMLInputElement).blur(); } }}
+          />
+          <span>mm</span>
+        </form>
+      </Html>
+    </group>
+  );
+}

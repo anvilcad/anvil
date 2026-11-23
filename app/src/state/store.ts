@@ -1,0 +1,339 @@
+// App state. The engine owns the model; this store only caches what the
+// engine last said plus purely visual state (selection, tool, camera wishes).
+import { create } from 'zustand';
+import { EngineClient, RpcError } from '../rpc/client';
+import type { Frame, Pick, Project, Result, Study, StudySummary, Tessellation, UiCommand, Vec3 } from '../rpc/types';
+import { base64ToArrayBuffer, parseFieldBlob, type FieldBlob } from '../lib/fieldBlob';
+
+export type Tool = 'select' | 'rect' | 'circle' | 'line';
+export interface FaceRef { part: string; face_index: number }
+/** Sketch shapes in the plane's 2D frame, in millimetres (UI units). */
+export type SketchShape =
+  | { type: 'rect'; c: [number, number]; w: number; h: number }
+  | { type: 'circle'; c: [number, number]; r: number }
+  | { type: 'line'; a: [number, number]; b: [number, number] };
+export interface SketchSession { part: string; plane: string; frame: Frame; shapes: SketchShape[] }
+export interface Highlight { faces: FaceRef[]; color: string; label?: string }
+export interface CameraWish { position?: Vec3; target?: Vec3; up?: Vec3; fitBox?: [Vec3, Vec3]; seq: number }
+export interface LoadedField { name: string; blob: FieldBlob; info: Result['fields'][string] }
+export interface Toast { id: number; text: string; tone: 'info' | 'error' }
+export interface AskEntry { id: number; question: string; text: string; state: 'running' | 'done' | 'unavailable' | 'error' }
+
+// Named planes, build123d conventions (contract section 9). Metres.
+export const NAMED_PLANES: Record<string, Frame> = {
+  XY: { origin: [0, 0, 0], x_dir: [1, 0, 0], normal: [0, 0, 1] },
+  XZ: { origin: [0, 0, 0], x_dir: [1, 0, 0], normal: [0, -1, 0] },
+  YZ: { origin: [0, 0, 0], x_dir: [0, 1, 0], normal: [1, 0, 0] },
+};
+
+interface State {
+  client: EngineClient | null;
+  status: 'connecting' | 'open' | 'closed';
+  project: Project | null;
+  meshes: Record<string, Tessellation>;
+  scrub: Record<string, string | null>; // part -> feature id the view is rolled back to
+  activePart: string | null;
+  hover: FaceRef | null;
+  selection: (FaceRef & { pick?: Pick }) | null;
+  tool: Tool;
+  sketch: SketchSession | null;
+  highlights: Highlight[];
+  cameraWish: CameraWish | null;
+  studies: StudySummary[];
+  progress: Record<string, { fraction: number; message?: string }>;
+  activeStudy: string | null;
+  study: Study | null;
+  result: Result | null;
+  fields: Record<string, LoadedField>;
+  activeField: string | null;
+  timeIndex: number;
+  showResult: boolean;
+  toasts: Toast[];
+  ask: AskEntry[];
+}
+
+const initial: State = {
+  client: null, status: 'closed', project: null, meshes: {}, scrub: {}, activePart: null,
+  hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
+  studies: [], progress: {}, activeStudy: null, study: null, result: null, fields: {}, activeField: null,
+  timeIndex: 0, showResult: true, toasts: [], ask: [],
+};
+
+export const useStore = create<State>(() => initial);
+const set = useStore.setState;
+const get = useStore.getState;
+
+let toastSeq = 0, camSeq = 0;
+export function toast(text: string, tone: Toast['tone'] = 'info') {
+  const id = ++toastSeq;
+  set((s) => ({ toasts: [...s.toasts, { id, text, tone }].slice(-4) }));
+  setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), tone === 'error' ? 7000 : 3500);
+}
+function fail(e: unknown, what: string) {
+  const msg = e instanceof RpcError ? `${what}: ${e.message}${e.kind !== 'internal' ? ` (${e.kind})` : ''}` : `${what}: ${String(e)}`;
+  toast(msg, 'error');
+}
+export function rpc<T = any>(method: string, params?: unknown): Promise<T> {
+  const c = get().client;
+  if (!c) return Promise.reject(new RpcError('no engine client', -1, 'internal'));
+  return c.call<T>(method, params);
+}
+
+// ---------- connection ----------
+export async function connect(url: string) {
+  const c = new EngineClient(url);
+  set({ client: c });
+  c.onStatus((status) => { set({ status }); if (status === 'open') void refreshAll(); });
+  c.on('project.changed', (p: { parts?: string[]; reason?: string }) => void onProjectChanged(p));
+  c.on('study.progress', (p: { id: string; fraction: number; message?: string }) => set((s) => ({ progress: { ...s.progress, [p.id]: { fraction: p.fraction, message: p.message } } })));
+  c.on('study.done', (p: { id: string }) => { set((s) => { const pr = { ...s.progress }; delete pr[p.id]; return { progress: pr }; }); void refreshStudies(); if (p.id === get().activeStudy) void loadResult(p.id); });
+  c.on('ui.command', (p: UiCommand) => void applyUiCommand(p));
+  c.connect();
+}
+
+export async function refreshAll() {
+  try {
+    const project = await rpc<Project>('project.get');
+    const activePart = get().activePart && project.parts.some((p) => p.id === get().activePart) ? get().activePart : project.parts[0]?.id ?? null;
+    set({ project, activePart });
+    await Promise.all(project.parts.map((p) => tessellatePart(p.id)));
+    const gone = Object.keys(get().meshes).filter((id) => !project.parts.some((p) => p.id === id));
+    if (gone.length) set((s) => { const m = { ...s.meshes }; gone.forEach((g) => delete m[g]); return { meshes: m }; });
+    await refreshStudies();
+    if (!get().cameraWish) fitAll();
+  } catch (e) { fail(e, 'loading project'); }
+}
+
+async function onProjectChanged(p: { parts?: string[]; reason?: string }) {
+  try {
+    const project = await rpc<Project>('project.get');
+    set({ project });
+    const parts = p.parts?.length ? p.parts : project.parts.map((q) => q.id);
+    await Promise.all(parts.filter((id) => project.parts.some((q) => q.id === id)).map(tessellatePart));
+    set((s) => { const m = { ...s.meshes }; for (const id of Object.keys(m)) if (!project.parts.some((q) => q.id === id)) delete m[id]; return { meshes: m }; });
+    // face indices may have shifted: re-pick the selection rather than trust it
+    const sel = get().selection;
+    if (sel && parts.includes(sel.part)) set({ selection: null });
+    if (p.reason === 'study' || p.reason === 'param') await refreshStudies();
+  } catch (e) { fail(e, 'refreshing after change'); }
+}
+
+export async function tessellatePart(part: string) {
+  const upto = get().scrub[part] ?? undefined;
+  const t = await rpc<Tessellation>('geometry.tessellate', upto ? { part, upto } : { part });
+  set((s) => ({ meshes: { ...s.meshes, [part]: t } }));
+}
+
+// ---------- selection / ui.report ----------
+let reportTimer: ReturnType<typeof setTimeout> | null = null;
+let lastCamera: { position: Vec3; target: Vec3 } | null = null;
+export function reportCamera(position: Vec3, target: Vec3) { lastCamera = { position, target }; scheduleReport(); }
+function scheduleReport() {
+  if (reportTimer) clearTimeout(reportTimer);
+  reportTimer = setTimeout(() => {
+    const sel = get().selection;
+    // metres on the wire; the viewport works in millimetres
+    const cam = lastCamera && { position: lastCamera.position.map((x) => x / 1000), target: lastCamera.target.map((x) => x / 1000) };
+    rpc('ui.report', { selection: sel ? [{ part: sel.part, face_index: sel.face_index, ref: sel.pick?.ref }] : [], camera: cam }).catch(() => {});
+  }, 400);
+}
+
+export async function selectFace(f: FaceRef | null) {
+  if (!f) { set({ selection: null }); scheduleReport(); return; }
+  set({ selection: f, activePart: f.part });
+  try {
+    const pick = await rpc<Pick>('geometry.pick', f);
+    const cur = get().selection;
+    if (cur && cur.part === f.part && cur.face_index === f.face_index) set({ selection: { ...f, pick } });
+  } catch (e) { fail(e, 'pick'); }
+  scheduleReport();
+}
+
+// ---------- features ----------
+export async function addFeature(part: string, feature: Record<string, unknown>) {
+  try {
+    const r = await rpc<{ id: string }>('feature.add', { part, feature });
+    toast(`Added ${feature.op} ${r.id}`);
+    return r.id;
+  } catch (e) { fail(e, `${feature.op}`); return null; }
+}
+export async function updateFeature(part: string, id: string, patch: Record<string, unknown>) {
+  try { await rpc('feature.update', { part, id, patch }); return true; } catch (e) { fail(e, `editing ${id}`); return false; }
+}
+export async function deleteFeature(part: string, id: string) {
+  try { await rpc('feature.delete', { part, id }); } catch (e) { fail(e, `deleting ${id}`); }
+}
+export async function setParam(name: string, value: string) {
+  try { await rpc('param.set', { name, value }); return true; } catch (e) { fail(e, `parameter ${name}`); return false; }
+}
+export async function setScrub(part: string, upto: string | null) {
+  set((s) => ({ scrub: { ...s.scrub, [part]: upto }, selection: null }));
+  try { await tessellatePart(part); } catch (e) { fail(e, 'rolling back history'); }
+}
+export async function addPart(id: string, material?: string) {
+  try { await rpc('part.add', { id, material }); set({ activePart: id }); } catch (e) { fail(e, 'new part'); }
+}
+
+// ---------- sketch ----------
+export function startSketch(plane: string, frameMetres: Frame) {
+  const part = get().activePart ?? get().project?.parts[0]?.id;
+  if (!part) { toast('Create a part first', 'error'); return; }
+  set({ sketch: { part, plane, frame: frameMetres, shapes: [] }, tool: 'rect', selection: null });
+  const o = frameMetres.origin.map((x) => x * 1000) as Vec3, n = frameMetres.normal;
+  const dist = 160;
+  // look straight down the plane normal; keep the sketch's x axis pointing right
+  const up = cross(n, frameMetres.x_dir);
+  wishCamera({ target: o, position: [o[0] + n[0] * dist, o[1] + n[1] * dist, o[2] + n[2] * dist], up });
+}
+export function addSketchShape(s: SketchShape) { set((st) => (st.sketch ? { sketch: { ...st.sketch, shapes: [...st.sketch.shapes, s] } } : {})); }
+export function undoSketchShape() { set((st) => (st.sketch ? { sketch: { ...st.sketch, shapes: st.sketch.shapes.slice(0, -1) } } : {})); }
+export function cancelSketch() { set({ sketch: null, tool: 'select' }); }
+const mmStr = (x: number) => `${Number(x.toFixed(3))} mm`;
+export function shapeToContract(s: SketchShape) {
+  if (s.type === 'rect') return { type: 'rect', c: s.c.map(mmStr), w: mmStr(s.w), h: mmStr(s.h) };
+  if (s.type === 'circle') return { type: 'circle', c: s.c.map(mmStr), r: mmStr(s.r) };
+  return { type: 'line', a: s.a.map(mmStr), b: s.b.map(mmStr) };
+}
+export async function finishSketch() {
+  const sk = get().sketch;
+  if (!sk) return;
+  if (!sk.shapes.length) { cancelSketch(); return; }
+  const id = await addFeature(sk.part, { op: 'sketch', plane: sk.plane, shapes: sk.shapes.map(shapeToContract) });
+  if (id) set({ sketch: null, tool: 'select' });
+}
+
+// ---------- camera ----------
+export function wishCamera(w: Omit<CameraWish, 'seq'>) { set({ cameraWish: { ...w, seq: ++camSeq } }); }
+function boxOfFaces(part: string, faces: number[] | null): [Vec3, Vec3] | null {
+  const t = get().meshes[part];
+  if (!t) return null;
+  const min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  const want = faces && new Set(faces);
+  for (let tri = 0; tri < t.face_ids.length; tri++) {
+    if (want && !want.has(t.face_ids[tri])) continue;
+    for (let k = 0; k < 3; k++) {
+      const vi = t.indices[tri * 3 + k];
+      for (let a = 0; a < 3; a++) { const x = t.positions[vi * 3 + a] * 1000; min[a] = Math.min(min[a], x); max[a] = Math.max(max[a], x); }
+    }
+  }
+  return Number.isFinite(min[0]) ? [min, max] : null;
+}
+function union(a: [Vec3, Vec3] | null, b: [Vec3, Vec3] | null): [Vec3, Vec3] | null {
+  if (!a) return b; if (!b) return a;
+  return [a[0].map((x, i) => Math.min(x, b[0][i])) as Vec3, a[1].map((x, i) => Math.max(x, b[1][i])) as Vec3];
+}
+export function fitAll() {
+  let box: [Vec3, Vec3] | null = null;
+  for (const part of Object.keys(get().meshes)) box = union(box, boxOfFaces(part, null));
+  if (box) wishCamera({ fitBox: box });
+}
+export function regionFaces(name: string): FaceRef[] {
+  const out: FaceRef[] = [];
+  for (const [part, t] of Object.entries(get().meshes)) for (const fi of t.regions?.[name] ?? []) out.push({ part, face_index: fi });
+  return out;
+}
+
+// ---------- ui.* from the engine (agents driving the UI) ----------
+export async function applyUiCommand(cmd: UiCommand) {
+  const a: any = cmd.args ?? {};
+  const toFaces = (): FaceRef[] => [...(a.faces ?? []), ...((a.regions ?? []) as string[]).flatMap(regionFaces)];
+  switch (cmd.command) {
+    case 'camera': {
+      if (a.fit) {
+        const box = get().meshes[a.fit] ? boxOfFaces(a.fit, null)
+          : regionFaces(a.fit).reduce<[Vec3, Vec3] | null>((b, f) => union(b, boxOfFaces(f.part, [f.face_index])), null);
+        if (box) wishCamera({ fitBox: box }); else toast(`ui.camera: nothing called "${a.fit}"`, 'error');
+      } else {
+        const m = (v?: Vec3) => v && (v.map((x) => x * 1000) as Vec3);
+        wishCamera({ position: m(a.position), target: m(a.target), up: a.up });
+      }
+      break;
+    }
+    case 'highlight':
+      if (a.clear) set({ highlights: [] });
+      if (a.faces || a.regions) {
+        const faces = toFaces();
+        if (!faces.length && a.regions?.length) toast(`ui.highlight: region ${a.regions.join(', ')} has no faces in view`, 'error');
+        set((s) => ({ highlights: [...s.highlights, { faces, color: a.color || '#f5b83d', label: a.label }] }));
+      }
+      break;
+    case 'select': {
+      const faces = toFaces();
+      await selectFace(faces[0] ?? null);
+      break;
+    }
+    case 'show_result':
+      set({ activeStudy: a.study, showResult: true });
+      await loadResult(a.study);
+      if (typeof a.time === 'number') {
+        const f = Object.values(get().fields)[0];
+        if (f) set({ timeIndex: nearest(f.info.times, a.time) });
+      }
+      break;
+    default:
+      console.warn('[anvil] unknown ui.command', cmd);
+  }
+}
+const nearest = (arr: number[], x: number) => arr.reduce((best, v, i) => (Math.abs(v - x) < Math.abs(arr[best] - x) ? i : best), 0);
+
+// ---------- studies & results ----------
+export async function refreshStudies() {
+  try {
+    const studies = await rpc<StudySummary[]>('study.list');
+    set({ studies });
+    const active = get().activeStudy;
+    if (!active && studies.length) { set({ activeStudy: studies[0].id }); if (studies[0].has_result) await loadResult(studies[0].id); }
+  } catch (e) { fail(e, 'listing studies'); }
+}
+export async function selectStudy(id: string) {
+  set({ activeStudy: id, result: null, fields: {}, activeField: null, timeIndex: 0, study: null });
+  try { set({ study: await rpc<Study>('study.get', { id }) }); } catch { /* optional */ }
+  const s = get().studies.find((x) => x.id === id);
+  if (s?.has_result) await loadResult(id);
+}
+export async function solveStudy(id: string) {
+  set((s) => ({ progress: { ...s.progress, [id]: { fraction: 0, message: 'validating' } } }));
+  const clear = () => set((s) => { const p = { ...s.progress }; delete p[id]; return { progress: p }; });
+  try {
+    const v = await rpc<{ valid?: boolean; ok?: boolean; errors?: { where?: string; message: string; hint?: string }[]; warnings?: string[] }>('study.validate', { id });
+    if (v && (v.valid === false || v.ok === false)) {
+      const errs = (v.errors ?? []).map((e) => `${e.where ? `${e.where}: ` : ''}${e.message}${e.hint ? ` (${e.hint})` : ''}`);
+      toast(`Study ${id} is not valid: ${errs.join('; ') || 'no detail given'}`, 'error');
+      clear(); return;
+    }
+    for (const w of v?.warnings ?? []) toast(w);
+    // contract section 10: solve replies at start; study.done finishes it (handled in connect())
+    const r = await rpc<any>('study.solve', { id });
+    if (r && r.status && !r.started) { clear(); await loadResult(id); await refreshStudies(); }
+    else set({ activeStudy: id });
+  } catch (e) { fail(e, `solving ${id}`); clear(); }
+}
+export async function loadResult(id: string) {
+  try {
+    const result = await rpc<Result>('study.result', { id });
+    const fields: Record<string, LoadedField> = {};
+    await Promise.all(Object.entries(result.fields ?? {}).map(async ([name, info]) => {
+      const { data_b64 } = await rpc<{ data_b64: string }>('study.field', { id, quantity: name });
+      fields[name] = { name, info, blob: parseFieldBlob(base64ToArrayBuffer(data_b64)) };
+    }));
+    const first = Object.keys(fields)[0] ?? null;
+    const keep = get().activeField && fields[get().activeField!] ? get().activeField : first;
+    const steps = first ? fields[first].blob.timeSteps : 1;
+    set({ activeStudy: id, result, fields, activeField: keep, timeIndex: Math.min(get().timeIndex, steps - 1) || steps - 1 });
+    const f = keep ? fields[keep] : null;
+    if (f) {
+      const part = get().meshes[f.info.region] ? f.info.region : get().project?.regions[f.info.region]?.part;
+      if (part) { const box = boxOfFaces(part, null); if (box) wishCamera({ fitBox: box }); }
+    }
+    if (!get().study || get().study?.id !== id) rpc<Study>('study.get', { id }).then((study) => set({ study })).catch(() => {});
+  } catch (e) { fail(e, `loading result ${id}`); }
+}
+
+// ---------- ask ----------
+let askSeq = 0;
+export function askAppend(id: number, patch: Partial<AskEntry>, appendText?: string) {
+  set((s) => ({ ask: s.ask.map((a) => (a.id === id ? { ...a, ...patch, text: appendText !== undefined ? a.text + appendText : patch.text ?? a.text } : a)) }));
+}
+export function askStart(question: string) { const id = ++askSeq; set((s) => ({ ask: [...s.ask, { id, question, text: '', state: 'running' }] })); return id; }
+
+function cross(a: Vec3, b: Vec3): Vec3 { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }

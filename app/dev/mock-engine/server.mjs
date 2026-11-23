@@ -1,0 +1,225 @@
+#!/usr/bin/env node
+// MOCK anvil engine: speaks docs/CONTRACT.md (JSON-RPC 2.0 over WebSocket)
+// with a prism-only kernel and FAKE results. A test fixture for app/, not an
+// engine. Port: $ANVIL_MOCK_PORT (default 17878: 7878 is the real engine and
+// 7879 the agent service; pass --port 7878 to stand in for the engine).
+
+import { WebSocketServer } from 'ws';
+import fs from 'node:fs';
+import { rebuild, tessellate, volume, selectorMatches, GeomError } from './geometry.mjs';
+import { ExprError, evaluate } from './units.mjs';
+import { encodeFieldBlob, fakeField } from './fakefield.mjs';
+
+class RpcError extends Error { constructor(msg, kind = 'validation', code = -32000) { super(msg); this.kind = kind; this.code = code; } }
+
+export function seedProject() {
+  return {
+    contract_version: 0,
+    name: 'torch (mock)',
+    parameters: { nozzle_d: '6 mm', body_len: '120 mm', body_d: '24 mm' },
+    parts: [
+      {
+        id: 'body', material: 'aluminium-6061',
+        features: [
+          { op: 'sketch', id: 's1', plane: 'XY', shapes: [{ type: 'circle', r: 'body_d/2' }] },
+          { op: 'extrude', id: 'e1', sketch: 's1', distance: 'body_len' },
+        ],
+      },
+      {
+        id: 'nozzle', material: 'brass-c360',
+        features: [
+          { op: 'sketch', id: 's2', plane: 'XY', shapes: [{ type: 'rect', c: ['0 mm', '0 mm'], w: '16 mm', h: '16 mm' }] },
+          { op: 'extrude', id: 'e2', sketch: 's2', distance: '-30 mm' },
+        ],
+      },
+    ],
+    regions: {
+      'body.outer': { part: 'body', select: 'faces_of:e1.side' },
+      'nozzle.outer': { part: 'nozzle', select: 'faces_of:e2.side' },
+      'nozzle.tip': { part: 'nozzle', select: 'face:e2.bottom' },
+    },
+    studies: ['mock-heat'],
+  };
+}
+
+function seedStudies() {
+  return {
+    'mock-heat': {
+      id: 'mock-heat',
+      question: 'MOCK study: exercises heatmap, scrubber, scalars and checks. The numbers are fake.',
+      quantities: [
+        { name: 'mdot', kind: 'scalar', unit: 'kg/s' },
+        { name: 'Q', kind: 'scalar', unit: 'W' },
+        { name: 'T', kind: 'field', unit: 'K', region: 'nozzle', initial: '293 K' },
+      ],
+      equations: [],
+      time: { end: '60 s', steps: 24 },
+      outputs: [
+        { quantity: 'T', viz: 'heatmap', display_unit: 'degC' },
+        { quantity: 'mdot', viz: 'value' }, { quantity: 'Q', viz: 'value' },
+      ],
+      checks: ['units', 'energy_balance', 'mesh_convergence'],
+    },
+  };
+}
+
+export function createEngine({ log = () => {} } = {}) {
+  let project = seedProject();
+  let studies = seedStudies();
+  const results = {}, blobs = {};
+  let uiState = null, projectPath = null;
+  const clients = new Set();
+  const notify = (method, params) => { const msg = JSON.stringify({ jsonrpc: '2.0', method, params }); for (const c of clients) c.send(msg); };
+  const changed = (parts, reason) => notify('project.changed', { parts, reason });
+  const part = (id) => { const p = project.parts.find((q) => q.id === id); if (!p) throw new RpcError(`no part "${id}"`); return p; };
+  const built = (p, upto) => rebuild(p, project.parameters, upto);
+  let nextId = 1;
+  const freshId = (p, op) => {
+    const prefix = { sketch: 's', extrude: 'e' }[op] || 'f';
+    const used = new Set(project.parts.flatMap((q) => q.features.map((f) => f.id)));
+    let id; do { id = `${prefix}${nextId++}`; } while (used.has(id));
+    return id;
+  };
+  const featureErrors = () => Object.fromEntries(project.parts.map((p) => [p.id, built(p).errors]));
+  const field = (st, q) => st.quantities.find((x) => x.name === q);
+  async function solveInBackground(id) {
+    const st = studies[id];
+      const steps = Math.max(1, Math.min(60, Number(st.time?.steps) || 1));
+    const end = st.time?.end ? evaluate(String(st.time.end).replace(/\bs\b/, ''), {}).v : 0;
+    const times = st.time ? Array.from({ length: steps + 1 }, (_, i) => (end * i) / steps) : [0];
+    for (let k = 1; k <= 5; k++) { await new Promise((r) => setTimeout(r, 120)); notify('study.progress', { id, fraction: k / 5, message: `mock step ${k}/5` }); }
+    const res = { study: id, status: 'failed_checks', scalars: {}, fields: {}, checks: [] };
+    const outs = st.outputs?.length ? st.outputs : st.quantities.map((q) => ({ quantity: q.name }));
+    for (const o of outs) {
+      const q = field(st, o.quantity); if (!q) continue;
+      const unit = o.display_unit || q.unit;
+      if (q.kind === 'scalar') { res.scalars[q.name] = { value: Number((Math.abs(Math.sin(q.name.length * 12.9898)) * 100).toPrecision(3)), unit }; continue; }
+      const region = q.region; const pid = project.parts.find((p) => p.id === region)?.id || project.regions[region]?.part || project.parts[0]?.id;
+      if (!pid) continue;
+      const tess = tessellate(pid, built(part(pid)), {});
+      const components = q.components || 1;
+      const { values, range } = fakeField(tess, { times, lo: 20, hi: 400, components });
+      blobs[`${id}/${q.name}`] = encodeFieldBlob({ positions: tess.positions, indices: tess.indices, values, timeSteps: times.length, components }).toString('base64');
+      res.fields[q.name] = { region: pid, unit, mesh: `fields/${q.name}.mesh.bin`, times, range };
+    }
+    for (const c of st.checks || []) res.checks.push({ name: c, status: 'not_run', detail: 'mock engine runs no checks' });
+    res.checks.unshift({ name: 'mock_not_physics', status: 'fail', detail: 'mock engine: fields and scalars are synthetic' });
+    results[id] = res;
+    notify('study.done', { id, status: res.status });
+  }
+
+  const methods = {
+    'project.new': ({ name } = {}) => { project = { contract_version: 0, name: name || 'untitled', parameters: {}, parts: [], regions: {}, studies: [] }; studies = {}; changed([], 'part'); return project; },
+    'project.open': ({ path }) => { project = JSON.parse(fs.readFileSync(path, 'utf8')); projectPath = path; changed(project.parts.map((p) => p.id), 'part'); return project; },
+    'project.save': ({ path } = {}) => { const p = path || projectPath; if (!p) throw new RpcError('project.save: no path yet; pass {path}'); fs.writeFileSync(p, JSON.stringify(project, null, 2)); projectPath = p; return { path: p }; },
+    'project.get': () => ({ ...project, feature_errors: featureErrors(), mock: true }),
+    'param.set': ({ name, value }) => {
+      const old = project.parameters[name];
+      project.parameters[name] = value;
+      try { evaluate(value, project.parameters); } catch (e) { if (old === undefined) delete project.parameters[name]; else project.parameters[name] = old; throw new RpcError(e.message); }
+      for (const r of Object.values(results)) r.stale = true;
+      changed(project.parts.map((p) => p.id), 'param');
+      return { ok: true };
+    },
+    'part.add': ({ id, material }) => { if (project.parts.some((p) => p.id === id)) throw new RpcError(`part "${id}" exists`); project.parts.push({ id, material, features: [] }); changed([id], 'part'); return { id }; },
+    'part.delete': ({ id }) => { project.parts = project.parts.filter((p) => p.id !== id); changed([id], 'part'); return { ok: true }; },
+    'feature.add': ({ part: pid, feature, after }) => {
+      const p = part(pid);
+      const f = { ...feature, id: feature.id || freshId(p, feature.op) };
+      const at = after ? p.features.findIndex((q) => q.id === after) + 1 : p.features.length;
+      p.features.splice(at, 0, f);
+      const err = built(p).errors[f.id];
+      if (err) { p.features.splice(at, 1); throw new RpcError(err.message, err.kind); }
+      changed([pid], 'feature');
+      return { id: f.id };
+    },
+    'feature.update': ({ part: pid, id, patch }) => {
+      const p = part(pid); const f = p.features.find((q) => q.id === id);
+      if (!f) throw new RpcError(`no feature "${id}" in ${pid}`);
+      const before = { ...f }; Object.assign(f, patch);
+      const err = built(p).errors[id];
+      if (err) { Object.keys(f).forEach((k) => delete f[k]); Object.assign(f, before); throw new RpcError(err.message, err.kind); }
+      changed([pid], 'feature');
+      return { ok: true };
+    },
+    'feature.delete': ({ part: pid, id }) => { const p = part(pid); p.features = p.features.filter((q) => q.id !== id); changed([pid], 'feature'); return { ok: true }; },
+    'region.set': ({ name, part: pid, select }) => { part(pid); project.regions[name] = { part: pid, select }; changed([pid], 'region'); return { ok: true }; },
+    'region.list': () => project.regions,
+    'geometry.tessellate': ({ part: pid, upto }) => tessellate(pid, built(part(pid), upto), project.regions),
+    'geometry.pick': ({ part: pid, face_index }) => {
+      const b = built(part(pid)); const fc = b.faces[face_index];
+      if (!fc) throw new RpcError(`face_index ${face_index} out of range`, 'geometry');
+      const regions = Object.entries(project.regions).filter(([, r]) => r.part === pid && selectorMatches(r.select, fc.ref)).map(([n]) => n);
+      return {
+        part: pid, face_index, ref: fc.ref, feature: fc.ref.split(/[.[]/)[0], surface: fc.surface,
+        area: `${(fc.area * 1e6).toPrecision(4)} mm**2`, regions, ...(fc.frame ? { frame: fc.frame } : {}),
+      };
+    },
+    'geometry.measure': ({ part: pid }) => {
+      const b = built(part(pid)); const t = tessellate(pid, b, {});
+      const size = t.bbox[1].map((x, i) => x - t.bbox[0][i]);
+      return { part: pid, bbox_size: size.map((x) => `${(x * 1000).toFixed(3)} mm`), volume: `${(volume(b) * 1e9).toPrecision(5)} mm**3`, note: 'mock: overlapping prisms are summed' };
+    },
+    'study.put': ({ study }) => { studies[study.id] = study; if (!project.studies.includes(study.id)) project.studies.push(study.id); changed([], 'study'); return { id: study.id }; },
+    'study.list': () => Object.values(studies).map((s) => ({ id: s.id, question: s.question, has_result: !!results[s.id], stale: !!results[s.id]?.stale })),
+    'study.get': ({ id }) => { const s = studies[id]; if (!s) throw new RpcError(`no study "${id}"`); return s; },
+    'study.validate': ({ id }) => { if (!studies[id]) throw new RpcError(`no study "${id}"`); return { id, valid: true, errors: [], warnings: ['mock engine: nothing was validated'] }; },
+    // contract section 10: reply at start, finish with study.done
+    'study.solve': ({ id }) => {
+      if (!studies[id]) throw new RpcError(`no study "${id}"`);
+      solveInBackground(id).catch((e) => { log(`solve ${id} failed: ${e.stack}`); results[id] = { study: id, status: 'error', error: e.message, scalars: {}, fields: {}, checks: [] }; notify('study.done', { id, status: 'error' }); });
+      return { id, started: true };
+    },
+
+    'study.result': ({ id }) => { const r = results[id]; if (!r) throw new RpcError(`study "${id}" has no result yet`); return r; },
+    'study.field': ({ id, quantity }) => { const b = blobs[`${id}/${quantity}`]; if (!b) throw new RpcError(`no field ${quantity} for ${id}`); return { data_b64: b }; },
+    'materials.get': ({ id }) => ({ id, kind: 'solid', properties: {}, note: 'mock: no materials DB' }),
+    'materials.search': () => [],
+    'materials.put': () => { throw new RpcError('mock: materials DB not implemented', 'not_supported'); },
+    'ui.report': (p) => { uiState = p; return { ok: true }; },
+    'ui.state': () => uiState,
+  };
+  for (const c of ['camera', 'highlight', 'select', 'show_result']) methods[`ui.${c}`] = (args = {}) => { notify('ui.command', { command: c, args }); return { ok: true }; };
+
+  async function handle(msg) {
+    const { id, method, params } = msg;
+    const fn = methods[method];
+    try {
+      if (!fn) throw new RpcError(`method not found: ${method}`, 'not_supported', -32601);
+      const result = await fn(params || {});
+      return { jsonrpc: '2.0', id, result: result ?? null };
+    } catch (e) {
+      const known = e instanceof RpcError || e instanceof GeomError || e instanceof ExprError;
+      if (!known) log(`internal error in ${method}: ${e.stack}`);
+      return { jsonrpc: '2.0', id, error: { code: e.code || -32000, message: e.message, data: { kind: e.kind || (known ? 'validation' : 'internal') } } };
+    }
+  }
+
+  return {
+    attach(ws) {
+      clients.add(ws);
+      ws.on('close', () => clients.delete(ws));
+      ws.on('message', async (data) => {
+        let msg; try { msg = JSON.parse(String(data)); } catch { ws.send(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error', data: { kind: 'internal' } } })); return; }
+        log(`<- ${msg.method}`);
+        const reply = await handle(msg);
+        if (msg.id !== undefined && msg.id !== null) ws.send(JSON.stringify(reply));
+      });
+    },
+    handle,
+  };
+}
+
+export function serve(port, opts = {}) {
+  const engine = createEngine(opts);
+  const wss = new WebSocketServer({ host: '127.0.0.1', port });
+  wss.on('connection', (ws) => engine.attach(ws));
+  return new Promise((resolve, reject) => { wss.on('listening', () => resolve({ wss, engine })); wss.on('error', reject); });
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const i = process.argv.indexOf('--port');
+  const port = Number(i > 0 ? process.argv[i + 1] : process.env.ANVIL_MOCK_PORT || 17878);
+  const quiet = process.argv.includes('--quiet');
+  serve(port, { log: quiet ? () => {} : (s) => console.log(s) }).then(() => console.log(`MOCK anvil engine (fake physics) on ws://127.0.0.1:${port}`));
+}

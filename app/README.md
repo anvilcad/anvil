@@ -1,0 +1,90 @@
+# anvil app
+
+The desktop UI for anvil: Electron + React + three.js (react-three-fiber). It
+draws what the engine says and sends every action to the engine as a
+JSON-RPC call (`docs/CONTRACT.md`); it holds no model state of its own.
+
+## How it works
+
+| Piece | What |
+|---|---|
+| `src/rpc/` | JSON-RPC 2.0 WebSocket client (reconnects; calls fail fast while offline) and the contract's types |
+| `src/state/store.ts` | zustand store: cached engine state plus purely visual state (selection, tool, camera wishes). Engine notifications and `ui.command` land here |
+| `src/viewport/` | three.js scene in **millimetres** (the wire is SI metres): parts, face picking, push/pull gizmo, sketch layer, heatmap shader, camera rig |
+| `src/panels/` | tool strip, parameters + history sheet, results strip, Ask box |
+| `src/ask/transport.ts` | the one function the Ask box uses: JSON-RPC to `anvil serve` (ws://127.0.0.1:7879) |
+| `dev/mock-engine/` | **MOCK engine, test fixture only**: prism kernel, FAKE results |
+| `test/` | vitest: the app's client code against the mock over a real socket |
+
+Interactions:
+
+- **Push/pull**: click a flat face, then drag it (or its arrow), or type a
+  distance into the box next to it. A blue ghost shows the solid being added
+  (orange when cutting). Release emits `feature.add {op:"extrude", on:<face ref>, distance}`.
+  Snap 0.5 mm, 0.1 mm with Shift.
+- **Sketch**: `S` or the pencil. On a selected flat face it sketches on that
+  face; otherwise pick XY/XZ/YZ (build123d frames). Rect (drag), circle
+  (drag from centre), line (click points; double-click or right-click ends).
+  1 mm grid snap. Enter finishes (`feature.add {op:"sketch", ...}`), Esc cancels.
+- **History**: each feature row opens an inline editor (distance, sketch
+  shape values, delete). The dot column rolls the view back to that step
+  (`geometry.tessellate {upto}`), without changing the model.
+- **Parameters**: edit inline; Enter sends `param.set`. A rejected value
+  stays red.
+- **Results**: drawn only from the results document. Scalars become cards,
+  fields a viridis heatmap on the part with legend and unit, time series a
+  scrubber with play. Checks are badges. A result with any failing check (or
+  status other than `ok`) is hatched red on the model, the legend and the
+  cards, with the failing check named in a banner.
+- **Agents drive it**: `ui.camera` (position/target/up or `fit` a part or
+  region), `ui.highlight` (faces or regions, colour, label, clear), `ui.select`,
+  `ui.show_result`. The UI sends `ui.report` (selection + camera, metres) on change.
+
+The field heatmap uses viridis because it is perceptually uniform and reads
+under the common colour-vision deficiencies. The accent is "layout-dye blue",
+after the marking fluid machinists brush on metal.
+
+## Install and run
+
+Needs node 26. Keep caches off the root disk:
+
+```bash
+export npm_config_cache=/mnt/anvil/cache/npm ELECTRON_CACHE=/mnt/anvil/cache/electron
+npm run setup           # npm ci, fetch the Electron binary, build dist/
+npm test                # client vs mock engine, real socket
+npm start               # needs a display; engine at $ANVIL_ENGINE_URL (default ws://127.0.0.1:7878)
+dev/run-on-vd.sh anvil  # headless box: run inside a use-computer virtual desktop, against the mock
+dev/run-on-vd.sh anvil ws://127.0.0.1:7878   # same, against the real engine
+dev/stop-app.sh
+```
+
+`npm run setup` runs `electron/install.js` by hand because npm 12 does not
+run dependency install scripts by default, so `npm ci` alone leaves Electron
+without its binary.
+
+Environment: `ANVIL_ENGINE_URL`, `ANVIL_AGENT_URL`, `ANVIL_CAPTURE=out.png`
+(screenshot the window after load; with `ANVIL_CAPTURE_QUIT=1` then quit),
+`ANVIL_NO_MAXIMIZE`. In a plain browser (`npm run dev`) pass `?engine=` and
+`?agent=` instead.
+
+## Limitations
+
+What works today is exercised against the mock engine only (screenshots in
+`docs/screens/`). Against the real engine: not yet.
+
+- Push/pull needs a **flat** face. Curved faces are selectable and pickable,
+  but there is no gizmo for them.
+- Sketch tools are rect, circle and line only. No arcs, constraints,
+  dimensions-as-constraints, trimming, or editing a shape by dragging it;
+  shape values are edited in the history panel.
+- Lines form a closed profile only if their endpoints coincide exactly
+  (the 1 mm snap makes that easy; typed values must match).
+- One field is shown at a time. Vector fields are drawn as magnitude; no
+  warped/deformed display yet.
+- Field time values are assumed to be seconds; the contract does not carry a
+  time unit.
+- Face refs for history "on face" links are resolved by picking every face
+  (`geometry.pick` per face), which is slow on large parts.
+- Undo/redo is not implemented (the engine has no undo method).
+- The mock's kernel has no booleans: a pull draws an overlapping prism, and a
+  push only works on a prism's top cap. These are mock limits, not app ones.
