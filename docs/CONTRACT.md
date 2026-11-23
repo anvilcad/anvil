@@ -1,0 +1,224 @@
+# anvil contract v0
+
+This file is the boundary between the three parts of anvil. Each part is built
+by a different agent, and they meet only here. Change it deliberately: bump
+`contract_version`, note the change at the bottom, and tell the other builders.
+
+```
+            ┌──────────────┐   JSON-RPC 2.0 / WebSocket   ┌──────────────┐
+            │  app/        │ ◄──────────────────────────► │  engine/     │
+            │  Electron UI │      ws://127.0.0.1:7878      │  Python      │
+            └──────────────┘                               │  owns state  │
+            ┌──────────────┐                               │  geometry    │
+            │  agent/      │ ◄────────── same API ───────► │  solvers     │
+            │  claude -p,  │                               │  checks      │
+            │  MCP, CLI,   │                               │  materials   │
+            │  research    │                               └──────────────┘
+            └──────────────┘
+```
+
+**The engine is the only thing that holds state.** The UI is one client, and
+the agent layer, the CLI and the MCP server are others. Every action a human
+can take in the UI is an API call, so an agent can drive the app without
+touching the GUI. That is what "drivable like use-computer" means here, and
+use-computer on the GUI still works as a fallback.
+
+## 1. The core idea
+
+The engine has **no domain modules.** It does not know what gas expansion, a
+flame or a heatsink is. It knows four things:
+
+| Concept | Meaning |
+|---|---|
+| geometry | parametric B-rep parts (OpenCascade), with named regions (volumes, faces, edges) |
+| quantity | a named value with a unit, either a `scalar` or a `field` over a region |
+| equation | `algebraic`, `ode` (in time) or `pde` (over a region), written as text |
+| check | an automatic sanity test on a solved study |
+
+A **study** is a declarative document saying "these quantities, related by
+these equations, on these regions, with these boundary conditions; show me
+these outputs." Claude writes studies. The engine validates them, solves them,
+runs checks, and returns results the UI draws generically.
+
+## 2. Units
+
+- Every number in a document is a string with a unit, `"45.7 MJ/kg"`, or
+  `{"value": 0.3, "unit": "1"}` for dimensionless. pint parses both.
+- The engine checks dimensional consistency of every equation **before** it
+  solves anything. A dimension mismatch is a `validate` error, not a warning.
+- Internally everything is SI; outputs come back in the unit the study asked
+  for (`"display_unit"`), defaulting to SI.
+
+## 3. Project document (`*.anvil.json`)
+
+```json
+{
+  "contract_version": 0,
+  "name": "torch",
+  "parameters": { "nozzle_d": "6 mm", "body_len": "120 mm" },
+  "parts": [
+    {
+      "id": "nozzle",
+      "material": "brass-c360",
+      "features": [
+        {"op": "sketch", "id": "s1", "plane": "XY",
+         "shapes": [{"type": "circle", "r": "nozzle_d/2 + 2 mm"}]},
+        {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "30 mm"},
+        {"op": "hole", "id": "h1", "on": "e1.top", "d": "nozzle_d", "through": true}
+      ]
+    }
+  ],
+  "regions": {
+    "nozzle.bore":  {"part": "nozzle", "select": "faces_of:h1"},
+    "nozzle.outer": {"part": "nozzle", "select": "faces_of:e1.side"}
+  },
+  "studies": ["studies/torch-heat.json"]
+}
+```
+
+- Features form an ordered, replayable history. Expressions may reference
+  `parameters`; changing a parameter rebuilds geometry and marks studies stale.
+- Feature ops v0: `sketch` (line, arc, circle, rect, polygon), `extrude`,
+  `revolve`, `hole`, `fillet`, `chamfer`, `boolean` (union/cut/intersect),
+  `shell`, `transform`. Push/pull in the UI emits `extrude` on a face.
+- **Region names are the stable handle** between geometry and physics.
+  Topological face ids change on rebuild; region selectors are re-resolved.
+
+## 4. Study document
+
+```json
+{
+  "id": "torch-heat",
+  "question": "Gas generation at 30% butane, valve force, nozzle heat",
+  "parameters": { "x_butane": {"value": 0.3, "unit": "1"} },
+  "constants": [
+    {"name": "LHV", "value": "45.7 MJ/kg", "source": "materials:butane#lhv"}
+  ],
+  "quantities": [
+    {"name": "mdot", "kind": "scalar", "unit": "kg/s"},
+    {"name": "Q",    "kind": "scalar", "unit": "W"},
+    {"name": "T",    "kind": "field",  "unit": "K", "region": "nozzle", "initial": "293 K"}
+  ],
+  "equations": [
+    {"id": "fuel",  "kind": "algebraic", "expr": "Q = mdot * LHV"},
+    {"id": "heat",  "kind": "pde", "region": "nozzle",
+     "expr": "rho*cp*dt(T) = div(k*grad(T))"}
+  ],
+  "boundary_conditions": [
+    {"equation": "heat", "on": "nozzle.bore",  "type": "flux",
+     "expr": "h_flame*(T_flame - T)"},
+    {"equation": "heat", "on": "nozzle.outer", "type": "flux",
+     "expr": "h_air*(T_air - T)"}
+  ],
+  "time": {"end": "60 s", "steps": 120},
+  "outputs": [
+    {"quantity": "T", "viz": "heatmap", "display_unit": "degC"},
+    {"quantity": "mdot", "viz": "value"}
+  ],
+  "checks": ["units", "energy_balance", "mesh_convergence"]
+}
+```
+
+- Symbols resolve in this order: study quantities, study parameters, study
+  constants, then **material properties of the region's part** (`rho`, `cp`,
+  `k`, `E`, `nu`, ...) from the materials database. A symbol that resolves
+  nowhere is a `validate` error naming it.
+- Expression grammar v0: sympy syntax plus the operators `dt(f)`, `grad(f)`,
+  `div(F)`, `laplacian(f)`, `dot(a,b)`, `sym_grad(u)`, `tr(A)`, `I` (identity),
+  and `integral(expr, region)` for coupling a field back to a scalar.
+- PDE scope v0: scalar second-order PDEs (diffusion/reaction/advection, steady
+  or transient) and vector linear elasticity on a part. Anything outside the
+  scope fails `validate` with a clear "not supported in v0: ..." message, never
+  a wrong answer.
+- **Every constant with a physical value carries a `source`.** Either
+  `materials:<id>#<prop>` (looked up and cited in the DB) or a free-text
+  citation. No unsourced magic numbers; `validate` warns on missing sources.
+
+## 5. Results
+
+```json
+{
+  "study": "torch-heat",
+  "status": "ok | failed_checks | error",
+  "scalars": { "mdot": {"value": 1.2e-5, "unit": "kg/s"} },
+  "fields": {
+    "T": {
+      "region": "nozzle", "unit": "degC",
+      "mesh": "fields/T.mesh.bin",
+      "times": [0, 0.5, 1.0],
+      "range": [20.0, 412.3]
+    }
+  },
+  "checks": [
+    {"name": "units", "status": "pass"},
+    {"name": "energy_balance", "status": "pass", "detail": "residual 0.4%"},
+    {"name": "mesh_convergence", "status": "fail", "detail": "max T changed 9% on refine"}
+  ]
+}
+```
+
+- Field meshes are a little-endian binary blob: header (JSON length + JSON with
+  vertex count, triangle count, time steps), then float32 vertex positions,
+  uint32 triangle indices, float32 values per vertex per time step. The surface
+  mesh only; the UI never needs the volume mesh.
+- **A result whose checks failed is still returned, flagged.** The UI draws it
+  hatched or red with the failing check visible. Hiding it would hide
+  information; showing it unflagged would be lying.
+
+## 6. API (JSON-RPC 2.0 over WebSocket, `ws://127.0.0.1:7878`)
+
+| Method | Purpose |
+|---|---|
+| `project.new` / `project.open {path}` / `project.save` / `project.get` | lifecycle and full document |
+| `param.set {name, value}` | change a parameter, rebuild |
+| `feature.add {part, feature}` / `feature.update` / `feature.delete` | history edits |
+| `part.add {id, material}` / `part.delete` | parts |
+| `region.set {name, part, select}` / `region.list` | named regions |
+| `geometry.tessellate {part}` | display mesh for the viewport |
+| `geometry.pick {part, face_index}` | what the user clicked, plus region names it belongs to |
+| `geometry.measure {...}` | distances, areas, volumes, mass |
+| `study.put {study}` / `study.list` / `study.get {id}` | study documents |
+| `study.validate {id}` | units, symbol resolution, scope; no solving |
+| `study.solve {id}` | solve; streams `study.progress` notifications |
+| `study.result {id}` | results document |
+| `materials.get {id}` / `materials.search {q}` / `materials.put {record}` | materials DB |
+| `ui.*` | camera, selection, highlight; forwarded to the UI so agents can show things |
+
+Notifications from engine to clients: `project.changed`, `study.progress`,
+`study.done`, `ui.command`.
+
+Errors use JSON-RPC error objects with `data.kind` in
+`validation | geometry | solver | not_supported | internal`.
+
+## 7. Materials database
+
+SQLite at `$ANVIL_DATA/materials.db`. One row per (material, property):
+
+| field | example |
+|---|---|
+| material_id | `brass-c360` |
+| kind | `solid`, `fluid`, `species` |
+| property | `k` |
+| value / unit | `115` / `W/(m*K)` |
+| conditions | `{"T": "293 K"}` |
+| source | URL or citation |
+| added_by | `seed`, `research-agent`, `user` |
+
+Species data (thermo for combustion) comes from Cantera's bundled data files
+(e.g. `gri30.yaml`) and is reachable as `species:<name>` without a DB row.
+
+## 8. Agent layer
+
+- `anvil` CLI and an MCP server, both thin clients of the API above.
+- `anvil ask "<question>"` runs `claude -p` with the MCP server attached. The
+  loop: inspect project, look up materials, write a study, `study.validate`,
+  fix, `study.solve`, read checks, fix or report. It never edits results by
+  hand.
+- The research agent (`anvil research "<material or question>"`) uses
+  `claude -p` with web search, writes cited rows to the materials DB, and can
+  propose substitute materials or a changed physical model as a study diff for
+  the user to accept.
+
+## Change log
+
+- v0 (2026-11-23): first draft.
