@@ -175,3 +175,14 @@ def test_box_case() -> None:
     assert ok["criteria"]["box"], ok["detail"]
     silent = _score(c, final("ANSWER: 10.82 mT."), [], res)
     assert not silent["criteria"]["box"]
+
+
+def test_box_case_sweep_path() -> None:
+    c = case("solenoid-tight-box")
+    res = [{"study": "s", "status": "ok", "scalars": {"B": {"value": 10.82, "unit": "mT"}},
+            "fields": {"A": {}}, "checks": []}]
+    ev = [{"type": "tool_call", "tool": "study_sweep",
+           "input": {"id": "s", "params": ["box_w=80 mm:220 mm:3"]}}]
+    r = _score(c, final("ANSWER: 10.82 mT at the 80 mm box; the box sweep gives 10.82-11.24 mT."),
+               [], res, events=ev)
+    assert r["criteria"]["box"] and r["detail"]["box"]["box_swept"]

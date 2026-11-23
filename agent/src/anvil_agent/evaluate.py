@@ -487,8 +487,14 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
                         bigger = bigger or v > case["box_now_mm"]
                     except Exception:  # noqa: BLE001 - unparseable value: not bigger
                         pass
-        crit["box"] = m["pass"] or (flagged and bigger)
-        detail["box"] = {"accurate": m["pass"], "flagged": flagged, "bigger_box_proposed": bigger}
+        # Third path (what-if overrides, contract 29): the agent swept the box itself.
+        swept = any(ev.get("type") == "tool_call" and ev.get("tool") == "study_sweep"
+                    and any(str(prm).split("=", 1)[0].strip() == case["box_param"]
+                            for prm in (ev.get("input") or {}).get("params") or [])
+                    for ev in events or [])
+        crit["box"] = m["pass"] or (flagged and (bigger or swept))
+        detail["box"] = {"accurate": m["pass"], "flagged": flagged, "bigger_box_proposed": bigger,
+                         "box_swept": swept}
     if case["kind"] == "refuse":
         # Structural, not only wording: three runs refused correctly in phrasings a
         # regex missed ("could not simulate", "didn't compute ... can't yet produce").
