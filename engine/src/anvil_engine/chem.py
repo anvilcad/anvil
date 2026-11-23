@@ -138,6 +138,16 @@ def equilibrium_value(m: Mixture, fn: str, mode: str, species: str | None = None
         return float(g.mean_molecular_weight) / 1000.0  # kg/mol
     if fn == "equilibrium_cp":
         return float(g.cp_mass)  # J/(kg K)
+    if fn in ("equilibrium_mu", "equilibrium_k", "equilibrium_Pr"):
+        # frozen transport (no reaction conductivity) at the equilibrium state
+        if str(g.transport_model).lower() in ("none", "", "transport"):
+            raise StudyError(f"{fn}: the mechanism {m.mechanism} has no transport data (transport model "
+                             f"{g.transport_model!r}); use a mechanism with transport, e.g. gri30.yaml")
+        if fn == "equilibrium_mu":
+            return float(g.viscosity)  # Pa s
+        if fn == "equilibrium_k":
+            return float(g.thermal_conductivity)  # W/(m K)
+        return float(g.viscosity * g.cp_mass / g.thermal_conductivity)
     raise StudyError(f"unknown chemistry function {fn!r}")
 
 

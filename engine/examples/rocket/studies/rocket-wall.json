@@ -19,16 +19,6 @@
       "name": "Ru",
       "value": "8.314462618 J/(mol*K)",
       "source": "CODATA 2018"
-    },
-    {
-      "name": "mu_g",
-      "value": "1.0112e-4 Pa*s",
-      "source": "Cantera 3.2 gri30 mixture-averaged viscosity at the chamber equilibrium (20 bar, O/F 3.4, 3449 K), computed 2026-11-23; update if Pc or O/F change"
-    },
-    {
-      "name": "Pr_g",
-      "value": "0.6017",
-      "source": "Cantera 3.2 gri30 frozen Prandtl number at the same chamber state, computed 2026-11-23"
     }
   ],
   "definitions": [
@@ -103,6 +93,16 @@
       "unit": "J/(kg*K)"
     },
     {
+      "name": "mu_g",
+      "kind": "scalar",
+      "unit": "Pa*s"
+    },
+    {
+      "name": "Pr_g",
+      "kind": "scalar",
+      "unit": "1"
+    },
+    {
       "name": "cstar",
       "kind": "scalar",
       "unit": "m/s"
@@ -157,6 +157,16 @@
       "id": "cpg",
       "kind": "algebraic",
       "expr": "cp_g = equilibrium_cp(gas, HP)"
+    },
+    {
+      "id": "mug",
+      "kind": "algebraic",
+      "expr": "mu_g = equilibrium_mu(gas, HP)"
+    },
+    {
+      "id": "prg",
+      "kind": "algebraic",
+      "expr": "Pr_g = equilibrium_Pr(gas, HP)"
     },
     {
       "id": "cs",

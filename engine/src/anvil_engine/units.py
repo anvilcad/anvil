@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import numpy as np
 import pint
 
 ureg = pint.UnitRegistry()
@@ -16,6 +17,62 @@ DIMENSIONLESS = ureg.get_dimensionality("")
 
 class UnitError(ValueError):
     pass
+
+
+# contract section 30: geometry and parameter expressions take the study math functions.
+# pint's parser does arithmetic only, so each call is evaluated here (arguments parsed
+# recursively, the numpy ufunc applied to the pint quantity so units carry through) and
+# replaced by a temporary parameter before pint sees the string.
+_FNS = {"sqrt": np.sqrt, "exp": np.exp, "log": np.log, "sin": np.sin, "cos": np.cos, "tan": np.tan,
+        "atan2": np.arctan2, "abs": abs, "min": None, "max": None}
+_FN_CALL = re.compile(r"\b(" + "|".join(_FNS) + r")\s*\(")
+
+
+def _split_args(text: str) -> list[str]:
+    out, depth, cur = [], 0, ""
+    for ch in text:
+        if ch == "," and depth == 0:
+            out.append(cur)
+            cur = ""
+            continue
+        depth += ch == "("
+        depth -= ch == ")"
+        cur += ch
+    out.append(cur)
+    return [a.strip() for a in out]
+
+
+def _expand_calls(s: str, params: dict, orig) -> tuple[str, dict]:
+    k = 0
+    while True:
+        m = _FN_CALL.search(s)
+        if not m:
+            return s, params
+        i, depth = m.end(), 1
+        while i < len(s) and depth:
+            depth += s[i] == "("
+            depth -= s[i] == ")"
+            i += 1
+        if depth:
+            raise UnitError(f"cannot parse quantity {orig!r}: unbalanced parentheses")
+        fn = m.group(1)
+        args = [quantity(a, params) for a in _split_args(s[m.end():i - 1])]
+        try:
+            if fn in ("min", "max"):
+                base = [a.to(args[0].units) for a in args]
+                v = (min if fn == "min" else max)(base, key=lambda q: q.magnitude)
+            elif fn == "atan2":
+                v = Q_(float(np.arctan2(args[0].magnitude, args[1].to(args[0].units).magnitude)), "radian")
+            elif fn in ("sin", "cos", "tan") and args[0].dimensionless:
+                v = Q_(float(_FNS[fn](args[0].to("radian").magnitude)), "")
+            else:
+                v = _FNS[fn](*args)
+        except Exception as e:
+            raise UnitError(f"cannot parse quantity {orig!r}: {fn}(): {e}") from e
+        name = f"__fn{k}_{len(params)}"
+        k += 1
+        params[name] = v if isinstance(v, pint.Quantity) else Q_(v, "")
+        s = s[:m.start()] + f"({name})" + s[i:]
 
 
 def quantity(value: Any, params: dict[str, pint.Quantity] | None = None) -> pint.Quantity:
@@ -33,6 +90,8 @@ def quantity(value: Any, params: dict[str, pint.Quantity] | None = None) -> pint
         raise UnitError(f"cannot read a quantity from {value!r}")
     s = value.strip()
     params = params or {}
+    if _FN_CALL.search(s):
+        s, params = _expand_calls(s, dict(params), value)
     names = set(re.findall(r"[A-Za-z_][A-Za-z_0-9]*", s))
     used = {n: params[n] for n in names if n in params}
     try:

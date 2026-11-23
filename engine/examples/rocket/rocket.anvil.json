@@ -36,11 +36,11 @@
                   "z_t"
                 ],
                 [
-                  "r_t*eps_area**0.5",
+                  "r_t*sqrt(eps_area)",
                   "z_e"
                 ],
                 [
-                  "r_t*eps_area**0.5 + wall",
+                  "r_t*sqrt(eps_area) + wall",
                   "z_e"
                 ],
                 [

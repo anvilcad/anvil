@@ -333,7 +333,8 @@ class StudyRun:
         from . import chem
 
         units = {"equilibrium_T": "K", "equilibrium_p": "Pa", "equilibrium_X": "", "equilibrium_gamma": "",
-                 "equilibrium_M": "kg/mol", "equilibrium_cp": "J/(kg*K)"}
+                 "equilibrium_M": "kg/mol", "equilibrium_cp": "J/(kg*K)",
+                 "equilibrium_mu": "Pa*s", "equilibrium_k": "W/(m*K)", "equilibrium_Pr": ""}
         for key, (fn, mix, mode, spc) in p.chem.items():
             if mix not in self.mixtures:
                 self.issues.err(where, f"{fn}: {mix!r} is not a mixture quantity" if mix not in self._mixture_docs

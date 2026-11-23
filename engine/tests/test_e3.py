@@ -401,3 +401,56 @@ def test_rocket_performance_vs_cantera_expansion(tmp_path):
     assert sc["Me"] > 1  # the supersonic root of the area-Mach relation
     assert abs(sc["ve"] - ve_fr) / ve_fr < 0.015
     assert sc["ve"] < ve_sh
+
+
+def test_equilibrium_transport_Pr_identity(tmp_path):
+    """equilibrium_mu/k/Pr (contract section 30): Pr = mu*cp/k evaluated in the study grammar
+    must equal equilibrium_Pr, so a unit slip on mu or k fails."""
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p._invalidate()
+    s = {"id": "tr",
+         "quantities": [{"name": "gas", "kind": "mixture", "mechanism": "gri30.yaml",
+                         "composition": "CH4:1, O2:1.7046", "T": "298.15 K", "p": "20 bar"},
+                        {"name": "mu_g", "kind": "scalar", "unit": "Pa*s"},
+                        {"name": "k_g", "kind": "scalar", "unit": "W/(m*K)"},
+                        {"name": "Pr_g", "kind": "scalar", "unit": "1"},
+                        {"name": "Pr_id", "kind": "scalar", "unit": "1"}],
+         "equations": [{"id": "mu", "kind": "algebraic", "expr": "mu_g = equilibrium_mu(gas, HP)"},
+                       {"id": "k", "kind": "algebraic", "expr": "k_g = equilibrium_k(gas, HP)"},
+                       {"id": "pr", "kind": "algebraic", "expr": "Pr_g = equilibrium_Pr(gas, HP)"},
+                       {"id": "pi", "kind": "algebraic", "expr": "Pr_id = mu_g*equilibrium_cp(gas, HP)/k_g"}],
+         "checks": ["units"]}
+    r, res = run(p, s)
+    sc = {k: v["value"] for k, v in res["scalars"].items()}
+    record("equilibrium_transport", mu=sc["mu_g"], k=sc["k_g"], Pr=sc["Pr_g"], Pr_identity=sc["Pr_id"])
+    assert abs(sc["Pr_g"] - sc["Pr_id"]) < 1e-9 * sc["Pr_g"]
+    assert 5e-5 < sc["mu_g"] < 2e-4 and 0.5 < sc["Pr_g"] < 0.9  # hot combustion gas, sanity range
+
+
+def test_transport_without_data_is_a_validate_error(tmp_path):
+    """airNASA9.yaml is a bundled gas phase without transport data."""
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    from anvil_engine.study import StudyRun
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p._invalidate()
+    s = {"id": "x", "quantities": [{"name": "gas", "kind": "mixture", "mechanism": "airNASA9.yaml",
+                                    "composition": "O2:1, N2:3.76", "T": "300 K", "p": "1 atm"},
+                                   {"name": "mu_g", "kind": "scalar", "unit": "Pa*s"}],
+         "equations": [{"id": "m", "kind": "algebraic", "expr": "mu_g = equilibrium_mu(gas, HP)"}]}
+    v = StudyRun(p, s).validate()
+    assert any("no transport data" in e["message"] for e in v["errors"]), v["errors"]
+
+
+def test_geometry_expressions_take_math_functions():
+    from anvil_engine.geometry import _len
+    from anvil_engine.units import quantity as q
+    P = {"r_t": q("10 mm"), "a": q("3 mm"), "b": q("4 mm"), "ang": q("30 deg")}
+    assert abs(_len("r_t*sqrt(8)", P) - 0.028284271247461902) < 1e-15
+    assert abs(_len("sqrt(a**2 + b**2)", P) - 0.005) < 1e-15
+    assert abs(_len("max(a, b, 3.5 mm)", P) - 0.004) < 1e-15
+    assert abs(_len("r_t*sin(ang)", P) - 0.005) < 1e-12
+    assert abs(_len("2*pi*r_t", P) - 0.06283185307179587) < 1e-15
+    assert abs(q("atan2(b, a)", P).to("radian").magnitude - 0.9272952180016122) < 1e-15
