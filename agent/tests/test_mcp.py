@@ -9,7 +9,7 @@ from anvil_agent.ask import SourceAudit
 from anvil_agent.mcp_server import tool_list
 from anvil_agent.methods import METHODS
 
-AGENT_TOOLS = {"study_sweep", "view_snapshot"}  # agent-layer tools, not engine methods
+AGENT_TOOLS = {"study_sweep", "view_snapshot", "mechanism_fetch"}  # agent-layer tools, not engine methods
 
 
 def test_tool_names_are_claude_safe() -> None:
@@ -157,3 +157,19 @@ def test_region_set_only_names_marked_faces(engine_url: str) -> None:
     assert r[3]["isError"] and "already exists" in r[3]["content"][0]["text"]
     with EngineClient(engine_url) as c:
         c.call("annotations.clear")
+
+
+def test_mechanism_fetch_converts_and_stores(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from anvil_agent import mechanisms as M
+
+    yaml = "phases:\n- name: gas\nspecies:\n- name: H2\n"
+    monkeypatch.setattr(M, "_download", lambda url: yaml.encode())
+
+    class Fake:
+        def call(self, method, params):  # type: ignore[no-untyped-def]
+            assert method == "mechanisms.put" and params["licence"] == "unknown"
+            return {"name": params["name"], "sha256": "x", "species_count": 1}
+
+    from pathlib import Path
+    got = M.fetch_and_store(Fake(), Path("."), name="m", url="https://e.org/m.yaml", source="s")
+    assert got["format"] == "Cantera YAML as published" and got["fetched_from"].endswith("m.yaml")

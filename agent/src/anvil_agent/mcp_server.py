@@ -45,6 +45,20 @@ def tool_list() -> list[dict[str, Any]]:
             desc += " Returns a summary unless full=true."
         tools.append({"name": m.tool_name, "description": desc, "inputSchema": schema})
     tools.append({
+        "name": "mechanism_fetch",
+        "description": "Research sessions only. Download a published combustion mechanism from "
+                       "its URL (raw file: Cantera YAML, or Chemkin with thermo_url/"
+                       "transport_url), store it in the engine with mechanisms.put, and return "
+                       "its name, sha256 and species/reaction counts. Give the source "
+                       "(paper or project), the citation, and the licence terms the source "
+                       "states ('unknown' if it states none).",
+        "inputSchema": {"type": "object", "required": ["name", "url", "source"],
+                        "additionalProperties": False, "properties": {
+            "name": {"type": "string"}, "url": {"type": "string"},
+            "source": {"type": "string"}, "citation": {"type": "string"},
+            "licence": {"type": "string"}, "thermo_url": {"type": "string"},
+            "transport_url": {"type": "string"}}}})
+    tools.append({
         "name": "view_snapshot",
         "description": "Agent-layer tool: the viewport image the user attached, with their "
                        "annotations drawn on it. Use it to see WHERE they pointed; use "
@@ -99,6 +113,16 @@ class Server:
             return self._sweep(arguments or {})
         if name == "view_snapshot":
             return self._snapshot()
+        if name == "mechanism_fetch":
+            if self.ledger is None:
+                return _text({"error": "mechanism_fetch is for research sessions"}, error=True)
+            from .desktop import repo_root
+            from .mechanisms import MechanismError, fetch_and_store
+
+            try:
+                return _text(fetch_and_store(self.client, repo_root(), **(arguments or {})))
+            except (MechanismError, EngineError, TypeError) as exc:
+                return _text({"error": str(exc)}, error=True)
         m: Method | None = BY_TOOL.get(name)
         if m is None or not m.mcp:
             return _text({"error": f"unknown tool {name}"}, error=True)

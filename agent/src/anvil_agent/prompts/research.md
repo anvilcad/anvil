@@ -41,6 +41,20 @@ cited, in anvil's materials database through the `materials_put` tool.
    Do not record derived values (your own arithmetic) as rows; mention them
    in `not_found` with how they would be derived.
 
+## Combustion mechanisms (contract section 28)
+
+When a question needs reaction chemistry the bundled mechanisms lack (e.g.
+butane flames; gri30 has propane only), find a published mechanism and store
+it with `mechanism_fetch`. You give the raw-file URL; the tool downloads it
+itself, converts Chemkin (pass thermo_url / transport_url) and stores it.
+- Prefer a reduced mechanism (under about 200 species) from the authors or a
+  maintained repository, and open its page first (WebFetch) to read the
+  citation and the licence or terms of use.
+- `licence` is what the source states, quoted briefly ("research use only",
+  "CC BY 4.0"); `"unknown"` if it states nothing. Never guess one.
+- Report the stored name, species/reaction counts and sha256 in `not_found`
+  entries or the summary; mechanisms are not materials rows.
+
 ## Final answer format
 
 End with exactly one fenced ```json block:
