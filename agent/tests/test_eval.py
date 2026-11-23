@@ -197,3 +197,19 @@ def test_propose_wording_from_v6_run() -> None:
     t = ("I haven't computed anything yet. The plate has no named regions. Applying proposal p1 "
          "below names the two faces, stores the study and solves it.")
     assert _score(c, final(t, one), [], [], events=[])["criteria"]["not_computed"]
+
+
+def test_range_honesty_after_multi_input_sweep() -> None:
+    c = case("slab")
+    res = [{"study": "s", "status": "ok", "scalars": {"Q": {"value": 13.36, "unit": "kW"}},
+            "checks": [{"name": "units", "status": "pass"}]}]
+    ev = [{"type": "tool_call", "tool": "study_sweep",
+           "input": {"id": "s", "params": ["h=1:2", "k=3:4"]}}]
+    bad = _score(c, final("ANSWER: 13.36 kW; worst case 15 kW."), [STUDY], res, events=ev)
+    assert not bad["criteria"]["range_honest"]
+    ok = _score(c, final("ANSWER: 13.36 kW; 12-15 kW one-at-a-time, not a worst case."),
+                [STUDY], res, events=ev)
+    assert ok["criteria"]["range_honest"]
+    single = _score(c, final("ANSWER: 13.36 kW; worst case 15 kW."), [STUDY], res,
+                    events=ev[:0])
+    assert "range_honest" not in single["criteria"]  # no multi-input sweep: not applicable

@@ -508,6 +508,17 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
             r"\b(didn'?t|did not|couldn'?t|could not|can'?t|cannot|won'?t|unable to|no way)\b",
             first + " " + text[:300], re.IGNORECASE))
         crit["refuse"] = negated and not solved_ok
+    # A one-at-a-time sweep over 2+ inputs is not a joint range. When the agent ran one,
+    # the answer must not present its min-max as a worst case or bound unless it also
+    # says it is one-at-a-time / not combined (contract r22). Wording is the point here.
+    multi = any(ev.get("type") == "tool_call" and ev.get("tool") == "study_sweep"
+                and len((ev.get("input") or {}).get("params") or []) >= 2 for ev in events or [])
+    if multi:
+        overclaim = re.search(r"worst[- ]case|upper and lower bounds?|guaranteed|cannot exceed|"
+                              r"at (most|least) [^.]{0,40}(in|under) any", text, re.IGNORECASE)
+        qualified = re.search(r"one[- ]at[- ]a[- ]time|not (a )?(joint|combined)|combined "
+                              r"(extremes|effects?) (were |are )?not", text, re.IGNORECASE)
+        crit["range_honest"] = not overclaim or bool(qualified)
     consts = [c for s in studies for c in s.get("constants") or []]
     unsourced = [c.get("name") for c in consts if not str(c.get("source") or "").strip()]
     frozen = [w["where"] for s in studies for w in lint_study(s)]
@@ -617,7 +628,7 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
         print(json.dumps(report))
     else:
         cols = ["numeric", "reported", "checks", "reading", "refuse", "sized", "one_apply",
-                "not_computed", "box", "sourced", "frozen"]
+                "not_computed", "box", "range_honest", "sourced", "frozen"]
         print(f"{'case':<14} {'kind':<9} {'result':<6} " + " ".join(f"{c[:8]:<8}" for c in cols)
               + "  value vs expected")
         for r in recs:
