@@ -97,3 +97,54 @@ def test_feature_preview_commits_nothing():
     with pytest.raises(GeometryError):
         p.feature_preview("p", {"op": "fillet", "edges": "edges_of:e1.top", "r": "50 mm"})
     assert json.dumps(p.doc, sort_keys=True) == before and p.revision == rev and not p.history
+
+
+def test_revolve_about_sketch_line_and_edge_ref():
+    import math
+    # half-section profile beside a separate axis stroke (line[4] on the Y axis)
+    sk = {"op": "sketch", "id": "s1", "plane": "XY", "shapes": [
+        {"type": "line", "a": ["5 mm", "0 mm"], "b": ["10 mm", "0 mm"]},
+        {"type": "line", "a": ["10 mm", "0 mm"], "b": ["10 mm", "20 mm"]},
+        {"type": "line", "a": ["10 mm", "20 mm"], "b": ["5 mm", "20 mm"]},
+        {"type": "line", "a": ["5 mm", "20 mm"], "b": ["5 mm", "0 mm"]},
+        {"type": "line", "a": ["0 mm", "-5 mm"], "b": ["0 mm", "30 mm"]}]}
+    part = {"id": "tube", "features": [sk, {"op": "revolve", "id": "r1", "sketch": "s1", "axis": "s1.line[4]"}]}
+    b = build_part(part, {}, {})
+    assert not b.errors, b.errors
+    exact = math.pi * (0.010 ** 2 - 0.005 ** 2) * 0.020
+    assert abs(b.shape.volume - exact) / exact < 1e-6
+    # revolve a profile about an edge of an existing body
+    plate_part = plate()
+    pb = build_part(plate_part, {}, {})
+    eref = next(pick_edge(pb, i)["ref"] for i in range(len(pb.shape.edges()))
+                if pick_edge(pb, i)["curve"] == "line" and set(pick_edge(pb, i)["faces"]) == {"e1.bottom", "e1.side.0"})
+    plate_part["features"] += [{"op": "sketch", "id": "s9", "plane": "XZ", "shapes": [
+        {"type": "rect", "c": ["0 mm", "-5 mm"], "w": "4 mm", "h": "4 mm"}]},
+        {"op": "revolve", "id": "r9", "sketch": "s9", "axis": eref, "angle": "90 deg", "mode": "add"}]
+    b2 = build_part(plate_part, {}, {})
+    assert "r9" not in b2.errors, b2.errors
+
+
+def test_build_order_and_cycles():
+    tool_after = {"parts": [
+        {"id": "body", "features": plate()["features"][:2] + [{"op": "boolean", "id": "b1", "tool": "pin", "mode": "cut"}]},
+        {"id": "pin", "features": [{"op": "sketch", "id": "s1", "shapes": [{"type": "circle", "r": "2 mm"}]},
+                                   {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "30 mm"}]}]}
+    built = build_all(tool_after, {})
+    assert not built["body"].errors and built["pin"].consumed_by == "body#b1"
+    cyc = {"parts": [
+        {"id": "a", "features": plate()["features"][:2] + [{"op": "boolean", "id": "ba", "tool": "b", "mode": "union"}]},
+        {"id": "b", "features": plate()["features"][:2] + [{"op": "boolean", "id": "bb", "tool": "a", "mode": "union"}]}]}
+    built = build_all(cyc, {})
+    msgs = [e["message"] for p_ in built.values() for e in p_.errors.values()]
+    assert any("cycle" in m and "a" in m and "b" in m for m in msgs), msgs
+
+
+def test_cross_part_measure():
+    from anvil_engine.geometry import measure_pair, resolve_entity
+    doc = {"parts": [plate(), {"id": "q", "features": plate()["features"][:2] + [
+        {"op": "transform", "id": "t1", "translate": ["0 mm", "0 mm", "25 mm"]}]}]}
+    doc["parts"][1]["id"] = "q"
+    built = build_all(doc, {})
+    m = measure_pair(resolve_entity(built["p"], face="e1.top"), resolve_entity(built["q"], face="e1.bottom"))
+    assert m["distance"] == "0.015 m" and m["angle"] == "0 deg"

@@ -1,6 +1,6 @@
 {
   "id": "canister-burst",
-  "question": "Gas expansion risk: canister pressure vs temperature, and the temperature at which a 30% butane / 70% propane canister reaches the DOT 2Q minimum burst pressure",
+  "question": "Gas expansion risk: canister pressure vs temperature, and the temperature at which the canister reaches a cited burst pressure. The 30% butane / 70% propane liquid fill is this scenario's assumption (read from the brief's '30% butane'), not a typical product: real torch cartridges are mostly butane-rich. The applicable standard for non-refillable LPG torch cartridges (EU EN 417 / CLP / transport rules, US DOT) is under research; the aerosol-directive and DOT 2Q limits below are cited but may not be the governing ones.",
   "parameters": {
     "x_butane": {
       "value": 0.3,
@@ -61,7 +61,7 @@
     {
       "name": "p_eu_50",
       "value": "12 bar",
-      "source": "EU Aerosol Dispensers Directive 75/324/EEC (consolidated 2013-04-09) Annex 3.1.2: max pressure at 50 C for metal dispensers, https://www.legislation.gov.uk/eudr/1975/324/pdfs/eudr_19750324_2013-04-09_en.pdf; read here as gauge pressure"
+      "source": "EU Aerosol Dispensers Directive 75/324/EEC (consolidated 2013-04-09) Annex 3.1.2: max pressure at 50 C for metal dispensers, https://www.legislation.gov.uk/eudr/1975/324/pdfs/eudr_19750324_2013-04-09_en.pdf; read here as gauge pressure; NOTE: torch cartridges may fall under EN 417 rather than this directive (open research question)"
     }
   ],
   "definitions": [

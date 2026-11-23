@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -233,6 +234,7 @@ class PartBuilder:
         self.feature_ids: list[str] = []
         self.feature_names: set[str] = set()
         self.open_wires: dict[str, list[Edge]] = {}
+        self.sketch_lines: dict[str, list[Edge]] = {}
         self.consumed: set[tuple[str, int]] = set()
 
     def profiles(self) -> list[tuple[str, Face]]:
@@ -325,6 +327,7 @@ class PartBuilder:
         sub: list[Face] = []
         edges: list[Edge] = []
         loose: list[Edge] = []
+        lines: list[Edge] = []  # line shapes in order: "<sketch>.line[k]"
         for sh in feat.get("shapes", []):
             t = sh.get("type")
             cx, cy = _pt2(sh.get("c"), self.params)
@@ -338,7 +341,9 @@ class PartBuilder:
                 face = Polygon(*pts, align=None).faces()[0]
             elif t == "line":
                 a, b = _pt2(sh["a"], self.params), _pt2(sh["b"], self.params)
-                loose.append(Edge.make_line((a[0], a[1], 0), (b[0], b[1], 0)))
+                ln = Edge.make_line((a[0], a[1], 0), (b[0], b[1], 0))
+                loose.append(ln)
+                lines.append(ln)
                 continue
             elif t == "arc":
                 r = _len(sh["r"], self.params)
@@ -351,15 +356,24 @@ class PartBuilder:
             (sub if sh.get("subtract") else add).append(face)
         open_edges: list[Edge] = []
         if loose:
+            # every closed loop the strokes form is a profile; the rest stay
+            # open wires (CR-7) -- e.g. a revolve axis drawn beside a profile
             try:
-                w = Wire(loose) if len(loose) > 1 else Wire([loose[0]])
-                if w.is_closed:
-                    add.append(Face(w))
-                else:
-                    open_edges = loose
+                wires = Wire.combine(loose)
             except Exception:
-                open_edges = loose  # disconnected strokes: shown as wires (CR-7)
+                wires = []
+            for w in wires:
+                if w.is_closed:
+                    try:
+                        add.append(Face(w))
+                        continue
+                    except Exception:
+                        pass
+                open_edges.extend(w.edges())
+            if not wires:
+                open_edges = loose
         self.open_wires[fid] = [pl.from_local_coords(e) for e in open_edges]
+        self.sketch_lines[fid] = [pl.from_local_coords(e) for e in lines]
         if not add:
             if open_edges:
                 self.sketches[fid] = []
@@ -453,10 +467,31 @@ class PartBuilder:
         sk = feat["sketch"]
         if sk not in self.sketches:
             raise GeometryError(f"{fid}: unknown sketch {sk!r}")
-        ax = {"X": Axis.X, "Y": Axis.Y, "Z": Axis.Z}.get(feat.get("axis", "Z"))
-        if ax is None:
-            o = _vec3(feat["axis"]["origin"], self.params)
-            ax = Axis(o, Vector(*feat["axis"]["dir"]))
+        axis = feat.get("axis", "Z")
+        ax = {"X": Axis.X, "Y": Axis.Y, "Z": Axis.Z}.get(axis) if isinstance(axis, str) else None
+        if ax is None and isinstance(axis, str):
+            m = re.match(r"^([A-Za-z_][\w-]*)\.line\[(\d+)\]$", axis)
+            if m:
+                lines = self.sketch_lines.get(m.group(1), [])
+                k = int(m.group(2))
+                if k >= len(lines):
+                    raise GeometryError(f"{fid}: sketch {m.group(1)!r} has no line[{k}]")
+                e = lines[k]
+            elif axis.startswith("edge:"):
+                faces, refs = self.current_refs()
+                hit = resolve_edges(self.body, faces, refs, axis)
+                if len(hit) != 1:
+                    raise GeometryError(f"{fid}: axis {axis!r} matches {len(hit)} edges, need exactly one")
+                e = hit[0]
+            else:
+                raise GeometryError(f"{fid}: unknown axis {axis!r}")
+            if e.geom_type.name != "LINE":
+                raise GeometryError(f"{fid}: axis {axis!r} is not a straight line")
+            a, b = e.position_at(0), e.position_at(1)
+            ax = Axis(a, (b - a).normalized())
+        elif ax is None:
+            o = _vec3(axis["origin"], self.params)
+            ax = Axis(o, Vector(*axis["dir"]))
         ang = _angle(feat.get("angle"), self.params, 360.0)
         self.consumed |= {(sk, k) for k in range(len(self.sketches[sk]))}
         tool = _single_solid(b_revolve(Compound(children=self.sketches[sk]), axis=ax, revolution_arc=ang))
@@ -590,7 +625,7 @@ class PartBuilder:
         tb = self.other.get(tool_id)
         tool = tb.shape if isinstance(tb, Built) else tb
         if tool is None:
-            raise GeometryError(f"{fid}: boolean tool part {tool_id!r} not built (parts build in document order)")
+            raise GeometryError(f"{fid}: boolean tool part {tool_id!r} has no geometry")
         if isinstance(tb, Built):
             # faces that come from the tool keep the tool's own (stable) refs,
             # qualified by this feature and the tool part: b1.<tool>.e1.top
@@ -723,10 +758,49 @@ def build_part(part: dict, params: dict, other: dict[str, Any], upto: str | None
                  profiles=b.profiles(), open_wires=[e for w in b.open_wires.values() for e in w])
 
 
+def build_order(doc: dict) -> tuple[list[dict], dict[str, str]]:
+    """Parts in boolean-dependency order (tools before their targets), and a
+    message per part caught in a dependency cycle (contract r21)."""
+    parts = {p_["id"]: p_ for p_ in doc.get("parts", [])}
+    deps = {pid: [f.get("tool") for f in p_.get("features", []) if f.get("op") == "boolean" and f.get("tool") in parts]
+            for pid, p_ in parts.items()}
+    order, state, cyc = [], {}, {}
+
+    def visit(pid, stack):
+        if state.get(pid) == 2:
+            return
+        if state.get(pid) == 1:
+            loop = stack[stack.index(pid):] + [pid]
+            for q in loop:
+                cyc[q] = "boolean dependency cycle: " + " -> ".join(loop)
+            return
+        state[pid] = 1
+        for d in deps[pid]:
+            visit(d, stack + [pid])
+        state[pid] = 2
+        order.append(parts[pid])
+
+    for pid in parts:  # document order only breaks ties
+        visit(pid, [])
+    return order, cyc
+
+
 def build_all(doc: dict, params: dict, strict: tuple[str, str] | None = None) -> dict[str, Built]:
     out: dict[str, Built] = {}
     shapes: dict[str, Any] = {}
-    for part in doc.get("parts", []):
+    ordered, cycles = build_order(doc)
+    for part in ordered:
+        if part["id"] in cycles:
+            # build it without the booleans that close the cycle
+            part = dict(part)
+            bad = [f for f in part.get("features", []) if f.get("op") == "boolean" and f.get("tool") in cycles]
+            part["features"] = [f for f in part.get("features", []) if f not in bad]
+            bp = build_part(part, params, shapes)
+            for f in bad:
+                bp.errors[f.get("id") or "boolean"] = {"kind": "geometry", "message": cycles[part["id"]]}
+            out[part["id"]] = bp
+            shapes[part["id"]] = bp
+            continue
         bp = build_part(part, params, shapes, strict=strict[1] if strict and strict[0] == part["id"] else None)
         for f in part.get("features", []):
             if f.get("op") == "boolean" and f.get("tool") in out and f.get("id") not in bp.errors:
@@ -930,4 +1004,48 @@ def pick_edge(built: Built, edge_index: int) -> dict:
         out["circle"] = {"center": [o.X(), o.Y(), o.Z()], "normal": [n.X(), n.Y(), n.Z()], "radius": ci.Radius()}
     else:
         out["curve"] = "other"
+    return out
+
+
+
+def resolve_entity(built: Built, face=None, edge=None):
+    """A face/edge (index or ref) of a part, or the whole solid."""
+    if face is not None:
+        if isinstance(face, int):
+            return built.faces[face]
+        idx = select_faces(built, face)
+        if len(idx) != 1:
+            raise GeometryError(f"face {face!r} of {built.part!r} matches {len(idx)} faces")
+        return built.faces[idx[0]]
+    if edge is not None:
+        tab = edge_table(built.shape, built.faces, built.refs)
+        if isinstance(edge, int):
+            return tab[edge][0]
+        hit = [e for e, r, _ in tab if r == edge]
+        if len(hit) != 1:
+            raise GeometryError(f"edge {edge!r} of {built.part!r} matches {len(hit)} edges")
+        return hit[0]
+    if built.shape is None:
+        raise GeometryError(f"part {built.part!r} has no geometry")
+    return built.shape
+
+
+def measure_pair(ea, eb) -> dict:
+    """Minimum distance with the two closest points; angle between plane
+    normals or line directions when both are defined (contract section 18)."""
+    d, pa, pb = ea.distance_to_with_closest_points(eb)
+    out = {"distance": f"{d:.6g} m", "points": [[pa.X, pa.Y, pa.Z], [pb.X, pb.Y, pb.Z]]}
+
+    def direction(e):
+        if isinstance(e, Face) and e.geom_type == GeomType.PLANE:
+            return e.normal_at(e.center()), "plane"
+        if isinstance(e, Edge) and e.geom_type.name == "LINE":
+            return (e.position_at(1) - e.position_at(0)).normalized(), "line"
+        return None, None
+
+    (va, ka), (vb, kb) = direction(ea), direction(eb)
+    if va is not None and vb is not None and ka == kb:
+        c = max(-1.0, min(1.0, va.dot(vb)))
+        ang = math.degrees(math.acos(abs(c)))  # unsigned, 0..90 deg
+        out["angle"] = f"{ang:.6g} deg"
     return out

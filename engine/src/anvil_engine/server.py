@@ -50,9 +50,26 @@ class Engine:
         for ws in list(self.clients):
             asyncio.run_coroutine_threadsafe(_send(ws, msg), self.loop)
 
+    def _fingerprints(self) -> dict:
+        try:
+            built = self.p.built_all()
+        except Exception:
+            return {}
+        fp = {}
+        for pid, b in built.items():
+            vol = round(b.shape.volume, 15) if b.shape is not None else None
+            fp[pid] = (vol, tuple(b.refs), len(b.profiles), b.consumed_by, tuple(sorted(b.errors)))
+        return fp
+
     def changed(self, reason: str, parts: list[str] | None = None):
-        self.notify("project.changed", {"parts": parts if parts is not None else [p["id"] for p in self.p.doc["parts"]],
-                                        "reason": reason, "revision": self.p.revision})
+        """r21: list every part whose geometry or consumed_by changed, tool
+        parts included, whatever the edit named."""
+        new = self._fingerprints()
+        old = getattr(self, "_fp", {})
+        diff = sorted(pid for pid in set(new) | set(old) if new.get(pid) != old.get(pid))
+        self._fp = new
+        listed = sorted(set(diff) | set(parts or [])) if parts is not None or diff else [p["id"] for p in self.p.doc["parts"]]
+        self.notify("project.changed", {"parts": listed, "reason": reason, "revision": self.p.revision})
 
     # ---------------------------------------------------------------- methods
     def m_project_new(self, name: str = "untitled"):
@@ -143,7 +160,16 @@ class Engine:
     def m_geometry_pick_edge(self, part: str, edge_index: int):
         return G.pick_edge(self.p.built(part), int(edge_index))
 
-    def m_geometry_measure(self, part: str, faces: list[int] | None = None, region: str | None = None):
+    def m_geometry_measure(self, part: str | None = None, faces: list[int] | None = None, region: str | None = None,
+                           a: dict | None = None, b: dict | None = None):
+        if a is not None or b is not None:
+            if not (a and b):
+                raise RpcError("cross-part measure needs both a and b")
+            ea = G.resolve_entity(self.p.built(a["part"]), a.get("face"), a.get("edge"))
+            eb = G.resolve_entity(self.p.built(b["part"]), b.get("face"), b.get("edge"))
+            return G.measure_pair(ea, eb)
+        if part is None:
+            raise RpcError("geometry.measure needs part, or a and b")
         b = self.p.built(part)
         mat = self.p.part_material(part)
         rho = None
