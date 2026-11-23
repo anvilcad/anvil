@@ -144,11 +144,11 @@ class EngineClient:
                 return msg.get("params") or {}
 
     def solve(self, study_id: str) -> dict[str, Any]:
-        """study.solve, then wait until the study is done, then return study.result.
+        """study.solve, wait for study.done, return study.result (CONTRACT.md section 10).
 
-        The contract does not say whether study.solve replies when solving starts
-        or when it ends, so this handles both: if the reply already carries a final
-        status it is trusted, otherwise we wait for study.done.
+        study.solve replies at start ({id, started: true}). A reply that already
+        carries a final status is still trusted, so an engine that answers at the
+        end does not hang us.
         """
         self.backlog.clear()
         reply = self.call("study.solve", {"id": study_id})

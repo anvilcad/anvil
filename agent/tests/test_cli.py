@@ -97,3 +97,18 @@ def test_study_patch(capsys: pytest.CaptureFixture[str], engine_url: str, tmp_pa
     bad = [{"op": "remove", "path": "/nope"}]
     code, _, err = run(capsys, engine_url, "study", "patch", "patchme", json.dumps(bad))
     assert code == 1 and "unchanged" in err
+
+
+def test_project_params_resolve_before_materials(capsys: pytest.CaptureFixture[str],
+                                                 engine_url: str, torch_project: Path,
+                                                 tmp_path: Path) -> None:
+    # Contract section 10: project parameters come before material properties.
+    run(capsys, engine_url, "project", "open", str(torch_project))
+    run(capsys, engine_url, "param", "set", "k", "2 W/(m*K)")
+    s = {"id": "order", "quantities": [{"name": "x", "kind": "scalar", "unit": "W/(m*K)"}],
+         "equations": [{"id": "e", "kind": "algebraic", "region": "nozzle", "expr": "x = k"}],
+         "outputs": [{"quantity": "x", "viz": "value"}]}
+    (tmp_path / "o.json").write_text(json.dumps(s))
+    run(capsys, engine_url, "study", "put", str(tmp_path / "o.json"))
+    code, out, _ = run(capsys, engine_url, "--json", "study", "solve", "order")
+    assert code == 0 and json.loads(out)["scalars"]["x"]["value"] == pytest.approx(2.0)

@@ -5,8 +5,8 @@ It is deliberately small but not fake where the agent loop needs a real "no":
 
 - study.validate really parses every equation with sympy, resolves every symbol
   in the contract's order (quantities, study parameters, constants, material
-  properties of the equation's region part; project parameters last, see
-  CONTRACT question in agent/README) and checks dimensions with pint.
+  project parameters, then material properties of the equation's region part;
+  CONTRACT.md section 10) and checks dimensions with pint.
 - study.solve really solves the algebraic system with sympy and reports
   equation residuals, so a wrong study gets a wrong-but-honest answer.
 - ode/pde, geometry and field blobs are not implemented: they fail with
@@ -449,15 +449,15 @@ class Engine:
                     table[n] = units[n]
                 elif n in known:
                     table[n] = unit_q(str(known[n].units)).to_base_units()
+                elif n in project_params:
+                    known[n] = project_params[n]
+                    table[n] = unit_q(str(project_params[n].units)).to_base_units()
                 elif n in mats:
                     known[n] = mats[n]
                     table[n] = unit_q(str(mats[n].units)).to_base_units()
                     warnings.append({"where": f"equation {eid}",
                                      "message": f"{n} taken from the material of region "
                                                 f"{e.get('region')}"})
-                elif n in project_params:
-                    known[n] = project_params[n]
-                    table[n] = unit_q(str(project_params[n].units)).to_base_units()
                 else:
                     unresolved.append(n)
             if unresolved:
@@ -500,7 +500,7 @@ class Engine:
             raise RpcError(f"study {p['id']} does not validate", "validation",
                            {"errors": a["errors"]})
         asyncio.get_running_loop().create_task(self._solve(s, a))
-        return {"id": s["id"], "status": "running"}
+        return {"id": s["id"], "started": True}
 
     async def _solve(self, s: dict[str, Any], a: dict[str, Any]) -> None:
         sid = s["id"]
