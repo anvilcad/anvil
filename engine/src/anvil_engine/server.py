@@ -231,9 +231,9 @@ class Engine:
             raise RpcError(f"no field {quantity!r} in the result of {id!r}")
         return {"data_b64": base64.b64encode(b).decode()}
 
-    def m_materials_get(self, id: str):
+    def m_materials_get(self, id: str, all_rows: bool = False):
         try:
-            m = self.p.db.get(id)
+            m = self.p.db.get(id, all_rows)
         except LookupError as e:
             raise RpcError(str(e)) from e
         if m is None:

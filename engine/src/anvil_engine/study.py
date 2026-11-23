@@ -275,12 +275,22 @@ class StudyRun:
         if "#" not in ref:
             raise StudyError(f"source {src!r} must be <material>#<property>")
         mid, prop = ref.split("#", 1)
+        row_id = None
+        if "@" in prop:
+            prop, rid = prop.split("@", 1)
+            try:
+                row_id = int(rid)
+            except ValueError as e:
+                raise StudyError(f"row id in {src!r} must be an integer") from e
         try:
-            rec = self.project.db.prop(mid, prop)
+            rec = self.project.db.prop(mid, prop, row_id)
         except LookupError as e:
             raise StudyError(str(e)) from e
         if rec is None:
-            raise StudyError(f"materials database has no {prop!r} for {mid!r}")
+            raise StudyError(f"materials database has no {prop!r} for {mid!r}"
+                             + (f" with row id {row_id}" if row_id is not None else ""))
+        if row_id is None:
+            self._warn_rows(mid, prop, rec, f"constants ({src})")
         q = Q_(rec["value"], rec["unit"] or "").to_base_units()
         return float(q.magnitude), str(q.units)
 
@@ -333,6 +343,22 @@ class StudyRun:
                 pass
         return st
 
+    def _warn_rows(self, mid: str, prop: str, rec: dict, where: str):
+        """Section 17: a property with several rows resolves to one; say which."""
+        rows = self.project.db.prop_rows(mid, prop)
+        if len(rows) <= 1:
+            return
+        key = (mid, prop)
+        if key in getattr(self, "_warned_rows", set()):
+            return
+        self._warned_rows = getattr(self, "_warned_rows", set()) | {key}
+        others = [f"@{r['row_id']}: {r['value']} {r['unit']} {r['conditions'] or ''}".strip()
+                  for r in rows if r["row_id"] != rec.get("row_id")]
+        self.issues.warn(where, f"{mid}#{prop} has {len(rows)} rows; used row {rec.get('row_id')} "
+                                f"({rec['value']} {rec['unit']}, {rec['conditions'] or 'no conditions'}, "
+                                f"{rec['added_by']}). Others: {'; '.join(others)}. Pin one with a constant "
+                                f"sourced materials:{mid}#{prop}@<row_id>.")
+
     def _material_overlay(self, names: set[str], part: str | None, where: str) -> dict:
         st = dict(self.base)
         missing = [n for n in names if n not in st and n not in COORDS and n != "n" and not n.startswith("__geo_")
@@ -350,7 +376,8 @@ class StudyRun:
                 continue
             q = Q_(rec["value"], rec["unit"] or "").to_base_units()
             st[n] = Sym(n, "material", str(q.units), (), float(q.magnitude),
-                        source=f"materials:{mat}#{n} ({rec['source']})")
+                        source=f"materials:{mat}#{n}@{rec.get('row_id')} ({rec['source']})")
+            self._warn_rows(mat, n, rec, where)
             if "UNVERIFIED" in rec["source"]:
                 self.issues.warn(where, f"{mat}#{n} = {rec['value']} {rec['unit']} is an unverified value")
         return st

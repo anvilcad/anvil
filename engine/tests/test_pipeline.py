@@ -213,3 +213,23 @@ def test_mean_and_mesh_measure_on_curved_face(tmp_path):
     ratio = sc["A_mesh"]["value"] / sc["A_brep"]["value"]
     assert 0.95 < ratio < 1.0  # polygon inscribed in the circle
     assert abs(sc["A_brep"]["value"] - math.pi * 0.004 ** 2) < 1e-12
+
+
+def test_multi_row_property_warns_and_pins(tmp_path):
+    p = box_project(tmp_path)
+    db = p.db
+    db.put({"material_id": "steel-304", "property": "k", "value": 21.5, "unit": "W/(m*K)",
+            "conditions": {"T": "500 K"}, "source": "test row", "added_by": "user"})
+    rows = db.prop_rows("steel-304", "k")
+    assert len(rows) == 2
+    v = StudyRun(p, json.loads(json.dumps(HEAT))).validate()
+    w = [x["message"] for x in v["warnings"] if "steel-304#k has 2 rows" in x["message"]]
+    assert w and "used row" in w[0], v["warnings"]
+    seed = next(r for r in rows if r["added_by"] == "seed")
+    s = json.loads(json.dumps(HEAT))
+    s["equations"][0]["expr"] = "0 = div(k_pin*grad(T))"
+    s["constants"] = [{"name": "k_pin", "source": f"materials:steel-304#k@{seed['row_id']}"}]
+    run_ = StudyRun(p, s)
+    v = run_.validate()
+    assert v["valid"] and run_.base["k_pin"].value == 16.2
+    assert db.get("steel-304", all_rows=True)["properties"]["k"][0]["row_id"] == rows[0]["row_id"]

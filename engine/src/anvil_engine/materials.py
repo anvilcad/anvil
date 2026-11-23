@@ -126,29 +126,50 @@ class MaterialsDB:
             self.conn.execute("INSERT OR REPLACE INTO meta VALUES('seed_version', ?)", (SEED_VERSION,))
 
     def _rows(self, mid):
-        return self.conn.execute("SELECT * FROM properties WHERE material_id=? ORDER BY property", (mid,)).fetchall()
+        return self.conn.execute("SELECT rowid AS row_id, * FROM properties WHERE material_id=? "
+                                 "ORDER BY property, rowid", (mid,)).fetchall()
 
-    def get(self, mid: str) -> dict | None:
+    @staticmethod
+    def _entry(r) -> dict:
+        return {"row_id": r["row_id"], "value": r["value"], "unit": r["unit"],
+                "conditions": json.loads(r["conditions"]), "source": r["source"], "added_by": r["added_by"]}
+
+    @staticmethod
+    def _choose(rows: list[dict]) -> dict:
+        """Default row of a property with several: the newest non-seed row, else
+        the newest seed row. Deterministic; validate warns that it chose."""
+        nonseed = [r for r in rows if r["added_by"] != "seed"]
+        return max(nonseed or rows, key=lambda r: r["row_id"])
+
+    def get(self, mid: str, all_rows: bool = False) -> dict | None:
         if mid.startswith("species:"):
             return species(mid.split(":", 1)[1])
         rows = self._rows(mid)
         if not rows:
             return None
-        props: dict = {}
+        by: dict[str, list] = {}
         for r in rows:
-            entry = {"value": r["value"], "unit": r["unit"], "conditions": json.loads(r["conditions"]),
-                     "source": r["source"], "added_by": r["added_by"]}
-            # newest non-seed row wins when the same property has several conditions
-            if r["property"] not in props or props[r["property"]]["added_by"] == "seed":
-                props[r["property"]] = entry
+            by.setdefault(r["property"], []).append(self._entry(r))
+        props = {k: (v if all_rows else self._choose(v)) for k, v in by.items()}
         name = next((r["name"] for r in rows if r["name"]), mid)
         return {"id": mid, "name": name, "kind": rows[0]["kind"], "properties": props}
 
-    def prop(self, mid: str, prop: str) -> dict | None:
-        m = self.get(mid)
-        if not m:
+    def prop_rows(self, mid: str, prop: str) -> list[dict]:
+        if mid.startswith("species:"):
+            rec = self.prop(mid, prop)
+            return [rec] if rec else []
+        return [self._entry(r) for r in self._rows(mid) if r["property"] == prop]
+
+    def prop(self, mid: str, prop: str, row_id: int | None = None) -> dict | None:
+        if mid.startswith("species:"):
+            m = species(mid.split(":", 1)[1])
+            return m["properties"].get(prop) if m else None
+        rows = self.prop_rows(mid, prop)
+        if not rows:
             return None
-        return m["properties"].get(prop)
+        if row_id is not None:
+            return next((r for r in rows if r["row_id"] == row_id), None)
+        return self._choose(rows)
 
     def search(self, q: str = "") -> list[dict]:
         like = f"%{q}%"
