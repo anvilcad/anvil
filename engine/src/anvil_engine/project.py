@@ -101,6 +101,14 @@ class Project:
         with self.lock:
             d = copy.deepcopy(self.doc)
             d["studies"] = list(self.studies)
+            try:
+                built = self.built_all()
+                for pd in d.get("parts", []):
+                    cb = built.get(pd["id"]).consumed_by if pd["id"] in built else None
+                    if cb:
+                        pd["consumed_by"] = cb
+            except Exception:
+                pass
             return {"document": d, "path": str(self.path) if self.path else None,
                     "stale_studies": sorted(self.stale), "revision": self.revision,
                     "saved_revision": self.saved_revision}

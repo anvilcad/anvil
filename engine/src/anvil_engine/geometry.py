@@ -210,6 +210,7 @@ class Built:
     sketches: dict[str, list[Face]] = field(default_factory=dict)
     feature_ids: list[str] = field(default_factory=list)
     profiles: list = field(default_factory=list)  # (ref, Face) of unconsumed sketch profiles
+    consumed_by: str | None = None  # "<part>#<feature>" when used as a boolean tool
     open_wires: list = field(default_factory=list)  # Edges
 
     def all_faces(self):
@@ -497,11 +498,19 @@ class PartBuilder:
         sels = sel if isinstance(sel, list) else [sel]
         out = []
         for s in sels:
+            if s.startswith("edge:"):
+                if s[5:].isdigit():
+                    out.append(self.body.edges()[int(s[5:])])
+                    continue
+                faces, refs = self.current_refs()
+                hit = resolve_edges(self.body, faces, refs, s)
+                if not hit:
+                    raise GeometryError(f"{fid}: edge ref {s!r} matches no edge")
+                out.extend(hit)
+                continue
             if s.startswith("edges_of:"):
                 for f in self.resolve_faces(s.split(":", 1)[1]):
                     out.extend(f.edges())
-            elif s.startswith("edge:"):
-                out.append(self.body.edges()[int(s.split(":")[1])])
             else:
                 for f in self.resolve_faces(s):
                     out.extend(f.edges())
@@ -701,6 +710,9 @@ def build_all(doc: dict, params: dict, strict: tuple[str, str] | None = None) ->
     shapes: dict[str, Any] = {}
     for part in doc.get("parts", []):
         bp = build_part(part, params, shapes, strict=strict[1] if strict and strict[0] == part["id"] else None)
+        for f in part.get("features", []):
+            if f.get("op") == "boolean" and f.get("tool") in out and f.get("id") not in bp.errors:
+                out[f["tool"]].consumed_by = f"{part['id']}#{f.get('id')}"
         out[part["id"]] = bp
         shapes[part["id"]] = bp.shape
     return out
@@ -733,7 +745,8 @@ def tessellate(built: Built, tol: float | None = None, ang: float = 0.35) -> dic
     things = ([built.shape] if built.shape is not None else []) + [f for _, f in built.profiles] + built.open_wires
     if not things:
         return {"part": built.part, "unit": "m", "positions": [], "normals": [], "indices": [],
-                "face_ids": [], "edges": [], "bbox": None, "errors": built.errors, "sketch_faces": []}
+                "face_ids": [], "edges": [], "bbox": None, "errors": built.errors, "sketch_faces": [],
+                "edge_ids": [], "consumed_by": built.consumed_by}
     bb = Compound(children=things).bounding_box()
     size = max((bb.max - bb.min).length, 1e-9)
     tol = tol if tol is not None else size * 1.5e-3
@@ -760,7 +773,9 @@ def tessellate(built: Built, tol: float | None = None, ang: float = 0.35) -> dic
         base += len(verts)
     all_edges = (list(built.shape.edges()) if built.shape is not None else []) + \
         [e for _, f in built.profiles for e in f.edges()] + list(built.open_wires)
-    for e in all_edges:
+    edge_ids: list[int] = []
+    n_solid = len(built.shape.edges()) if built.shape is not None else 0
+    for ei, e in enumerate(all_edges):
         try:
             L = e.length
             npts = max(2, min(64, int(math.ceil(L / (size / 60))) + 1)) if e.geom_type.name != "LINE" else 2
@@ -769,6 +784,7 @@ def tessellate(built: Built, tol: float | None = None, ang: float = 0.35) -> dic
             continue
         for a, b_ in zip(pts[:-1], pts[1:]):
             edges.extend((a.X, a.Y, a.Z, b_.X, b_.Y, b_.Z))
+            edge_ids.append(ei if ei < n_solid else -1)  # -1: sketch profile / open wire
     return {
         "part": built.part,
         "unit": "m",
@@ -780,6 +796,8 @@ def tessellate(built: Built, tol: float | None = None, ang: float = 0.35) -> dic
         "bbox": [[bb.min.X, bb.min.Y, bb.min.Z], [bb.max.X, bb.max.Y, bb.max.Z]],
         "errors": built.errors,
         "sketch_faces": list(range(len(built.faces), len(faces))),
+        "edge_ids": edge_ids,
+        "consumed_by": built.consumed_by,
     }
 
 
@@ -832,3 +850,66 @@ def export_brep(built: Built, path: str):
     from build123d import export_brep as _exp
 
     _exp(built.shape, path)
+
+
+# ---------------------------------------------------------------- edges (contract section 18)
+
+def edge_table(shape, faces: list[Face], refs: list[str]) -> list[tuple[Edge, str, list[int]]]:
+    """(edge, stable ref, adjacent face indices) for every edge of the solid.
+    Ref: edge:<refA>&<refB> (sorted), with [k] by midpoint (x, y, z) when two
+    faces share several edges; a seam (one face) is edge:<ref>#seam."""
+    if shape is None:
+        return []
+    face_edges = [list(f.edges()) for f in faces]
+    rows = []
+    for e in shape.edges():
+        adj = [i for i, fe in enumerate(face_edges) if any(e.is_same(x) for x in fe)]
+        mid = e.position_at(0.5)
+        uniq = sorted(set(adj))
+        if len(uniq) >= 2:
+            key = "edge:" + "&".join(sorted(refs[i] for i in uniq[:2]))
+        else:
+            key = f"edge:{refs[uniq[0]]}#seam" if uniq else "edge:?"
+        rows.append([e, key, uniq, (round(mid.X, 9), round(mid.Y, 9), round(mid.Z, 9))])
+    groups: dict[str, list] = {}
+    for r in rows:
+        groups.setdefault(r[1], []).append(r)
+    for key, grp in groups.items():
+        if len(grp) > 1:
+            for k, r in enumerate(sorted(grp, key=lambda r: r[3])):
+                r[1] = f"{key}[{k}]"
+    return [(r[0], r[1], r[2]) for r in rows]
+
+
+def resolve_edges(shape, faces, refs, ref: str) -> list[Edge]:
+    """Edges matching an edge ref. Without [k], a ref matches every edge of that face pair."""
+    tab = edge_table(shape, faces, refs)
+    hit = [e for e, r, _ in tab if r == ref or (r.startswith(ref + "[") and "[" not in ref)]
+    return hit
+
+
+def pick_edge(built: Built, edge_index: int) -> dict:
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
+
+    tab = edge_table(built.shape, built.faces, built.refs)
+    if not (0 <= edge_index < len(tab)):
+        raise GeometryError(f"part {built.part!r} has no edge {edge_index}")
+    e, ref, adj = tab[edge_index]
+    out = {"part": built.part, "edge_index": edge_index, "ref": ref, "length": f"{e.length:.6g} m",
+           "faces": [built.refs[i] for i in adj]}
+    c = BRepAdaptor_Curve(e.wrapped)
+    t = c.GetType()
+    if t == GeomAbs_Line:
+        a, b = e.position_at(0), e.position_at(1)
+        d = (b - a).normalized()
+        out["curve"] = "line"
+        out["line"] = {"origin": [a.X, a.Y, a.Z], "dir": [d.X, d.Y, d.Z]}
+    elif t == GeomAbs_Circle:
+        ci = c.Circle()
+        o, n = ci.Location(), ci.Axis().Direction()
+        out["curve"] = "circle"
+        out["circle"] = {"center": [o.X(), o.Y(), o.Z()], "normal": [n.X(), n.Y(), n.Z()], "radius": ci.Radius()}
+    else:
+        out["curve"] = "other"
+    return out

@@ -133,6 +133,9 @@ class Engine:
     def m_geometry_pick(self, part: str, face_index: int):
         return G.pick(self.p.built(part), int(face_index), self.p.regions_of(part))
 
+    def m_geometry_pick_edge(self, part: str, edge_index: int):
+        return G.pick_edge(self.p.built(part), int(edge_index))
+
     def m_geometry_measure(self, part: str, faces: list[int] | None = None, region: str | None = None):
         b = self.p.built(part)
         mat = self.p.part_material(part)

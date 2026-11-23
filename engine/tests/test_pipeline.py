@@ -233,3 +233,18 @@ def test_multi_row_property_warns_and_pins(tmp_path):
     v = run_.validate()
     assert v["valid"] and run_.base["k_pin"].value == 16.2
     assert db.get("steel-304", all_rows=True)["properties"]["k"][0]["row_id"] == rows[0]["row_id"]
+
+
+def test_study_conditions_pick_the_matching_row(tmp_path):
+    p = box_project(tmp_path)
+    p.db.put({"material_id": "steel-304", "property": "k", "value": 21.5, "unit": "W/(m*K)",
+              "conditions": {"T": "500 K"}, "source": "test row", "added_by": "user"})
+    s = json.loads(json.dumps(HEAT))
+    s["conditions"] = {"T": "300 K"}  # nearer the seed row (293 K) than the 500 K row
+    r = StudyRun(p, s)
+    assert r.validate()["valid"]
+    assert r.eqs[0].symtab["k"].value == 16.2
+    s["conditions"] = {"T": "480 K"}
+    r = StudyRun(p, s)
+    r.validate()
+    assert r.eqs[0].symtab["k"].value == 21.5

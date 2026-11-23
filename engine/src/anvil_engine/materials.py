@@ -135,11 +135,36 @@ class MaterialsDB:
                 "conditions": json.loads(r["conditions"]), "source": r["source"], "added_by": r["added_by"]}
 
     @staticmethod
-    def _choose(rows: list[dict]) -> dict:
-        """Default row of a property with several: the newest non-seed row, else
-        the newest seed row. Deterministic; validate warns that it chose."""
-        nonseed = [r for r in rows if r["added_by"] != "seed"]
-        return max(nonseed or rows, key=lambda r: r["row_id"])
+    def _choose(rows: list[dict], conditions: dict | None = None) -> dict:
+        """Default row (contract section 17): the row whose conditions match the
+        study's stated conditions best (more matching keys; numeric ones by
+        nearest value), then the newest non-seed row, then the newest seed row."""
+        def recency(r):
+            return (r["added_by"] != "seed", r["row_id"])
+
+        if conditions:
+            def score(r):
+                hits, dist = 0, 0.0
+                for k, want in conditions.items():
+                    have = (r["conditions"] or {}).get(k)
+                    if have is None:
+                        continue
+                    try:
+                        qw, qh = Q_(str(want)), Q_(str(have))
+                        if qw.dimensionality == qh.dimensionality and not qw.dimensionless:
+                            hits += 1
+                            a, b = qw.to_base_units().magnitude, qh.to_base_units().magnitude
+                            dist += abs(a - b) / max(abs(a), 1e-300)
+                            continue
+                    except Exception:
+                        pass
+                    if str(want).strip().lower() == str(have).strip().lower():
+                        hits += 1
+                return (hits, -dist)
+            best = max(score(r) for r in rows)
+            if best[0] > 0:
+                return max((r for r in rows if score(r) == best), key=recency)
+        return max(rows, key=recency)
 
     def get(self, mid: str, all_rows: bool = False) -> dict | None:
         if mid.startswith("species:"):
@@ -160,7 +185,7 @@ class MaterialsDB:
             return [rec] if rec else []
         return [self._entry(r) for r in self._rows(mid) if r["property"] == prop]
 
-    def prop(self, mid: str, prop: str, row_id: int | None = None) -> dict | None:
+    def prop(self, mid: str, prop: str, row_id: int | None = None, conditions: dict | None = None) -> dict | None:
         if mid.startswith("species:"):
             m = species(mid.split(":", 1)[1])
             return m["properties"].get(prop) if m else None
@@ -169,7 +194,7 @@ class MaterialsDB:
             return None
         if row_id is not None:
             return next((r for r in rows if r["row_id"] == row_id), None)
-        return self._choose(rows)
+        return self._choose(rows, conditions)
 
     def search(self, q: str = "") -> list[dict]:
         like = f"%{q}%"

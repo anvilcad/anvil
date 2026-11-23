@@ -283,7 +283,7 @@ class StudyRun:
             except ValueError as e:
                 raise StudyError(f"row id in {src!r} must be an integer") from e
         try:
-            rec = self.project.db.prop(mid, prop, row_id)
+            rec = self.project.db.prop(mid, prop, row_id, self.study.get("conditions"))
         except LookupError as e:
             raise StudyError(str(e)) from e
         if rec is None:
@@ -367,7 +367,7 @@ class StudyRun:
             return st
         mat = self.project.part_material(part) if part else None
         for n in missing:
-            rec = self.project.db.prop(mat, n) if mat else None
+            rec = self.project.db.prop(mat, n, None, self.study.get("conditions")) if mat else None
             if rec is None:
                 hint = (f"part {part!r} is {mat!r}, which has no {n!r}" if mat else
                         "give the equation a region so material properties resolve, or add a constant")
