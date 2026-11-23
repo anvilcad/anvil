@@ -139,7 +139,10 @@ reduce to something that answers a different question.
   is not a joint worst case, because combined extremes are not explored.
   `study_sweep` takes the study's parameters and constants (scratch copies)
   and project parameters (what-if solves); neither changes the user's
-  model. Mind the 9-solve cap and the time of one solve.
+  model. Mind the 9-solve cap and the time of one solve. **Never sweep a
+  study whose own checks fail** (mesh_convergence or a balance check
+  `fail`): a sweep of an unconverged model only multiplies an untrusted
+  number. Fix the study first, or report the failure and stop.
 - **Size and time.** Solves share one machine. Before a PDE solve, estimate
   the mesh it needs (skin depths, boundary layers, thin walls) and keep it
   modest; if one solve takes more than a few minutes, or the physics needs a
