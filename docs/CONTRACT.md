@@ -219,6 +219,51 @@ Species data (thermo for combustion) comes from Cantera's bundled data files
   propose substitute materials or a changed physical model as a study diff for
   the user to accept.
 
+## 9. Wire details (CR-1, accepted 2026-11-23)
+
+Where this section is more specific than sections 3–6, this section wins.
+
+**geometry.tessellate** `{part, upto?}` →
+`{part, unit:"m", positions:[x,y,z,...], normals:[...], indices:[...], face_ids:[one int per triangle = face_index], edges:[x,y,z,x,y,z,...] (segment pairs), bbox:[[min],[max]]}`.
+Flat JSON arrays. SI metres; the UI displays mm. `upto` is a feature id:
+geometry as of that feature, without mutating state (history scrubbing).
+
+**geometry.pick** `{part, face_index}` →
+`{part, face_index, ref:"e1.top", feature:"e1", surface:"plane|cylinder|cone|sphere|torus|other", area:"…", regions:[...], frame:{origin, x_dir, normal}}`.
+`frame` only for planar faces, outward normal. `ref` is a face selector the
+engine accepts back as `on` in feature ops; this round-trip is what
+push/pull and sketch-on-face rely on, so refs must survive a rebuild where
+the face still exists.
+
+**Feature shapes**
+- sketch: `{op:"sketch", id?, plane:"XY|YZ|XZ" | <face ref>, shapes:[...]}`,
+  shape params in the plane's 2D frame: rect `{type:"rect", c:["x","y"], w, h}`,
+  circle `{type:"circle", c:["x","y"], r}`, line `{type:"line", a:[..], b:[..]}`.
+  `c` defaults to the origin. Values are unit strings or expressions.
+- push/pull: `{op:"extrude", id?, on:<face ref>, distance:"12 mm"}`, negative
+  cuts into the part. Sketch extrude stays `{op:"extrude", sketch, distance}`.
+- `feature.add {part, feature, after?}` → `{id}` (engine assigns when absent);
+  `feature.update {part, id, patch}` (merge); `feature.delete {part, id}`.
+
+**ui.\*** methods: `ui.camera {position?, target?, up?, fit?}` (fit = part id
+or region name), `ui.highlight {regions?, faces?:[{part, face_index}], color?, label?, clear?}`,
+`ui.select {regions? | faces?}`, `ui.show_result {study, time?}`. The engine
+forwards each as notification `ui.command {command, args}`. The UI sends
+`ui.report {selection:[{part, face_index, ref}], camera:{position, target}}`
+on change; agents read the last one with `ui.state`.
+
+**Field mesh blob, exact bytes:** uint32 LE `json_len`; JSON
+`{vertex_count, triangle_count, time_steps, components: 1|3}` padded with
+spaces so `4 + json_len` is a multiple of 4; float32 positions (metres, same
+frame as tessellate); uint32 indices; float32 values laid out
+`[step][vertex][component]`. Transport: `study.field {id, quantity}` →
+`{data_b64}`. Clients never assume a shared filesystem. `components: 3` for
+vectors such as displacement; the UI draws magnitude and may warp.
+
+**Notifications:** `project.changed {parts:[ids], reason:"feature|param|part|region|study"}`,
+`study.progress {id, fraction, message}`, `study.done {id, status}`.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
+- v0 r1 (2026-11-23): section 9, wire details requested by the app builder (CR-1): tessellate/pick shapes, face refs, feature shapes, ui.*, exact blob bytes, study.field, notification payloads.
