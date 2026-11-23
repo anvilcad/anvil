@@ -324,6 +324,23 @@ Notifications: `agent.progress {run_id, event: init|text|tool_call|tool_result|s
 `agent.done {run_id, final}`. Research proposals are RFC 6902 patches against
 a study; `anvil study patch ID FILE` applies one after the user accepts.
 
+## 12. Engine extensions adopted (from the engine builder, 2026-11-23)
+
+- Quantity `"shape": "scalar" | "vector"` (default scalar).
+- Study `"solver": {"mesh_size", "order", "theta"}`, all optional; the engine
+  picks defaults and reports what it used in the result.
+- Boundary `type`: `dirichlet | flux | natural`, with aliases `value`/`fixed`
+  → dirichlet, `neumann`/`traction`/`robin` → flux, `insulated` → natural.
+  Boundary expressions may use `n` (outward unit normal). Dirichlet BCs may
+  constrain only some components: `"components": ["x", "z"]`.
+- Scalar results may carry `"series": {times, values}` (times in seconds).
+- **Region refs name the feature that made the face.** A region whose
+  selector resolves to no faces after a rebuild (e.g. `faces_of:e1.top`
+  after a push/pull consumed that face) is reported as empty in
+  `region.list` and in `geometry.tessellate.errors`. A study whose equation
+  or boundary condition uses an empty region **fails `study.validate`** with
+  the region named. A boundary condition must never silently vanish.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -332,3 +349,4 @@ a study; `anvil study patch ID FILE` applies one after the user accepts.
 - v0 r3 (2026-11-23): sketch plane frames; per-feature rebuild errors (CR-3, app builder).
 - v0 r4 (2026-11-23): section 10 pinned semantics (solve replies at start, validate shape, project params in resolution, region on any equation, check words, materials.put id); section 11 agent service on 7879.
 - v0 r5 (2026-11-23): result field times are seconds.
+- v0 r6 (2026-11-23): section 12, engine extensions adopted; empty regions fail validation.
