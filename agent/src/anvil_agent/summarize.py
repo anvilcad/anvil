@@ -20,7 +20,7 @@ def field_header(data_b64: str) -> dict[str, Any]:
     # Decode only a prefix (a multiple of 4 chars); the header is far smaller than 64 KiB.
     raw = base64.b64decode(data_b64[: 4 * 21845])
     (json_len,) = struct.unpack_from("<I", raw, 0)
-    return json.loads(raw[4 : 4 + json_len].decode())  # type: ignore[no-any-return]
+    return json.loads(raw[4 : 4 + json_len].decode())
 
 
 def summarize(method: str, result: Any) -> Any:

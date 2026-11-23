@@ -108,6 +108,16 @@ show it would find an obscure value. And 5 of 6 sources are aggregators. It
 tried NIST, AK Steel, CDA and ATI first (the transcripts show the fetches),
 then settled for pages it could read.
 
+**Research proposal, accepted end to end (mock), 2026-11-23**: asked to replace
+the unverified butane LHV and consider a propane/butane mix for study
+`torch-heat-release`. It recorded 11 rows (NIST WebBook for HHV and molar mass;
+Wikipedia and Engineering ToolBox for LHV, since no primary source states an LHV
+directly), all 11 cited URLs opened in-session. It proposed an
+isobutane/propane 80/20 mix as a 7-op patch. `anvil study patch` applied it,
+validate passed, solve gave 2.288 kW at 0.05 g/s (was 2.285 kW). 36 turns, 147 s.
+It also put its own estimate of the result in the proposal text. The prompt now
+forbids that, because numbers come from the engine.
+
 ## Limitations
 
 - The mock does no geometry, fields, ODEs or PDEs. Until the real engine
@@ -119,8 +129,9 @@ then settled for pages it could read.
 - When the engine rejects a model as out of scope, claude may reformulate it
   as something simpler (a lumped model instead of the PDE). It discloses this,
   but the user gets a different model than the one they asked for.
-- Research proposals (substitutes, model changes) come back as an RFC 6902
-  patch in the final JSON. No command applies them yet.
+- Research proposals are an RFC 6902 patch in the final JSON; accepting one
+  is `anvil study patch ID FILE` (or the UI doing the same). Nothing tracks
+  which proposals were rejected.
 - `agent.cancel` kills the claude process; any `materials.put` it already made
   stays in the DB.
 - Linux only, and only tested there.

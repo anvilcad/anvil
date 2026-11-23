@@ -248,7 +248,7 @@ class SourceAudit:
             url = m.group(0).rstrip(").,;") if m else None
             self.rows.append({"material_id": rec.get("material_id"),
                               "property": rec.get("property"), "source_url": url,
-                              "fetched": bool(url) and self._norm(url) in self.fetched})
+                              "fetched": url is not None and self._norm(url) in self.fetched})
 
     def event(self) -> Event:
         return {"type": "source_audit", "rows": self.rows,

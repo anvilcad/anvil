@@ -83,10 +83,10 @@ def _add_arg(p: argparse.ArgumentParser, a: Arg) -> None:
         p.add_argument(f"--{a.name.replace('_', '-')}", dest=a.name, **kw)
 
 
-def _common(defaults: bool) -> argparse.ArgumentParser:
+def _common(defaults: bool) -> _ArgumentParser:
     # Global flags are accepted before or after the subcommand. On subparsers the
     # default is SUPPRESS so a flag given before the subcommand is not reset.
-    p = argparse.ArgumentParser(add_help=False)
+    p = _ArgumentParser(add_help=False)
     d: dict[str, Any] = {} if defaults else {"default": argparse.SUPPRESS}
     p.add_argument("--url", help="engine URL (default $ANVIL_ENGINE_URL or ws://127.0.0.1:7878)",
                    **({"default": None} if defaults else d))

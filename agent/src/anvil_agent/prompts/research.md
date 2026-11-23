@@ -36,6 +36,10 @@ cited, in anvil's materials database through the `materials_put` tool.
    - `added_by`: `"research-agent"`.
 6. If the request asks for substitutes or for a better physical model, do not
    change anything: return a proposal (below). The user accepts or rejects it.
+   Do not compute the study's results yourself in the proposal; say what
+   changes and why, and leave the numbers to the engine once it is accepted.
+   Do not record derived values (your own arithmetic) as rows; mention them
+   in `not_found` with how they would be derived.
 
 ## Final answer format
 

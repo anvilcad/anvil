@@ -155,4 +155,4 @@ class EngineClient:
         status = reply.get("status") if isinstance(reply, dict) else None
         if status in (None, "running", "queued", "started"):
             self.wait_for("study.done", lambda p: p.get("id") == study_id)
-        return self.call("study.result", {"id": study_id})  # type: ignore[no-any-return]
+        return self.call("study.result", {"id": study_id})
