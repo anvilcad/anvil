@@ -122,7 +122,7 @@ class Engine:
     def m_geometry_tessellate(self, part: str, upto: str | None = None):
         if upto is not None:
             pd = self.p.part_doc(part)
-            others = {k: v.shape for k, v in self.p.built_all().items() if k != part}
+            others = {k: v for k, v in self.p.built_all().items() if k != part}
             b = G.build_part(pd, self.p.param_quantities(), others, upto=upto)
         else:
             b = self.p.built(part)

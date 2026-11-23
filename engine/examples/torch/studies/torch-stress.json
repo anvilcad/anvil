@@ -114,7 +114,11 @@
       "id": "stress",
       "kind": "pde",
       "region": "nozzle",
-      "expr": "0 = div(sig)"
+      "expr": "0 = div(sig)",
+      "at": [
+        "20 s",
+        "60 s"
+      ]
     },
     {
       "id": "vmm",
@@ -173,7 +177,7 @@
   ],
   "time": {
     "end": "60 s",
-    "steps": 12
+    "steps": 60
   },
   "solver": {
     "mesh_size": "1.5 mm"

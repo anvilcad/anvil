@@ -47,3 +47,35 @@ def test_boolean_tool_consumed_by():
     assert built["tool"].consumed_by == "body#b1"
     assert tessellate(built["tool"])["consumed_by"] == "body#b1"
     assert built["body"].consumed_by is None
+
+
+def test_boolean_faces_keep_refs_and_survive_rebuild():
+    """Union a tool onto a body, push/pull a face that came from the tool, rebuild after a param change."""
+    from anvil_engine.project import Project
+    from anvil_engine.materials import MaterialsDB
+    import tempfile, pathlib
+    p = Project(MaterialsDB(pathlib.Path(tempfile.mkdtemp()) / "m.db"))
+    p.doc = {"contract_version": 0, "name": "b", "parameters": {"boss_d": "6 mm"}, "regions": {}, "studies": [],
+             "parts": [
+                 {"id": "boss", "features": [
+                     {"op": "sketch", "id": "s1", "shapes": [{"type": "circle", "r": "boss_d/2"}]},
+                     {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "20 mm"}]},
+                 {"id": "body", "features": [
+                     {"op": "sketch", "id": "s1", "shapes": [{"type": "rect", "w": "30 mm", "h": "20 mm"}]},
+                     {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "10 mm"},
+                     {"op": "boolean", "id": "b1", "tool": "boss", "mode": "union"}]}]}
+    p._invalidate()
+    b = p.built("body")
+    refs = set(b.refs)
+    assert "b1.boss.e1.top" in refs and "b1.boss.e1.side.0" in refs and "e1.bottom" in refs, refs
+    assert "b1" not in refs
+    from anvil_engine.geometry import pick
+    i = b.refs.index("b1.boss.e1.top")
+    assert pick(b, i, {})["frame"]["normal"][2] > 0.99  # a planar face: usable as a sketch plane
+    p.feature_add("body", {"op": "extrude", "on": "b1.boss.e1.top", "distance": "5 mm"})
+    p.feature_add("body", {"op": "sketch", "plane": "e1.top", "shapes": [{"type": "circle", "c": ["10 mm", "0 mm"], "r": "2 mm"}]})
+    for d in ("6 mm", "8 mm"):
+        p.param_set("boss_d", d)
+        b = p.built("body")
+        assert not b.errors, b.errors
+        assert abs(b.shape.bounding_box().max.Z - 0.025) < 1e-9  # pulled 5 mm above the 20 mm boss

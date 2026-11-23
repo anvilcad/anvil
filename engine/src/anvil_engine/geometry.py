@@ -224,7 +224,8 @@ class PartBuilder:
     def __init__(self, part: dict, params: dict, other_shapes: dict[str, Any]):
         self.part = part
         self.params = params
-        self.other = other_shapes
+        self.other = other_shapes  # part id -> Built (or a bare shape)
+        self.part_ops: dict[str, str] = {}
         self.body = None
         self.sketches: dict[str, list[Face]] = {}
         self.sketch_edges: dict[str, list[Edge]] = {}
@@ -285,6 +286,7 @@ class PartBuilder:
     # -- ops
     def run(self, feat: dict, fid: str):
         op = feat.get("op")
+        self.part_ops[fid] = op
         fn = getattr(self, f"op_{op}", None)
         if fn is None:
             raise GeometryError(f"unknown feature op {op!r}")
@@ -299,12 +301,22 @@ class PartBuilder:
 
     def _claim_new(self, before, fid):
         prev = _faces(before)
+        new = []
         for f in _faces(self.body):
             s = face_sample_point(f)
             if any(c.feature == fid and _on(c, f, s) for c in self.candidates):
                 continue
             if any(_on_face(p, f, s, _bbox(p)) for p in prev):
                 continue
+            new.append((f, s))
+        if self.part_ops.get(fid) == "boolean":
+            # faces of a boolean come from its inputs; one that matches neither
+            # is genuinely new: b1.new[k], ordered by sample point for stability
+            new.sort(key=lambda fs: (round(fs[1].X, 9), round(fs[1].Y, 9), round(fs[1].Z, 9)))
+            for k, (f, _s) in enumerate(new):
+                self.candidates.append(Candidate(fid, f"new[{k}]", f, None))
+            return
+        for f, _s in new:
             self.candidates.append(Candidate(fid, "", f, None))
 
     def op_sketch(self, feat, fid):
@@ -575,9 +587,15 @@ class PartBuilder:
 
     def op_boolean(self, feat, fid):
         tool_id = feat["tool"]
-        if tool_id not in self.other or self.other[tool_id] is None:
+        tb = self.other.get(tool_id)
+        tool = tb.shape if isinstance(tb, Built) else tb
+        if tool is None:
             raise GeometryError(f"{fid}: boolean tool part {tool_id!r} not built (parts build in document order)")
-        tool = self.other[tool_id]
+        if isinstance(tb, Built):
+            # faces that come from the tool keep the tool's own (stable) refs,
+            # qualified by this feature and the tool part: b1.<tool>.e1.top
+            for f, r in zip(tb.faces, tb.refs):
+                self.candidates.append(Candidate(fid, f"{tool_id}.{r}", f, None))
         mode = feat.get("mode", "union")
         self._combine(tool, {"union": "add"}.get(mode, mode), fid)
 
@@ -714,7 +732,7 @@ def build_all(doc: dict, params: dict, strict: tuple[str, str] | None = None) ->
             if f.get("op") == "boolean" and f.get("tool") in out and f.get("id") not in bp.errors:
                 out[f["tool"]].consumed_by = f"{part['id']}#{f.get('id')}"
         out[part["id"]] = bp
-        shapes[part["id"]] = bp.shape
+        shapes[part["id"]] = bp
     return out
 
 

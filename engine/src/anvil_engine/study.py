@@ -908,6 +908,14 @@ class StudyRun:
         for e in pdes:
             groups.setdefault(find(e.id), set()).update(e.parts)
         for e in pdes:
+            for n in sorted(e.parsed.names):
+                if n in by_field and n != e.unknown:
+                    outside = sorted(set(e.parts) - set(by_field[n].parts))
+                    if outside:
+                        self.issues.warn(f"equations.{e.id}",
+                                         f"field {n!r} lives on {sorted(by_field[n].parts)}; in {e.id!r} it is taken as "
+                                         f"zero (value and gradient) on {outside}")
+        for e in pdes:
             e.mesh_parts = sorted(groups[find(e.id)])
             if [x for x in self.ifaces if x["eq"] is e] and e.mesh_parts != sorted(e.parts):
                 self.issues.err(f"equations.{e.id}", "a contact interface in an equation coupled to fields on other "
@@ -1133,12 +1141,14 @@ class StudyRun:
             from .lower import field_symbols
 
             vs, gs = field_symbols(n, nc)
+            times_k, U_k = list(info["sol"].times), info["sol"].U
+            if len(times_k) > 1 and not comp.has_dt:
+                times_k, U_k = _at_times(e, times_k, U_k)
             act = None
             if len(info["sol"].asm.active_tets) < vm.mesh.nelements:
                 act = np.zeros(vm.mesh.nelements, dtype=bool)
                 act[info["sol"].asm.active_tets] = True
-            known_fields.append(fem.KnownField(n, info["sol"].asm.elem, nc, list(info["sol"].times),
-                                               info["sol"].U, vs, gs, act))
+            known_fields.append(fem.KnownField(n, info["sol"].asm.elem, nc, times_k, U_k, vs, gs, act))
         bcs = []
         rigid = any(b["type"] == "rigid" for b in self.bcs if b["eq"] is e)
         for b in [b for b in self.bcs if b["eq"] is e]:
@@ -1792,6 +1802,25 @@ def _eval_ops(e):
     if isinstance(e, sp.MatrixBase):
         raise NotSupported(f"an algebraic equation that is a vector: {e}")
     return e
+
+
+def _at_times(e, times: list, Us: list):
+    """CR-13: a steady equation fed by a transient field is solved at the
+    equation's "at" times (default: the final time; "all": every saved time).
+    Off-grid times interpolate the field linearly between the nearest steps."""
+    at = e.doc.get("at")
+    if at == "all":
+        return list(times), Us
+    req = [times[-1]] if at is None else [si(a, expect="s") for a in (at if isinstance(at, list) else [at])]
+    out = []
+    tarr = np.asarray(times)
+    for t in req:
+        if t < tarr[0] - 1e-12 or t > tarr[-1] + 1e-12:
+            raise StudyError(f"{e.id}: 'at' {t} s is outside the simulated time 0..{tarr[-1]} s", where=f"equations.{e.id}")
+        j = int(np.clip(np.searchsorted(tarr, t), 1, len(tarr) - 1))
+        a = (t - tarr[j - 1]) / (tarr[j] - tarr[j - 1])
+        out.append((1 - a) * Us[j - 1] + a * Us[j])
+    return [float(t) for t in req], out
 
 
 def _unit_for(d) -> str:

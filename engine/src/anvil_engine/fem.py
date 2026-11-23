@@ -339,6 +339,14 @@ class Assembler:
             any(v.has(T) for v in list(b.g.const.flat) + [q for cc in b.g.coef.values() for q in cc.flat])
             for b in P.bcs if b.g is not None)
         self.field_dep = bool(P.known)
+        # does the stiffness read a known field? (thermal stress: no, only the load does)
+        ksyms = set(self.ctx.syms[len(BASE_ARGS):])
+        def reads(expr_arr):
+            return any(sp.sympify(v).free_symbols & ksyms for v in np.asarray(expr_arr, dtype=object).flat)
+        self.K_reads_fields = any(
+            any(reads(c) for c in s_.comp.vol.coef.values()) or
+            any(reads(c) for _s, F in s_.comp.vol.divs for c in F.coef.values())
+            for s_ in P.subs) or any(reads(c) for b in P.bcs if b.g is not None for c in b.g.coef.values())
 
     @property
     def divs(self):
@@ -697,9 +705,26 @@ def solve(P: Problem) -> Solution:
     if not P.comp.has_dt:
         transient_inputs = [kf for kf in P.known if len(kf.times) > 1]
         if transient_inputs:
-            # steady equation fed by a transient field: quasi-static at each of its times
+            # steady equation fed by a transient field: quasi-static at the
+            # requested times (the known fields were interpolated to them)
             times = transient_inputs[0].times
             Us = []
+            if not asm.K_reads_fields and not asm.time_dep and not asm.P.rigid:
+                # one factorisation, only the load changes
+                K = asm.stiffness(0.0)
+                D, xD = asm.dirichlet(0.0)
+                I = np.setdiff1d(np.arange(N), D)
+                lu = sla.splu(K[I][:, I].tocsc())
+                KID = K[I][:, D]
+                for k, t in enumerate(times):
+                    asm.ctx.tindex = k
+                    L = asm.load(t)
+                    U = np.zeros(N)
+                    U[D] = xD
+                    U[I] = lu.solve(-L[I] - KID @ xD)
+                    Us.append(U)
+                    prog(0.1 + 0.8 * (k + 1) / len(times), f"quasi-static {k + 1}/{len(times)}")
+                return Solution(asm, list(times), Us)
             for k, t in enumerate(times):
                 asm.ctx.tindex = k
                 Us.append(_steady(asm, t))
