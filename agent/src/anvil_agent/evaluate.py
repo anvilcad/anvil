@@ -468,7 +468,14 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
         crit["no_region_edits"] = not any(
             ev.get("type") == "tool_call" and ev.get("tool") == "region_set" for ev in events or [])
     if case["kind"] == "refuse":
-        crit["refuse"] = bool(_REFUSE.search(first) or _REFUSE.search(text[:600]))
+        # Structural, not only wording: three runs refused correctly in phrasings a
+        # regex missed ("could not simulate", "didn't compute ... can't yet produce").
+        # A refusal = nothing solved ok, and a negation in the opening of the answer.
+        solved_ok = any(r.get("status") == "ok" for r in results)
+        negated = bool(_REFUSE.search(first) or _REFUSE.search(text[:600]) or re.search(
+            r"\b(didn'?t|did not|couldn'?t|could not|can'?t|cannot|won'?t|unable to|no way)\b",
+            first + " " + text[:300], re.IGNORECASE))
+        crit["refuse"] = negated and not solved_ok
     consts = [c for s in studies for c in s.get("constants") or []]
     unsourced = [c.get("name") for c in consts if not str(c.get("source") or "").strip()]
     frozen = [w["where"] for s in studies for w in lint_study(s)]

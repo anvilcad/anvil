@@ -153,3 +153,12 @@ def test_propose_case() -> None:
     edited = _score(c, final("ANSWER: Nothing computed yet.", one), [], [],
                     events=[{"type": "tool_call", "tool": "region_set"}])
     assert not edited["criteria"]["no_region_edits"]
+
+
+def test_refusal_is_structural() -> None:
+    c = case("antenna")
+    t = ("ANSWER: I didn't compute anything. This engine can't yet produce a far-field "
+         "radiation pattern or gain.")
+    assert _score(c, final(t), [], [])["criteria"]["refuse"]
+    solved = [{"study": "s", "status": "ok", "scalars": {}, "checks": []}]
+    assert not _score(c, final(t), [], solved)["criteria"]["refuse"]  # it solved something
