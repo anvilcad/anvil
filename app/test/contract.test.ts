@@ -191,6 +191,7 @@ describe('extrude options (23.4, mock)', () => {
   });
   it('cut takes a positive depth into the face', async () => {
     expect((await pv({ distance: '20 mm', mode: 'cut' })).bbox[1][2]).toBeCloseTo(0.1);
+    await expect(pv({ distance: '-20 mm', mode: 'cut' })).rejects.toMatchObject({ kind: 'validation' }); // r30
   });
   it('up to a face that is not parallel is an error', async () => {
     await expect(pv({ until: 'e1.side' })).rejects.toThrow(/parallel|planar/);

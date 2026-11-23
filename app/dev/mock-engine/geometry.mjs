@@ -211,6 +211,7 @@ export function rebuild(part, params, upto) {
         if (feat.through_all) throw new GeomError('mock: through_all is not supported', 'not_supported');
         if (feat.mode === 'new_part') throw new GeomError('mock: mode "new_part" is not supported', 'not_supported');
         let d;
+        if (feat.until && typeof feat.until === 'object') throw new GeomError('mock: until on another part is not supported', 'not_supported');
         if (feat.until) {
           const src = feat.on && faceIndex().get(feat.on), dst = faceIndex().get(feat.until);
           if (!src?.frame || !dst?.frame) throw new GeomError(`extrude until: "${feat.until}" is not a planar face the mock knows`, 'not_supported');
@@ -219,7 +220,10 @@ export function rebuild(part, params, upto) {
           if (Math.abs(Math.abs(v.dot(n, dn)) - 1) > 1e-6) throw new GeomError(`extrude until: "${feat.until}" is not parallel to "${feat.on}"`, 'geometry');
           d = v.dot(v.sub(dst.frame.origin, src.frame.origin), n);
         } else d = length(feat.distance, params);
-        if (feat.mode === 'cut') d = -Math.abs(d);
+        if (feat.mode === 'cut') {
+          if (d < 0) throw new GeomError('extrude: a cut takes a positive distance into the material (contract r30)', 'validation');
+          d = -d;
+        }
         const dir = feat.direction ?? 'one';
         if (dir !== 'one' && (feat.mode === 'cut' || d < 0)) throw new GeomError('mock: both/symmetric only for adding material', 'not_supported');
         // both/symmetric: start below the face by `back`, total height d + back

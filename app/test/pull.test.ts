@@ -4,6 +4,9 @@ import { pullFeature } from '../src/viewport/PartView';
 const base = { direction: 'one', d2: '', extent: 'distance', until: null, draft: '', mode: 'add' } as const;
 describe('pullFeature', () => {
   it('plain pull is just a distance', () => expect(pullFeature('e1.top', 12.5, { ...base })).toEqual({ op: 'extrude', on: 'e1.top', distance: '12.5 mm' }));
+  it('a cut sends a positive depth whichever way it was dragged (r30)', () => {
+    expect(pullFeature('e1.top', -7, { ...base, mode: 'cut' })).toMatchObject({ distance: '7 mm', mode: 'cut' });
+  });
   it('carries every option per 23.4', () => {
     expect(pullFeature('e1.top', 10, { ...base, direction: 'both', d2: '4', draft: '2', mode: 'cut' }))
       .toEqual({ op: 'extrude', on: 'e1.top', distance: '10 mm', direction: 'both', distance2: '4 mm', draft: '2 deg', mode: 'cut' });

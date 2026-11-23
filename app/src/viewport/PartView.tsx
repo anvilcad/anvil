@@ -304,7 +304,8 @@ const isPlainPull = (o: PullOpts) => o.direction === 'one' && o.extent === 'dist
 const mm = (x: number) => `${Number(x.toFixed(3))} mm`;
 export function pullFeature(on: string, dist: number, o: PullOpts): Record<string, unknown> {
   const f: Record<string, unknown> = { op: 'extrude', on };
-  if (o.extent === 'distance') f.distance = mm(dist);
+  // contract r30: a cut's distance is positive and goes into the material; a drag the other way still means depth
+  if (o.extent === 'distance') f.distance = mm(o.mode === 'cut' ? Math.abs(dist) : dist);
   if (o.extent === 'until' && o.until) f.until = o.until;
   if (o.extent === 'through') f.through_all = true;
   if (o.direction !== 'one') f.direction = o.direction;
