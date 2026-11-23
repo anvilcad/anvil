@@ -212,6 +212,29 @@ Environment: `ANVIL_ENGINE_URL`, `ANVIL_AGENT_URL`, `ANVIL_CAPTURE=out.png`
 `ANVIL_NO_MAXIMIZE`. In a plain browser (`npm run dev`) pass `?engine=` and
 `?agent=` instead.
 
+### Launch time, measured
+
+`dev/measure-launch.sh N` launches the built app N times and prints
+`[timing]` marks (ms after the Electron process starts). On archserver
+(Ryzen 5 5600, RTX 4060, use-computer virtual desktop, mock engine),
+2026-11-23, 6 alternating launches per build:
+
+| Mark | Without the lazy chunks (1,359.8 kB) | With them (1,331.7 kB) |
+|---|---|---|
+| page starts loading (`nav-start`) | ~95 ms | ~95 ms |
+| app script running (`script`) | 204.5 ms | 210.5 ms |
+| WebGL canvas created (`canvas-created`) | 513 ms | 497 ms |
+| model on screen (`model-frame`) | 531.5 ms | 509 ms |
+
+Medians; the spread within one build is about 70 ms, so the split makes no
+measurable difference. About 280 ms of every launch is between React mounting
+and the WebGL context existing (GPU process start); turning antialiasing off
+did not change it. three.js and react-three-fiber are needed for the first
+frame and Electron reads them from local disk, so moving them to their own
+chunk would not help either. The lazy chunks stay because they cost nothing
+and keep rarely used code (result view, plots, sweep, markdown, material
+picker, shortcut sheet) out of the start path.
+
 ## Limitations
 
 Exercised against the mock (screenshots `docs/screens/01`–`15`) and against
