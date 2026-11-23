@@ -384,6 +384,21 @@ only by `project.save`.
 `geometry.pick` on one returns `sketch: true`. Pulling one profile consumes
 only that profile.
 
+## 14. Check semantics (pinned 2026-11-23, from the analytic test campaign)
+
+- **energy_balance / force_balance** are graded on the consistent reaction
+  flux (residual at constrained dofs). The gradient-recovered boundary flux
+  is reported as `flux_gap` and can only `warn`. Reason: grading on recovered
+  gradients failed accurate results. A semi-infinite step solve read 7.7%
+  "imbalance" while the field matched the analytic solution to 0.08%.
+- **mesh_convergence** genuinely refines (gmsh MeshSizeFactor; the nozzle
+  went from 24k to 81k tets) and compares the requested outputs. It fails
+  on real under-resolution, e.g. linear tets locking in bending (33% change),
+  and on sharp fronts from step changes.
+- **Vector fields default to P2** elements. P1 tets lock in bending: a
+  10×10×100 mm cantilever was 46.6% too stiff on P1 and 0.88% off on P2
+  (vs Timoshenko).
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -397,3 +412,4 @@ only that profile.
 - v0 r8 (2026-11-23): unconsumed sketch profiles tessellated and pullable (CR-7).
 - v0 r9 (2026-11-23): flux sign/unit convention; engine restores state across restarts.
 - v0 r10 (2026-11-23): section 13, reply shapes pinned from the engine; persistence; sketch profile details.
+- v0 r11 (2026-11-23): section 14 check semantics.
