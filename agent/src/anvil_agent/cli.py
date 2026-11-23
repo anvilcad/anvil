@@ -75,6 +75,10 @@ def build_params(method: Method, ns: argparse.Namespace) -> dict[str, Any]:
 
 def _add_arg(p: argparse.ArgumentParser, a: Arg) -> None:
     kw: dict[str, Any] = {"help": a.help or None}
+    if a.kind == "bool":
+        p.add_argument(f"--{a.name.replace('_', '-')}", dest=a.name, action="store_true",
+                       default=None, **kw)
+        return
     if a.kind == "int":
         kw["type"] = int
     if a.required:

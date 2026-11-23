@@ -9,6 +9,7 @@ Each argument has a kind:
   int    integer
   any    a JSON value if it parses as one, else the string (param values like "6 mm")
   json   a JSON object/array: a literal, '@file' / a path to a .json file, or '-' for stdin
+  bool   a flag (--name on the CLI)
 """
 
 from __future__ import annotations
@@ -111,7 +112,12 @@ METHODS: tuple[Method, ...] = (
         "Field mesh blob of one result quantity, base64",
         (Arg("id"), Arg("quantity")),
     ),
-    Method("materials.get", "All property rows of one material", (Arg("id"),)),
+    Method(
+        "materials.get",
+        "Properties of one material; all_rows=true lists every row per property (section 17)",
+        (Arg("id"), Arg("all_rows", "bool", "every row per property, with row_id and conditions",
+                        required=False)),
+    ),
     Method("materials.search", "Search the materials database", (Arg("q"),)),
     Method(
         "materials.put",
@@ -153,6 +159,8 @@ def json_schema(method: Method) -> dict[str, object]:
     for a in method.args:
         if a.kind == "int":
             props[a.name] = {"type": "integer", "description": a.help}
+        elif a.kind == "bool":
+            props[a.name] = {"type": "boolean", "description": a.help}
         elif a.kind == "json":
             props[a.name] = {"type": "object", "description": a.help}
         elif a.kind == "any":

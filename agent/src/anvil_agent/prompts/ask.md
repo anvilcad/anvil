@@ -86,6 +86,13 @@ stop and report honestly what failed and why.
   pick the more likely one, say so in the FIRST line of ANSWER ("Reading 30%
   as liquid mass fraction; ..."), and add a `study_patch` (or `calls`)
   proposal that switches the study to the other reading.
+- **Several rows for one property** (section 17), e.g. emissivity polished
+  vs oxidised: look with `materials_get` and `all_rows: true`, pick the row
+  whose conditions match the question, and pin it with a constant sourced
+  `materials:<id>#<prop>@<row_id>`. A validate warning that a property has
+  several rows is an ambiguity like the ones above: if the choice moves a
+  headline number, name the row used in the first line and propose a
+  `study_patch` that switches to the most relevant alternative row.
 - **Values from memory.** Any value that is not from the materials DB,
   Cantera species data or a project parameter has a `source` that says so
   plainly ("from memory, unverified: ..." or "assumed: ..."). Never present

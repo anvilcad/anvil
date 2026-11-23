@@ -267,7 +267,15 @@ class Engine:
                                (p["id"],)).fetchall()
         if not rows:
             raise RpcError(f"no material {p['id']!r}", "validation")
-        return {"id": p["id"], "rows": [row_dict(r) for r in rows]}
+        props: dict[str, Any] = {}
+        for r in map(row_dict, rows):
+            row = {"row_id": r["id"], **{k: r[k] for k in
+                                         ("value", "unit", "conditions", "source", "added_by")}}
+            if p.get("all_rows"):
+                props.setdefault(r["property"], []).append(row)
+            else:
+                props.setdefault(r["property"], row)
+        return {"id": p["id"], "kind": rows[0]["kind"], "properties": props}
 
     async def materials_search(self, p: dict[str, Any]) -> Any:
         q = f"%{p.get('q', '')}%"

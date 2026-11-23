@@ -122,3 +122,11 @@ def test_study_delete(capsys: pytest.CaptureFixture[str], engine_url: str, tmp_p
     assert run(capsys, engine_url, "study", "delete", "deleteme")[0] == 0
     code, _, err = run(capsys, engine_url, "study", "get", "deleteme")
     assert code == 1 and "no study" in err
+
+
+def test_materials_get_all_rows(capsys: pytest.CaptureFixture[str], engine_url: str) -> None:
+    code, out, _ = run(capsys, engine_url, "--json", "materials", "get", "brass-c360",
+                       "--all-rows")
+    assert code == 0 and isinstance(json.loads(out)["properties"]["k"], list)
+    code, out, _ = run(capsys, engine_url, "--json", "materials", "get", "brass-c360")
+    assert code == 0 and isinstance(json.loads(out)["properties"]["k"], dict)
