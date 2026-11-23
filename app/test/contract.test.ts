@@ -96,6 +96,19 @@ describe('mock engine via EngineClient', () => {
   });
 });
 
+describe('feature.preview (r23)', () => {
+  it('shows the result without committing anything', async () => {
+    const before = (await c.call<any>('project.get')).document.parts[0].features.length;
+    const t = await c.call<Tessellation>('feature.preview', { part: 'body', feature: { op: 'extrude', on: 'e1.top', distance: '7 mm' } });
+    expect(t.bbox[1][2]).toBeCloseTo(0.127);
+    expect((await c.call<any>('project.get')).document.parts[0].features.length).toBe(before);
+    expect((await c.call<Tessellation>('geometry.tessellate', { part: 'body' })).bbox[1][2]).toBeCloseTo(0.12);
+  });
+  it('a failing preview errors like feature.add', async () => {
+    await expect(c.call('feature.preview', { part: 'body', feature: { op: 'extrude', on: 'e1.side', distance: '5 mm' } })).rejects.toMatchObject({ kind: 'not_supported' });
+  });
+});
+
 describe('study.delete', () => {
   it('removes the study and its result', async () => {
     await c.call('study.put', { study: { id: 'tmp', quantities: [], equations: [] } });

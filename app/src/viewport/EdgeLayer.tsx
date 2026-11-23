@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
 import { Html, Line } from '@react-three/drei';
-import { useStore, selectEdge, applyEdgeOp, measurePick } from '../state/store';
+import { useStore, selectEdge, applyEdgeOp, measurePick, requestPreview } from '../state/store';
 import type { Tessellation } from '../rpc/types';
 import { M2MM } from './meshes';
 import { palette } from '../theme';
@@ -127,6 +127,14 @@ function EdgeOpWidget() {
     return seg[Math.floor(seg.length / 2)].clone().add(seg[Math.floor(seg.length / 2) + 1] ?? seg[0]).multiplyScalar(0.5);
   }, [t, sel]);
   const ready = sel.edges.every((e) => e.pick);
+  const pvError = useStore((s) => (s.preview.part === sel.part ? s.preview.error : undefined));
+  useEffect(() => {
+    const v = parseFloat(val);
+    const refs = sel.edges.map((e) => e.pick?.ref).filter(Boolean);
+    if (!ready || !(v > 0)) { requestPreview(sel.part, null); return; }
+    requestPreview(sel.part, kind === 'fillet' ? { op: 'fillet', edges: refs, r: `${v} mm` } : { op: 'chamfer', edges: refs, d: `${v} mm` });
+    return () => requestPreview(sel.part, null);
+  }, [val, kind, ready, sel]);
   // pointer capture: the drag always ends on this element, even if the release is lost elsewhere
   const knob = (ev: React.PointerEvent<HTMLSpanElement>) => {
     ev.stopPropagation(); ev.preventDefault();
@@ -148,6 +156,7 @@ function EdgeOpWidget() {
         <span className="edgeop-knob" onPointerDown={knob} title="Drag sideways to change (Shift: fine)">{kind === 'fillet' ? 'r' : 'd'}</span>
         <input aria-label={kind === 'fillet' ? 'Fillet radius in mm' : 'Chamfer distance in mm'} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') useStore.setState({ edgeSel: null }); }} />
         <span className="edgeop-unit">mm</span>
+        {pvError && <span className="edgeop-err" title={pvError}>too large?</span>}
         <button type="submit" className="solid-btn" disabled={!ready}>{kind === 'fillet' ? 'Fillet' : 'Chamfer'} {sel.edges.length > 1 ? `${sel.edges.length} edges` : ''}</button>
       </form>
     </Html>

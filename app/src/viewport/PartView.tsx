@@ -1,9 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import type { Tessellation } from '../rpc/types';
-import { useStore, selectFace, addFeature, measurePick } from '../state/store';
+import { useStore, selectFace, addFeature, measurePick, requestPreview } from '../state/store';
 import { partGeometry, edgeGeometry, faceTriangles, geometryFromTriangles, centroid, extrudePreview } from './meshes';
 import { palette } from '../theme';
 import { useClipPlanes, isClipped } from './clip';
@@ -170,7 +170,14 @@ function PushPull({ tess, face }: { tess: Tessellation; face: number }) {
   const [d, setD] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [typed, setTyped] = useState<string | null>(null);
-  const preview = useMemo(() => (Math.abs(d) > 1e-6 ? extrudePreview(tris, n, d) : null), [tris, n, d]);
+  // instant client ghost of a straight prism; the engine preview (when available) replaces it with the real result
+  const enginePv = useStore((s) => s.preview.supported && s.preview.part === tess.part && !!s.preview.tess);
+  const preview = useMemo(() => (Math.abs(d) > 1e-6 && !enginePv ? extrudePreview(tris, n, d) : null), [tris, n, d, enginePv]);
+  useEffect(() => {
+    if (!pick || Math.abs(d) < 0.01) { requestPreview(tess.part, null); return; }
+    requestPreview(tess.part, { op: 'extrude', on: pick.ref, distance: `${Number(d.toFixed(3))} mm` });
+  }, [d, pick?.ref, tess.part]);
+  useEffect(() => () => requestPreview(tess.part, null), [tess.part]);
   const quat = useMemo(() => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n), [n]);
   const size = useMemo(() => { const b = new THREE.Box3().setFromArray(tris); return Math.max(6, Math.min(30, b.getSize(new THREE.Vector3()).length() * 0.35)); }, [tris]);
   const anchor = useRef<THREE.Vector3 | null>(null);
@@ -273,6 +280,12 @@ function RevolveWidget({ tess, face, sketchId }: { tess: Tessellation; face: num
     const end = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', end); el.removeEventListener('lostpointercapture', end); };
     el.addEventListener('pointermove', mv); el.addEventListener('pointerup', end); el.addEventListener('lostpointercapture', end);
   };
+  useEffect(() => {
+    const a = parseFloat(angle);
+    if (!open || !(a > 0 && a <= 360)) { requestPreview(tess.part, null); return; }
+    requestPreview(tess.part, { op: 'revolve', sketch: sketchId, axis, angle: `${a} deg` });
+    return () => requestPreview(tess.part, null);
+  }, [open, axis, angle, sketchId, tess.part]);
   const go = async () => {
     const a = parseFloat(angle);
     if (!(a > 0 && a <= 360)) return;

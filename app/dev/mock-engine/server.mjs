@@ -158,6 +158,18 @@ export function createEngine({ log = () => {} } = {}) {
       changed([pid], 'feature');
       return { id: f.id };
     },
+    // contract r23: tessellate as if the feature were applied; nothing is committed
+    'feature.preview': ({ part: pid, feature, after, replace }) => {
+      const p = part(pid);
+      const feats = p.features.map((f) => ({ ...f }));
+      const f = { ...feature, id: feature.id || replace || '__preview' };
+      if (replace) { const i = feats.findIndex((q) => q.id === replace); if (i < 0) throw new RpcError(`no feature "${replace}"`); feats[i] = { ...feats[i], ...feature, id: replace }; }
+      else feats.splice(after ? feats.findIndex((q) => q.id === after) + 1 : feats.length, 0, f);
+      const b = rebuild({ ...p, features: feats }, project.parameters);
+      const err = b.errors[f.id];
+      if (err) throw new RpcError(err.message, err.kind);
+      return tessellate(pid, b, project.regions);
+    },
     'feature.update': ({ part: pid, id, patch }) => {
       const p = part(pid); const f = p.features.find((q) => q.id === id);
       if (!f) throw new RpcError(`no feature "${id}" in ${pid}`);

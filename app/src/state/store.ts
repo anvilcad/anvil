@@ -61,6 +61,7 @@ interface State {
   timeIndex: number;
   probes: Probe[];
   resultsDrawer: boolean;
+  preview: { part: string; tess?: Tessellation; error?: string; supported: boolean };
   sweeps: Record<string, SweepRun>;
   /** Tab cycles what a click under the cursor takes: 0 edge (if one is near), 1 face, 2 whole part. */
   pickCycle: 0 | 1 | 2;
@@ -88,7 +89,7 @@ const initial: State = {
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, activeStudy: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, toasts: [], ask: [],
-  probes: [], resultsDrawer: false, askDrawer: false, sweeps: {}, pickCycle: 0, edgeCandidate: null, measure: null, hoverEdge: null, edgeSel: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
+  probes: [], resultsDrawer: false, askDrawer: false, preview: { part: '', supported: true }, sweeps: {}, pickCycle: 0, edgeCandidate: null, measure: null, hoverEdge: null, edgeSel: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
 export const useStore = create<State>(() => initial);
@@ -697,4 +698,38 @@ export async function startSweep(studyId: string, inputs: { name: string; low: s
     else if (ev.kind === 'error') upd({ error: ev.text });
   });
   upd({ cancel: h.cancel });
+}
+
+// ---------- live previews (contract r23 section 20) ----------
+let pvTimer: ReturnType<typeof setTimeout> | null = null;
+let pvSeq = 0, pvInFlight = false, pvQueued: (() => void) | null = null;
+/**
+ * Ask the engine what `part` would look like with `feature` (null clears).
+ * Debounced ~120 ms, one request in flight, the newest request wins; a
+ * `busy` reply (engine solving) is retried; an engine without the method
+ * marks previews unsupported and the UI keeps its own lightweight ghosts.
+ */
+export function requestPreview(part: string, feature: Record<string, unknown> | null, extra: { replace?: string } = {}) {
+  if (pvTimer) clearTimeout(pvTimer);
+  if (!feature) { pvSeq++; set({ preview: { part: '', supported: get().preview.supported } }); return; }
+  if (!get().preview.supported) return;
+  pvTimer = setTimeout(() => {
+    const seq = ++pvSeq;
+    const go = async () => {
+      pvInFlight = true;
+      try {
+        const tess = await rpc<Tessellation>('feature.preview', { part, feature, ...extra });
+        if (seq === pvSeq) set({ preview: { part, tess, supported: true } });
+      } catch (e) {
+        const err = e as RpcError;
+        if (err.code === -32601) set({ preview: { part: '', supported: false } });
+        else if (/busy/i.test(err.message)) { if (seq === pvSeq) setTimeout(() => requestPreview(part, feature, extra), 250); }
+        else if (seq === pvSeq) set({ preview: { part, error: err.message, supported: true } });
+      } finally {
+        pvInFlight = false;
+        const q = pvQueued; pvQueued = null; q?.();
+      }
+    };
+    if (pvInFlight) pvQueued = go; else void go();
+  }, 120);
 }

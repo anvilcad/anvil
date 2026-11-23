@@ -371,6 +371,7 @@ kbd { margin-left: 8px; color: var(--muted); font: inherit; font-size: 12px; }
 .vp-edgeop form { display: flex; align-items: center; gap: 6px; background: var(--panel-solid); border: 1px solid var(--accent); border-radius: var(--r-md); padding: 4px 4px 4px 6px; transform: translate(14px, -50%); box-shadow: var(--shadow); white-space: nowrap; }
 .vp-edgeop input { width: 52px; background: rgb(0 0 0 / .2); border: 1px solid var(--line); border-radius: var(--r-sm); text-align: right; padding: 3px 6px; font-variant-numeric: tabular-nums; outline: none; }
 .edgeop-knob { cursor: ew-resize; color: var(--muted); padding: 0 4px; user-select: none; font-style: italic; }
+.edgeop-err { color: #ff9b9e; font-size: 12px; }
 .edgeop-unit { color: var(--muted); font-size: 13px; }
 .vp-edgeop .solid-btn { padding: 4px 10px; font-size: 13px; }
 .vp-pushpull form { display: flex; align-items: center; gap: 4px; background: var(--panel-solid); border: 1px solid var(--accent); border-radius: var(--r-sm); padding: 2px 8px 2px 2px; transform: translate(12px, -50%); box-shadow: var(--shadow); }
