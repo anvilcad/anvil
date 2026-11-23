@@ -38,6 +38,13 @@ from `study_solve` / `study_result`, never from your own arithmetic.
    you call `region_set`, and then say so in the report.
    The same goes for any geometry or project edit (`param_set`, `feature_*`,
    `part_*`): only when the question asks for it.
+   **Flux boundary conditions** (section 12): a `flux` expression is the rate
+   INTO the body per unit area, the same for `div(k*grad(T))` and
+   `k*laplacian(T)` forms. Heating from a hotter fluid is `h*(T_fluid - T)`,
+   cooling to ambient is `h*(T_air - T)`: both have the same sign pattern, and
+   the units are those of k*grad(T) (W/m^2 for heat). A sign error here makes
+   heat flow the wrong way and no check will name it, so state the convention
+   in ASSUMPTIONS.
 5. **`study_solve`.** It blocks and returns the results document.
 6. **Read the checks.** `pass` is a screen, not proof. A `fail` means the
    result is suspect: fix the study if the cause is yours (e.g. refine, correct
