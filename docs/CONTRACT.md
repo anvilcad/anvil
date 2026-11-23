@@ -561,6 +561,10 @@ surface finish, k by temperature).
   stated conditions, if it has any; otherwise the newest non-`seed` row
   (researched or user-entered), otherwise the newest `seed` row. The
   resolved symbol's source records `@row_id`.
+- Stated conditions: an optional study-level
+  `"conditions": {"T": "500 K", "finish": "oxidised"}`. The row matching more
+  keys wins. Numeric conditions compare as quantities, nearest wins; strings
+  match case-insensitively. Ties fall back as above.
 
 ## 18. Edges, revolve axes, boolean tools, cross-part measure (CR-10, 2026-11-23)
 
@@ -592,6 +596,30 @@ own history and stays editable; editing it rebuilds the target.
 and `points` are the two closest points. `angle` is between plane normals or
 line directions, when defined. Single-part measures are unchanged.
 
+## 19. flux() (CR-11, 2026-11-23)
+
+`flux(<field>, region)` is the consistent normal flux INTO the body through a
+face region, using the section 12 convention. Its unit is the flux dimension
+times area.
+
+| Face type | flux() is |
+|---|---|
+| Dirichlet | the reaction (residual at the fixed dofs) |
+| Flux-BC | the integral of the BC expression |
+| Interface | the interface term |
+| No condition | 0 |
+
+It works for vector fields (the force on a face, e.g. a clamp reaction) and
+per time step for transients.
+
+**Use it rather than integrating a gradient.** On a P1 k(T) slab, the
+gradient integral over a dirichlet face was 1.3% off, while flux() was exact
+to print precision. Getting the same from P2 costs about 4x the solve time.
+`validate` warns when a study integrates `dot(grad(f), n)` over a dirichlet
+region and suggests flux(). The default stays P1 for scalars and P2 for
+vectors. Measured on the torch, P2 cost 4.2x the time and moved T_max by
+0.004 K.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -614,3 +642,4 @@ line directions, when defined. Single-part measures are unchanged.
 - v0 r17 (2026-11-23): section 17, condition-dependent material rows: all_rows, no silent choice, explicit @row_id.
 - v0 r18 (2026-11-23): section 17 default-row fallback aligned with the engine (newest non-seed, then newest seed), condition match first.
 - v0 r19 (2026-11-23): section 18, edges with stable refs, revolve about sketch lines/edges, boolean consumed_by, cross-part measure (CR-10, app builder).
+- v0 r20 (2026-11-23): stated conditions syntax (section 17); flux() and the gradient-integral lint (section 19, CR-11).
