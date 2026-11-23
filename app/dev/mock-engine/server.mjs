@@ -105,7 +105,7 @@ export function createEngine({ log = () => {} } = {}) {
   let uiState = null, projectPath = null;
   const clients = new Set();
   const notify = (method, params) => { const msg = JSON.stringify({ jsonrpc: '2.0', method, params }); for (const c of clients) c.send(msg); };
-  const changed = (parts, reason) => notify('project.changed', { parts, reason });
+  const changed = (parts, reason) => { for (const k of Object.keys(results)) if (k.includes('~whatif-')) delete results[k]; notify('project.changed', { parts, reason }); };
   const part = (id) => { const p = project.parts.find((q) => q.id === id); if (!p) throw new RpcError(`no part "${id}"`); return p; };
   const built = (p, upto) => rebuild(p, project.parameters, upto);
   let nextId = 1;
@@ -178,9 +178,9 @@ export function createEngine({ log = () => {} } = {}) {
     // contract 23.1 shape; the numbers are invented (the mock solves nothing) and say so in the method
     res.resources = { peak_rss: 412 * 2 ** 20, peak_rss_over_start: 96 * 2 ** 20, budget: 6 * 2 ** 30, method: 'mock (nothing was solved)', dofs: 0, elements: 0, wall_s: 0.4,
       per_equation: [{ equation: 'mock', elements: 0, method: 'mock (nothing was solved)', dofs: 0, estimate_bytes: 0 }] };
-    if (overrides) { res.what_if = true; res.overrides = overrides; res.warnings = [...(res.warnings || []), 'mock: overrides are recorded, not applied to the fake numbers']; }
+    if (overrides) { res.what_if = true; res.overrides = overrides; res.overridden_locks = Object.keys(overrides).filter((k) => locks().some((l) => l.target === `param:${k}`)); res.warnings = [...(res.warnings || []), 'mock: overrides are recorded, not applied to the fake numbers']; }
     results[outId] = res;
-    notify('study.done', { id: outId, status: res.status });
+    notify('study.done', { id: outId, status: res.status, ...(overrides ? { parent: id, what_if: true } : {}) });
   }
 
   let annotations = [], annotationSnapshot = null, whatIfSeq = 0;
@@ -318,7 +318,7 @@ export function createEngine({ log = () => {} } = {}) {
       if (overrides && Object.keys(overrides).length) {
         const scratch = `${id}~whatif-${++whatIfSeq}`;
         solveInBackground(id, scratch, overrides).catch((e) => log(`what-if ${scratch} failed: ${e.stack}`));
-        return { id: scratch, started: true, what_if: true };
+        return { result_id: scratch, what_if: true, overrides, overridden_locks: Object.keys(overrides).filter((k) => locks().some((l) => l.target === `param:${k}`)) };
       }
       solveInBackground(id).catch((e) => { log(`solve ${id} failed: ${e.stack}`); results[id] = { study: id, status: 'error', error: e.message, scalars: {}, fields: {}, checks: [] }; notify('study.done', { id, status: 'error' }); });
       return { id, started: true };

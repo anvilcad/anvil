@@ -162,6 +162,8 @@ export async function refreshAll() {
 }
 
 async function onProjectChanged(p: { parts?: string[]; reason?: string; revision?: number }) {
+  // what-if results are dropped by the engine on any project change (r37): leave one rather than show a stale scratch
+  if (get().resultId?.includes('~whatif-')) { void backToModelResult(); toast('The model changed, so the what-if result was dropped.'); }
   if (typeof p.revision === 'number') set({ revision: p.revision });
   void refreshHistory();
   try {

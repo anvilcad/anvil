@@ -205,11 +205,13 @@ describe('extrude options (23.4, mock)', () => {
 describe('what-if solves (r37, mock)', () => {
   it('store a scratch result and leave the study\'s own result alone', async () => {
     const r = await c.call<any>('study.solve', { id: 'mock-heat', overrides: { body_len: '140 mm' } });
-    expect(r.id).toMatch(/^mock-heat~whatif-\d+$/);
-    await new Promise<void>((res) => { const off = c.on('study.done', (p: any) => { if (p.id === r.id) { off(); res(); } }); });
-    const w = await c.call<any>('study.result', { id: r.id });
+    expect(r.result_id).toMatch(/^mock-heat~whatif-\d+$/);
+    await new Promise<void>((res) => { const off = c.on('study.done', (p: any) => { if (p.id === r.result_id) { expect(p).toMatchObject({ parent: 'mock-heat', what_if: true }); off(); res(); } }); });
+    const w = await c.call<any>('study.result', { id: r.result_id });
     expect(w).toMatchObject({ what_if: true, overrides: { body_len: '140 mm' } });
     const field = Object.keys(w.fields)[0];
-    expect((await c.call<any>('study.field', { id: r.id, quantity: field })).data_b64.length).toBeGreaterThan(100);
+    expect((await c.call<any>('study.field', { id: r.result_id, quantity: field })).data_b64.length).toBeGreaterThan(100);
+    await c.call('param.set', { name: 'body_d', value: '24 mm' }); // any project change drops scratch results
+    await expect(c.call('study.result', { id: r.result_id })).rejects.toBeTruthy();
   });
 });
