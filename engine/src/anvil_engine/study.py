@@ -112,6 +112,7 @@ class StudyRun:
         self.issues, self.base, self.eqs, self.bcs, self.order, self.quantities = Issues(), {}, [], [], [], {}
         self.ifaces = []
         I = self.issues
+        self._definitions()
         try:
             self._symbols()
             self._equations()
@@ -244,10 +245,10 @@ class StudyRun:
         return st
 
     def _bc_symtab(self, txt, part, where) -> dict:
-        st = self._material_overlay(_names_of(txt), part, where)
+        st = self._material_overlay(self._names_of(txt), part, where)
         if isinstance(txt, str) and not _is_plain_quantity(txt) and not txt.strip().startswith("["):
             try:
-                st = self._geo_syms(parse(txt, where), st, where)
+                st = self._geo_syms(self._parse(txt, where), st, where)
             except StudyError:
                 pass
         return st
@@ -295,7 +296,7 @@ class StudyRun:
                 I.err(where, f"equation kind must be algebraic, ode or pde, not {kind!r}")
                 continue
             try:
-                p = parse(e.get("expr", ""), where)
+                p = self._parse(e.get("expr", ""), where)
             except StudyError as err:
                 I.add(err, where)
                 continue
@@ -418,6 +419,61 @@ class StudyRun:
                 entry["text"] = txt
             self.bcs.append(entry)
 
+    def _definitions(self):
+        """Named sub-expressions, inlined before checking; each may use earlier ones."""
+        self.defs: dict = {}
+        self.def_names: dict[str, set] = {}
+        for k, d in enumerate(self.study.get("definitions", [])):
+            where = f"definitions[{k}]"
+            n = d.get("name")
+            if not n or n in RESERVED or not n.isidentifier():
+                self.issues.err(where, f"bad or reserved definition name {n!r}")
+                continue
+            try:
+                p = parse(d.get("expr", ""), where)
+            except StudyError as err:
+                self.issues.add(err, where)
+                continue
+            if p.rhs is not None:
+                self.issues.err(where, "a definition is an expression, not an equation (no '=')")
+                continue
+            if p.regions or p.geo:
+                self.issues.err(where, "integral/mean/area/volume/length are not allowed inside definitions")
+                continue
+            if n in p.names:
+                self.issues.err(where, f"definition {n!r} refers to itself")
+                continue
+            e = p.lhs.xreplace({sp.Symbol(m): v for m, v in self.defs.items()})
+            names = set(p.names)
+            for m in list(names):
+                if m in self.def_names:
+                    names |= self.def_names[m]
+            self.defs[n] = e
+            self.def_names[n] = names - set(self.defs)
+
+    def _parse(self, text, where=""):
+        p = parse(text, where)
+        defs = getattr(self, "defs", {})
+        used = [n for n in p.names if n in defs]
+        if used:
+            sub = {sp.Symbol(n): defs[n] for n in used}
+            p.lhs = p.lhs.xreplace(sub)
+            if p.rhs is not None:
+                p.rhs = p.rhs.xreplace(sub)
+            names = set(p.names) - set(used)
+            for n in used:
+                names |= self.def_names[n]
+            p.names = names
+        return p
+
+    def _names_of(self, txt) -> set[str]:
+        if not isinstance(txt, str) or _is_plain_quantity(txt) or txt.strip().startswith("["):
+            return set()
+        try:
+            return self._parse(txt).names
+        except StudyError:
+            return set()
+
     def _interfaces(self):
         I = self.issues
         by_id = {e.id: e for e in self.eqs}
@@ -470,7 +526,7 @@ class StudyRun:
         st[f"{e.unknown}_other"] = Sym(f"{e.unknown}_other", "other", u.unit, u.shape)
         if known is not None:
             st = self._symtab_with(st, known)
-        p = parse(str(it["text"]), it["where"])
+        p = self._parse(str(it["text"]), it["where"])
         g = check(p.residual, st, it["where"])
         D = check(e.parsed.lhs if e.parsed.lhs != 0 else e.parsed.rhs, e.symtabs[part], f"equations.{e.id}")
         if g.shape != D.shape or g.d != D.d * LEN:
@@ -605,7 +661,7 @@ class StudyRun:
             for b in self.bcs:
                 if b["eq"] is e and "text" in b:
                     try:
-                        ns |= parse(str(b["text"]), b["where"]).names if not _is_plain_quantity(b["text"]) else set()
+                        ns |= self._parse(str(b["text"]), b["where"]).names if not _is_plain_quantity(b["text"]) else set()
                     except StudyError:
                         pass
             for n in ns:
@@ -678,7 +734,7 @@ class StudyRun:
                 D = check(e.parsed.lhs if e.parsed.lhs != 0 else e.parsed.rhs, e.symtabs[b["part"]], f"equations.{e.id}")
                 want_d = D.d * LEN
                 want_shape = D.shape
-                p = parse(str(txt), where)
+                p = self._parse(str(txt), where)
                 g = check(p.residual, st, where)
                 if g.shape != want_shape:
                     raise StudyError(f"flux value is shape {g.shape} but the equation is shape {want_shape}", where=where)
@@ -714,7 +770,7 @@ class StudyRun:
                                  where=where)
             v = sp.Float(float(q.to_base_units().magnitude))
             return LF.known(_full(want_shape, v))
-        p = parse(str(txt), where)
+        p = self._parse(str(txt), where)
         g = check(p.residual, st, where)
         if g.d != want_dim:
             raise StudyError(f"value has dimension [{fmt_dim(g.d)}], expected [{fmt_dim(want_dim)}]", where=where)
@@ -876,7 +932,7 @@ class StudyRun:
                 cs = None if cs is None else ["xyz".index(c) if isinstance(c, str) else int(c) for c in cs]
                 bcs.append(fem.BC("dirichlet", facets, lf, cs, b["where"], k))
             else:
-                g = compile_boundary(parse(str(b["text"]), b["where"]).residual, stb, e.unknown, b["where"])
+                g = compile_boundary(self._parse(str(b["text"]), b["where"]).residual, stb, e.unknown, b["where"])
                 bcs.append(fem.BC("flux", facets, g, None, b["where"], k))
         q = self.quantities[e.unknown]
         init = None
@@ -889,8 +945,21 @@ class StudyRun:
             ga = self._iface_lf(e, it, 0, comps[it["sides"][0][0]], known)
             gb = self._iface_lf(e, it, 1, comps[it["sides"][1][0]], known)
             contacts.append((c, ga, gb, it["where"]))
+        nw = sol_cfg.get("newton", {}) or {}
+        guess = None
+        if any(c.nonlinear for c in comps.values()) or any(getattr(b.g, "nonlinear", False) for b in bcs):
+            gtxt = q.get("guess", q.get("initial"))
+            if gtxt is None:
+                vals = [float(b.g.const.flat[0]) for b in bcs if b.kind == "dirichlet"
+                        and not sp.sympify(b.g.const.flat[0]).free_symbols]
+                if not vals:
+                    raise StudyError(f"{e.unknown!r} is nonlinear and needs a starting value: give the quantity "
+                                     "'guess' (or 'initial')", where=f"quantities.{e.unknown}")
+                gtxt = f"{np.mean(vals)} {str(si_unit(q.get('unit') or ''))}"
+            guess = self._bc_value(gtxt, self._symtab_with(e.symtab, known), e, self.base[e.unknown].dim,
+                                   self.base[e.unknown].shape, f"quantities.{e.unknown}.guess")
         P = fem.Problem(subs, vm.mesh, bcs, order, init, t_end, steps, float(sol_cfg.get("theta", 1.0)), prog,
-                        known_fields, rigid, contacts)
+                        known_fields, rigid, contacts, float(nw.get("tol", 1e-8)), int(nw.get("max_iter", 30)), guess)
         try:
             S = fem.solve(P)
         except StudyError:
@@ -898,7 +967,8 @@ class StudyRun:
         except Exception as err:
             raise StudyError(f"solver failed on {e.id!r}: {type(err).__name__}: {err}", "solver") from err
         return {"eq": e, "comp": comp, "vm": vm, "sol": S, "bcs": bcs,
-                "ndofs": S.asm.basis.N, "nelem": vm.mesh.nelements}
+                "ndofs": S.asm.basis.N, "nelem": vm.mesh.nelements,
+                "newton": getattr(S.asm, "newton_log", None)}
 
     # -------------------------------------------------------------- scalars
     def _env(self, st: dict, known: dict, ti: int | None) -> dict:
@@ -1174,6 +1244,10 @@ class StudyRun:
                          "range": rng, "components": info["comp"].ncomp,
                          "mesh": f"study.field:{self.sid}/{n}",
                          "elements": int(info["nelem"]), "dofs": int(info["ndofs"])}
+            if info.get("newton"):
+                its = [len(h) for h in info["newton"]]
+                fields[n]["newton"] = {"steps": len(its), "max_iterations": max(its),
+                                       "final_residual": info["newton"][-1][-1]["residual"]}
             if n in outs and outs[n].get("viz"):
                 fields[n]["viz"] = outs[n]["viz"]
             blobs[n] = blob
@@ -1347,6 +1421,8 @@ def _pde_balance(info: dict, project) -> tuple[float, str, float]:
     recovered from the solution gradient is reported alongside: a large gap
     means the boundary flux is under-resolved there (thermal shocks, corner
     singularities) even when the field itself is accurate -> warn."""
+    if info["sol"].asm.nonlinear:
+        return _pde_balance_nl(info)
     S = info["sol"]
     asm = S.asm
     P = asm.P
@@ -1439,6 +1515,71 @@ def section_data(info: dict, unit: str):
     if unit:
         vals = np.asarray(from_si(vals, unit), dtype=float)
     return mesh.p.copy(), mesh.t.copy(), vals.astype(np.float32)
+
+
+def _pde_balance_nl(info: dict) -> tuple[float, str, float]:
+    """Nonlinear variant: terms are sums of residual-vector pieces over each
+    component's dofs (partition of unity) at the converged state; storage is
+    inside the volume term (dt u = (u - u_old)/dt)."""
+    S = info["sol"]
+    asm = S.asm
+    ncomp = len(asm.idx)
+    times = S.times
+    steady = len(times) == 1
+    dir_bcs = [b for b in info["bcs"] if b.kind == "dirichlet"]
+    owner: dict[int, int] = {}
+    for bi, b in enumerate(dir_bcs):
+        for c, d in enumerate(_bc_dofs(asm, b)):
+            for i in d:
+                owner[int(i)] = bi
+    comp_of = (np.zeros(asm.basis.N, dtype=int) if asm.scalar else np.arange(asm.basis.N) % 3)
+
+    def csum(vec, mask=None):
+        out = np.zeros(ncomp)
+        for c in range(ncomp):
+            sel = comp_of == c
+            if mask is not None:
+                sel &= mask
+            out[c] = vec[sel].sum()
+        return out
+
+    terms: dict[str, np.ndarray] = {}
+    grad_terms: dict[str, np.ndarray] = {}
+
+    def add(d, k, v):
+        d[k] = d.get(k, np.zeros(ncomp)) + v
+
+    gross = 0.0
+    steps = [(0, 0.0, 1.0)] if steady else [(k, times[k], times[k] - times[k - 1]) for k in range(1, len(times))]
+    for k, t, w in steps:
+        U = S.U[k]
+        asm.ctx.set_state(U, None if steady else S.U[k - 1], None if steady else w)
+        full = asm.load(t)
+        vol = asm.load(t, "vol")
+        gross = max(gross, float(np.abs(vol).sum()))
+        add(terms, "volume" if steady else "volume+storage", w * csum(vol))
+        for kf_ in range(len(asm.flux)):
+            add(terms, f"flux@{asm.flux[kf_][0].where}", w * csum(asm.load(t, ("flux", kf_))))
+        for bi, b in enumerate(dir_bcs):
+            mask = np.zeros(asm.basis.N, dtype=bool)
+            mask[[i for i, o in owner.items() if o == bi]] = True
+            add(terms, f"dirichlet@{b.where}", -w * csum(full, mask))
+            add(grad_terms, f"dirichlet@{b.where}", w * fem.flux_through(asm, U, b.facets, t))
+    vals = np.array(list(terms.values()))
+    total = vals.sum(axis=0)
+    mag = max(float(np.abs(vals).max()), 1e-10 * gross, 1e-300)
+    worst = float((np.abs(total) / mag).max())
+    gap = 0.0
+    gd = []
+    for name, g in grad_terms.items():
+        dg = float((np.abs(g - terms[name]) / mag).max())
+        gap = max(gap, dg)
+        gd.append(f"{name} {100 * dg:.2g}%")
+    desc = ", ".join(f"{k} {np.array2string(v, precision=4)}" for k, v in terms.items() if np.any(np.abs(v) > 0))
+    d = f"{info['eq'].id}: residual {100 * worst:.3g}% of the largest term ({desc}; nonlinear, at the converged state)"
+    if gd:
+        d += "; gradient-recovered dirichlet flux differs by " + ", ".join(gd)
+    return worst, d, gap
 
 
 def field_blob(info: dict, unit: str) -> tuple[bytes, list[float]]:

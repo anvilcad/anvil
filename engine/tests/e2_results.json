@@ -35,5 +35,45 @@
     "T_a": 309.45780817487565,
     "T_a_exact": 309.45780817487423,
     "checks": "{\"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
+  },
+  "kT_slab": {
+    "Q": 6.233532006475813,
+    "Q_exact": 6.318,
+    "rel_err_Q": 0.013369419677775649,
+    "max_abs_err_K": 0.04289861490047997,
+    "newton_iterations": 5,
+    "checks": "{\"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
+  },
+  "radiating_rod": {
+    "T_tip": 572.2416581496755,
+    "T_tip_exact": 572.2416581496739,
+    "abs_err_K": 1.5916157281026244e-12,
+    "newton_iterations": 4,
+    "checks": "{\"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
+  },
+  "radiating_cube": {
+    "T_end": 597.4645806954474,
+    "T_end_ref": 597.2937685827274,
+    "drop_K": 202.53541930455265,
+    "max_abs_err_K_dt0p5": 0.32010855407372674,
+    "max_abs_err_K_dt0p25": 0.17425043341268065,
+    "halving_ratio": 1.8370603034060036,
+    "checks": "{\"units\": \"pass\", \"energy_balance\": \"pass\"}"
+  },
+  "kT_slab_P1": {
+    "Q": 6.233532006475813,
+    "Q_exact": 6.318,
+    "rel_err_Q": 0.013369419677775649,
+    "max_abs_err_K": 0.04289861490047997,
+    "newton_iterations": 5,
+    "checks": "{\"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
+  },
+  "kT_slab_P2": {
+    "Q": 6.316942536939669,
+    "Q_exact": 6.318,
+    "rel_err_Q": 0.00016737307064432292,
+    "max_abs_err_K": 2.4749576994054223e-05,
+    "newton_iterations": 5,
+    "checks": "{\"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
   }
 }

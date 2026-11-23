@@ -38,12 +38,14 @@ def test_unresolved_symbol_named(tmp_path):
     assert any("'kappa'" in x for x in m), m
 
 
-def test_nonlinear_is_not_supported(tmp_path):
+def test_nonlinear_scope(tmp_path):
     p = box_project(tmp_path)
     s = json.loads(json.dumps(HEAT))
-    s["equations"][0]["expr"] = "0 = div(k*T*grad(T)/T1)"
+    s["equations"][0]["expr"] = "0 = div(k*T*grad(T)/T1)"  # k(T): Newton, supported
+    assert StudyRun(p, s).validate()["valid"]
+    s["equations"][0]["expr"] = "0 = T/T1*div(k*grad(T))"  # state factor outside div: refused
     v = StudyRun(p, s).validate()
-    assert any(e["kind"] == "not_supported" and "nonlinear" in e["message"] for e in v["errors"]), v
+    assert any(e["kind"] == "not_supported" and "outside div" in e["message"] for e in v["errors"]), v
 
 
 def test_flux_bc_dimension_checked(tmp_path):

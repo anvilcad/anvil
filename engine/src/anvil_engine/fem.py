@@ -33,7 +33,7 @@ from skfem import (Basis, BilinearForm, ElementTetP1, ElementTetP2, ElementVecto
                    Functional, LinearForm)
 
 from .expr import NotSupported, StudyError
-from .lower import LF, NX, NY, NZ, T, XYZ, Compiled, field_symbols  # noqa: F401
+from .lower import LF, NX, NY, NZ, T, XYZ, Compiled, field_symbols, state_symbols  # noqa: F401
 
 BASE_ARGS = (*XYZ, T, NX, NY, NZ)
 
@@ -58,7 +58,7 @@ class KnownField:
 class Ctx:
     """Argument symbols and per-basis values of everything a coefficient may read."""
 
-    def __init__(self, known: list[KnownField], mesh):
+    def __init__(self, known: list[KnownField], mesh, state_ncomp: int | None = None):
         self.known = known
         self.mesh = mesh
         self.syms = list(BASE_ARGS)
@@ -66,6 +66,29 @@ class Ctx:
             self.syms += kf.value_syms + [g for row in kf.grad_syms for g in row]
         self.tindex = 0
         self._cache: dict = {}
+        # nonlinear problems: the current iterate is an argument of every coefficient
+        self.state_ncomp = state_ncomp
+        self.U = self.U_old = None
+        self.dt = None
+        if state_ncomp:
+            Us, Gs, Ds = state_symbols(state_ncomp)
+            self.syms += Us + [g for row in Gs for g in row] + Ds
+
+    def set_state(self, U, U_old=None, dt=None):
+        self.U, self.U_old, self.dt = U, U_old, dt
+
+    def _state_vals(self, basis) -> list:
+        nc = self.state_ncomp
+        d = basis.interpolate(self.U)
+        val = [d.value] if nc == 1 else [d.value[i] for i in range(nc)]
+        grd = [d.grad[j] for j in range(3)] if nc == 1 else [d.grad[i][j] for i in range(nc) for j in range(3)]
+        if self.U_old is not None and self.dt:
+            do = basis.interpolate(self.U_old)
+            ov = [do.value] if nc == 1 else [do.value[i] for i in range(nc)]
+            dts = [(a - b) / self.dt for a, b in zip(val, ov)]
+        else:
+            dts = [0.0 * v for v in val]
+        return val + grd + dts
 
     def lam(self, e):
         e = sp.sympify(e)
@@ -74,6 +97,10 @@ class Ctx:
         return sp.lambdify(self.syms, e, "numpy")
 
     def extra(self, w, basis) -> list:
+        st = self._state_vals(basis) if self.state_ncomp else []
+        return self._known_vals(basis) + st
+
+    def _known_vals(self, basis) -> list:
         if not self.known:
             return []
         # keep the basis alive in the cache: a freed temporary basis could
@@ -133,6 +160,16 @@ def _atom(u, key, scalar):
     return _grad(u, key[1], key[2], scalar)
 
 
+def _as_nonlinear_bc(g: LF, ncomp: int) -> LF:
+    U, _G, _D = state_symbols(ncomp)
+    out = np.empty(g.const.shape, dtype=object)
+    for idx in np.ndindex(g.const.shape):
+        out[idx] = g.const[idx] + sum((c[idx] * U[k[1]] for k, c in g.coef.items()), sp.Integer(0))
+    r = LF(g.shape, out, dict(g.coef))
+    r.nonlinear = True
+    return r
+
+
 def _map_arr(a, f):
     out = np.empty(a.shape, dtype=object)
     for idx in np.ndindex(a.shape):
@@ -173,17 +210,40 @@ class Problem:
     known: list[KnownField] = field(default_factory=list)
     rigid: bool = False  # remove the 6 rigid-body modes of an unsupported vector field
     contacts: list = field(default_factory=list)  # (Contact, g on side A, g on side B, where)
+    newton_tol: float = 1e-8
+    newton_max_iter: int = 30
+    guess: LF | None = None  # starting iterate of a steady nonlinear solve
 
     @property
     def comp(self) -> Compiled:
         return self.subs[0].comp
 
 
+def _as_nonlinear(R: LF, ncomp: int) -> LF:
+    """Rewrite a linear form (const + coef.atoms) as a residual integrand of
+    state symbols with its Jacobian, the representation a Newton solve uses."""
+    U, G, D = state_symbols(ncomp)
+
+    def sym(k):
+        return U[k[1]] if k[0] == "u" else D[k[1]] if k[0] == "dt" else G[k[1]][k[2]]
+
+    def full(lf):
+        out = np.empty(lf.const.shape, dtype=object)
+        for idx in np.ndindex(lf.const.shape):
+            out[idx] = lf.const[idx] + sum((c[idx] * sym(k) for k, c in lf.coef.items()), sp.Integer(0))
+        return out
+
+    divs = [(s_, LF(F.shape, full(F), dict(F.coef))) for s_, F in R.divs]
+    return LF(R.shape, full(R), dict(R.coef), divs)
+
+
 class SubForms:
-    def __init__(self, sub: Sub, elem, mesh, ctx: Ctx, intorder: int):
+    def __init__(self, sub: Sub, elem, mesh, ctx: Ctx, intorder: int, nonlinear: bool = False):
         self.sub = sub
         self.basis = Basis(mesh, elem, elements=sub.elements, intorder=intorder)
         R = sub.comp.vol
+        if nonlinear and not sub.comp.nonlinear:
+            R = _as_nonlinear(R, sub.comp.ncomp)
         lam = lambda a: _map_arr(a, ctx.lam)
         self.c0 = lam(R.const)
         self.cK = {k: lam(v) for k, v in R.coef.items() if k[0] != "dt"}
@@ -210,10 +270,16 @@ class Assembler:
         self.intorder = 2 * P.order
         self.basis = Basis(P.mesh, e, intorder=self.intorder)
         self.idx = list(np.ndindex(c.shape)) if c.shape else [()]
-        self.ctx = Ctx(P.known, P.mesh)
-        self.subs = [SubForms(s, e, P.mesh, self.ctx, self.intorder) for s in P.subs]
+        self.nonlinear = any(s.comp.nonlinear for s in P.subs) or any(
+            getattr(b.g, "nonlinear", False) for b in P.bcs if b.kind == "flux")
+        if self.nonlinear and P.contacts:
+            raise NotSupported("contact interfaces in a nonlinear problem")
+        self.ctx = Ctx(P.known, P.mesh, c.ncomp if self.nonlinear else None)
+        self.subs = [SubForms(s, e, P.mesh, self.ctx, self.intorder, self.nonlinear) for s in P.subs]
         self.flux = []
         for b in [b for b in P.bcs if b.kind == "flux"]:
+            if self.nonlinear and not getattr(b.g, "nonlinear", False):
+                b = BC(b.kind, b.facets, _as_nonlinear_bc(b.g, c.ncomp), b.components, b.where, b.sub)
             sf = self.subs[b.sub]
             if len(sf.divs) != 1:
                 raise NotSupported(
@@ -329,10 +395,12 @@ class Assembler:
             M = Ms if M is None else M + Ms
         return M.tocsr()
 
-    def load(self, t: float) -> np.ndarray:
+    def load(self, t: float, only=None) -> np.ndarray:
+        """Linear problems: the residual at u = 0. Nonlinear: the residual at the
+        state set in ctx. only='vol' or ('flux', k) restricts the terms."""
         sc, idx, ctx = self.scalar, self.idx, self.ctx
         L = np.zeros(self.basis.N)
-        for sf in self.subs:
+        for sf in (self.subs if only in (None, "vol") else []):
             @LinearForm
             def l(v, w, sf=sf):
                 ex = ctx.extra(w, sf.basis)
@@ -350,7 +418,10 @@ class Assembler:
                 return tot
 
             L = L + l.assemble(sf.basis)
-        for b, fb, g0, gC, s in self.flux:
+        for kf_, (b, fb, g0, gC, s) in enumerate(self.flux):
+            if only is not None and only != ("flux", kf_):
+                continue
+
             @LinearForm
             def lb(v, w, g0=g0, s=s, fb=fb):
                 ex = ctx.extra(w, fb)
@@ -362,7 +433,7 @@ class Assembler:
                 return tot
 
             L = L + lb.assemble(fb)
-        for fb, fo, g0, gC, s, _w in self.contact:
+        for fb, fo, g0, gC, s, _w in (self.contact if only is None else []):
             @LinearForm
             def lc(v, w, g0=g0, s=s, fb=fb):
                 ex = ctx.extra(w, fb)
@@ -496,10 +567,83 @@ def _steady(asm: Assembler, t: float) -> np.ndarray:
     return U
 
 
+def _newton(asm: Assembler, U: np.ndarray, t: float, U_old=None, dt=None, M=None) -> tuple[np.ndarray, list]:
+    """Newton with backtracking on ||R||. Raises with the residual history."""
+    P = asm.P
+    N = asm.basis.N
+    D, xD = asm.dirichlet(t)
+    U = U.copy()
+    U[D] = xD
+    I = np.setdiff1d(np.arange(N), D)
+    hist = []
+
+    def resid(Uc):
+        asm.ctx.set_state(Uc, U_old, dt)
+        return asm.load(t)
+
+    R = resid(U)
+    r0 = None
+    for it in range(P.newton_max_iter):
+        J = asm.stiffness(t)
+        if M is not None and dt:
+            J = J + M / dt
+        rn = float(np.linalg.norm(R[I]))
+        r0 = rn if r0 is None else r0
+        dU = _solve(J[I][:, I], -R[I])
+        if not np.all(np.isfinite(dU)):
+            raise StudyError(f"Newton: singular Jacobian at iteration {it} (residual history {hist})", kind="solver")
+        alpha = 1.0
+        for _ in range(10):
+            Un = U.copy()
+            Un[I] = U[I] + alpha * dU
+            Rn = resid(Un)
+            if np.all(np.isfinite(Rn)) and np.linalg.norm(Rn[I]) <= (1 - 1e-4 * alpha) * rn + 1e-300:
+                break
+            alpha *= 0.5
+        U, R = Un, Rn
+        step = float(np.abs(alpha * dU).max()) if len(dU) else 0.0
+        scale = float(np.abs(U).max()) or 1.0
+        hist.append({"iter": it + 1, "residual": float(np.linalg.norm(R[I])), "step": step, "alpha": alpha})
+        if step <= P.newton_tol * scale and hist[-1]["residual"] <= max(1e-6 * r0, 1e-12):
+            return U, hist
+    raise StudyError(f"Newton did not converge in {P.newton_max_iter} iterations; residual history "
+                     f"{[round(h['residual'], 6) for h in hist]}", kind="solver")
+
+
 def solve(P: Problem) -> Solution:
     asm = Assembler(P)
     N = asm.basis.N
     prog = P.progress or (lambda f, m: None)
+    if asm.nonlinear:
+        asm.newton_log = []
+        if not P.comp.has_dt:
+            if P.known and any(len(kf.times) > 1 for kf in P.known):
+                raise NotSupported("a nonlinear steady PDE fed by a transient field")
+            U0 = asm.initial_dofs(P.guess)
+            U, hist = _newton(asm, U0, 0.0)
+            asm.newton_log.append(hist)
+            prog(0.9, f"Newton converged in {len(hist)} iterations")
+            return Solution(asm, [0.0], [U])
+        if P.theta != 1.0:
+            raise NotSupported("theta != 1 for a nonlinear transient (backward Euler only)")
+        dt = P.t_end / P.steps
+        U = asm.initial_dofs(P.initial)
+        D, xD = asm.dirichlet(0.0)
+        U[D] = xD
+        times, Us = [0.0], [U.copy()]
+        asm.ctx.set_state(U, None, None)
+        for n in range(1, P.steps + 1):
+            t = n * dt
+            asm.ctx.tindex = n
+            asm.ctx.set_state(U, U, dt)
+            M = asm.mass()
+            U, hist = _newton(asm, U, t, U_old=Us[-1], dt=dt, M=M)
+            asm.newton_log.append(hist)
+            times.append(t)
+            Us.append(U.copy())
+            if n % max(1, P.steps // 20) == 0:
+                prog(0.1 + 0.8 * n / P.steps, f"step {n}/{P.steps} ({len(hist)} Newton iterations)")
+        return Solution(asm, times, Us)
     if not P.comp.has_dt:
         transient_inputs = [kf for kf in P.known if len(kf.times) > 1]
         if transient_inputs:
@@ -615,9 +759,10 @@ def flux_through(asm: Assembler, U: np.ndarray, facets: np.ndarray, t: float, k:
                 sv = s if isinstance(s, float) else _ev(s, w, t, None, ex)
                 for j in range(3):
                     Fij = _ev(F0[i + (j,)], w, t, None, ex) if _nz(F0[i + (j,)]) else 0.0
-                    for kk, C in FC.items():
-                        if _nz(C[i + (j,)]):
-                            Fij = Fij + _ev(C[i + (j,)], w, t, None, ex) * _atom(w["u"], kk, sc)
+                    if not asm.nonlinear:  # nonlinear: F0 already is F(state)
+                        for kk, C in FC.items():
+                            if _nz(C[i + (j,)]):
+                                Fij = Fij + _ev(C[i + (j,)], w, t, None, ex) * _atom(w["u"], kk, sc)
                     tot = tot + sv * Fij * w.n[j]
             return tot
 

@@ -193,3 +193,109 @@ def test_two_layer_slab_contact_conductance(tmp_path):
     assert abs(sc["Q"]["value"] - q * 1e-4) / (q * 1e-4) < 1e-6
     assert abs(jump - jump_exact) < 1e-6
     assert res["status"] == "ok", res["checks"]
+
+
+SIGMA_SB = 5.670374419e-8
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_kT_slab_kirchhoff(tmp_path, order):
+    """k = k0 (1 + beta (T - T0)): the Kirchhoff transform Theta = int k dT is linear in x."""
+    from helpers import box_project
+    p = box_project(tmp_path)
+    k0, beta, T0, T1, T2, L, A = 16.2, 2e-3, 300.0, 600.0, 300.0, 0.1, 1e-4
+    s = {"id": "kT", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar", "guess": "450 K"},
+                                    {"name": "Q", "kind": "scalar", "unit": "W"}],
+         "parameters": {"T0": "300 K", "T1": "600 K", "T2": "300 K"},
+         "constants": [{"name": "k0", "value": "16.2 W/(m*K)", "source": "test input"},
+                       {"name": "beta", "value": "2e-3 1/K", "source": "test input"}],
+         "definitions": [{"name": "kT", "expr": "k0*(1 + beta*(T - T0))"}],
+         "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(kT*grad(T))"},
+                       {"id": "q", "kind": "algebraic", "region": "bar", "expr": "Q = integral(-kT*dot(grad(T), n), bar.top)"}],
+         "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "T1"},
+                                 {"equation": "heat", "on": "bar.top", "type": "dirichlet", "expr": "T2"}],
+         "solver": {"mesh_size": "5 mm", "order": order},
+         "checks": ["units", "energy_balance", "mesh_convergence"]}
+    r, res = run(p, s)
+    th = lambda T: k0 * ((T - T0) + beta / 2 * (T - T0) ** 2)
+    Q_exact = A * (th(T1) - th(T2)) / L
+    info = pde(r, "T")
+    zs = np.array([0.025, 0.05, 0.075])
+    got = info["sol"].asm.basis.probes(np.vstack([0 * zs, 0 * zs, zs])) @ info["sol"].U[0]
+    thx = th(T1) + (th(T2) - th(T1)) * zs / L
+    exact = T0 + (-1 + np.sqrt(1 + 2 * beta * thx / k0)) / beta
+    Q = res["scalars"]["Q"]["value"]
+    nw = res["fields"]["T"]["newton"]
+    record(f"kT_slab_P{order}", Q=Q, Q_exact=Q_exact, rel_err_Q=abs(Q - Q_exact) / Q_exact,
+           max_abs_err_K=float(np.abs(got - exact).max()), newton_iterations=nw["max_iterations"],
+           checks=json.dumps(checks(res)))
+    assert np.abs(got - exact).max() < (0.1 if order == 1 else 0.01)
+    # Q is read from the solution gradient at the face: first order in h for P1
+    assert abs(Q - Q_exact) / Q_exact < (0.02 if order == 1 else 0.002)
+    assert checks(res)["energy_balance"] == "pass"
+
+
+def test_radiating_rod_tip(tmp_path):
+    """Fixed 600 K base, insulated sides, radiating tip: k (Tb - Ttip)/L = eps sigma (Ttip^4 - Tinf^4)."""
+    from scipy.optimize import brentq
+    from helpers import box_project
+    p = box_project(tmp_path)
+    k, L, eps, Tb, Tinf = 16.2, 0.1, 0.8, 600.0, 300.0
+    s = {"id": "rad", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"}],
+         "parameters": {"T_b": "600 K", "T_inf": "300 K"},
+         "constants": [{"name": "eps", "value": "0.8", "source": "test input"},
+                       {"name": "sigma_SB", "value": "5.670374419e-8 W/(m**2*K**4)", "source": "CODATA 2018"}],
+         "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T))"}],
+         "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "T_b"},
+                                 {"equation": "heat", "on": "bar.top", "type": "flux",
+                                  "expr": "eps*sigma_SB*(T_inf**4 - T**4)"}],
+         "solver": {"mesh_size": "5 mm"},
+         "checks": ["units", "energy_balance", "mesh_convergence"]}
+    r, res = run(p, s)
+    Tt = brentq(lambda T: k * (Tb - T) / L - eps * SIGMA_SB * (T ** 4 - Tinf ** 4), Tinf, Tb)
+    info = pde(r, "T")
+    got = (info["sol"].asm.basis.probes(np.array([[0.0], [0.0], [L]])) @ info["sol"].U[0]).item()
+    record("radiating_rod", T_tip=got, T_tip_exact=Tt, abs_err_K=abs(got - Tt),
+           newton_iterations=res["fields"]["T"]["newton"]["max_iterations"], checks=json.dumps(checks(res)))
+    assert abs(got - Tt) < 1e-6
+    assert res["status"] == "ok", res["checks"]
+
+
+def test_radiating_cube_transient(tmp_path):
+    """Copper cube (Bi ~ 1e-4) radiating from all faces: lumped ODE as reference."""
+    from scipy.integrate import solve_ivp
+    from helpers import box_project
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="10 mm", material="copper-c110")
+    p.doc["regions"]["bar.all"] = {"part": "bar", "select": "all"}
+    p._invalidate()
+    eps, T0, Tinf, a, rho, cp = 0.8, 800.0, 300.0, 0.01, 8910.0, 385.0
+    s = {"id": "radc", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar", "initial": "800 K"},
+                                      {"name": "T_m", "kind": "scalar", "unit": "K"}],
+         "parameters": {"T_inf": "300 K"},
+         "constants": [{"name": "eps", "value": "0.8", "source": "test input"},
+                       {"name": "sigma_SB", "value": "5.670374419e-8 W/(m**2*K**4)", "source": "CODATA 2018"}],
+         "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "rho*cp*dt(T) = div(k*grad(T))"},
+                       {"id": "m", "kind": "algebraic", "expr": "T_m = mean(T, bar)"}],
+         "boundary_conditions": [{"equation": "heat", "on": "bar.all", "type": "flux",
+                                  "expr": "eps*sigma_SB*(T_inf**4 - T**4)"}],
+         "time": {"end": "120 s", "steps": 240},
+         "solver": {"mesh_size": "5 mm"},
+         "checks": ["units", "energy_balance"]}
+    ref = solve_ivp(lambda t, T: -eps * SIGMA_SB * 6 * a * a * (T ** 4 - Tinf ** 4) / (rho * cp * a ** 3),
+                    (0, 120), [T0], rtol=1e-12, atol=1e-12, dense_output=True)
+    errs = {}
+    for steps in (240, 480):
+        s["time"]["steps"] = steps
+        r, res = run(p, s)
+        # the volume mean is what the lumped energy balance describes; the centre
+        # runs ~0.1 K hotter at Bi ~ 1e-3 (that floor broke the dt-halving ratio)
+        ser = res["scalars"]["T_m"]["series"]
+        errs[steps] = max(abs(v - ref.sol(t)[0]) for t, v in zip(ser["times"], ser["values"]))
+    T_end = res["scalars"]["T_m"]["value"]
+    rate = errs[240] / errs[480]
+    record("radiating_cube", T_end=T_end, T_end_ref=float(ref.sol(120)[0]), drop_K=T0 - T_end,
+           max_abs_err_K_dt0p5=errs[240], max_abs_err_K_dt0p25=errs[480], halving_ratio=rate,
+           checks=json.dumps(checks(res)))
+    assert errs[480] < 0.2  # K on a ~200 K drop
+    assert 1.8 < rate < 2.2  # backward Euler: first order in dt
+    assert checks(res)["energy_balance"] == "pass"

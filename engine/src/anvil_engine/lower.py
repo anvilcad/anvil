@@ -177,12 +177,14 @@ class Compiled:
     has_dt: bool
     depends_t: bool
     vol_fields: tuple = ()  # already-solved fields the coefficients read
+    nonlinear: bool = False  # vol.const = full residual integrand, vol.coef = its Jacobian (state-dependent)
 
 
 class Lowerer:
-    def __init__(self, symtab: dict[str, Sym], unknown: str, where: str, boundary: bool = False):
+    def __init__(self, symtab: dict[str, Sym], unknown: str, where: str, boundary: bool = False, nl: bool = False):
         self.symtab = symtab
         self.unknown = unknown
+        self.nl = nl
         # every other field is a known coefficient (solved earlier; ordering
         # is the planner's job, loops are refused there)
         self.kf = {n: field_symbols(n, 1 if s.shape == () else s.shape[0])
@@ -190,6 +192,12 @@ class Lowerer:
         u = symtab[unknown]
         self.ushape = u.shape
         self.ncomp = 1 if u.shape == () else u.shape[0]
+        # nonlinear mode: the unknown is carried as state symbols, so a whole
+        # expression becomes one function of (u, grad u, dt u); its Jacobian is
+        # the symbolic derivative with respect to those
+        self.ss = state_symbols(self.ncomp)
+        if nl:
+            self.kf[unknown] = (self.ss[0], self.ss[1])
         self.where = where
         self.boundary = boundary
 
@@ -230,8 +238,15 @@ class Lowerer:
                 return LF.known(a)
             if n in COORDS:
                 return LF.known(_arr(e))
-            if n == self.unknown:
+            if n == self.unknown and not self.nl:
                 return self._u()
+            if n == self.unknown and self.nl:
+                vs = self.ss[0]
+                if self.ushape == ():
+                    return LF.known(_arr(vs[0]))
+                a = np.empty((self.ncomp,), dtype=object)
+                a[:] = vs
+                return LF.known(a)
             if self.boundary and n == f"{self.unknown}_other":
                 u = self._u()  # same shape, atoms of the other side of an interface
                 return LF(u.shape, u.const, {("o",) + k[1:]: v for k, v in u.coef.items()})
@@ -311,6 +326,17 @@ class Lowerer:
 
     # -- operators
     def op_dt(self, e) -> LF:
+        if self.nl:
+            f = self._lower(e.args[0])
+            if not f.is_known:
+                raise NotSupported(f"dt() of a derivative: {e}")
+            U, G, D = self.ss
+            if any(sp.sympify(v).has(g) for v in f.const.flat for row in G for g in row):
+                raise NotSupported(f"dt() of a gradient: {e}")
+            def d(v):
+                v = sp.sympify(v)
+                return sp.diff(v, T) + sum(sp.diff(v, U[i]) * D[i] for i in range(self.ncomp))
+            return LF.known(_map(f.const, d))
         f = self._lower(e.args[0])
         if f.has_derivs():
             raise NotSupported(f"dt() of a derivative: {e}")
@@ -365,6 +391,8 @@ class Lowerer:
         if F.divs:
             raise NotSupported(f"div of an expression containing div: {e}")
         out_shape = F.shape[:-1]
+        if self.nl and F.is_known and _has_state(F.const, self.ss):
+            return LF(out_shape, _zeros(out_shape), {}, [(sp.Integer(1), F)])
         if F.is_known:
             c = np.empty(out_shape, dtype=object)
             for idx in np.ndindex(out_shape):
@@ -395,7 +423,68 @@ class Lowerer:
         raise NotSupported(f"integral() inside a PDE: {e}")
 
 
+def state_symbols(ncomp: int):
+    U = [sp.Symbol(f"__u_{i}") for i in range(ncomp)]
+    G = [[sp.Symbol(f"__g_{i}_{j}") for j in range(3)] for i in range(ncomp)]
+    D = [sp.Symbol(f"__d_{i}") for i in range(ncomp)]
+    return U, G, D
+
+
+def _has_state(arr, ss) -> bool:
+    U, G, D = ss
+    syms = set(U) | {g for row in G for g in row} | set(D)
+    return any(sp.sympify(v).free_symbols & syms for v in np.asarray(arr, dtype=object).flat)
+
+
+def _jac(arr: np.ndarray, ss, shape) -> dict:
+    """d arr / d atom for every state atom, as LF coefficient arrays."""
+    U, G, D = ss
+    atoms = [(("u", i), U[i]) for i in range(len(U))] + \
+            [(("g", i, j), G[i][j]) for i in range(len(U)) for j in range(3)] + \
+            [(("dt", i), D[i]) for i in range(len(U))]
+    out = {}
+    for key, sym in atoms:
+        c = _map(arr, lambda v: sp.diff(sp.sympify(v), sym))
+        if not all(q == 0 for q in c.flat):
+            out[key] = c
+    return out
+
+
 def compile_pde(residual, symtab: dict[str, Sym], unknown: str, where: str) -> Compiled:
+    try:
+        return _compile_linear(residual, symtab, unknown, where)
+    except NotSupported as err:
+        if "nonlinear" not in str(err):
+            raise
+    return _compile_nonlinear(residual, symtab, unknown, where)
+
+
+def _compile_nonlinear(residual, symtab, unknown, where) -> Compiled:
+    """R(u) as expressions of state symbols. vol.const is the full residual
+    integrand, vol.coef its Jacobian; each div term's F likewise."""
+    L = Lowerer(symtab, unknown, where, nl=True)
+    R = L.lower(residual)
+    if R.shape != L.ushape:
+        raise StudyError(f"equation is a {R.shape or 'scalar'} but {unknown!r} has shape {L.ushape or 'scalar'}", where=where)
+    jac = _jac(R.const, L.ss, R.shape)
+    divs = []
+    for s_, F in R.divs:
+        if _has_state(_arr(s_), L.ss):
+            raise NotSupported(f"a factor depending on {unknown!r} outside div(...); move it inside", where=where)
+        divs.append((s_, LF(F.shape, F.const, _jac(F.const, L.ss, F.shape))))
+    vol = LF(R.shape, R.const, jac, divs)
+    if not jac and not divs:
+        raise StudyError(f"equation does not involve {unknown!r}", where=where)
+    has_dt = any(k[0] == "dt" for k in jac)
+    exprs = list(R.const.flat) + [v for _s, F in divs for v in F.const.flat]
+    depends_t = any(sp.sympify(v).has(T) for v in exprs)
+    others = {n: v for n, v in L.kf.items() if n != unknown}
+    used = tuple(n for n, (vs, gs) in others.items()
+                 if any(sp.sympify(v).has(q) for v in exprs for q in vs + [g for row in gs for g in row]))
+    return Compiled(unknown, L.ushape, L.ncomp, vol, has_dt, depends_t, used, nonlinear=True)
+
+
+def _compile_linear(residual, symtab: dict[str, Sym], unknown: str, where: str) -> Compiled:
     L = Lowerer(symtab, unknown, where)
     R = L.lower(residual)
     if R.shape != L.ushape:
@@ -412,9 +501,25 @@ def compile_pde(residual, symtab: dict[str, Sym], unknown: str, where: str) -> C
     return Compiled(unknown, L.ushape, L.ncomp, R, has_dt, depends_t, used)
 
 
-def compile_boundary(expr, symtab: dict[str, Sym], unknown: str, where: str) -> LF:
-    L = Lowerer(symtab, unknown, where, boundary=True)
+def compile_boundary(expr, symtab: dict[str, Sym], unknown: str, where: str, nl: bool = False) -> LF:
+    """Linear: g = const + coef.u. With nl (or when g is nonlinear in u, e.g.
+    radiation T**4): const is g(state) itself and coef its Jacobian; the
+    returned LF carries .nonlinear = True."""
+    if not nl:
+        try:
+            L = Lowerer(symtab, unknown, where, boundary=True)
+            g = L.lower(expr)
+            if g.has_derivs():
+                raise NotSupported(f"derivatives of {unknown!r} in a boundary expression: {expr}")
+            g.nonlinear = False
+            return g
+        except NotSupported as err:
+            if "nonlinear" not in str(err):
+                raise
+    L = Lowerer(symtab, unknown, where, boundary=True, nl=True)
     g = L.lower(expr)
-    if g.has_derivs():
+    if not g.is_known or any(sp.sympify(v).has(q) for v in g.const.flat for row in L.ss[1] for q in row):
         raise NotSupported(f"derivatives of {unknown!r} in a boundary expression: {expr}")
-    return g
+    out = LF(g.shape, g.const, {k: v for k, v in _jac(g.const, L.ss, g.shape).items() if k[0] == "u"})
+    out.nonlinear = True
+    return out
