@@ -29,7 +29,7 @@ from typing import Any, Callable
 import numpy as np
 import scipy.sparse.linalg as sla
 import sympy as sp
-from skfem import (Basis, BilinearForm, ElementTetP1, ElementTetP2, ElementVector, FacetBasis,
+from skfem import (Basis, BilinearForm, ElementTetN0, ElementTetP1, ElementTetP2, ElementVector, FacetBasis,
                    Functional, LinearForm)
 
 from . import solver as LS
@@ -184,6 +184,8 @@ def _grad(u, i, j, scalar):
 def _atom(u, key, scalar):
     if key[0] in ("u", "dt"):
         return _val(u, key[1], scalar)
+    if key[0] == "c":
+        return u.curl[key[1]]
     return _grad(u, key[1], key[2], scalar)
 
 
@@ -261,6 +263,7 @@ class Problem:
     newton_max_iter: int = 30
     guess: LF | None = None  # starting iterate of a steady nonlinear solve
     mesh_h: float | None = None  # for the "mesh size that would fit" in budget errors
+    space: str = "h1"  # h1 | hcurl
 
     @property
     def comp(self) -> Compiled:
@@ -307,6 +310,11 @@ class SubForms:
             ss = sp.sympify(s)
             self.divs.append((float(ss) if not ss.free_symbols else ctx.lam(ss), lam(F.const),
                               {k: lam(v) for k, v in F.coef.items()}))
+        self.curls = []
+        for s, F in getattr(R, "curls", []):
+            ss = sp.sympify(s)
+            self.curls.append((ctx.lam(ss) if ss.free_symbols or ss.has(sp.I) else float(ss), lam(F.const),
+                               {k: lam(v) for k, v in F.coef.items()}))
 
 
 class Assembler:
@@ -317,9 +325,13 @@ class Assembler:
         for s in P.subs:
             if s.comp.shape != c.shape:
                 raise StudyError("the equation has different shapes on different parts")
-        e = ElementTetP2() if P.order == 2 else ElementTetP1()
-        if not self.scalar:
-            e = ElementVector(e)
+        self.hcurl = P.space == "hcurl"
+        if self.hcurl:
+            e = ElementTetN0()  # lowest-order Nedelec: dofs are edge tangential integrals
+        else:
+            e = ElementTetP2() if P.order == 2 else ElementTetP1()
+            if not self.scalar:
+                e = ElementVector(e)
         self.elem = e
         # quadrature: stiffness of degree-p elements has degree 2(p-1) integrands,
         # exact at order 2 for p <= 2 with constant coefficients; the mass matrix
@@ -414,10 +426,20 @@ class Assembler:
                                 cij = C[i + (j,)]
                                 if _nz(cij):
                                     tot = tot - sv * E(cij, w, t, None, ex) * _atom(u, k, sc) * dv
+                # s*curl(F): int v.curl F = int F.curl v (+ n x F on the boundary, natural = 0)
+                for s, F0, FC in sf.curls:
+                    sv = s if isinstance(s, (float, complex)) else E(s, w, t, None, ex)
+                    for i in range(3):
+                        cv = v.curl[i]
+                        for k, C in FC.items():
+                            if _nz(C[i]):
+                                tot = tot + sv * E(C[i], w, t, None, ex) * _atom(u, k, sc) * cv
                 return tot
 
             Ks = a.assemble(sf.basis)
             K = Ks if K is None else K + Ks
+        if self.hcurl:
+            K = K + self._gauge(K)
         for b, fb, g0, gC, s in self.flux:
             memo = _Memo()
 
@@ -453,6 +475,25 @@ class Assembler:
 
                 K = K + ac.assemble(ub, fb)
         return K.tocsr()
+
+    def _gauge(self, Kcc):
+        """The curl-curl operator is singular on gradients; eps*int A.v removes
+        that null space. eps = 1e-8 x (curl-curl / mass diagonal scale), kept
+        and reported (section 25)."""
+        if getattr(self, "_Mh", None) is None:
+            @BilinearForm(dtype=self.dtype)
+            def mh(u, v, w):
+                return u.value[0] * v.value[0] + u.value[1] * v.value[1] + u.value[2] * v.value[2]
+
+            self._Mh = mh.assemble(self.basis).tocsr()
+            dk = float(np.abs(Kcc.diagonal()).mean())
+            dm = float(np.abs(self._Mh.diagonal()).mean())
+            import os
+
+            # ANVIL_GAUGE_FACTOR: a test knob to show curl(A) does not depend on eps
+            fac = float(os.environ.get("ANVIL_GAUGE_FACTOR", 1e-8))
+            self.gauge_eps = fac * dk / max(dm, 1e-300)
+        return self.gauge_eps * self._Mh
 
     def mass(self):
         if not any(sf.cM for sf in self.subs):
@@ -503,6 +544,11 @@ class Assembler:
                         for j in range(3):
                             if _nz(F0[i + (j,)]):
                                 tot = tot - sv * E(F0[i + (j,)], w, t, None, ex) * _grad(v, i[0] if i else 0, j, sc)
+                for s, F0, FC in sf.curls:
+                    sv = s if isinstance(s, (float, complex)) else E(s, w, t, None, ex)
+                    for i in range(3):
+                        if _nz(F0[i]):
+                            tot = tot + sv * E(F0[i], w, t, None, ex) * v.curl[i]
                 return tot
 
             L = L + l.assemble(sf.basis)
@@ -540,6 +586,14 @@ class Assembler:
         locs = self.basis.doflocs
         for b in self.dir:
             dofs = self.basis.get_dofs(facets=b.facets)
+            if self.hcurl:
+                gv = [sp.sympify(x) for x in np.asarray(b.g.const, dtype=object).flat]
+                if any(x != 0 for x in gv):
+                    raise NotSupported("a non-zero tangential value on an H(curl) field", where=b.where)
+                d = dofs.all()
+                D_all.append(d)
+                X_all.append(np.zeros(len(d), dtype=self.dtype))
+                continue
             comps = range(1 if self.scalar else 3) if b.components is None else b.components
             for c in comps:
                 d = dofs.all() if self.scalar else dofs.all([f"u^{c + 1}"])
@@ -587,13 +641,13 @@ class Assembler:
 
 def _near_null(asm, I):
     """Rigid-body modes on the free dofs: AMG's near-null space for vector fields."""
-    if asm.scalar:
+    if asm.scalar or getattr(asm, "hcurl", False):
         return None
     return np.ascontiguousarray(rigid_modes(asm)[:, I].T)
 
 
 def _factor(asm, A, I):
-    return LS.Factor(A, asm.slog, asm.P.mesh_h, _near_null(asm, I))
+    return LS.Factor(A, asm.slog, asm.P.mesh_h, None if asm.hcurl else _near_null(asm, I), hcurl=asm.hcurl)
 
 
 def _solve(A, b, asm=None, I=None):
@@ -870,7 +924,19 @@ def surface(mesh, skip=None, tets=None) -> tuple[np.ndarray, np.ndarray, np.ndar
 
 
 def vertex_values(asm: Assembler, U: np.ndarray, verts: np.ndarray) -> np.ndarray:
-    """(n_verts, ncomp) values at mesh vertices."""
+    """(n_verts, ncomp) values at mesh vertices. Nedelec fields have no vertex
+    dofs: element-centroid values averaged onto the vertices."""
+    if isinstance(asm.elem, ElementTetN0):
+        m = asm.basis.mesh
+        if getattr(asm, "_c1", None) is None:
+            asm._c1 = Basis(m, asm.elem, intorder=1)
+            cnt = np.bincount(m.t.ravel(), minlength=m.nvertices)
+            asm._cnt = np.maximum(cnt, 1)
+        val = asm._c1.interpolate(U).value[:, :, 0]  # (3, nel)
+        out = np.zeros((m.nvertices, 3), dtype=val.dtype)
+        for k in range(4):
+            np.add.at(out, m.t[k], val.T)
+        return (out / asm._cnt[:, None])[verts]
     return U[asm.basis.nodal_dofs[:, verts]].T
 
 

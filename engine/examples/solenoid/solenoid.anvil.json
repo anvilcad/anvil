@@ -1,0 +1,128 @@
+{
+  "contract_version": 0,
+  "name": "solenoid",
+  "parameters": {
+    "r_in": "10 mm",
+    "r_out": "12 mm",
+    "coil_h": "100 mm",
+    "box_w": "140 mm",
+    "box_h": "260 mm",
+    "z0": "80 mm"
+  },
+  "parts": [
+    {
+      "id": "coil",
+      "material": "copper-c110",
+      "features": [
+        {
+          "op": "sketch",
+          "id": "s1",
+          "plane": "XY",
+          "shapes": [
+            {
+              "type": "circle",
+              "r": "r_out"
+            },
+            {
+              "type": "circle",
+              "r": "r_in",
+              "subtract": true
+            }
+          ]
+        },
+        {
+          "op": "extrude",
+          "id": "e1",
+          "sketch": "s1",
+          "distance": "coil_h"
+        },
+        {
+          "op": "transform",
+          "id": "t1",
+          "translate": [
+            "0 mm",
+            "0 mm",
+            "z0"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "core",
+      "material": "air",
+      "features": [
+        {
+          "op": "sketch",
+          "id": "s1",
+          "plane": "XY",
+          "shapes": [
+            {
+              "type": "circle",
+              "r": "r_in"
+            }
+          ]
+        },
+        {
+          "op": "extrude",
+          "id": "e1",
+          "sketch": "s1",
+          "distance": "coil_h"
+        },
+        {
+          "op": "transform",
+          "id": "t1",
+          "translate": [
+            "0 mm",
+            "0 mm",
+            "z0"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "air",
+      "material": "air",
+      "features": [
+        {
+          "op": "sketch",
+          "id": "s1",
+          "plane": "XY",
+          "shapes": [
+            {
+              "type": "rect",
+              "w": "box_w",
+              "h": "box_w"
+            }
+          ]
+        },
+        {
+          "op": "extrude",
+          "id": "e1",
+          "sketch": "s1",
+          "distance": "box_h"
+        },
+        {
+          "op": "boolean",
+          "id": "b1",
+          "tool": "coil",
+          "mode": "cut"
+        },
+        {
+          "op": "boolean",
+          "id": "b2",
+          "tool": "core",
+          "mode": "cut"
+        }
+      ]
+    }
+  ],
+  "regions": {
+    "air.outer": {
+      "part": "air",
+      "select": "faces_of:e1"
+    }
+  },
+  "studies": [
+    "studies/solenoid-b.json"
+  ]
+}

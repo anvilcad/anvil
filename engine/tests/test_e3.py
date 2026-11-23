@@ -204,3 +204,44 @@ def test_skin_depth_complex(tmp_path):
     assert set(res["fields"]) == {"A.re", "A.im", "A.abs"}
     assert np.abs(got - exact).max() < 0.01
     assert {"re", "im", "abs", "phase"} <= set(res["scalars"]["A_tip"])
+
+
+def _solenoid(tmp_path, box="140 mm", h="12 mm"):
+    import shutil
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    from anvil_engine.study import StudyRun
+    src = pathlib.Path(__file__).resolve().parents[1] / "examples" / "solenoid"
+    dst = tmp_path / "solenoid"
+    shutil.copytree(src, dst)
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p.open(str(dst / "solenoid.anvil.json"))
+    if box != "80 mm":
+        p.param_set("box_w", box); p.param_set("box_h", "260 mm"); p.param_set("z0", "80 mm")
+    sd = json.loads(json.dumps(p.studies["solenoid-b"]))
+    sd["solver"]["mesh_size"] = h
+    r = StudyRun(p, sd)
+    return r, r.solve()
+
+
+def test_solenoid_b_field(tmp_path):
+    """Magnetostatic A-formulation (Nedelec), 1000 A-turns over 100 mm: B averaged over the core vs
+    the exact current-loop (Biot-Savart) volume mean 11.427 mT; the box truncation is the main error."""
+    r, res = _solenoid(tmp_path)
+    B = res["scalars"]["B_core"]["value"]
+    exact = 11.427258246295269
+    ch = {c["name"]: c for c in res["checks"]}
+    record("solenoid_B", B_core_mT=B, exact_mT=exact, rel_err=(B - exact) / exact, box="140 mm", mesh="12 mm",
+           dofs=res["resources"]["dofs"], gauge=ch["energy_balance"]["detail"][:120])
+    assert abs(B - exact) / exact < 0.03
+    assert ch["energy_balance"]["status"] == "pass"
+
+
+def test_curl_independent_of_gauge(tmp_path, monkeypatch):
+    vals = []
+    for g in ("1e-8", "1e-12"):
+        monkeypatch.setenv("ANVIL_GAUGE_FACTOR", g)
+        r, res = _solenoid(tmp_path / g, box="80 mm", h="12 mm")
+        vals.append(res["scalars"]["B_core"]["value"])
+    record("solenoid_gauge", B_eps_1e8=vals[0], B_eps_1e12=vals[1], rel_diff=abs(vals[0] - vals[1]) / vals[0])
+    assert abs(vals[0] - vals[1]) / vals[0] < 1e-6

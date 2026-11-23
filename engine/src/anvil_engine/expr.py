@@ -37,7 +37,7 @@ class NotSupported(StudyError):
         super().__init__(f"not supported in v0: {message}", "not_supported", where)
 
 
-OPS = ("dt", "grad", "div", "laplacian", "dot", "sym_grad", "tr", "integral", "vec")
+OPS = ("dt", "grad", "div", "laplacian", "dot", "sym_grad", "tr", "integral", "vec", "curl", "cross")
 OPF = {name: sp.Function(name) for name in OPS}
 IDENT = sp.Symbol("I")  # identity tensor; NOT the imaginary unit
 MATH = {
@@ -49,7 +49,7 @@ MATH = {
 COORDS = {"x": sp.Symbol("x"), "y": sp.Symbol("y"), "z": sp.Symbol("z"), "t": sp.Symbol("t")}
 NORMAL = sp.Symbol("n")  # outward unit normal, boundary expressions only
 REGION_PREFIX = "__region_"
-RESERVED = set(OPS) | set(MATH) | set(COORDS) | {"I", "n", "j", "volume", "area", "length", "mean",
+RESERVED = set(OPS) | set(MATH) | set(COORDS) | {"I", "n", "j", "inside", "volume", "area", "length", "mean",
                                                  "equilibrium_T", "equilibrium_p", "equilibrium_X", "flux"}
 _PY_KEYWORDS = {"lambda", "in", "is", "as", "if", "or", "and", "not", "for", "def", "del", "from", "with", "pass"}
 
@@ -168,6 +168,18 @@ def _replace_chem(text: str, calls: dict) -> str:
     return _CHEM_DOT.sub(lambda mt: f"{mt.group(1)}__{mt.group(2)}", text)
 
 
+INSIDE_PREFIX = "__in_"
+_INSIDE = re.compile(r"\binside\(\s*([A-Za-z_][\w\-]*)\s*\)")
+
+
+def inside_symbol(part: str) -> str:
+    return INSIDE_PREFIX + part.replace("-", "__dash__")
+
+
+def inside_part(sym: str) -> str:
+    return sym[len(INSIDE_PREFIX):].replace("__dash__", "-")
+
+
 FLUX_PREFIX = "__flux_"
 _FLUX = re.compile(r"\bflux\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_][\w.\-]*)\s*\)")
 
@@ -203,7 +215,8 @@ def parse(text: str, where: str = "") -> Parsed:
     geo: dict[str, tuple[str, str]] = {}
     chem: dict = {}
     fl: dict = {}
-    t = _replace_geo(_rewrite_mean(_replace_flux(_replace_chem(_replace_brackets(text), chem), fl)), geo)
+    t = _INSIDE.sub(lambda m: inside_symbol(m.group(1)), text)
+    t = _replace_geo(_rewrite_mean(_replace_flux(_replace_chem(_replace_brackets(t), chem), fl)), geo)
     t = _replace_integral_regions(t, regions)
     t = t.replace("^", "**")
     for kw in _PY_KEYWORDS:
@@ -246,6 +259,7 @@ class Sym:
     value: Any = None  # SI magnitude (float or np.ndarray) for known symbols
     source: str | None = None
     region: str | None = None
+    space: str = "h1"  # h1 | hcurl (fields)
 
     @property
     def dim(self):
@@ -352,6 +366,18 @@ def check(e: sp.Expr, symtab: dict[str, Sym], where: str, region_dims: dict[str,
                 if not a.shape or not b.shape:
                     raise StudyError(f"dot of a scalar: {e}", where=where)
                 return DS(a.d * b.d, a.shape[:-1] + b.shape[1:])
+            if name == "curl":
+                r = rec(e.args[0])
+                if r.shape != (3,):
+                    raise StudyError(f"curl needs a vector: {e}", where=where)
+                return DS(r.d / LEN, (3,))
+            if name == "cross":
+                if len(e.args) != 2:
+                    raise StudyError(f"cross takes two arguments: {e}", where=where)
+                a, b = rec(e.args[0]), rec(e.args[1])
+                if a.shape != (3,) or b.shape != (3,):
+                    raise StudyError(f"cross needs two vectors: {e}", where=where)
+                return DS(a.d * b.d, (3,))
             if name == "vec":
                 if len(e.args) != 3:
                     raise StudyError(f"a vector literal has 3 components: {e}", where=where)

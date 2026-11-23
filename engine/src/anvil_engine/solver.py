@@ -121,7 +121,8 @@ class SolveLog:
 class Factor:
     """solve(b) for one matrix, direct or AMG-preconditioned Krylov."""
 
-    def __init__(self, A, log: SolveLog, mesh_h: float | None = None, near_null: np.ndarray | None = None):
+    def __init__(self, A, log: SolveLog, mesh_h: float | None = None, near_null: np.ndarray | None = None,
+                 hcurl: bool = False):
         A = spa.csr_matrix(A)
         n, nnz = A.shape[0], A.nnz
         self.n = n
@@ -133,6 +134,14 @@ class Factor:
         ed, ea = est_direct(n, nnz), est_amg(n, nnz)
         forced = os.environ.get("ANVIL_SOLVER", "").lower()  # direct | amg (tests, benchmarks)
         cplx = np.iscomplexobj(A.data)
+        if hcurl:
+            # plain AMG does not handle the curl-curl null space (gradients): it
+            # stalled at 3e-3 after 500 CG iterations on a solenoid. Direct when
+            # it fits the budget; an auxiliary-space (Hiptmair-Xu) AMG is not built.
+            if ed > avail:
+                raise StudyError(_budget_message(n, ed, ed, avail, mesh_h) +
+                                 "; H(curl) fields need the direct solver (no curl-curl AMG yet)", "budget")
+            forced = "direct"
         if cplx and ed <= avail:
             # complex systems: direct only for now (pyamg's complex path is not validated here)
             forced = "direct"

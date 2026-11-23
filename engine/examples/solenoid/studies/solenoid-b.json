@@ -1,0 +1,80 @@
+{
+  "id": "solenoid-b",
+  "question": "Magnetic flux density inside a finite solenoid (1000 ampere-turns over 100 mm), magnetostatic A-formulation",
+  "parameters": {
+    "NI": "1000 A"
+  },
+  "constants": [
+    {
+      "name": "mu0",
+      "value": "1.25663706212e-6 H/m",
+      "source": "CODATA 2018"
+    }
+  ],
+  "definitions": [
+    {
+      "name": "J0",
+      "expr": "NI/(coil_h*(r_out - r_in))"
+    },
+    {
+      "name": "Jphi",
+      "expr": "inside(coil)*J0*[-y, x, 0]/sqrt(x**2 + y**2)"
+    }
+  ],
+  "quantities": [
+    {
+      "name": "A",
+      "kind": "field",
+      "unit": "T*m",
+      "region": [
+        "air",
+        "coil",
+        "core"
+      ],
+      "space": "hcurl"
+    },
+    {
+      "name": "B_core",
+      "kind": "scalar",
+      "unit": "mT"
+    }
+  ],
+  "equations": [
+    {
+      "id": "magnetostatic",
+      "kind": "pde",
+      "region": [
+        "air",
+        "coil",
+        "core"
+      ],
+      "expr": "curl(curl(A)/mu0) = Jphi"
+    },
+    {
+      "id": "b",
+      "kind": "algebraic",
+      "expr": "B_core = mean(dot(curl(A), e_z), core)"
+    }
+  ],
+  "boundary_conditions": [
+    {
+      "equation": "magnetostatic",
+      "on": "air.outer",
+      "type": "tangential",
+      "expr": "0"
+    }
+  ],
+  "solver": {
+    "mesh_size": "12 mm"
+  },
+  "outputs": [
+    {
+      "quantity": "B_core",
+      "viz": "value"
+    }
+  ],
+  "checks": [
+    "units",
+    "energy_balance"
+  ]
+}

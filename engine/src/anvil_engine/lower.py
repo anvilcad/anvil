@@ -89,6 +89,7 @@ class LF:
     const: np.ndarray
     coef: dict = field(default_factory=dict)  # atom -> array(shape)
     divs: list = field(default_factory=list)  # (s scalar expr, LF of shape+(3,))
+    curls: list = field(default_factory=list)  # (s scalar expr, LF of shape (3,)): s*curl(F), integrated by parts
 
     @staticmethod
     def known(arr) -> "LF":
@@ -97,14 +98,14 @@ class LF:
 
     @property
     def is_known(self) -> bool:
-        return not self.coef and not self.divs
+        return not self.coef and not self.divs and not self.curls
 
     @property
     def atoms(self) -> set:
         return set(self.coef)
 
     def has_derivs(self) -> bool:
-        return any(a[0] not in ("u", "o") for a in self.coef) or bool(self.divs)
+        return any(a[0] not in ("u", "o") for a in self.coef) or bool(self.divs) or bool(self.curls)
 
     def __add__(self, o: "LF") -> "LF":
         if self.shape != o.shape:
@@ -112,27 +113,27 @@ class LF:
         coef = {k: v.copy() for k, v in self.coef.items()}
         for k, v in o.coef.items():
             coef[k] = _add(coef[k], v) if k in coef else v
-        return LF(self.shape, _add(self.const, o.const), coef, self.divs + o.divs)
+        return LF(self.shape, _add(self.const, o.const), coef, self.divs + o.divs, self.curls + o.curls)
 
     def scale(self, s) -> "LF":
         """Multiply by a known scalar expression s."""
         return LF(self.shape, _map(self.const, lambda v: s * v),
                   {k: _map(v, lambda q: s * q) for k, v in self.coef.items()},
-                  [(s * m, F) for m, F in self.divs])
+                  [(s * m, F) for m, F in self.divs], [(s * m, F) for m, F in self.curls])
 
     def mul_known_array(self, a: np.ndarray) -> "LF":
         if a.shape == ():
             return self.scale(a[()])
-        if self.divs:
-            raise NotSupported("a non-scalar coefficient multiplying div(...)")
+        if self.divs or self.curls:
+            raise NotSupported("a non-scalar coefficient multiplying div(...) or curl(...)")
         if self.shape != ():
             raise StudyError("product of two non-scalars; use dot()")
         return LF(a.shape, _mul_arr(a, self.const), {k: _mul_arr(a, v) for k, v in self.coef.items()})
 
     def contract(self, a: np.ndarray, left: bool) -> "LF":
         """dot(a, self) if left else dot(self, a); a is known."""
-        if self.divs:
-            raise NotSupported("dot() of an expression containing div(...)")
+        if self.divs or self.curls:
+            raise NotSupported("dot() of an expression containing div(...) or curl(...)")
         f = (lambda v: np.tensordot(a, v, axes=([a.ndim - 1], [0]))) if left else \
             (lambda v: np.tensordot(v, a, axes=([v.ndim - 1], [0])))
         c = f(self.const)
@@ -156,7 +157,8 @@ class LF:
             if not all(q == 0 for q in v.flat):
                 coef[k] = v
         return LF(self.shape, _map(self.const, sp.expand), coef,
-                  [(sp.expand(m), F.simplified()) for m, F in self.divs if sp.expand(m) != 0])
+                  [(sp.expand(m), F.simplified()) for m, F in self.divs if sp.expand(m) != 0],
+                  [(sp.expand(m), F.simplified()) for m, F in self.curls if sp.expand(m) != 0])
 
 
 def _obj(v) -> np.ndarray:
@@ -190,6 +192,7 @@ class Lowerer:
         self.kf = {n: field_symbols(n, 1 if s.shape == () else s.shape[0])
                    for n, s in symtab.items() if s.role == "field" and n != unknown}
         u = symtab[unknown]
+        self.space = getattr(u, "space", "h1")
         self.ushape = u.shape
         self.ncomp = 1 if u.shape == () else u.shape[0]
         # nonlinear mode: the unknown is carried as state symbols, so a whole
@@ -349,7 +352,64 @@ class Lowerer:
             coef[("dt", *idx)] = c
         return LF(f.shape, _map(f.const, lambda v: sp.diff(v, T)), coef)
 
+    def op_curl(self, e) -> LF:
+        """curl of a known vector: symbolic. curl(k*A) of an H(curl) unknown:
+        curl atoms. curl(F) with F holding curl atoms: kept whole and
+        integrated by parts (int v.curl F = int F.curl v + oint (n x F).v)."""
+        F = self._lower(e.args[0])
+        if F.shape != (3,):
+            raise StudyError(f"curl needs a vector: {e}")
+        if F.divs or F.curls:
+            raise NotSupported(f"curl of an expression containing div/curl: {e}")
+        if F.is_known:
+            c = np.empty((3,), dtype=object)
+            for i in range(3):
+                j, k = (i + 1) % 3, (i + 2) % 3
+                c[i] = self._dx(F.const[k], j) - self._dx(F.const[j], k)
+            return LF.known(c)
+        if self.space != "hcurl":
+            raise NotSupported(f"curl of the unknown {self.unknown!r}: declare it \"space\": \"hcurl\"")
+        if any(k[0] == "c" for k in F.coef):
+            return LF((3,), _zeros((3,)), {}, [], [(sp.Integer(1), F)])
+        # F = sum_k coef[u_k] u_k with coef = kappa * e_k (a scalar, constant in space)
+        kappa = None
+        for i in range(3):
+            c = F.coef.get(("u", i))
+            if c is None:
+                raise NotSupported(f"curl of a non-isotropic multiple of {self.unknown!r}: {e}")
+            for m in range(3):
+                want = c[i] if m == i else 0
+                if sp.simplify(c[m] - want) != 0:
+                    raise NotSupported(f"curl of a non-isotropic multiple of {self.unknown!r}: {e}")
+            kappa = c[i] if kappa is None else kappa
+            if sp.simplify(c[i] - kappa) != 0 or any(sp.sympify(c[i]).has(x) for x in XYZ):
+                raise NotSupported(f"curl of a spatially varying multiple of {self.unknown!r}: {e}")
+        cst = np.empty((3,), dtype=object)
+        for i in range(3):
+            j, k = (i + 1) % 3, (i + 2) % 3
+            cst[i] = self._dx(F.const[k], j) - self._dx(F.const[j], k)
+        coef = {}
+        for i in range(3):
+            arr = _zeros((3,))
+            arr[i] = kappa
+            coef[("c", i)] = arr
+        return LF((3,), cst, coef)
+
+    def op_cross(self, e) -> LF:
+        a, b = self._lower(e.args[0]), self._lower(e.args[1])
+        if not (a.is_known and b.is_known):
+            raise NotSupported(f"cross() involving the unknown: {e}")
+        c = np.empty((3,), dtype=object)
+        for i in range(3):
+            j, k = (i + 1) % 3, (i + 2) % 3
+            c[i] = a.const[j] * b.const[k] - a.const[k] * b.const[j]
+        return LF.known(c)
+
     def op_grad(self, e) -> LF:
+        if self.space == "hcurl":
+            f0 = self._lower(e.args[0])
+            if not f0.is_known:
+                raise NotSupported(f"grad of the H(curl) field {self.unknown!r}; use curl")
         f = self._lower(e.args[0])
         if f.has_derivs():
             raise NotSupported(f"second derivative outside div(): {e} (write div(grad(...)) or laplacian)")
@@ -476,6 +536,8 @@ def compile_pde(residual, symtab: dict[str, Sym], unknown: str, where: str) -> C
 def _compile_nonlinear(residual, symtab, unknown, where) -> Compiled:
     """R(u) as expressions of state symbols. vol.const is the full residual
     integrand, vol.coef its Jacobian; each div term's F likewise."""
+    if getattr(symtab[unknown], "space", "h1") == "hcurl":
+        raise NotSupported(f"a nonlinear equation for the H(curl) field {unknown!r}", where=where)
     L = Lowerer(symtab, unknown, where, nl=True)
     R = L.lower(residual)
     if R.shape != L.ushape:
@@ -503,11 +565,11 @@ def _compile_linear(residual, symtab: dict[str, Sym], unknown: str, where: str) 
     R = L.lower(residual)
     if R.shape != L.ushape:
         raise StudyError(f"equation is a {R.shape or 'scalar'} but {unknown!r} has shape {L.ushape or 'scalar'}", where=where)
-    if not R.coef and not R.divs:
+    if not R.coef and not R.divs and not R.curls:
         raise StudyError(f"equation does not involve {unknown!r}", where=where)
     has_dt = any(k[0] == "dt" for k in R.coef)
     exprs = list(R.const.flat) + [v for c in R.coef.values() for v in c.flat]
-    for m, F in R.divs:
+    for m, F in list(R.divs) + list(R.curls):
         exprs += [m] + list(F.const.flat) + [v for c in F.coef.values() for v in c.flat]
     depends_t = any(sp.sympify(v).has(T) for v in exprs)
     used = tuple(n for n, (vs, gs) in L.kf.items()

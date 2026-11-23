@@ -60,6 +60,14 @@ def numeval(e, w, env: dict, field, fdat, normal=None, t: float = 0.0):
                 if not (a.free_symbols & {sp.Symbol(f) for f in fmap}):
                     return np.zeros(np.shape(rec(a))[:-len(qshape)] + (3,) + qshape) if a.free_symbols else np.zeros((3,) + qshape)
                 raise NotSupported(f"grad of a compound expression in post-processing: {e}")
+            if name == "curl":
+                a = e.args[0]
+                if isinstance(a, sp.Symbol) and a.name in fmap and hasattr(fmap[a.name], "curl"):
+                    return fmap[a.name].curl
+                raise NotSupported(f"curl of a compound expression in post-processing: {e}")
+            if name == "cross":
+                a, b = rec(e.args[0]), rec(e.args[1])
+                return np.stack([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]])
             if name == "sym_grad":
                 g = rec(sp.Function("grad")(e.args[0]))
                 return 0.5 * (g + np.swapaxes(g, 0, 1))

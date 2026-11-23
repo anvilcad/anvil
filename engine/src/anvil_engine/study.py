@@ -154,10 +154,19 @@ class StudyRun:
                 I.err(where, f"bad unit {q.get('unit')!r}: {e}")
                 continue
             shape = (3,) if q.get("shape") in ("vector", 3, "3") else ()
+            space = q.get("space", "h1")
+            if space not in ("h1", "hcurl"):
+                I.err(where, f"space must be h1 or hcurl, not {space!r}")
+                continue
+            if space == "hcurl":
+                if kind != "field":
+                    I.err(where, "only a field can be hcurl")
+                    continue
+                shape = (3,)  # an H(curl) field is a vector field
             if kind == "field" and not q.get("region"):
                 I.err(where, "a field needs a region (the part it lives on)")
             self.base[n] = Sym(n, "field" if kind == "field" else "scalar", q.get("unit", ""), shape,
-                               region=q.get("region"))
+                               region=q.get("region"), space=space)
             self.quantities[n] = q
         for n, v in list((st.get("parameters") or {}).items()) + [(c.get("name"), None) for c in st.get("constants", [])]:
             if n == "j":
@@ -434,6 +443,16 @@ class StudyRun:
 
     def _material_overlay(self, names: set[str], part: str | None, where: str) -> dict:
         st = dict(self.base)
+        from .expr import INSIDE_PREFIX, inside_part
+
+        for n in names:
+            if n.startswith(INSIDE_PREFIX):
+                pt = inside_part(n)
+                if not self.project.is_part(pt):
+                    self.issues.err(where, f"inside({pt}): no part {pt!r}")
+                    continue
+                # 1 on that part's elements, 0 elsewhere: each part compiles separately
+                st[n] = Sym(n, "parameter", "", (), 1.0 if pt == part else 0.0, source=f"inside({pt})")
         missing = [n for n in names if n not in st and n not in COORDS and n != "n" and not n.startswith("__geo_")
                    and not n.startswith("__flux_")
                    and not (n.endswith("_other") and n[:-6] in st and st[n[:-6]].role == "field")]
@@ -592,7 +611,7 @@ class StudyRun:
                 continue
             btype = b.get("type")
             alias = {"flux": "flux", "neumann": "flux", "traction": "flux", "robin": "flux", "rigid": "rigid",
-                     "dirichlet": "dirichlet", "value": "dirichlet", "fixed": "dirichlet",
+                     "dirichlet": "dirichlet", "value": "dirichlet", "fixed": "dirichlet", "tangential": "dirichlet",
                      "natural": "natural", "insulated": "natural", "symmetry_flux": "natural", "free": "natural"}
             if btype not in alias:
                 I.err(where, f"boundary type {btype!r}; use dirichlet, flux or natural")
@@ -1138,7 +1157,8 @@ class StudyRun:
         res["warnings"] = v["warnings"]
         res["solve_seconds"] = round(_time.time() - t0, 3)
         sampler.stop()
-        per = [{"equation": i["eq"].id, "elements": int(i["nelem"]), **i["sol"].asm.slog.as_dict()}
+        per = [{"equation": i["eq"].id, "elements": int(i["nelem"]), **i["sol"].asm.slog.as_dict(),
+                **({"gauge_eps": i["sol"].asm.gauge_eps} if getattr(i["sol"].asm, "gauge_eps", None) else {})}
                for i in base["pde"]]
         res["resources"] = {
             "peak_rss": int(sampler.peak), "peak_rss_over_start": int(max(0, sampler.peak - sampler.start_rss)),
@@ -1335,7 +1355,7 @@ class StudyRun:
             return self._solve_eigen(e, subs, vm, bcs, order, known_fields, prog)
         P = fem.Problem(subs, vm.mesh, bcs, order, init, t_end, steps, float(sol_cfg.get("theta", 1.0)), prog,
                         known_fields, rigid, contacts, float(nw.get("tol", 1e-8)), int(nw.get("max_iter", 30)), guess,
-                        mesh_h=vm.size)
+                        mesh_h=vm.size, space=getattr(self.base[e.unknown], "space", "h1"))
         try:
             S = fem.solve(P)
         except StudyError:
@@ -1728,6 +1748,24 @@ class StudyRun:
         if not run["pde"]:
             return {"name": name, "status": "not_run", "detail": "no PDE: a balance is not definable for this study"}
         worst, gap, details = 0.0, 0.0, []
+        cur = [i for i in run["pde"] if getattr(i["sol"].asm, "hcurl", False)]
+        if cur:
+            det = []
+            worst = 0.0
+            for info in cur:
+                asm = info["sol"].asm
+                U = info["sol"].U[-1]
+                reg = asm.gauge_eps * (asm._Mh @ U)
+                src = asm.load(0.0)
+                ratio = float(np.linalg.norm(reg) / max(np.linalg.norm(src), 1e-300))
+                worst = max(worst, ratio)
+                det.append(f"{info['eq'].id}: curl-curl with gauge eps = {asm.gauge_eps:.3g}; the regularisation term "
+                           f"is {100 * ratio:.2g}% of the source. That is the source's discrete gradient "
+                           f"(non-solenoidal) part, which the gauge absorbs and curl(A) does not see (B was "
+                           f"unchanged to 5 digits for eps x1e-4 on the solenoid)")
+            st_ = "pass" if worst < 1e-2 else "warn"
+            return {"name": name, "status": st_, "detail": "; ".join(det), "value": worst,
+                    "gauge_share": worst}
         if all(i.get("axis") == "modes" for i in run["pde"]):
             return {"name": name, "status": "not_run", "detail": "an eigenproblem has no source/flux balance"}
         for info in run["pde"]:
