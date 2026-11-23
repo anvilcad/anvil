@@ -590,6 +590,13 @@ profile. It may also be an edge ref. Both keep the axis parametric.
 `project.get` per part. The UI ghosts or hides it. The tool part keeps its
 own history and stays editable; editing it rebuilds the target.
 
+**Part build order.**
+- Parts build in dependency order (boolean tools and cross-part refs
+  first), not document order.
+- A dependency cycle is a `geometry` error naming the parts.
+- `project.changed.parts` lists every part whose geometry or
+  `consumed_by` changed, including tool parts.
+
 **Cross-part measure.**
 `geometry.measure {a: {part, face?|edge?}, b: {part, face?|edge?}}` →
 `{distance, points: [pa, pb], angle?}`. `distance` is the minimum distance
@@ -643,3 +650,4 @@ vectors. Measured on the torch, P2 cost 4.2x the time and moved T_max by
 - v0 r18 (2026-11-23): section 17 default-row fallback aligned with the engine (newest non-seed, then newest seed), condition match first.
 - v0 r19 (2026-11-23): section 18, edges with stable refs, revolve about sketch lines/edges, boolean consumed_by, cross-part measure (CR-10, app builder).
 - v0 r20 (2026-11-23): stated conditions syntax (section 17); flux() and the gradient-integral lint (section 19, CR-11).
+- v0 r21 (2026-11-23): parts build in dependency order; project.changed names tool parts too.
