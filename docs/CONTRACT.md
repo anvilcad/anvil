@@ -454,6 +454,95 @@ agent edits between a user's edit and its undo.
 last `project.save`/`open`, or null if never saved. Dirty means
 `revision != saved_revision`. `project.changed` carries `revision`.
 
+## 16. Multi-part domains, coupling, nonlinear terms, chemistry (CR-9, accepted 2026-11-23)
+
+**Multi-part domains.** An equation's `region` and a field's `region` may be
+a list of parts, e.g. `"region": ["nozzle", "body"]`.
+- Material symbols resolve per part, so coefficients are piecewise. A
+  symbol missing on any of the parts fails `validate` and names that part.
+- The engine meshes the parts conformally. Touching faces become internal
+  interfaces with **perfect contact by default**: u and the flux are
+  continuous.
+- Boundary conditions apply to external faces only. A boundary condition
+  on an interface face is a `validate` error.
+- Parts that do not touch are separate components of the same PDE.
+
+Optional study list `interfaces`:
+
+```json
+"interfaces": [{"equation": "heat", "between": ["nozzle.base", "body.top"],
+                "type": "contact", "expr": "h_c*(T_other - T)"}]
+```
+
+`expr` is the flux **into this side**, with the same convention as a flux
+boundary condition (section 12). `T` is this side's value and `T_other` is
+the other side's (in general `<field>_other`). A gap with no conduction is
+contact with `h_c = 0`; there is no separate type.
+
+**Coupling between equations.** A field solved by one equation may appear in
+another equation. There is no new grammar for this.
+- The engine orders the solves by dependency and solves them in sequence.
+- Which field a PDE solves for is found by matching, as for algebraic
+  equations. An optional `"solve_for": "<field>"` on the equation resolves
+  ambiguity.
+- Results carry `"order": [equation ids in solve order]`.
+- A steady PDE fed by a transient field is solved quasi-statically at every
+  saved time of that field.
+- A two-way loop is `not_supported` until Picard iteration lands.
+
+**Nonlinear terms.** Terms nonlinear in the unknown are solved by Newton,
+with the symbolic Jacobian of the residual with respect to u and grad u.
+Examples are `k(T)` inside `div`, `T**4` in a flux condition, and
+`exp(-Ea/(R*T))` sources.
+- Optional solver options: `"solver": {"newton": {"tol": 1e-8, "max_iter": 30}}`.
+- Non-convergence is an error of kind `solver` carrying the residual
+  history. It is never a silent result.
+
+**Definitions.** Optional study list
+`"definitions": [{"name": "eps", "expr": "sym_grad(u)"}, {"name": "sigma", "expr": "lam*tr(eps)*I + 2*mu*eps"}]`.
+- Named sub-expressions are inlined before checking. They may not recurse,
+  and a definition may use earlier ones.
+- They are part of the study the UI shows; the app displays them.
+
+**Rigid-body boundary type.** `"type": "rigid"` on a vector-field
+equation, with no `on` and no `expr`, removes the rigid-body modes of a body
+that has no dirichlet support. It does this without adding stress.
+
+**Measures and means.**
+- `area(region)`, `volume(part)` and `length(region)` (r12) are exact
+  B-rep values.
+- `integral(f, region)` runs over the mesh. The two therefore differ by
+  the discretisation: a meshed circle is a polygon.
+- `mean(f, region)` = `integral(f, region) / integral(1, region)` on the
+  same mesh. Use it for averages.
+- `integral()` of an expression with no field (e.g. `integral(1, region)`)
+  is supported. It is the mesh measure.
+
+**Chemistry.** Cantera is a data and kinetics library, like the materials
+database, not a domain module.
+- Quantity kind `mixture`:
+
+  ```json
+  {"name": "gas", "kind": "mixture", "mechanism": "gri30.yaml",
+   "composition": "C3H8:1, O2:5, N2:18.8", "basis": "mole",
+   "T": "298.15 K", "p": "1 atm"}
+  ```
+
+  `basis` is `mole` (the default) or `mass`. `T`, `p` and composition
+  amounts may be expressions over parameters.
+- An unknown species, or a name that is ambiguous across the mechanism's
+  species, fails `validate` and lists the candidates.
+- Equilibrium is available as expression functions: `equilibrium_T(gas, HP)`,
+  `equilibrium_X(gas, HP, CO2)`, also for `TP`, `UV` and `SP`. For example,
+  `T_ad = equilibrium_T(gas, HP)` is an ordinary algebraic equation.
+- Kinetics use a new equation kind `reactor`:
+  `{"id": "burn", "kind": "reactor", "mixture": "gas", "model": "const_pressure" | "const_volume"}`.
+  It integrates the mechanism's species ODEs over the study time and
+  exposes the series `gas.T`, `gas.p` and `gas.X_<species>`, which other
+  equations may use like any scalar series.
+- Results name the mechanism file and the Cantera version.
+- v1 accepts Cantera's bundled mechanisms only.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -471,3 +560,4 @@ last `project.save`/`open`, or null if never saved. Dirty means
 - v0 r12 (2026-11-23): volume/area/length measures in expressions; no hard-coded measurements.
 - v0 r13 (2026-11-23): section 15: study.section, engine-side history and undo, engine.hello, saved_revision (CR-8).
 - v0 r14 (2026-11-23): section 11: structured proposals on agent.done.final (calls, study_patch, research), agent.reject, event and final shapes (CR-ba-2).
+- v0 r15 (2026-11-23): section 16: multi-part domains and interfaces, sequential coupling, Newton for nonlinear terms, definitions, rigid, mean(), mixture/reactor chemistry (CR-9).
