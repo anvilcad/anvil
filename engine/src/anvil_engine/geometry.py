@@ -261,6 +261,8 @@ class PartBuilder:
         fn(feat, fid)
         if self.body is not None and self.body is not before:
             self.body = _single_solid(self.body)
+            if op == "transform":
+                return  # moves faces, creates none; candidates were moved along
             # generic fallback: faces new to this feature not claimed by a role
             self._claim_new(before, fid)
 
@@ -488,7 +490,9 @@ class PartBuilder:
         for ref in feat.get("open", []):
             open_faces.extend(self.resolve_faces(ref))
         try:
-            self.body = b_offset(self.body, amount=-abs(t), openings=open_faces, kind="intersection")
+            from build123d import Kind
+
+            self.body = b_offset(self.body, amount=-abs(t), openings=open_faces, kind=Kind.INTERSECTION)
         except Exception as e:
             raise GeometryError(f"{fid}: shell failed ({e})") from e
 

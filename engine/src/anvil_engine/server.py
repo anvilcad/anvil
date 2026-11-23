@@ -1,0 +1,362 @@
+"""JSON-RPC 2.0 over WebSocket (contract sections 6, 9, 10)."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import json
+import logging
+import sys
+import threading
+import traceback
+from typing import Any
+
+import websockets
+
+from . import geometry as G
+from .expr import StudyError
+from .materials import MaterialsDB, prop_si
+from .project import Project
+
+log = logging.getLogger("anvil-engine")
+
+
+class RpcError(Exception):
+    def __init__(self, message: str, kind: str = "validation", code: int = -32000, data: dict | None = None):
+        super().__init__(message)
+        self.kind, self.code, self.data = kind, code, data or {}
+
+
+class Engine:
+    def __init__(self, project: Project):
+        self.p = project
+        self.clients: set = set()
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.ui_state: dict = {"selection": [], "camera": None}
+        self.solving: dict[str, threading.Thread] = {}
+
+    # ---------------------------------------------------------------- notify
+    def notify(self, method: str, params: dict):
+        msg = json.dumps({"jsonrpc": "2.0", "method": method, "params": params})
+        if self.loop is None:
+            return
+        for ws in list(self.clients):
+            asyncio.run_coroutine_threadsafe(_send(ws, msg), self.loop)
+
+    def changed(self, reason: str, parts: list[str] | None = None):
+        self.notify("project.changed", {"parts": parts if parts is not None else [p["id"] for p in self.p.doc["parts"]],
+                                        "reason": reason})
+
+    # ---------------------------------------------------------------- methods
+    def m_project_new(self, name: str = "untitled"):
+        self.p.new(name)
+        self.changed("part")
+        return self.p.get()
+
+    def m_project_open(self, path: str):
+        try:
+            self.p.open(path)
+        except FileNotFoundError as e:
+            raise RpcError(f"no such file: {path}") from e
+        except json.JSONDecodeError as e:
+            raise RpcError(f"{path} is not JSON: {e}") from e
+        self.changed("part")
+        return self.p.get()
+
+    def m_project_save(self, path: str | None = None):
+        return {"path": self.p.save(path)}
+
+    def m_project_get(self):
+        return self.p.get()
+
+    def m_param_set(self, name: str, value):
+        r = self.p.param_set(name, value)
+        self.changed("param", r["parts"])
+        return {"ok": True, "stale_studies": sorted(self.p.stale)}
+
+    def m_feature_add(self, part: str, feature: dict, after: str | None = None):
+        r = self.p.feature_add(part, feature, after)
+        self.changed("feature", [part])
+        return r
+
+    def m_feature_update(self, part: str, id: str, patch: dict):
+        r = self.p.feature_update(part, id, patch)
+        self.changed("feature", [part])
+        return r
+
+    def m_feature_delete(self, part: str, id: str):
+        r = self.p.feature_delete(part, id)
+        self.changed("feature", [part])
+        return r
+
+    def m_part_add(self, id: str, material: str | None = None):
+        r = self.p.part_add(id, material)
+        self.changed("part", [id])
+        return r
+
+    def m_part_delete(self, id: str):
+        r = self.p.part_delete(id)
+        self.changed("part", [id])
+        return r
+
+    def m_part_set_material(self, id: str, material: str):
+        r = self.p.part_set_material(id, material)
+        self.changed("part", [id])
+        return r
+
+    def m_region_set(self, name: str, part: str, select: str | None = None):
+        r = self.p.region_set(name, part, select)
+        self.changed("region", [part])
+        return r
+
+    def m_region_list(self):
+        return {"regions": self.p.region_list()}
+
+    def m_geometry_tessellate(self, part: str, upto: str | None = None):
+        if upto is not None:
+            pd = self.p.part_doc(part)
+            others = {k: v.shape for k, v in self.p.built_all().items() if k != part}
+            b = G.build_part(pd, self.p.param_quantities(), others, upto=upto)
+        else:
+            b = self.p.built(part)
+        out = G.tessellate(b)
+        out["regions"] = self.p.regions_of(part) if upto is None else {}
+        return out
+
+    def m_geometry_pick(self, part: str, face_index: int):
+        return G.pick(self.p.built(part), int(face_index), self.p.regions_of(part))
+
+    def m_geometry_measure(self, part: str, faces: list[int] | None = None, region: str | None = None):
+        b = self.p.built(part)
+        mat = self.p.part_material(part)
+        rho = None
+        if mat:
+            rec = self.p.db.prop(mat, "rho")
+            rho = prop_si(rec) if rec else None
+        idx = faces
+        if region:
+            idx = self.p.region_faces(region, part)
+        return G.measure(b, rho, idx)
+
+    def m_study_put(self, study: dict):
+        r = self.p.study_put(study)
+        self.changed("study", [])
+        return r
+
+    def m_study_list(self):
+        return {"studies": [{"id": sid, "question": s.get("question"), "stale": sid in self.p.stale,
+                             "has_result": sid in self.p.results,
+                             "status": self.p.results.get(sid, {}).get("status")}
+                            for sid, s in self.p.studies.items()]}
+
+    def m_study_get(self, id: str):
+        if id not in self.p.studies:
+            raise RpcError(f"no study {id!r}")
+        return {"study": self.p.studies[id]}
+
+    def _run(self, id: str):
+        from .study import StudyRun
+
+        if id not in self.p.studies:
+            raise RpcError(f"no study {id!r}")
+        return StudyRun(self.p, self.p.studies[id])
+
+    def m_study_validate(self, id: str):
+        return self._run(id).validate()
+
+    def m_study_solve(self, id: str):
+        run = self._run(id)
+        v = run.validate()
+        if not v["valid"]:
+            raise RpcError(f"study {id!r} is invalid ({len(v['errors'])} errors)", "validation",
+                           data={"errors": v["errors"], "warnings": v["warnings"]})
+        if id in self.solving and self.solving[id].is_alive():
+            raise RpcError(f"study {id!r} is already solving", "solver")
+
+        def work():
+            from .study import StudyRun
+
+            try:
+                fresh = StudyRun(self.p, self.p.studies[id])
+                res = fresh.solve(lambda f, m: self.notify("study.progress", {"id": id, "fraction": round(f, 4),
+                                                                              "message": m}))
+                self.p.results[id] = res
+                self.p.blobs[id] = fresh.blobs
+                self.p.stale.discard(id)
+                self.notify("study.done", {"id": id, "status": res["status"]})
+            except StudyError as e:
+                self.p.results[id] = {"study": id, "status": "error", "error": e.to_dict(), "scalars": {},
+                                      "fields": {}, "checks": []}
+                self.notify("study.done", {"id": id, "status": "error", "error": e.to_dict()})
+            except Exception as e:
+                log.exception("solve %s", id)
+                err = {"kind": "internal", "message": f"{type(e).__name__}: {e}"}
+                self.p.results[id] = {"study": id, "status": "error", "error": err, "scalars": {}, "fields": {},
+                                      "checks": []}
+                self.notify("study.done", {"id": id, "status": "error", "error": err})
+
+        t = threading.Thread(target=work, name=f"solve-{id}", daemon=True)
+        self.solving[id] = t
+        t.start()
+        return {"id": id, "started": True}
+
+    def m_study_result(self, id: str):
+        if id not in self.p.results:
+            if id in self.solving and self.solving[id].is_alive():
+                raise RpcError(f"study {id!r} is still solving", "solver")
+            raise RpcError(f"study {id!r} has no result; call study.solve", "validation")
+        r = dict(self.p.results[id])
+        r["stale"] = id in self.p.stale
+        return r
+
+    def m_study_field(self, id: str, quantity: str):
+        b = self.p.blobs.get(id, {}).get(quantity)
+        if b is None:
+            raise RpcError(f"no field {quantity!r} in the result of {id!r}")
+        return {"data_b64": base64.b64encode(b).decode()}
+
+    def m_materials_get(self, id: str):
+        m = self.p.db.get(id)
+        if m is None:
+            raise RpcError(f"no material {id!r}")
+        return m
+
+    def m_materials_search(self, q: str = ""):
+        return {"results": self.p.db.search(q)}
+
+    def m_materials_put(self, record: dict):
+        try:
+            return self.p.db.put(record)
+        except ValueError as e:
+            raise RpcError(str(e)) from e
+
+    # ui.* forwarded to the UI
+    def _ui(self, command: str, args: dict):
+        self.notify("ui.command", {"command": command, "args": args})
+        return {"ok": True, "clients": len(self.clients)}
+
+    def m_ui_report(self, **kw):
+        self.ui_state.update(kw)
+        return {"ok": True}
+
+    def m_ui_state(self):
+        return self.ui_state
+
+    def m_engine_info(self):
+        return {"name": "anvil-engine", "contract_version": 0, "methods": sorted(METHODS)}
+
+
+METHODS: dict[str, str] = {}
+for _n in dir(Engine):
+    if _n.startswith("m_"):
+        METHODS[_n[2:].replace("_", ".", 1)] = _n
+for _ui in ("camera", "highlight", "select", "show_result"):
+    METHODS[f"ui.{_ui}"] = f"ui:{_ui}"
+
+
+async def _send(ws, msg):
+    try:
+        await ws.send(msg)
+    except Exception:
+        pass
+
+
+def _err(id_, code, message, kind, data=None):
+    d = {"kind": kind}
+    if data:
+        d.update(data)
+    return {"jsonrpc": "2.0", "id": id_, "error": {"code": code, "message": message, "data": d}}
+
+
+async def handle(engine: Engine, ws):
+    engine.clients.add(ws)
+    try:
+        async for raw in ws:
+            try:
+                req = json.loads(raw)
+            except json.JSONDecodeError:
+                await ws.send(json.dumps(_err(None, -32700, "parse error", "validation")))
+                continue
+            batch = req if isinstance(req, list) else [req]
+            outs = []
+            for r in batch:
+                out = await dispatch(engine, r)
+                if out is not None:
+                    outs.append(out)
+            if outs:
+                await ws.send(json.dumps(outs if isinstance(req, list) else outs[0]))
+    except websockets.ConnectionClosed:
+        pass
+    finally:
+        engine.clients.discard(ws)
+
+
+async def dispatch(engine: Engine, r: dict):
+    rid = r.get("id")
+    method = r.get("method")
+    params = r.get("params") or {}
+    if not isinstance(method, str):
+        return _err(rid, -32600, "invalid request", "validation")
+    target = METHODS.get(method)
+    if target is None:
+        return _err(rid, -32601, f"method not found: {method}", "not_supported")
+    try:
+        if target.startswith("ui:"):
+            res = engine._ui(target[3:], params if isinstance(params, dict) else {})
+        else:
+            fn = getattr(engine, target)
+            # geometry and studies are CPU bound; keep the socket loop responsive
+            if isinstance(params, list):
+                res = await asyncio.to_thread(fn, *params)
+            else:
+                res = await asyncio.to_thread(fn, **params)
+    except RpcError as e:
+        return _err(rid, e.code, str(e), e.kind, e.data)
+    except G.GeometryError as e:
+        return _err(rid, -32000, str(e), "geometry")
+    except StudyError as e:
+        return _err(rid, -32000, str(e), e.kind, {"where": e.where} if e.where else None)
+    except TypeError as e:
+        return _err(rid, -32602, f"bad params for {method}: {e}", "validation")
+    except Exception as e:
+        log.exception("internal error in %s", method)
+        return _err(rid, -32603, f"{type(e).__name__}: {e}", "internal", {"trace": traceback.format_exc()[-2000:]})
+    if rid is None:
+        return None
+    return {"jsonrpc": "2.0", "id": rid, "result": res}
+
+
+async def serve(host: str, port: int, project_path: str | None):
+    p = Project(MaterialsDB())
+    if project_path:
+        p.open(project_path)
+    engine = Engine(p)
+    engine.loop = asyncio.get_running_loop()
+    async with websockets.serve(lambda ws: handle(engine, ws), host, port, max_size=2 ** 28):
+        log.warning("anvil-engine listening on ws://%s:%d (materials %s)", host, port, p.db.path)
+        await asyncio.Future()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="anvil-engine", description="anvil physics/geometry engine")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("serve", help="run the JSON-RPC WebSocket server")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=7878)
+    s.add_argument("--project", help="open this *.anvil.json at start")
+    a = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stderr)
+    if a.cmd == "serve":
+        try:
+            asyncio.run(serve(a.host, a.port, a.project))
+        except KeyboardInterrupt:
+            return 0
+        except OSError as e:
+            print(f"anvil-engine: cannot listen on {a.host}:{a.port}: {e}", file=sys.stderr)
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,251 @@
+"""Materials database (sqlite) and Cantera species lookup."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+from pathlib import Path
+
+from .units import Q_, UnitError, si
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS properties (
+  material_id TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  property    TEXT NOT NULL,
+  value       REAL NOT NULL,
+  unit        TEXT NOT NULL,
+  conditions  TEXT NOT NULL DEFAULT '{}',
+  source      TEXT NOT NULL,
+  added_by    TEXT NOT NULL,
+  name        TEXT,
+  added_at    TEXT DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (material_id, property, conditions)
+);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+# Seed set. Sources were read by a lookup pass on 2026-11-23; anything that
+# could not be verified on a fetched page says so in its source string rather
+# than pretending to a citation. Imperial values were converted to SI.
+NBM_C360 = "NBM Metals C36000 datasheet, https://cdn.shopify.com/s/files/1/0704/4335/files/NBM-Metals-C36000.pdf (68 F; converted from imperial)"
+SMITH_304 = "Smith Metal 304/304L datasheet, https://www.smithmetal.com/pdf/stainless/304-304l-stainless.pdf"
+ASM_6061 = "Aerospace Specification Metals 6061-T6 datasheet (Aluminum Association typicals), https://www.aerospacemetals.com/wp-content/uploads/2023/06/Aluminum-6061-T6-6061-T651.pdf"
+NB_C110 = "National Bronze C11000 datasheet, https://www.nationalbronze.com/pdfs/C11000.pdf (68 F; converted from imperial)"
+INCROPERA_A4 = "Incropera et al., Fundamentals of Heat and Mass Transfer, Table A.4, air at 300 K (from memory of the table; not checked against a page)"
+INCROPERA_A1 = "Incropera et al., Fundamentals of Heat and Mass Transfer, Table A.1, AISI 304 at 300 K (from memory of the table; not checked against a page)"
+POWERTEC_ABS = "Powertec ABS technical page (generic MatWeb-style entry), https://portal.powertec.com.au/technical-library/manufacturing/materials/abs-plastic"
+UNVERIFIED = "UNVERIFIED typical handbook value; no fetched source confirmed it. Replace via research agent."
+
+RT = {"T": "293 K"}
+SEED = [
+    # brass C36000
+    ("brass-c360", "solid", "Free-cutting brass C36000", "rho", 8500, "kg/m**3", RT, NBM_C360),
+    ("brass-c360", "solid", None, "cp", 377, "J/(kg*K)", RT, NBM_C360),
+    ("brass-c360", "solid", None, "k", 116, "W/(m*K)", RT, NBM_C360),
+    ("brass-c360", "solid", None, "E", 96.5e9, "Pa", RT, NBM_C360),
+    ("brass-c360", "solid", None, "alpha", 20.5e-6, "1/K", {"T": "293-373 K"}, NBM_C360),
+    ("brass-c360", "solid", None, "nu", 0.31, "", RT, UNVERIFIED),
+    # stainless 304
+    ("steel-304", "solid", "Stainless steel AISI 304", "rho", 8000, "kg/m**3", RT, SMITH_304 + " (printed as '8.00 kg/m3', a unit typo for g/cm3)"),
+    ("steel-304", "solid", None, "k", 16.2, "W/(m*K)", RT, SMITH_304),
+    ("steel-304", "solid", None, "E", 193e9, "Pa", RT, SMITH_304),
+    ("steel-304", "solid", None, "alpha", 17.2e-6, "1/K", RT, SMITH_304),
+    ("steel-304", "solid", None, "cp", 477, "J/(kg*K)", {"T": "300 K"}, INCROPERA_A1),
+    ("steel-304", "solid", None, "nu", 0.29, "", RT, UNVERIFIED),
+    # aluminium 6061-T6
+    ("al-6061-t6", "solid", "Aluminium 6061-T6", "rho", 2700, "kg/m**3", RT, ASM_6061),
+    ("al-6061-t6", "solid", None, "cp", 896, "J/(kg*K)", RT, ASM_6061),
+    ("al-6061-t6", "solid", None, "k", 167, "W/(m*K)", {"T": "298 K"}, ASM_6061),
+    ("al-6061-t6", "solid", None, "E", 68.9e9, "Pa", RT, ASM_6061),
+    ("al-6061-t6", "solid", None, "nu", 0.33, "", RT, ASM_6061 + " ('estimated from trends in similar Al alloys')"),
+    ("al-6061-t6", "solid", None, "alpha", 23.6e-6, "1/K", {"T": "293-373 K"}, ASM_6061),
+    # copper C11000
+    ("copper-c110", "solid", "Copper C11000 (ETP)", "rho", 8910, "kg/m**3", RT, NB_C110),
+    ("copper-c110", "solid", None, "cp", 385, "J/(kg*K)", RT, NB_C110),
+    ("copper-c110", "solid", None, "k", 391, "W/(m*K)", RT, NB_C110),
+    ("copper-c110", "solid", None, "E", 117e9, "Pa", RT, NB_C110),
+    ("copper-c110", "solid", None, "alpha", 16.9e-6, "1/K", {"T": "293-373 K"}, NB_C110),
+    ("copper-c110", "solid", None, "nu", 0.34, "", RT, UNVERIFIED),
+    # air
+    ("air", "fluid", "Air, 1 atm", "rho", 1.1614, "kg/m**3", {"T": "300 K", "p": "1 atm"}, INCROPERA_A4),
+    ("air", "fluid", None, "cp", 1007, "J/(kg*K)", {"T": "300 K", "p": "1 atm"}, INCROPERA_A4),
+    ("air", "fluid", None, "k", 0.0263, "W/(m*K)", {"T": "300 K", "p": "1 atm"}, INCROPERA_A4),
+    ("air", "fluid", None, "mu", 184.6e-7, "Pa*s", {"T": "300 K", "p": "1 atm"}, INCROPERA_A4),
+    # ABS
+    ("abs", "solid", "ABS, generic injection moulded", "cp", 2050, "J/(kg*K)", {}, POWERTEC_ABS),
+    ("abs", "solid", None, "k", 0.158, "W/(m*K)", {}, POWERTEC_ABS),
+    ("abs", "solid", None, "E", 2.30e9, "Pa", {}, POWERTEC_ABS),
+    ("abs", "solid", None, "rho", 1050, "kg/m**3", {}, UNVERIFIED + " (grades span about 1030-1100)"),
+    ("abs", "solid", None, "nu", 0.35, "", {}, UNVERIFIED),
+]
+
+SEED_VERSION = "1"
+
+
+def data_dir() -> Path:
+    d = os.environ.get("ANVIL_DATA")
+    p = Path(d) if d else Path(__file__).resolve().parents[2] / ".anvil-data"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+class MaterialsDB:
+    def __init__(self, path: str | Path | None = None):
+        self.path = Path(path) if path else data_dir() / "materials.db"
+        self._lock = threading.Lock()
+        self.conn = sqlite3.connect(self.path, check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.executescript(SCHEMA)
+        self._seed()
+
+    def _seed(self):
+        cur = self.conn.execute("SELECT value FROM meta WHERE key='seed_version'").fetchone()
+        if cur and cur[0] == SEED_VERSION:
+            return
+        names = {}
+        with self.conn:
+            for mid, kind, name, prop, val, unit, cond, src in SEED:
+                if name:
+                    names[mid] = name
+                # seed rows never overwrite research/user rows
+                self.conn.execute(
+                    "INSERT INTO properties(material_id,kind,property,value,unit,conditions,source,added_by,name) "
+                    "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(material_id,property,conditions) DO UPDATE SET "
+                    "value=excluded.value, unit=excluded.unit, source=excluded.source, name=excluded.name "
+                    "WHERE properties.added_by='seed'",
+                    (mid, kind, prop, val, unit, json.dumps(cond, sort_keys=True), src, "seed", names.get(mid)))
+            self.conn.execute("INSERT OR REPLACE INTO meta VALUES('seed_version', ?)", (SEED_VERSION,))
+
+    def _rows(self, mid):
+        return self.conn.execute("SELECT * FROM properties WHERE material_id=? ORDER BY property", (mid,)).fetchall()
+
+    def get(self, mid: str) -> dict | None:
+        if mid.startswith("species:"):
+            return species(mid.split(":", 1)[1])
+        rows = self._rows(mid)
+        if not rows:
+            return None
+        props: dict = {}
+        for r in rows:
+            entry = {"value": r["value"], "unit": r["unit"], "conditions": json.loads(r["conditions"]),
+                     "source": r["source"], "added_by": r["added_by"]}
+            # newest non-seed row wins when the same property has several conditions
+            if r["property"] not in props or props[r["property"]]["added_by"] == "seed":
+                props[r["property"]] = entry
+        name = next((r["name"] for r in rows if r["name"]), mid)
+        return {"id": mid, "name": name, "kind": rows[0]["kind"], "properties": props}
+
+    def prop(self, mid: str, prop: str) -> dict | None:
+        m = self.get(mid)
+        if not m:
+            return None
+        return m["properties"].get(prop)
+
+    def search(self, q: str = "") -> list[dict]:
+        like = f"%{q}%"
+        rows = self.conn.execute(
+            "SELECT material_id, kind, MAX(name) AS name, COUNT(*) AS n FROM properties "
+            "WHERE material_id LIKE ? OR name LIKE ? OR property = ? GROUP BY material_id, kind ORDER BY material_id",
+            (like, like, q)).fetchall()
+        out = [{"id": r["material_id"], "kind": r["kind"], "name": r["name"] or r["material_id"], "properties": r["n"]}
+               for r in rows]
+        if q:
+            out += species_search(q)
+        return out
+
+    def put(self, rec: dict) -> dict:
+        need = ("material_id", "property", "value", "unit", "source")
+        miss = [k for k in need if k not in rec or rec[k] in (None, "")]
+        if miss:
+            raise ValueError(f"materials.put needs {', '.join(miss)}")
+        try:
+            Q_(1, rec["unit"])
+        except Exception as e:
+            raise ValueError(f"bad unit {rec['unit']!r}: {e}") from e
+        with self._lock, self.conn:
+            cur = self.conn.execute(
+                "INSERT OR REPLACE INTO properties(material_id,kind,property,value,unit,conditions,source,added_by,name) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (rec["material_id"], rec.get("kind", "solid"), rec["property"], float(rec["value"]), rec["unit"],
+                 json.dumps(rec.get("conditions", {}), sort_keys=True), rec["source"],
+                 rec.get("added_by", "user"), rec.get("name")))
+        return {"row_id": cur.lastrowid}
+
+
+# ------------------------------------------------------------------ Cantera
+
+_CT_FILES = ("gri30.yaml", "nasa_gas.yaml")
+_ct_cache: dict = {}
+
+
+def _species_list():
+    if "all" not in _ct_cache:
+        import cantera as ct
+
+        allsp = []
+        for f in _CT_FILES:
+            try:
+                for s in ct.Species.list_from_file(f):
+                    allsp.append((f, s))
+            except Exception:
+                continue
+        _ct_cache["all"] = allsp
+    return _ct_cache["all"]
+
+
+def _find_species(name: str):
+    nl = name.lower()
+    for f, s in _species_list():
+        parts = [p.lower() for p in s.name.split(",")]
+        if s.name.lower() == nl or nl in parts[1:]:
+            return f, s
+    for f, s in _species_list():
+        if s.name.split(",")[0].lower() == nl:
+            return f, s
+    return None
+
+
+def species(name: str, T: float = 298.15) -> dict | None:
+    """Thermo of one species from Cantera's bundled data (ideal gas, 1 atm)."""
+    import cantera as ct
+
+    hit = _find_species(name)
+    if hit is None:
+        return None
+    f, s = hit
+    gas = ct.Solution(thermo="ideal-gas", species=[s])
+    gas.TP = T, ct.one_atm
+    src = f"Cantera {ct.__version__} bundled {f}, species {s.name!r}"
+    cond = {"T": f"{T} K", "p": "1 atm"}
+    props = {
+        "M": {"value": gas.mean_molecular_weight / 1000.0, "unit": "kg/mol", "conditions": {}, "source": src},
+        "cp": {"value": gas.cp_mass, "unit": "J/(kg*K)", "conditions": cond, "source": src},
+        "cp_mole": {"value": gas.cp_mole / 1000.0, "unit": "J/(mol*K)", "conditions": cond, "source": src},
+        "h": {"value": gas.enthalpy_mass, "unit": "J/kg", "conditions": cond, "source": src + " (standard enthalpy; equals formation enthalpy at 298.15 K)"},
+        "h_mole": {"value": gas.enthalpy_mole / 1000.0, "unit": "J/mol", "conditions": cond, "source": src},
+        "s": {"value": gas.entropy_mass, "unit": "J/(kg*K)", "conditions": cond, "source": src},
+        "rho": {"value": gas.density, "unit": "kg/m**3", "conditions": cond, "source": src + " (ideal gas)"},
+    }
+    return {"id": f"species:{name}", "name": s.name, "kind": "species", "composition": dict(s.composition),
+            "properties": props}
+
+
+def species_search(q: str) -> list[dict]:
+    ql = q.lower()
+    out = []
+    for f, s in _species_list():
+        if ql in s.name.lower():
+            out.append({"id": f"species:{s.name}", "kind": "species", "name": s.name, "source": f})
+        if len(out) >= 20:
+            break
+    return out
+
+
+def prop_si(rec: dict) -> float:
+    return si(f"{rec['value']} {rec['unit']}" if rec["unit"] else rec["value"])
+
+
+__all__ = ["MaterialsDB", "species", "prop_si", "data_dir", "UnitError"]

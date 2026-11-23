@@ -1,0 +1,300 @@
+"""Equation text -> sympy, plus dimension and tensor-shape checking.
+
+The grammar is sympy syntax plus the contract operators. Operators stay as
+undefined sympy functions; later passes give them meaning.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+import sympy as sp
+from sympy.parsing.sympy_parser import parse_expr, standard_transformations
+
+from .units import DIMENSIONLESS, dim, fmt_dim, ureg
+
+
+class StudyError(Exception):
+    """kind: validation | not_supported | solver | geometry | internal"""
+
+    def __init__(self, message: str, kind: str = "validation", where: str | None = None):
+        super().__init__(message)
+        self.kind = kind
+        self.where = where
+
+    def to_dict(self):
+        d = {"kind": self.kind, "message": str(self)}
+        if self.where:
+            d["where"] = self.where
+        return d
+
+
+class NotSupported(StudyError):
+    def __init__(self, message: str, where: str | None = None):
+        super().__init__(f"not supported in v0: {message}", "not_supported", where)
+
+
+OPS = ("dt", "grad", "div", "laplacian", "dot", "sym_grad", "tr", "integral")
+OPF = {name: sp.Function(name) for name in OPS}
+IDENT = sp.Symbol("I")  # identity tensor; NOT the imaginary unit
+MATH = {
+    "exp": sp.exp, "log": sp.log, "ln": sp.log, "sin": sp.sin, "cos": sp.cos, "tan": sp.tan,
+    "sqrt": sp.sqrt, "tanh": sp.tanh, "sinh": sp.sinh, "cosh": sp.cosh, "atan": sp.atan,
+    "asin": sp.asin, "acos": sp.acos, "abs": sp.Abs, "Abs": sp.Abs, "pi": sp.pi,
+    "min": sp.Min, "max": sp.Max, "erf": sp.erf, "erfc": sp.erfc,
+}
+COORDS = {"x": sp.Symbol("x"), "y": sp.Symbol("y"), "z": sp.Symbol("z"), "t": sp.Symbol("t")}
+NORMAL = sp.Symbol("n")  # outward unit normal, boundary expressions only
+REGION_PREFIX = "__region_"
+RESERVED = set(OPS) | set(MATH) | set(COORDS) | {"I", "n"}
+_PY_KEYWORDS = {"lambda", "in", "is", "as", "if", "or", "and", "not", "for", "def", "del", "from", "with", "pass"}
+
+
+def _sym_name(name: str) -> str:
+    return name + "_" if name in _PY_KEYWORDS else name
+
+
+def _replace_integral_regions(text: str, regions: dict[str, str]) -> str:
+    """integral(expr, nozzle.outer) -> integral(expr, __region_0); region names
+    contain dots, which sympy would read as attribute access."""
+    out = []
+    i = 0
+    while True:
+        j = text.find("integral(", i)
+        if j < 0:
+            out.append(text[i:])
+            break
+        out.append(text[i:j + 9])
+        k = j + 9
+        depth, last_comma = 1, -1
+        while k < len(text) and depth:
+            c = text[k]
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+            elif c == "," and depth == 1:
+                last_comma = k
+            k += 1
+        if depth or last_comma < 0:
+            raise StudyError(f"integral(...) needs two arguments: {text!r}")
+        inner = text[j + 9:last_comma]
+        rname = text[last_comma + 1:k - 1].strip()
+        key = f"{REGION_PREFIX}{len(regions)}"
+        regions[key] = rname
+        out.append(_replace_integral_regions(inner, regions) + ", " + key + ")")
+        i = k
+    return "".join(out)
+
+
+@dataclass
+class Parsed:
+    text: str
+    lhs: sp.Expr
+    rhs: sp.Expr | None
+    names: set[str]
+    regions: dict[str, str] = field(default_factory=dict)  # placeholder -> region name
+
+    @property
+    def residual(self):
+        return self.lhs - self.rhs if self.rhs is not None else self.lhs
+
+
+def parse(text: str, where: str = "") -> Parsed:
+    if not isinstance(text, str) or not text.strip():
+        raise StudyError("empty expression", where=where)
+    regions: dict[str, str] = {}
+    t = _replace_integral_regions(text, regions)
+    t = t.replace("^", "**")
+    for kw in _PY_KEYWORDS:
+        t = re.sub(rf"\b{kw}\b", kw + "_", t)
+    parts = re.split(r"(?<![<>=!])=(?!=)", t)
+    if len(parts) > 2:
+        raise StudyError(f"more than one '=' in {text!r}", where=where)
+    idents = set(re.findall(r"[A-Za-z_][A-Za-z_0-9]*", t))
+    local: dict[str, Any] = {}
+    for n in idents:
+        if n in OPF:
+            local[n] = OPF[n]
+        elif n in MATH:
+            local[n] = MATH[n]
+        elif n == "I":
+            local[n] = IDENT
+        else:
+            local[n] = sp.Symbol(n)
+    try:
+        exprs = [parse_expr(p, local_dict=local, transformations=standard_transformations, evaluate=True)
+                 for p in parts]
+    except Exception as e:
+        raise StudyError(f"cannot parse {text!r}: {e}", where=where) from e
+    names = {n for n in idents if n not in OPF and n not in MATH and n != "I" and not n.startswith(REGION_PREFIX)}
+    return Parsed(text, exprs[0], exprs[1] if len(exprs) == 2 else None, names, regions)
+
+
+# ------------------------------------------------------------------ symbols
+
+@dataclass
+class Sym:
+    name: str
+    role: str  # field | scalar | parameter | constant | material | coord | normal | region
+    unit: str  # SI-dimension carrier, e.g. "K"
+    shape: tuple = ()
+    value: Any = None  # SI magnitude (float or np.ndarray) for known symbols
+    source: str | None = None
+    region: str | None = None
+
+    @property
+    def dim(self):
+        return dim(self.unit)
+
+
+# ------------------------------------------------------------------ dimension / shape
+
+@dataclass
+class DS:
+    d: Any  # pint UnitsContainer
+    shape: tuple
+
+
+LEN = ureg.get_dimensionality("m")
+TIME = ureg.get_dimensionality("s")
+
+
+def _same(a: DS, b: DS) -> bool:
+    return a.d == b.d and a.shape == b.shape
+
+
+def check(e: sp.Expr, symtab: dict[str, Sym], where: str, region_dims: dict[str, int] | None = None) -> DS:
+    """Dimension and shape of e. Raises StudyError naming the offending term."""
+    region_dims = region_dims or {}
+
+    def rec(e) -> DS:
+        if isinstance(e, sp.Number) or e in (sp.pi, sp.E):
+            return DS(DIMENSIONLESS, ())
+        if e == IDENT:
+            return DS(DIMENSIONLESS, (3, 3))
+        if isinstance(e, sp.Symbol):
+            n = e.name
+            if n.startswith(REGION_PREFIX):
+                raise StudyError(f"region used outside integral() in {where}", where=where)
+            if n == "n":
+                return DS(DIMENSIONLESS, (3,))
+            if n in COORDS:
+                return DS(TIME if n == "t" else LEN, ())
+            s = symtab.get(n.rstrip("_") if n.rstrip("_") in symtab and n not in symtab else n)
+            if s is None:
+                raise StudyError(f"symbol {n!r} resolves nowhere (not a quantity, parameter, constant or material property)", where=where)
+            return DS(s.dim, s.shape)
+        if isinstance(e, sp.Add):
+            ds = [(a, rec(a)) for a in e.args]
+            a0, d0 = ds[0]
+            for a, d in ds[1:]:
+                if d.shape != d0.shape:
+                    raise StudyError(f"adding a {_shape_name(d0.shape)} and a {_shape_name(d.shape)}: {a0} + {a}", where=where)
+                if d.d != d0.d:
+                    raise StudyError(
+                        f"dimension mismatch: {a0} is [{fmt_dim(d0.d)}] but {a} is [{fmt_dim(d.d)}]", where=where)
+            return d0
+        if isinstance(e, sp.Mul):
+            d = DIMENSIONLESS
+            shape: tuple = ()
+            for a in e.args:
+                r = rec(a)
+                d = d * r.d
+                if r.shape:
+                    if shape:
+                        raise StudyError(f"product of two non-scalars in {e}; use dot()", where=where)
+                    shape = r.shape
+            return DS(d, shape)
+        if isinstance(e, sp.Pow):
+            b = rec(e.base)
+            ex = rec(e.exp)
+            if b.shape or ex.shape:
+                raise StudyError(f"power of a non-scalar: {e}", where=where)
+            if ex.d != DIMENSIONLESS:
+                raise StudyError(f"exponent must be dimensionless: {e}", where=where)
+            if b.d == DIMENSIONLESS:
+                return DS(DIMENSIONLESS, ())
+            if not e.exp.is_number:
+                raise StudyError(f"dimensional base raised to a symbolic power: {e}", where=where)
+            return DS(b.d ** float(e.exp), ())
+        if isinstance(e, sp.Function):
+            name = type(e).__name__
+            if name == "dt":
+                r = rec(e.args[0])
+                return DS(r.d / TIME, r.shape)
+            if name == "grad":
+                r = rec(e.args[0])
+                if len(r.shape) > 1:
+                    raise StudyError(f"grad of a tensor: {e}", where=where)
+                return DS(r.d / LEN, r.shape + (3,))
+            if name == "sym_grad":
+                r = rec(e.args[0])
+                if r.shape != (3,):
+                    raise StudyError(f"sym_grad needs a vector: {e}", where=where)
+                return DS(r.d / LEN, (3, 3))
+            if name == "div":
+                r = rec(e.args[0])
+                if not r.shape:
+                    raise StudyError(f"div of a scalar: {e}", where=where)
+                return DS(r.d / LEN, r.shape[:-1])
+            if name == "laplacian":
+                r = rec(e.args[0])
+                return DS(r.d / LEN ** 2, r.shape)
+            if name == "dot":
+                if len(e.args) != 2:
+                    raise StudyError(f"dot takes two arguments: {e}", where=where)
+                a, b = rec(e.args[0]), rec(e.args[1])
+                if not a.shape or not b.shape:
+                    raise StudyError(f"dot of a scalar: {e}", where=where)
+                return DS(a.d * b.d, a.shape[:-1] + b.shape[1:])
+            if name == "tr":
+                r = rec(e.args[0])
+                if r.shape != (3, 3):
+                    raise StudyError(f"tr needs a tensor: {e}", where=where)
+                return DS(r.d, ())
+            if name == "integral":
+                r = rec(e.args[0])
+                key = e.args[1].name if isinstance(e.args[1], sp.Symbol) else None
+                nd = region_dims.get(key, 3)
+                return DS(r.d * LEN ** nd, r.shape)
+            # elementary functions
+            for a in e.args:
+                r = rec(a)
+                if r.d != DIMENSIONLESS or r.shape:
+                    raise StudyError(f"{name}() needs a dimensionless scalar argument, got [{fmt_dim(r.d)}] in {e}", where=where)
+            return DS(DIMENSIONLESS, ())
+        if isinstance(e, (sp.Min, sp.Max)):
+            ds = [rec(a) for a in e.args]
+            for d in ds[1:]:
+                if not _same(d, ds[0]):
+                    raise StudyError(f"min/max of mismatched dimensions: {e}", where=where)
+            return ds[0]
+        raise StudyError(f"unsupported expression node {type(e).__name__}: {e}", where=where)
+
+    return rec(e)
+
+
+def _shape_name(s: tuple) -> str:
+    return {(): "scalar", (3,): "vector", (3, 3): "tensor"}.get(s, f"shape {s}")
+
+
+def find_ops(e: sp.Expr, name: str) -> list[sp.Expr]:
+    return [a for a in sp.preorder_traversal(e) if isinstance(a, sp.Function) and type(a).__name__ == name]
+
+
+def free_names(e: sp.Expr) -> set[str]:
+    return {s.name for s in e.free_symbols}
+
+
+def as_array(v) -> np.ndarray:
+    a = np.empty(np.shape(v), dtype=object)
+    if a.shape == ():
+        a[()] = v
+    else:
+        for idx in np.ndindex(a.shape):
+            a[idx] = v[idx]
+    return a

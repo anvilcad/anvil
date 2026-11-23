@@ -1,0 +1,313 @@
+"""Engine state: the project document, built geometry, studies and results."""
+
+from __future__ import annotations
+
+import copy
+import json
+import threading
+from pathlib import Path
+from typing import Any
+
+from . import geometry as G
+from .expr import StudyError
+from .materials import MaterialsDB
+from .units import UnitError, quantity
+
+CONTRACT_VERSION = 0
+
+
+def new_doc(name: str = "untitled") -> dict:
+    return {"contract_version": CONTRACT_VERSION, "name": name, "parameters": {}, "parts": [], "regions": {},
+            "studies": []}
+
+
+class Project:
+    def __init__(self, db: MaterialsDB | None = None):
+        self.db = db or MaterialsDB()
+        self.lock = threading.RLock()
+        self.doc = new_doc()
+        self.path: Path | None = None
+        self.studies: dict[str, dict] = {}
+        self.study_files: dict[str, str] = {}
+        self.results: dict[str, dict] = {}
+        self.blobs: dict[str, dict[str, bytes]] = {}
+        self.stale: set[str] = set()
+        self._built: dict[str, G.Built] | None = None
+        self.revision = 0
+
+    # ---------------------------------------------------------------- lifecycle
+    def new(self, name: str = "untitled"):
+        with self.lock:
+            self.doc = new_doc(name)
+            self.path = None
+            self.studies, self.study_files, self.results, self.blobs = {}, {}, {}, {}
+            self._invalidate()
+
+    def open(self, path: str):
+        p = Path(path).expanduser().resolve()
+        doc = json.loads(p.read_text())
+        studies, files = {}, {}
+        for s in doc.get("studies", []):
+            if isinstance(s, str):
+                sp_ = (p.parent / s)
+                sd = json.loads(sp_.read_text())
+                studies[sd["id"]] = sd
+                files[sd["id"]] = s
+            elif isinstance(s, dict):
+                studies[s["id"]] = s
+        with self.lock:
+            self.doc = doc
+            self.path = p
+            self.studies, self.study_files = studies, files
+            self.results, self.blobs = {}, {}
+            self._invalidate()
+
+    def save(self, path: str | None = None) -> str:
+        with self.lock:
+            p = Path(path).expanduser().resolve() if path else self.path
+            if p is None:
+                raise StudyError("project has no path; pass one", "validation")
+            doc = copy.deepcopy(self.doc)
+            refs = []
+            for sid, sd in self.studies.items():
+                rel = self.study_files.get(sid) or f"studies/{sid}.json"
+                f = p.parent / rel
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(json.dumps(sd, indent=2) + "\n")
+                self.study_files[sid] = rel
+                refs.append(rel)
+            doc["studies"] = refs
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(doc, indent=2) + "\n")
+            self.path = p
+            return str(p)
+
+    def get(self) -> dict:
+        with self.lock:
+            d = copy.deepcopy(self.doc)
+            d["studies"] = list(self.studies)
+            return {"document": d, "path": str(self.path) if self.path else None,
+                    "stale_studies": sorted(self.stale), "revision": self.revision}
+
+    def _invalidate(self, mark_stale: bool = True):
+        self._built = None
+        self.revision += 1
+        if mark_stale:
+            self.stale |= set(self.results)
+
+    # ---------------------------------------------------------------- params
+    def param_quantities(self) -> dict:
+        out = {}
+        pending = dict(self.doc.get("parameters", {}))
+        # parameters may reference each other; resolve in passes
+        for _ in range(len(pending) + 1):
+            progress = False
+            for n, v in list(pending.items()):
+                try:
+                    out[n] = quantity(v, out)
+                    del pending[n]
+                    progress = True
+                except UnitError:
+                    continue
+            if not pending or not progress:
+                break
+        if pending:
+            n = next(iter(pending))
+            raise G.GeometryError(f"parameter {n!r} = {pending[n]!r} cannot be evaluated")
+        return out
+
+    def param_set(self, name: str, value) -> dict:
+        with self.lock:
+            old = copy.deepcopy(self.doc)
+            self.doc.setdefault("parameters", {})[name] = value
+            try:
+                self.param_quantities()
+            except G.GeometryError:
+                self.doc = old
+                raise
+            self._invalidate()
+            return {"parts": [p["id"] for p in self.doc["parts"]]}
+
+    # ---------------------------------------------------------------- geometry
+    def built_all(self) -> dict[str, G.Built]:
+        with self.lock:
+            if self._built is None:
+                self._built = G.build_all(self.doc, self.param_quantities())
+            return self._built
+
+    def built(self, part: str) -> G.Built:
+        b = self.built_all().get(part)
+        if b is None:
+            raise G.GeometryError(f"no part {part!r}")
+        return b
+
+    def part_doc(self, part: str) -> dict:
+        for p in self.doc["parts"]:
+            if p["id"] == part:
+                return p
+        raise G.GeometryError(f"no part {part!r}")
+
+    def part_material(self, part: str) -> str | None:
+        return self.part_doc(part).get("material")
+
+    def is_part(self, name: str) -> bool:
+        return any(p["id"] == name for p in self.doc["parts"])
+
+    def has_region(self, name: str) -> bool:
+        return name in self.doc.get("regions", {})
+
+    def region_part(self, name: str) -> str:
+        if self.is_part(name):
+            return name
+        r = self.doc.get("regions", {}).get(name)
+        if r is None:
+            raise StudyError(f"unknown region {name!r}")
+        return r["part"]
+
+    def region_faces(self, name: str, part: str | None = None) -> list[int]:
+        """Face indices of a named region; a raw selector on `part` is also accepted."""
+        r = self.doc.get("regions", {}).get(name)
+        if r is not None:
+            if part is not None and r["part"] != part:
+                raise StudyError(f"region {name!r} is on part {r['part']!r}, not {part!r}")
+            return G.select_faces(self.built(r["part"]), r["select"])
+        if self.is_part(name):
+            return list(range(len(self.built(name).faces)))
+        if part is not None:
+            idx = G.select_faces(self.built(part), name)
+            if idx:
+                return idx
+        raise StudyError(f"unknown region {name!r}")
+
+    def regions_of(self, part: str) -> dict[str, list[int]]:
+        out = {}
+        for n, r in self.doc.get("regions", {}).items():
+            if r["part"] == part:
+                try:
+                    out[n] = G.select_faces(self.built(part), r["select"])
+                except Exception:
+                    out[n] = []
+        return out
+
+    def feature_add(self, part: str, feature: dict, after: str | None = None) -> dict:
+        with self.lock:
+            pd = self.part_doc(part)
+            feats = pd.setdefault("features", [])
+            f = copy.deepcopy(feature)
+            ids = {x.get("id") for x in feats}
+            if not f.get("id"):
+                prefix = {"sketch": "s", "extrude": "e", "hole": "h", "fillet": "f", "chamfer": "c",
+                          "revolve": "r", "shell": "sh", "boolean": "b", "transform": "t"}.get(f.get("op"), "f")
+                k = 1
+                while f"{prefix}{k}" in ids:
+                    k += 1
+                f["id"] = f"{prefix}{k}"
+            elif f["id"] in ids:
+                raise G.GeometryError(f"feature id {f['id']!r} already exists")
+            pos = len(feats)
+            if after is not None:
+                pos = next((i + 1 for i, x in enumerate(feats) if x.get("id") == after), None)
+                if pos is None:
+                    raise G.GeometryError(f"no feature {after!r}")
+            new = copy.deepcopy(self.doc)
+            next(p for p in new["parts"] if p["id"] == part)["features"].insert(pos, f)
+            self._try(new, part, f["id"])
+            return {"id": f["id"]}
+
+    def feature_update(self, part: str, fid: str, patch: dict) -> dict:
+        with self.lock:
+            new = copy.deepcopy(self.doc)
+            pd = next((p for p in new["parts"] if p["id"] == part), None)
+            if pd is None:
+                raise G.GeometryError(f"no part {part!r}")
+            f = next((x for x in pd.get("features", []) if x.get("id") == fid), None)
+            if f is None:
+                raise G.GeometryError(f"no feature {fid!r} in {part!r}")
+            for k, v in patch.items():
+                if v is None:
+                    f.pop(k, None)
+                else:
+                    f[k] = v
+            self._try(new, part, fid)
+            return {"id": fid}
+
+    def feature_delete(self, part: str, fid: str) -> dict:
+        with self.lock:
+            pd = self.part_doc(part)
+            before = len(pd.get("features", []))
+            pd["features"] = [x for x in pd.get("features", []) if x.get("id") != fid]
+            if len(pd["features"]) == before:
+                raise G.GeometryError(f"no feature {fid!r} in {part!r}")
+            self._invalidate()
+            return {"id": fid}
+
+    def _try(self, new_doc: dict, part: str, fid: str):
+        """CR-3: a new/updated feature that fails itself is an error and not applied."""
+        old_doc, old_built = self.doc, self._built
+        self.doc = new_doc
+        try:
+            self._built = G.build_all(new_doc, self.param_quantities(), strict=(part, fid))
+        except Exception:
+            self.doc, self._built = old_doc, old_built
+            raise
+        self.revision += 1
+        self.stale |= set(self.results)
+
+    def part_add(self, pid: str, material: str | None = None) -> dict:
+        with self.lock:
+            if self.is_part(pid):
+                raise G.GeometryError(f"part {pid!r} exists")
+            self.doc["parts"].append({"id": pid, "material": material, "features": []})
+            self._invalidate()
+            return {"id": pid}
+
+    def part_delete(self, pid: str) -> dict:
+        with self.lock:
+            self.part_doc(pid)
+            self.doc["parts"] = [p for p in self.doc["parts"] if p["id"] != pid]
+            self.doc["regions"] = {n: r for n, r in self.doc.get("regions", {}).items() if r["part"] != pid}
+            self._invalidate()
+            return {"id": pid}
+
+    def part_set_material(self, pid: str, material: str) -> dict:
+        with self.lock:
+            self.part_doc(pid)["material"] = material
+            self.stale |= set(self.results)
+            self.revision += 1
+            return {"id": pid}
+
+    def region_set(self, name: str, part: str, select: str | None) -> dict:
+        with self.lock:
+            if select is None:
+                self.doc.get("regions", {}).pop(name, None)
+            else:
+                self.part_doc(part)
+                self.doc.setdefault("regions", {})[name] = {"part": part, "select": select}
+            self.stale |= set(self.results)
+            self.revision += 1
+            faces = G.select_faces(self.built(part), select) if select else []
+            return {"name": name, "faces": faces}
+
+    def region_list(self) -> list[dict]:
+        out = []
+        for n, r in self.doc.get("regions", {}).items():
+            try:
+                faces = G.select_faces(self.built(r["part"]), r["select"])
+                err = None
+            except Exception as e:
+                faces, err = [], str(e)
+            d = {"name": n, "part": r["part"], "select": r["select"], "faces": faces}
+            if err:
+                d["error"] = err
+            out.append(d)
+        return out
+
+    # ---------------------------------------------------------------- studies
+    def study_put(self, sd: dict) -> dict:
+        if not isinstance(sd, dict) or not sd.get("id"):
+            raise StudyError("study needs an id")
+        with self.lock:
+            self.studies[sd["id"]] = copy.deepcopy(sd)
+            if sd["id"] in self.results:
+                self.stale.add(sd["id"])
+            return {"id": sd["id"]}

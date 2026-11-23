@@ -1,7 +1,7 @@
 [project]
 name = "anvil-engine"
 version = "0.1.0"
-description = "Add your description here"
+description = "anvil engine: geometry, quantities, equations, checks over JSON-RPC"
 readme = "README.md"
 authors = [
     { name = "Bogdan Stamenovic", email = "bogdan.stamenovic@gmail.com" }
@@ -17,6 +17,9 @@ dependencies = [
     "sympy>=1.14.0",
     "websockets>=17.4",
 ]
+
+[project.scripts]
+anvil-engine = "anvil_engine.server:main"
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]

@@ -1,0 +1,369 @@
+"""Generic PDE compiler: equation text -> linear form over the unknown field.
+
+Every sub-expression lowers to an LF of some tensor shape S:
+
+    value = const + sum_a coef[a] * atom_a  +  sum_k s_k * div(F_k)
+
+where atoms are the unknown's components u_i, their gradients g_ij = d u_i/d x_j
+and their time derivatives dt_i; const and coef are arrays (shape S) of sympy
+expressions in x, y, z, t only. div terms are kept unexpanded so the weak form
+can integrate them by parts, and so a flux boundary condition can replace the
+normal component of exactly the vector under div.
+
+There is nothing about heat, mass or elasticity in here. rho*cp*dt(T) =
+div(k*grad(T)) and div(lambda*tr(sym_grad(u))*I + 2*mu*sym_grad(u)) = 0 are
+both just text that lowers to this form.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+import sympy as sp
+
+from .expr import IDENT, NORMAL, NotSupported, StudyError, Sym, COORDS, REGION_PREFIX
+
+X, Y, Z, T = (COORDS[c] for c in "xyzt")
+XYZ = (X, Y, Z)
+NX, NY, NZ = sp.symbols("n_x n_y n_z")
+
+
+def _zeros(shape) -> np.ndarray:
+    a = np.empty(shape, dtype=object)
+    a.fill(sp.Integer(0))
+    return a
+
+
+def _full(shape, v) -> np.ndarray:
+    a = np.empty(shape, dtype=object)
+    a.fill(v)
+    return a
+
+
+def _is_zero_arr(a: np.ndarray) -> bool:
+    return all(sp.simplify(v) == 0 if not isinstance(v, (int, float)) else v == 0 for v in a.flat)
+
+
+def _mul_arr(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    if a.shape == ():
+        return _map(b, lambda v: a[()] * v)
+    if b.shape == ():
+        return _map(a, lambda v: v * b[()])
+    raise StudyError("product of two non-scalars; use dot()")
+
+
+def _map(a: np.ndarray, f) -> np.ndarray:
+    out = np.empty(a.shape, dtype=object)
+    for idx in np.ndindex(a.shape):
+        out[idx] = f(a[idx])
+    return out
+
+
+def _arr(v) -> np.ndarray:
+    a = np.empty((), dtype=object)
+    a[()] = v
+    return a
+
+
+@dataclass
+class LF:
+    shape: tuple
+    const: np.ndarray
+    coef: dict = field(default_factory=dict)  # atom -> array(shape)
+    divs: list = field(default_factory=list)  # (s scalar expr, LF of shape+(3,))
+
+    @staticmethod
+    def known(arr) -> "LF":
+        arr = arr if isinstance(arr, np.ndarray) else _arr(arr)
+        return LF(arr.shape, arr)
+
+    @property
+    def is_known(self) -> bool:
+        return not self.coef and not self.divs
+
+    @property
+    def atoms(self) -> set:
+        return set(self.coef)
+
+    def has_derivs(self) -> bool:
+        return any(a[0] != "u" for a in self.coef) or bool(self.divs)
+
+    def __add__(self, o: "LF") -> "LF":
+        if self.shape != o.shape:
+            raise StudyError(f"adding shapes {self.shape} and {o.shape}")
+        coef = {k: v.copy() for k, v in self.coef.items()}
+        for k, v in o.coef.items():
+            coef[k] = coef[k] + v if k in coef else v
+        return LF(self.shape, self.const + o.const, coef, self.divs + o.divs)
+
+    def scale(self, s) -> "LF":
+        """Multiply by a known scalar expression s."""
+        return LF(self.shape, _map(self.const, lambda v: s * v),
+                  {k: _map(v, lambda q: s * q) for k, v in self.coef.items()},
+                  [(s * m, F) for m, F in self.divs])
+
+    def mul_known_array(self, a: np.ndarray) -> "LF":
+        if a.shape == ():
+            return self.scale(a[()])
+        if self.divs:
+            raise NotSupported("a non-scalar coefficient multiplying div(...)")
+        if self.shape != ():
+            raise StudyError("product of two non-scalars; use dot()")
+        return LF(a.shape, _mul_arr(a, self.const), {k: _mul_arr(a, v) for k, v in self.coef.items()})
+
+    def contract(self, a: np.ndarray, left: bool) -> "LF":
+        """dot(a, self) if left else dot(self, a); a is known."""
+        if self.divs:
+            raise NotSupported("dot() of an expression containing div(...)")
+        f = (lambda v: np.tensordot(a, v, axes=([a.ndim - 1], [0]))) if left else \
+            (lambda v: np.tensordot(v, a, axes=([v.ndim - 1], [0])))
+        c = f(self.const)
+        return LF(np.shape(c), _obj(c), {k: _obj(f(v)) for k, v in self.coef.items()})
+
+    def transpose(self) -> "LF":
+        if len(self.shape) != 2 or self.divs:
+            raise StudyError("transpose of a non-tensor")
+        return LF(self.shape, self.const.T.copy(), {k: v.T.copy() for k, v in self.coef.items()})
+
+    def trace(self) -> "LF":
+        if self.shape != (3, 3) or self.divs:
+            raise StudyError("tr() needs a tensor")
+        tr = lambda a: _arr(sum(a[i, i] for i in range(3)))
+        return LF((), tr(self.const), {k: tr(v) for k, v in self.coef.items()})
+
+    def simplified(self) -> "LF":
+        coef = {}
+        for k, v in self.coef.items():
+            v = _map(v, sp.expand)
+            if not all(q == 0 for q in v.flat):
+                coef[k] = v
+        return LF(self.shape, _map(self.const, sp.expand), coef,
+                  [(sp.expand(m), F.simplified()) for m, F in self.divs if sp.expand(m) != 0])
+
+
+def _obj(v) -> np.ndarray:
+    if isinstance(v, np.ndarray) and v.dtype == object:
+        return v
+    if isinstance(v, np.ndarray):
+        return v.astype(object)
+    return _arr(v)
+
+
+@dataclass
+class Compiled:
+    """R(u) = 0 for an unknown field of shape S."""
+    unknown: str
+    shape: tuple
+    ncomp: int
+    vol: LF            # residual, shape S (non-div terms and divs)
+    has_dt: bool
+    depends_t: bool
+
+
+class Lowerer:
+    def __init__(self, symtab: dict[str, Sym], unknown: str, where: str, boundary: bool = False):
+        self.symtab = symtab
+        self.unknown = unknown
+        u = symtab[unknown]
+        self.ushape = u.shape
+        self.ncomp = 1 if u.shape == () else u.shape[0]
+        self.where = where
+        self.boundary = boundary
+
+    # atoms as LF
+    def _u(self) -> LF:
+        if self.ushape == ():
+            return LF((), _zeros(()), {("u", 0): _full((), sp.Integer(1))})
+        coef = {}
+        for i in range(self.ncomp):
+            e = _zeros((self.ncomp,))
+            e[i] = sp.Integer(1)
+            coef[("u", i)] = e
+        return LF((self.ncomp,), _zeros((self.ncomp,)), coef)
+
+    def lower(self, e) -> LF:
+        try:
+            return self._lower(e).simplified()
+        except StudyError as err:
+            if err.where is None:
+                err.where = self.where
+            raise
+
+    def _lower(self, e) -> LF:
+        if isinstance(e, sp.Number) or e in (sp.pi, sp.E):
+            return LF.known(_arr(e))
+        if e == IDENT:
+            a = _zeros((3, 3))
+            for i in range(3):
+                a[i, i] = sp.Integer(1)
+            return LF.known(a)
+        if isinstance(e, sp.Symbol):
+            n = e.name
+            if n == "n":
+                if not self.boundary:
+                    raise StudyError("the normal n is only defined in boundary expressions")
+                a = np.empty((3,), dtype=object)
+                a[:] = [NX, NY, NZ]
+                return LF.known(a)
+            if n in COORDS:
+                return LF.known(_arr(e))
+            if n == self.unknown:
+                return self._u()
+            s = self.symtab[n]
+            if s.role == "field":
+                raise NotSupported(f"coupling between fields ({n!r} inside the equation for {self.unknown!r})")
+            if s.value is None:
+                return LF.known(_arr(sp.Symbol(n)))  # placeholder during validate
+            v = s.value
+            if np.ndim(v) == 0:
+                return LF.known(_arr(sp.Float(float(v))))
+            return LF.known(_map(np.asarray(v, dtype=object), lambda q: sp.Float(float(q))))
+        if isinstance(e, sp.Add):
+            out = None
+            for a in e.args:
+                la = self._lower(a)
+                out = la if out is None else out + la
+            return out
+        if isinstance(e, sp.Mul):
+            known: list[LF] = []
+            unknown: list[LF] = []
+            for a in e.args:
+                la = self._lower(a)
+                (known if la.is_known else unknown).append(la)
+            if len(unknown) > 1:
+                raise NotSupported(f"nonlinear in {self.unknown!r}: {e}")
+            k = _arr(sp.Integer(1))
+            for la in known:
+                k = _mul_arr(k, la.const)
+            if not unknown:
+                return LF.known(k)
+            u = unknown[0]
+            if k.shape == ():
+                kk = k[()]
+                if u.divs and any(kk.has(c) for c in XYZ):
+                    raise NotSupported(f"a spatially varying factor outside div(...) in {e}; move it inside")
+                return u.scale(kk)
+            return u.mul_known_array(k)
+        if isinstance(e, sp.Pow):
+            b = self._lower(e.base)
+            ex = self._lower(e.exp)
+            if not (b.is_known and ex.is_known):
+                raise NotSupported(f"nonlinear in {self.unknown!r}: {e}")
+            return LF.known(_arr(b.const[()] ** ex.const[()]))
+        if isinstance(e, sp.Function):
+            name = type(e).__name__
+            m = getattr(self, f"op_{name}", None)
+            if m is not None:
+                return m(e)
+            args = [self._lower(a) for a in e.args]
+            if not all(a.is_known for a in args):
+                raise NotSupported(f"{name}() of the unknown {self.unknown!r} (nonlinear): {e}")
+            return LF.known(_arr(e.func(*[a.const[()] for a in args])))
+        raise StudyError(f"cannot compile {type(e).__name__}: {e}")
+
+    # -- operators
+    def op_dt(self, e) -> LF:
+        f = self._lower(e.args[0])
+        if f.has_derivs():
+            raise NotSupported(f"dt() of a derivative: {e}")
+        coef = {}
+        for (kind, *idx), c in f.coef.items():
+            if any(v.has(T) for v in c.flat):
+                raise NotSupported(f"time-varying coefficient inside dt(): {e}")
+            coef[("dt", *idx)] = c
+        return LF(f.shape, _map(f.const, lambda v: sp.diff(v, T)), coef)
+
+    def op_grad(self, e) -> LF:
+        f = self._lower(e.args[0])
+        if f.has_derivs():
+            raise NotSupported(f"second derivative outside div(): {e} (write div(grad(...)) or laplacian)")
+        shape = f.shape + (3,)
+
+        def g(a: np.ndarray) -> np.ndarray:
+            out = np.empty(shape, dtype=object)
+            for idx in np.ndindex(f.shape):
+                for j in range(3):
+                    out[idx + (j,)] = sp.diff(a[idx], XYZ[j])
+            return out
+
+        const = g(f.const)
+        coef: dict = {}
+        for (kind, i), c in f.coef.items():
+            # grad(c u_i) = c grad(u_i) + u_i grad(c)
+            gc = g(c)
+            if not all(v == 0 for v in gc.flat):
+                coef[("u", i)] = coef.get(("u", i), _zeros(shape)) + gc
+            for j in range(3):
+                arr = _zeros(shape)
+                for idx in np.ndindex(f.shape):
+                    arr[idx + (j,)] = c[idx]
+                key = ("g", i, j)
+                coef[key] = coef.get(key, _zeros(shape)) + arr
+        return LF(shape, const, coef)
+
+    def op_sym_grad(self, e) -> LF:
+        g = self.op_grad(e)
+        if g.shape != (3, 3):
+            raise StudyError(f"sym_grad needs a vector: {e}")
+        gt = g.transpose()
+        return (g + gt).scale(sp.Rational(1, 2))
+
+    def op_div(self, e) -> LF:
+        F = self._lower(e.args[0])
+        if not F.shape or F.shape[-1] != 3:
+            raise StudyError(f"div needs a vector or tensor: {e}")
+        if F.divs:
+            raise NotSupported(f"div of an expression containing div: {e}")
+        out_shape = F.shape[:-1]
+        if F.is_known:
+            c = np.empty(out_shape, dtype=object)
+            for idx in np.ndindex(out_shape):
+                c[idx] = sum(sp.diff(F.const[idx + (j,)], XYZ[j]) for j in range(3))
+            return LF.known(c)
+        if any(k[0] == "dt" for k in F.coef):
+            raise NotSupported(f"dt() inside div(): {e}")
+        return LF(out_shape, _zeros(out_shape), {}, [(sp.Integer(1), F)])
+
+    def op_laplacian(self, e) -> LF:
+        return self.op_div(sp.Function("div")(sp.Function("grad")(e.args[0])))
+
+    def op_dot(self, e) -> LF:
+        a, b = self._lower(e.args[0]), self._lower(e.args[1])
+        if a.is_known and b.is_known:
+            c = np.tensordot(a.const, b.const, axes=([a.const.ndim - 1], [0]))
+            return LF.known(_obj(c))
+        if a.is_known:
+            return b.contract(a.const, left=True)
+        if b.is_known:
+            return a.contract(b.const, left=False)
+        raise NotSupported(f"nonlinear in {self.unknown!r}: {e}")
+
+    def op_tr(self, e) -> LF:
+        return self._lower(e.args[0]).trace()
+
+    def op_integral(self, e) -> LF:
+        raise NotSupported(f"integral() inside a PDE: {e}")
+
+
+def compile_pde(residual, symtab: dict[str, Sym], unknown: str, where: str) -> Compiled:
+    L = Lowerer(symtab, unknown, where)
+    R = L.lower(residual)
+    if R.shape != L.ushape:
+        raise StudyError(f"equation is a {R.shape or 'scalar'} but {unknown!r} has shape {L.ushape or 'scalar'}", where=where)
+    if not R.coef and not R.divs:
+        raise StudyError(f"equation does not involve {unknown!r}", where=where)
+    has_dt = any(k[0] == "dt" for k in R.coef)
+    exprs = list(R.const.flat) + [v for c in R.coef.values() for v in c.flat]
+    for m, F in R.divs:
+        exprs += [m] + list(F.const.flat) + [v for c in F.coef.values() for v in c.flat]
+    depends_t = any(sp.sympify(v).has(T) for v in exprs)
+    return Compiled(unknown, L.ushape, L.ncomp, R, has_dt, depends_t)
+
+
+def compile_boundary(expr, symtab: dict[str, Sym], unknown: str, where: str) -> LF:
+    L = Lowerer(symtab, unknown, where, boundary=True)
+    g = L.lower(expr)
+    if g.has_derivs():
+        raise NotSupported(f"derivatives of {unknown!r} in a boundary expression: {expr}")
+    return g
