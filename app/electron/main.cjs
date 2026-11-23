@@ -20,6 +20,10 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (url !== win.webContents.getURL()) { e.preventDefault(); if (/^https?:/.test(url)) void shell.openExternal(url); } });
   if (!process.env.ANVIL_NO_MAXIMIZE) win.maximize();
+  // A window that opens without focus spends the first click on activation (seen on the
+  // GNOME virtual desktop: the first click after every launch did nothing). Take focus
+  // as soon as there is something to click.
+  win.webContents.once('did-finish-load', () => { win.show(); win.focus(); win.webContents.focus(); });
   if (DEV_URL) win.loadURL(DEV_URL);
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   // ANVIL_CAPTURE=path.png: write a screenshot of the window after load, for reports and tests
