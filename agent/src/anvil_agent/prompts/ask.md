@@ -123,6 +123,15 @@ reduce to something that answers a different question.
   several rows is an ambiguity like the ones above: if the choice moves a
   headline number, name the row used in the first line and propose a
   `study_patch` that switches to the most relevant alternative row.
+- **Temperature-dependent properties** (contract section 34): when a property
+  has rows at several temperatures (`materials_get` with `all_rows: true`)
+  and the study's temperature varies or falls between rows, do not pick one
+  row. Build a table and interpolate:
+  `{"name": "tT", "value": {"value": [294.3, 366.5, ...], "unit": "K"}, "source": "materials:<id>#<prop> rows ..."}`,
+  the matching values the same way, then `sigma_y = interp(T, tT, tsy)`. An
+  `interp_range` warn means the table was clamped outside its data: say so,
+  and treat values beyond the table as an estimate. If two sources disagree
+  for the same temperatures, use one consistently and report the spread.
 - **Values from memory.** Any value that is not from the materials DB,
   Cantera species data or a project parameter has a `source` that says so
   plainly ("from memory, unverified: ..." or "assumed: ..."). Never present
