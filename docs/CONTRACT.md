@@ -873,6 +873,7 @@ Two forms are valid:
   below `tol`. In a transient, the loop iterates within each time step.
 - Results carry `"coupling": [{loop: [ids], iterations, residuals: [...], relax}]`.
 - Non-convergence is kind `solver`, with the residual history.
+- Loops through transient PDEs: not_supported in v0; validate says so.
 
 **Curl, H(curl) and complex fields.**
 - New operators `curl(F)` and `cross(a, b)`.
@@ -939,3 +940,4 @@ mixture) and `equilibrium_cp(gas, MODE)`.
 - v0 r31 (2026-11-23): section 24, vector literals inline and as parameters, plus predefined e_x/e_y/e_z.
 - v0 r32 (2026-11-23): section 25: eigen kind with modal mass fractions, Picard two-way coupling (relax/aitken), curl/cross, hcurl and complex fields with a reported gauge, explicit field step axis, chemistry gamma/M/cp (CR-18).
 - v0 r33 (2026-11-23): section 26, r32 result shapes: participation on the field, phase in radians, per-mode scalars.
+- v0 r34 (2026-11-23): section 25: loops through transient PDEs are not_supported in v0 (validate says so).
