@@ -357,3 +357,81 @@ def test_inline_vector_literals(tmp_path):
     bad["boundary_conditions"][1]["expr"] = "[-p, 0, L0]"
     v = StudyRun(p, bad).validate()
     assert any("different dimensions" in e["message"] for e in v["errors"]), v
+
+
+def test_what_if_solve_commits_nothing(tmp_path):
+    """Contract section 29: study.solve with overrides, scratch result ids, nothing committed."""
+    import asyncio
+    import time
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path)
+    p.doc["parameters"]["L"] = "100 mm"
+    p.doc["requirements"] = [
+        {"id": "small", "kind": "geometry", "expr": "volume(bar) <= 6 cm**3"},
+        {"id": "dT", "kind": "performance", "expr": "dT <= 60 K"}]
+    p.studies["h"] = {"id": "h",
+                      "parameters": {"T0": "300 K"},
+                      "constants": [{"name": "kc", "value": "10 W/(m*K)", "source": "test"},
+                                    {"name": "q", "value": "1e4 W/m**2", "source": "test"}],
+                      "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"},
+                                     {"name": "dT", "kind": "scalar", "unit": "K"},
+                                     {"name": "V", "kind": "scalar", "unit": "mm**3"}],
+                      "equations": [{"id": "c", "kind": "pde", "region": "bar", "expr": "0 = div(kc*grad(T))"},
+                                    {"id": "d", "kind": "algebraic", "expr": "dT = mean(T, bar.top) - T0"},
+                                    {"id": "v", "kind": "algebraic", "expr": "V = volume(bar)"}],
+                      "boundary_conditions": [{"equation": "c", "on": "bar.bottom", "type": "value", "expr": "T0"},
+                                              {"equation": "c", "on": "bar.top", "type": "flux", "expr": "q"}],
+                      "solver": {"mesh_size": "4 mm"}}
+    p._bump()
+    eng = Engine(p)
+
+    class WS:
+        def __init__(self, client):
+            self.anvil_client = client
+
+    def call(ws, method, **params):
+        return asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, ws))
+
+    ui, agent = WS("ui"), WS("agent")
+    call(ui, "locks.set", target="param:L", locked=True)
+    rev = p.revision
+    doc_before = json.dumps(p.doc, sort_keys=True)
+
+    r = call(agent, "study.solve", id="h", overrides={"L": "50 mm"})
+    assert "result" in r, r
+    r = r["result"]  # locks do not apply
+    rid = r["result_id"]
+    assert rid == "h~whatif-1" and r["what_if"] and r["overridden_locks"] == ["L"]
+    eng.solving[rid].join(300)
+    res = call(ui, "study.result", id=rid)["result"]
+    assert res["what_if"] and res["overrides"] == {"L": "50 mm"} and res["overridden_locks"] == ["L"]
+    dT, V = res["scalars"]["dT"]["value"], res["scalars"]["V"]["value"]
+    assert abs(dT - 50.0) < 0.5, dT  # q*L/k with L = 50 mm: the child rebuilt the geometry
+    assert abs(V - 5000.0) < 1e-6, V
+
+    # nothing committed
+    assert p.revision == rev and json.dumps(p.doc, sort_keys=True) == doc_before
+    assert "h" not in p.results and "h" not in p.stale
+    p.autosave(blobs=True)
+    sess = json.loads((p.session_dir() / "session.json").read_text())
+    assert not any("~whatif-" in k for k in sess["results"])
+    assert not any("~whatif-" in f.name for f in (p.session_dir() / "blobs").iterdir())
+
+    # a hypothetical solve never satisfies a real performance requirement
+    st = {x["id"]: x for x in call(ui, "requirements.eval")["result"]["status"]}
+    assert st["dT"]["status"] == "not_run" and st["small"]["status"] == "fail"  # 10 cm3 > 6 cm3
+    ev = call(ui, "requirements.eval", overrides={"L": "50 mm"})["result"]
+    st = {x["id"]: x for x in ev["status"]}
+    assert ev["what_if"] and st["small"]["status"] == "pass" and st["dT"]["status"] == "not_run"
+    assert p.doc["parameters"]["L"] == "100 mm"
+
+    # refused overrides
+    e = call(ui, "study.solve", id="h", overrides={"nope": "1 mm"})["error"]
+    assert e["data"]["kind"] == "validation" and "not a project parameter" in e["message"]
+    e = call(ui, "study.solve", id="h", overrides={"L": "3 kg"})["error"]
+    assert e["data"]["kind"] == "validation" and "dimension" in e["message"]
+
+    # any change to the project drops scratch results
+    assert rid in p.results
+    call(ui, "param.set", name="w", value="12 mm")
+    assert rid not in p.results and rid not in p.blobs

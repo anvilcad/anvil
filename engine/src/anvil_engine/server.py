@@ -145,8 +145,11 @@ class Engine:
     def m_requirements_delete(self, id: str):
         return self.p.requirements_delete(id)
 
-    def m_requirements_eval(self):
-        return self.p.requirements_eval()
+    def m_requirements_eval(self, overrides: dict | None = None):
+        try:
+            return self.p.requirements_eval(overrides)
+        except StudyError as e:
+            raise RpcError(str(e), "validation") from e
 
     def m_locks_set(self, target: str, locked: bool = True):
         return self.p.locks_set(target, locked)
@@ -251,7 +254,9 @@ class Engine:
     def m_study_validate(self, id: str):
         return self._run(id).validate()
 
-    def m_study_solve(self, id: str):
+    def m_study_solve(self, id: str, overrides: dict | None = None):
+        if overrides:
+            return self._what_if(id, overrides)
         run = self._run(id)
         v = run.validate()
         if not v["valid"]:
@@ -291,6 +296,62 @@ class Engine:
         self.solving[id] = t
         t.start()
         return {"id": id, "started": True}
+
+    def _what_if(self, id: str, overrides: dict):
+        """Contract section 29: solve as if project parameters had other values; nothing is committed."""
+        from .project import WHATIF
+        from .study import StudyRun
+
+        if id not in self.p.studies:
+            raise RpcError(f"no study {id!r}")
+        try:
+            ov, locked = self.p.check_overrides(overrides)
+            shadow = self.p.shadow(ov)
+            v = StudyRun(shadow, shadow.studies[id]).validate()
+        except StudyError as e:
+            raise RpcError(str(e), "validation") from e
+        if not v["valid"]:
+            raise RpcError(f"study {id!r} is invalid with these overrides ({len(v['errors'])} errors)", "validation",
+                           data={"errors": v["errors"], "warnings": v["warnings"], "overrides": ov})
+        self.what_if_k = getattr(self, "what_if_k", 0) + 1
+        rid = f"{id}{WHATIF}{self.what_if_k}"
+        rev = self.p.revision
+
+        def work():
+            from .isolate import solve_in_child
+
+            try:
+                res, blobs, sections = solve_in_child(
+                    self.p, self.p.studies[id],
+                    lambda f, m: self.notify("study.progress", {"id": rid, "fraction": round(f, 4), "message": m}),
+                    lock=self.p.lock, overrides=ov)
+                res.update({"result_id": rid, "what_if": True, "overrides": ov, "overridden_locks": locked})
+            except StudyError as e:
+                res, blobs, sections = ({"study": id, "result_id": rid, "status": "error", "error": e.to_dict(),
+                                         "scalars": {}, "fields": {}, "checks": [], "what_if": True,
+                                         "overrides": ov, "overridden_locks": locked}, {}, {})
+            except Exception as e:
+                log.exception("what-if solve %s", rid)
+                res, blobs, sections = ({"study": id, "result_id": rid, "status": "error",
+                                         "error": {"kind": "internal", "message": f"{type(e).__name__}: {e}"},
+                                         "scalars": {}, "fields": {}, "checks": [], "what_if": True,
+                                         "overrides": ov, "overridden_locks": locked}, {}, {})
+            with self.p.lock:
+                if self.p.revision != rev or id not in self.p.studies:
+                    # the project changed while this solved: its result describes a model that is gone
+                    self.notify("study.done", {"id": rid, "parent": id, "what_if": True, "status": "discarded",
+                                               "detail": "the project changed during the what-if solve"})
+                    return
+                self.p.results[rid] = res
+                self.p.blobs[rid] = blobs
+                self.p.sections[rid] = sections
+            self.notify("study.done", {"id": rid, "parent": id, "what_if": True, "status": res["status"]})
+
+        t = threading.Thread(target=work, name=f"solve-{rid}", daemon=True)
+        self.solving[rid] = t
+        t.start()
+        return {"id": id, "result_id": rid, "started": True, "what_if": True, "overrides": ov,
+                "overridden_locks": locked}
 
     def m_study_result(self, id: str):
         if id not in self.p.results:

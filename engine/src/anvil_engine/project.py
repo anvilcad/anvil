@@ -14,6 +14,8 @@ from .expr import StudyError
 from .materials import MaterialsDB
 from .units import UnitError, quantity
 
+WHATIF = "~whatif-"  # scratch result ids: <study>~whatif-<k> (contract section 29)
+
 CONTRACT_VERSION = 0
 
 
@@ -46,6 +48,46 @@ class Project:
         """Revisions are unique: after an undo, a new edit never reuses one."""
         self.max_revision += 1
         self.revision = self.max_revision
+        self.drop_what_ifs()
+
+    # ---------------------------------------------------------------- what-if (contract section 29)
+    def drop_what_ifs(self, parent: str | None = None):
+        """Scratch results belong to one document revision: any change drops them."""
+        for d in (getattr(self, "results", {}), getattr(self, "blobs", {}), getattr(self, "sections", {})):
+            for k in [k for k in d if WHATIF in k and (parent is None or k.split(WHATIF)[0] == parent)]:
+                del d[k]
+
+    def check_overrides(self, overrides: dict) -> tuple[dict, list[str]]:
+        """(overrides as given, the overridden locked parameter names). Each name must be a
+        project parameter and each value must keep that parameter's dimension."""
+        if not isinstance(overrides, dict) or not overrides:
+            raise StudyError("overrides is an object {<project parameter>: <value>}")
+        params = self.param_quantities()
+        out = {}
+        for n, v in overrides.items():
+            if n not in self.doc.get("parameters", {}):
+                raise StudyError(f"override {n!r}: not a project parameter "
+                                 f"(parameters: {', '.join(sorted(self.doc.get('parameters', {}))) or 'none'})")
+            try:
+                q = quantity(v, params)
+            except Exception as e:
+                raise StudyError(f"override {n}={v!r}: {e}") from e
+            if n in params and q.dimensionality != params[n].dimensionality:
+                raise StudyError(f"override {n}={v!r} has dimension {q.dimensionality}, "
+                                 f"the parameter has {params[n].dimensionality}")
+            out[n] = v
+        return out, sorted(n for n in out if self.locked(f"param:{n}"))
+
+    def shadow(self, overrides: dict) -> "Project":
+        """A throwaway copy of this project with parameters overridden: nothing here changes."""
+        q = Project(self.db)
+        with self.lock:
+            q.doc = copy.deepcopy(self.doc)
+            q.studies = copy.deepcopy(self.studies)
+            q.path = self.path
+        q.doc.setdefault("parameters", {}).update(overrides)
+        q._invalidate(mark_stale=False)
+        return q
 
     # ---------------------------------------------------------------- lifecycle
     def new(self, name: str = "untitled"):
@@ -411,19 +453,32 @@ class Project:
             self._bump()
         return {"id": rid}
 
-    def requirements_eval(self) -> dict:
+    def requirements_eval(self, overrides: dict | None = None) -> dict:
         from .requirements import GeometryCtx, evaluate
 
+        target = self
+        extra = {}
+        if overrides:
+            ov, locked = self.check_overrides(overrides)
+            target = self.shadow(ov)
+            extra = {"what_if": True, "overrides": ov, "overridden_locks": locked}
         out = []
         ctx = None
         for r in self.doc.get("requirements", []):
             if r.get("kind", "geometry") == "geometry" or not r.get("expr"):
-                ctx = ctx or GeometryCtx(self)
+                ctx = ctx or GeometryCtx(target)
                 out.append(evaluate(r, ctx))
+                continue
+            if overrides:
+                out.append({"id": r["id"], "status": "not_run",
+                            "detail": "a performance requirement under overrides needs a what-if solve "
+                                      "(study.solve with the same overrides)"})
                 continue
             # performance: the latest result carrying req:<id>
             hit = None
             for sid, res in self.results.items():
+                if WHATIF in sid:
+                    continue  # a hypothetical solve never satisfies a real requirement
                 for c in res.get("checks", []):
                     if c.get("name") == f"req:{r['id']}":
                         hit = {"id": r["id"], "status": c["status"], "detail": f"{c.get('detail', '')} (study {sid})"}
@@ -431,7 +486,7 @@ class Project:
                             if k_ in c:
                                 hit[k_] = c[k_]
             out.append(hit or {"id": r["id"], "status": "not_run", "detail": "no solved study uses it yet"})
-        return {"status": out}
+        return {"status": out, **extra}
 
     def locked(self, target: str) -> bool:
         return any(l_.get("target") == target for l_ in self.doc.get("locks", []))
@@ -545,7 +600,9 @@ class Project:
         with self.lock:
             d = self.session_dir()
             state = {"path": str(self.path) if self.path else None, "doc": self.doc, "studies": self.studies,
-                     "study_files": self.study_files, "results": self.results, "stale": sorted(self.stale),
+                     "study_files": self.study_files,
+                     "results": {k: v for k, v in self.results.items() if WHATIF not in k},  # never committed
+                     "stale": sorted(self.stale),
                      "revision": self.revision, "max_revision": self.max_revision,
                      "saved_revision": self.saved_revision, "annotations": self.annotations}
             tmp = d / "session.json.tmp"
@@ -559,6 +616,8 @@ class Project:
                 for f in sd.iterdir():
                     f.unlink()
                 for sid, qs in self.sections.items():
+                    if WHATIF in sid:
+                        continue
                     for q, (pp, tt, vv) in qs.items():
                         np.savez_compressed(sd / f"{sid}__{q}.npz", p=pp, t=tt, v=vv)
                 bd = d / "blobs"
@@ -566,6 +625,8 @@ class Project:
                 for f in bd.iterdir():
                     f.unlink()
                 for sid, fields in self.blobs.items():
+                    if WHATIF in sid:
+                        continue
                     for q, b in fields.items():
                         (bd / f"{sid}__{q}.bin").write_bytes(b)
 

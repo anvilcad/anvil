@@ -107,7 +107,7 @@ def _child(conn, payload, study, budget):
         os._exit(0)
 
 
-def solve_in_child(project, study: dict, progress, lock=None):
+def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | None = None):
     """(results, blobs, sections) or raises StudyError (kind budget on a kill)."""
     from . import solver as LS
 
@@ -122,6 +122,9 @@ def solve_in_child(project, study: dict, progress, lock=None):
     else:
         payload = {"doc": copy.deepcopy(project.doc), "studies": copy.deepcopy(project.studies),
                    "path": project.path, "db_path": str(project.db.path)}
+    if overrides:
+        # what-if (contract section 29): the child rebuilds geometry from this copy only
+        payload["doc"].setdefault("parameters", {}).update(copy.deepcopy(overrides))
     proc = ctx.Process(target=_child, args=(tx, payload, study, LS.budget()), daemon=True)
     # the spawned child reads these when its BLAS loads; the parent's BLAS is
     # already loaded, so the temporary change does not pin the parent

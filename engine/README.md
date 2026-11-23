@@ -201,11 +201,68 @@ runs one engine at a time.
 | CH4/air constant-pressure reactor | ends at its HP equilibrium to 9e-9 K |
 | `flux()` | Q exact to 1e-15 (P1, k(T)); clamp reaction +100.000 N for a −100 N tip load |
 
+## Rocket nozzle example (examples/rocket)
+
+A 20 bar CH4/O2 thruster (O/F 3.4 by mass) with a revolved, uncooled copper
+nozzle: throat radius 10 mm, area ratio 8, 5 mm wall. Two studies.
+
+**rocket-perf**: quasi-1D isentropic nozzle with frozen gamma from the
+chamber equilibrium. The exit Mach number solves the area-Mach relation
+from a guess of 3, which selects the supersonic root.
+
+| | engine | Cantera isentropic expansion to the same exit pressure |
+|---|---|---|
+| chamber temperature | 3449 K | 3449 K |
+| exit velocity | 2837 m/s | 2823 m/s frozen (+0.5%), 3012 m/s shifting equilibrium |
+| exit temperature | 1715 K | 1647 K frozen (+4%: gamma held at its chamber value) |
+
+Also: exit Mach 3.136, mass flow 0.349 kg/s, thrust 820 N, Isp 239 s at sea
+level. The exit pressure is 0.33 bar, under the Summerfield separation
+line (about 0.4 x ambient), so the sea-level figures are optimistic.
+
+**rocket-wall**: transient heating of the copper wall, then thermal stress
+with the flange clamped.
+- Gas-side h is Bartz at the throat, 8.0 kW/(m2 K), scaled by (r_t/r)^1.8.
+  The radius r is the wall point's own distance from the axis, so the
+  profile needs no lookup table. Bartz's viscosity and Prandtl number come
+  from the chamber equilibrium (equilibrium_mu/Pr).
+- The gas-side wall sees the chamber temperature, not the slightly lower
+  adiabatic-wall temperature, which errs hot. The Bartz sigma correction
+  is taken as 1.
+- Peak wall temperature at 1.2 s:
+
+  | mesh | 4 mm | 2.5 mm | 1.6 mm |
+  |---|---|---|---|
+  | peak T, 20 ms steps | 1296.2 K | 1295.6 K | 1297.2 K |
+
+  With 10 ms steps at 2.5 mm: 1296.9 K.
+- The throat reaches the C11000 solidus (1065 C, 1338 K) at about
+  **1.29 s**. Requirement `no_melt` passes at 1.2 s (margin 3.2%). The
+  model has no phase change, so results past that time are not physical.
+- Hot-face mean von Mises, linear elastic: 132 MPa at 0.5 s and 193 MPa at
+  1.2 s (2.5 mm mesh; the 4 mm mesh gives 117 MPa at 0.5 s, so the
+  surface-averaged stress is not mesh-converged). Annealed copper yields at
+  about 70 MPa, so the wall yields within the first few tenths of a
+  second. Read the stress as the onset of plasticity, not as a design
+  value.
+- The 2.5 mm heat + stress run: 139k dofs, 44 s, 1.97 GiB peak.
+
 ## Limitations
 
 What works today is listed above. What does not exist yet:
 
-- **PDE scope.** v0 covers linear scalar second-order PDEs (diffusion, reaction, advection) and linear elasticity, one field per PDE. The following fail `validate` with `not_supported`: nonlinear terms in the unknown (k(T), radiation T⁴), coupled multi-field PDEs, a PDE inside an equation loop, and time-varying scalars feeding a PDE. Fluids, combustion as a PDE and electromagnetics do not exist.
+- **PDE scope.**
+  - Covered: scalar and vector PDEs, linear or nonlinear (Newton); elasticity; eigenproblems; complex
+    (time-harmonic) fields; H(curl) fields (lowest-order Nedelec); steady two-way coupling via Picard loops.
+  - Refused by validate with `not_supported`: loops through transient PDEs; nonlinear equations for an H(curl)
+    field; `flux()` of an H(curl) field.
+  - Not built: fluids, combustion as a PDE.
+- **H(curl) and complex solves are direct only.** There is no curl-curl (auxiliary-space) AMG, so a large
+  H(curl) mesh is a budget error rather than a slow solve.
+- What-if solves (`study.solve` with `overrides`) are kept only until the
+  next change to the project, and are never autosaved. A what-if result
+  that arrives after the project changed is discarded. Performance
+  requirements never read what-if results.
 - **Advection.** Standard Galerkin, no stabilisation. At high Péclet numbers it oscillates, and only mesh_convergence will hint at it.
 - **Time stepping.** Backward Euler is first order: 0.08 K lag on the lumped case with 200 steps. Set `solver.theta = 0.5` for Crank–Nicolson.
 - **Solver.**
