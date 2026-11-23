@@ -35,3 +35,17 @@ describe('degenerate modes', () => {
     expect(degenerateGroups([412, 1380])).toEqual([[0], [1]]);
   });
 });
+
+import { massText } from '../src/panels/ModalView';
+import { passText } from '../src/panels/ResultsPanel';
+describe('readable mode and check summaries', () => {
+  it('mass fractions as percentages', () => {
+    expect(massText([['x', 0.468], ['y', 0.144], ['z', 0]])).toBe('x 47% y 14%');
+    expect(massText([['x', 0.001], ['y', 0.002], ['z', 0.003]])).toBe('<1%');
+  });
+  it('does not call one check full verification', () => {
+    expect(passText(['units'])).toBe('1 check passed (units)');
+    expect(passText(['units', 'energy_balance'])).toBe('2 checks passed (units, energy_balance)');
+    expect(passText(['units', 'energy_balance', 'mesh_convergence'])).toBe('All checks passed');
+  });
+});

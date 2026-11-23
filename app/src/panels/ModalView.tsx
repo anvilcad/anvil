@@ -81,6 +81,12 @@ export function degenerateGroups(values: number[], rel = 1e-4): number[][] {
   return groups;
 }
 
+/** "x 47% y 14%": directions with at least 1% of the mass, else "<1%". */
+export function massText(parts: [string, number][]): string {
+  const shown = parts.filter(([, v]) => v >= 0.005).map(([d, v]) => `${d} ${Math.round(v * 100)}%`);
+  return shown.length ? shown.join(' ') : '<1%';
+}
+
 /** Drawer table: every per-mode scalar, and participation per direction when the field has it. */
 export function ModesSection({ result, field }: { result: Result; field: LoadedField | null }) {
   const ms = modeScalars(result);
@@ -107,7 +113,8 @@ export function ModesSection({ result, field }: { result: Result; field: LoadedF
                 <td rowSpan={groupOf(i).length} className={groupOf(i).length > 1 ? 'mode-pair' : ''}
                   title={groupOf(i).length > 1 ? `Modes ${groupOf(i).map((k) => k + 1).join(' and ')} share a frequency; the split between them is arbitrary, this is their sum` : undefined}>
                   <span className="mass-bars">{(['x', 'y', 'z'] as const).map((d) => <i key={d} title={`${d}: ${fmtNum(sum(groupOf(i), d) * 100, 3)}%`} style={{ height: `${Math.max(1, sum(groupOf(i), d) * 100)}%` }} />)}</span>
-                  {groupOf(i).length > 1 && <small> pair</small>}
+                  <span className="mass-pct">{massText((['x', 'y', 'z'] as const).map((d) => [d, sum(groupOf(i), d)] as [string, number]))}</span>
+                  {groupOf(i).length > 1 && <small className="mass-pair"> pair, summed</small>}
                 </td>
               )}
             </tr>

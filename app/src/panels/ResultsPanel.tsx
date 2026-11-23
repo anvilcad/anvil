@@ -48,7 +48,7 @@ export function ResultsPanel() {
     : failing.length ? { tone: 'fail', text: `Failed: ${failing.map((c) => c.name).join(', ')}` }
     : warned.length ? { tone: 'warn', text: `Warning: ${warned.map((c) => c.name).join(', ')}${notRun ? `, ${notRun} not run` : ''}` }
     : notRun ? { tone: 'warn', text: `${notRun} ${notRun === 1 ? 'check' : 'checks'} not run` }
-    : result.checks.length ? { tone: 'pass', text: 'All checks passed' }
+    : result.checks.length ? { tone: 'pass', text: passText(result.checks.map((c) => c.name)) }
     : { tone: 'warn', text: 'No checks ran' };
   const scalars = Object.entries(result?.scalars ?? {});
 
@@ -153,6 +153,17 @@ function Scrubber({ times }: { times: number[] }) {
 }
 
 export { viridis };
+
+/**
+ * "All checks passed" only when the checks that verify a solve ran: mesh
+ * convergence and a balance. Otherwise name what passed, so one units check
+ * is not read as full verification.
+ */
+export function passText(names: string[]): string {
+  const full = names.includes('mesh_convergence') && names.some((n) => n.endsWith('balance'));
+  if (full) return 'All checks passed';
+  return `${names.length} ${names.length === 1 ? 'check' : 'checks'} passed (${names.join(', ')})`;
+}
 
 const PROBE_COLORS = ['#f5b83d', '#ff8a4c', '#9bbcff', '#3fb950', '#e5484d', '#dde2e8'];
 
