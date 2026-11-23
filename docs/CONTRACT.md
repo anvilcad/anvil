@@ -966,8 +966,9 @@ study as if those project parameters had those values.
   `study.result {id: <scratch id>}` reads it.
 - Scratch results are dropped when the project changes or on
   `study.delete` of the parent.
-- Locks do not apply, because nothing in the model changes. The result says
-  which locked parameters were overridden.
+- Locks do not apply, because nothing in the model changes. The result lists
+  the overridden locked parameters in `overridden_locks: [names]` (empty
+  when there are none).
 - `agent.sweep` may then sweep project parameters (box size, wall
   thickness) through overrides. `requirements.eval` may accept the same
   `overrides` for geometry requirements, giving the agent layer a real
@@ -1014,3 +1015,4 @@ study as if those project parameters had those values.
 - v0 r36 (2026-11-23): section 28: user mechanism files with citation, licence, size cap and species-count warning (CR-19).
 - v0 r37 (2026-11-23): section 27: non-zero tangential values supported; n x A fixes flux, not wall field.
 - v0 r37 (2026-11-23): section 29, what-if solves via study.solve overrides; requirements.eval overrides (CR-ba-5).
+- v0 r38 (2026-11-23): section 29, the overridden_locks key.
