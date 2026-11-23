@@ -124,3 +124,12 @@ def test_view_snapshot_returns_image_content(engine_url: str) -> None:
     assert r["content"][0] == {"type": "image", "data": png, "mimeType": "image/png"}
     with EngineClient(engine_url) as c:
         c.call("annotations.clear")
+
+
+def test_source_audit_checks_urls_in_the_answer_text() -> None:
+    a = SourceAudit()
+    a.see({"type": "tool_call", "id": "f", "tool": "WebFetch",
+           "input": {"url": "https://www.law.cornell.edu/cfr/text/49/178.33a-8"}})
+    ev = a.event("Read on [LII](https://www.law.cornell.edu/cfr/text/49/178.33a-8). "
+                 "A paper says 12 bar (https://www.sciencedirect.com/science/article/abs/pii/X).")
+    assert ev["text_unopened"] == ["https://www.sciencedirect.com/science/article/abs/pii/X"]

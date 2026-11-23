@@ -191,6 +191,8 @@ def _console(json_out: bool, log: Callable[[str], None]) -> OnEvent:
             for r in ev["rows"]:
                 mark = "ok  " if r["fetched"] else "UNVERIFIED"
                 log(f"source {mark} {r['material_id']}#{r['property']}: {r['source_url']}")
+            for u in ev.get("text_unopened") or []:
+                log(f"cited in the answer but never opened this session: {u}")
     return on_event
 
 
@@ -339,14 +341,16 @@ def research(question: str, *, url: str | None = None, model: str | None = None,
     def tee(ev: Event) -> None:
         audit.see(ev)
         if ev["type"] == "final":
-            on_event(audit.event())
+            on_event(audit.event(ev.get("text", "")))
             _attach_proposals(ev, kind="research", on_event=on_event)
         on_event(ev)
 
     final = run_claude(q, prompt("research.md"), url=url, tools="WebSearch,WebFetch",
                        model=model, max_turns=max_turns, on_event=tee,
                        transcript=transcript, on_proc=on_proc, require_fetched_sources=True)
-    final["source_audit"] = audit.event()["rows"]
+    aud = audit.event(final.get("text", ""))
+    final["source_audit"] = aud["rows"]
+    final["text_unopened"] = aud["text_unopened"]
     return final
 
 
@@ -385,9 +389,25 @@ class SourceAudit:
                               "property": rec.get("property"), "source_url": url,
                               "fetched": url is not None and self._norm(url) in self.fetched})
 
-    def event(self) -> Event:
+    def text_urls(self, text: str) -> list[dict[str, Any]]:
+        """URLs cited in the answer text, each marked opened or not in this session.
+
+        Rows are guarded at write time; prose is not, so it is audited here (a
+        2026-11-23 run listed two search results it never opened as sources).
+        """
+        out = []
+        for u in sorted(set(re.findall(r"https?://[^\s)\]\"'>]+", text or ""))):
+            u = u.rstrip(").,;]")
+            n = self._norm(u)
+            ok = any(n == f or f.startswith(n) or n.startswith(f) for f in self.fetched)
+            out.append({"url": u, "fetched": ok})
+        return out
+
+    def event(self, text: str = "") -> Event:
+        urls = self.text_urls(text)
         return {"type": "source_audit", "rows": self.rows,
-                "unverified": [r for r in self.rows if not r["fetched"]]}
+                "unverified": [r for r in self.rows if not r["fetched"]],
+                "text_urls": urls, "text_unopened": [x["url"] for x in urls if not x["fetched"]]}
 
 
 def extract_json_block(text: str) -> Any:
