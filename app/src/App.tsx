@@ -6,7 +6,7 @@ import { ResultsPanel, ResultsDrawer } from './panels/ResultsPanel';
 import { AskBox, AskDrawer } from './panels/AskBox';
 import { fmtQty } from './lib/format';
 import { Icon } from './panels/Icon';
-import { fmtMeasureQty, newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
+import { cyclePick, fmtMeasureQty, newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
 
 export function App() {
   useKeys();
@@ -30,6 +30,7 @@ export function App() {
       <div className={`conn conn-${status}`} title={client?.url}>
         <span className="conn-dot" />{status === 'open' ? 'Engine connected' : status === 'connecting' ? 'Connecting to engine…' : `Engine offline · retrying ${client?.url ?? ''}`}
       </div>
+      {!sketch && (tool === 'select' || tool === 'measure') && <PickHint />}
       {!sketch && tool === 'measure' && <MeasureReadout />}
       {!sketch && tool === 'move' && <div className="mode-pill">Moving {activePart ?? 'nothing'}<span>Drag an arrow to move, a ring to rotate. Shift: fine steps, Alt: no snapping. Double-click an arrow or ring to type a value.</span></div>}
       {sketch && <div className="mode-pill">Sketching on {sketch.plane}<span>Enter to finish, Esc to cancel</span></div>}
@@ -47,6 +48,19 @@ export function App() {
       </div>
     </div>
   );
+}
+
+/** What a click takes right now, and what Tab would switch to. */
+function PickHint() {
+  const cycle = useStore((s) => s.pickCycle);
+  const edge = useStore((s) => s.edgeCandidate);
+  const face = useStore((s) => s.hover);
+  if (!edge && !face) return null;
+  const now = cycle === 2 ? 'whole part' : cycle === 0 && edge ? 'edge' : 'face';
+  const order: string[] = [...(edge ? ['edge'] : []), 'face', 'whole part'];
+  const next = order[(order.indexOf(now) + 1) % order.length];
+  if (!edge && now === 'face' && cycle === 0) return <div className="tab-hint">Tab: whole part</div>;
+  return <div className="tab-hint">Click takes the {now} · Tab: {next}</div>;
 }
 
 function MeasureReadout() {
@@ -98,6 +112,7 @@ function useKeys() {
         else if (e.key === 'l') useStore.setState({ tool: 'line' });
         return;
       }
+      if (e.key === 'Tab' && (s.hover || s.edgeCandidate) && (s.tool === 'select' || s.tool === 'measure')) { e.preventDefault(); cyclePick(); return; }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); void (e.shiftKey ? redo() : undo()); return; }
       if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); void redo(); return; }
       if (e.key === 'd') useStore.setState({ tool: s.tool === 'measure' ? 'select' : 'measure', measure: null });

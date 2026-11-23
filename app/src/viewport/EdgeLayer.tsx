@@ -64,13 +64,22 @@ export function EdgeLayer() {
       }
       return best;
     };
+    let tabAt: { x: number; y: number } | null = null;
     const move = (ev: PointerEvent) => {
       const st = useStore.getState();
       if (st.sketch || (st.tool !== 'select' && st.tool !== 'measure') || ev.buttons) return;
+      // a Tab choice holds until the pointer really moves
+      if (st.pickCycle !== 0) {
+        if (!tabAt) tabAt = { x: ev.clientX, y: ev.clientY };
+        if (Math.hypot(ev.clientX - tabAt.x, ev.clientY - tabAt.y) < 6) return;
+        tabAt = null;
+        useStore.setState({ pickCycle: 0 });
+      }
       const b = nearest(ev);
-      const h = st.hoverEdge;
-      if (!b) { if (h) useStore.setState({ hoverEdge: null }); return; }
-      if (!h || h.part !== b.part || h.edge_index !== b.edge_index) useStore.setState({ hoverEdge: { part: b.part, edge_index: b.edge_index }, hover: null });
+      const cand = b ? { part: b.part, edge_index: b.edge_index } : null;
+      const c = st.edgeCandidate, h = st.hoverEdge;
+      if (!cand) { if (h || c) useStore.setState({ hoverEdge: null, edgeCandidate: null }); return; }
+      if (!c || c.part !== cand.part || c.edge_index !== cand.edge_index || !h) useStore.setState({ hoverEdge: cand, edgeCandidate: cand, hover: null });
     };
     const pdown = (ev: PointerEvent) => { down.current = { x: ev.clientX, y: ev.clientY }; };
     const pup = (ev: PointerEvent) => {

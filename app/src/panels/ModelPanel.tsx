@@ -68,6 +68,7 @@ function Params({ params }: { params: Record<string, Value> }) {
         <form className="param" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); const n = String(f.get('n')).trim(); const v = String(f.get('v')).trim(); if (n && v) void setParam(n, v).then((ok) => ok && setAdding(false)); }}>
           <input name="n" className="param-name-input" placeholder="name" autoFocus />
           <input name="v" className="inline-input" placeholder="10 mm" onKeyDown={(e) => e.key === 'Escape' && setAdding(false)} />
+          <button type="submit" hidden aria-hidden />
         </form>
       ) : (
         <button className="ghost-btn" onClick={() => setAdding(true)}><Icon name="plus" size={14} />Parameter</button>
@@ -81,6 +82,7 @@ function NewPart({ onDone }: { onDone: () => void }) {
     <form className="param" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); const id = String(f.get('id')).trim(); if (id) void addPart(id, String(f.get('m')).trim() || undefined).then(onDone); }}>
       <input name="id" className="param-name-input" placeholder="part id" autoFocus onKeyDown={(e) => e.key === 'Escape' && onDone()} />
       <input name="m" className="inline-input" placeholder="material id" />
+      <button type="submit" hidden aria-hidden />
     </form>
   );
 }
@@ -247,6 +249,7 @@ function opLabel(f: Feature) {
 }
 function summary(f: Feature): string {
   if (f.op === 'sketch') { const s = (f.shapes as any[]) ?? []; return `${s.length} ${s.length === 1 ? 'shape' : 'shapes'} on ${f.plane}`; }
+  if (f.op === 'revolve') return `${f.angle ?? '360 deg'} about ${typeof f.axis === 'string' ? f.axis : 'axis'}`;
   if (f.op === 'boolean' && typeof f.tool === 'string') return `${f.mode ?? 'union'} with ${f.tool}`;
   if (Array.isArray(f.edges)) return `${f.r ?? f.d ?? ''} on ${f.edges.length} ${f.edges.length === 1 ? 'edge' : 'edges'}`.trim();
   const k = SUMMARY_ORDER.find((x) => f[x] !== undefined);

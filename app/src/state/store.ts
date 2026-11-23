@@ -60,6 +60,9 @@ interface State {
   timeIndex: number;
   probes: Probe[];
   resultsDrawer: boolean;
+  /** Tab cycles what a click under the cursor takes: 0 edge (if one is near), 1 face, 2 whole part. */
+  pickCycle: 0 | 1 | 2;
+  edgeCandidate: { part: string; edge_index: number } | null;
   measure: MeasureState | null;
   hoverEdge: { part: string; edge_index: number } | null;
   edgeSel: { part: string; edges: { edge_index: number; pick?: EdgePick }[] } | null;
@@ -83,7 +86,7 @@ const initial: State = {
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, activeStudy: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, toasts: [], ask: [],
-  probes: [], resultsDrawer: false, askDrawer: false, measure: null, hoverEdge: null, edgeSel: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
+  probes: [], resultsDrawer: false, askDrawer: false, pickCycle: 0, edgeCandidate: null, measure: null, hoverEdge: null, edgeSel: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
 export const useStore = create<State>(() => initial);
@@ -605,6 +608,13 @@ const deg = (r: number) => (r * 180) / Math.PI;
 const mmFromQty = (q?: string) => { if (!q) return null; const m = /^\s*([-+0-9.eE]+)\s*m$/.exec(q); return m ? parseFloat(m[1]) * 1000 : null; };
 
 /** Add a picked face or edge to the measurement (two at most; a third starts over). */
+/** Tab: next pick candidate under the cursor, skipping "edge" when no edge is near. */
+export function cyclePick() {
+  const s = get();
+  let next = ((s.pickCycle + 1) % 3) as 0 | 1 | 2;
+  if (next === 0 && !s.edgeCandidate) next = 1;
+  set({ pickCycle: next, hoverEdge: next === 0 ? s.edgeCandidate : null });
+}
 export async function measurePick(mp: Omit<MeasurePick, 'pick' | 'edge'>) {
   const prev = get().measure?.picks ?? [];
   const picks: MeasurePick[] = prev.length >= 2 ? [{ ...mp }] : [...prev, { ...mp }];

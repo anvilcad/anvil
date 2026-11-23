@@ -326,6 +326,7 @@ kbd { margin-left: 8px; color: var(--muted); font: inherit; font-size: 12px; }
 .conn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 .conn-open .conn-dot { background: var(--pass); }
 .conn-closed .conn-dot { background: var(--fail); }
+.tab-hint { position: absolute; left: 76px; top: 52px; margin-left: 70px; font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; z-index: 5; pointer-events: none; }
 .measure-pill { position: absolute; left: calc(50% - 138px); bottom: 124px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 2px; padding: 8px 14px; border-radius: var(--r-md); font-size: 13px; color: var(--text); z-index: 5; background: var(--panel); border: 1px solid rgb(245 184 61 / .5); backdrop-filter: blur(14px); max-width: calc(100% - 460px); font-variant-numeric: tabular-nums; user-select: text; }
 .history-btns { position: absolute; left: 16px; top: 52px; display: flex; gap: 2px; padding: 2px; border-radius: 999px; z-index: 5; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(14px); }
 .history-btns .icon-btn { width: 28px; height: 28px; border-radius: 999px; }
@@ -361,7 +362,8 @@ kbd { margin-left: 8px; color: var(--muted); font: inherit; font-size: 12px; }
 .vp-pushpull span { color: var(--muted); font-size: 13px; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-@media (max-width: 1100px) { .sheet { width: 270px; } .results, .ask { right: 300px; } .toasts { right: 300px; } .measure-pill { position: absolute; left: calc(50% - 138px); bottom: 124px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 2px; padding: 8px 14px; border-radius: var(--r-md); font-size: 13px; color: var(--text); z-index: 5; background: var(--panel); border: 1px solid rgb(245 184 61 / .5); backdrop-filter: blur(14px); max-width: calc(100% - 460px); font-variant-numeric: tabular-nums; user-select: text; }
+@media (max-width: 1100px) { .sheet { width: 270px; } .results, .ask { right: 300px; } .toasts { right: 300px; } .tab-hint { position: absolute; left: 76px; top: 52px; margin-left: 70px; font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; z-index: 5; pointer-events: none; }
+.measure-pill { position: absolute; left: calc(50% - 138px); bottom: 124px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 2px; padding: 8px 14px; border-radius: var(--r-md); font-size: 13px; color: var(--text); z-index: 5; background: var(--panel); border: 1px solid rgb(245 184 61 / .5); backdrop-filter: blur(14px); max-width: calc(100% - 460px); font-variant-numeric: tabular-nums; user-select: text; }
 .history-btns { position: absolute; left: 16px; top: 52px; display: flex; gap: 2px; padding: 2px; border-radius: 999px; z-index: 5; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(14px); }
 .history-btns .icon-btn { width: 28px; height: 28px; border-radius: 999px; }
 .dirty-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-left: 8px; vertical-align: middle; }

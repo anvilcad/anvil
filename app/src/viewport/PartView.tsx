@@ -62,6 +62,7 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
 
   const hoverFace = hover?.part === part ? hover.face_index : null;
   const hoverEdgeHere = useStore((s) => s.hoverEdge?.part === part);
+  const partMode = useStore((s) => s.pickCycle === 2 && (s.hover?.part === part || s.edgeCandidate?.part === part));
   const selFace = selection?.part === part ? selection.face_index : null;
 
   return (
@@ -80,6 +81,13 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
         onClick={(e) => {
           if (sketching || ghost || e.delta > 4) return;
           if (useStore.getState().hoverEdge) { e.stopPropagation(); return; }
+          if (useStore.getState().pickCycle === 2) {
+            // Tab chose the whole part
+            e.stopPropagation();
+            if (useStore.getState().tool === 'measure') void measurePick({ part, point: e.point.toArray() as [number, number, number] });
+            else useStore.setState({ activePart: part, selection: null, edgeSel: null, pickCycle: 0 });
+            return;
+          }
           if (useStore.getState().tool === 'measure') {
             const f = faceOf(e);
             if (f === null) return;
@@ -106,13 +114,15 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
       <lineSegments geometry={edges}>
         <lineBasicMaterial color={palette.edge} transparent opacity={ghost ? 0.25 : 0.9} clippingPlanes={clip} />
       </lineSegments>
-      {hoverFace !== null && hoverFace !== selFace && !hoverEdgeHere && <FaceOverlay tess={tess} faces={[hoverFace]} color={palette.hover} opacity={0.35} />}
+      {partMode && <FaceOverlay tess={tess} faces={[...new Set(tess.face_ids)]} color={palette.hover} opacity={0.22} />}
+      {!partMode && hoverFace !== null && hoverFace !== selFace && !hoverEdgeHere && <FaceOverlay tess={tess} faces={[hoverFace]} color={palette.hover} opacity={0.35} />}
       {selFace !== null && <FaceOverlay tess={tess} faces={[selFace]} color={palette.accent} opacity={0.55} />}
       {highlights.map((h, i) => {
         const faces = h.faces.filter((f) => f.part === part).map((f) => f.face_index);
         return faces.length ? <FaceOverlay key={i} tess={tess} faces={faces} color={h.color} opacity={0.6} label={h.label} /> : null;
       })}
       {selFace !== null && selection?.pick?.frame && !sketching && !ghost && <PushPull tess={tess} face={selFace} />}
+      {selFace !== null && selection?.pick && (selection.pick.sketch || /\.profile\[\d+\]$/.test(selection.pick.ref)) && !sketching && !ghost && <RevolveWidget tess={tess} face={selFace} sketchId={selection.pick.feature} />}
     </group>
   );
 }
@@ -238,5 +248,43 @@ function PushPull({ tess, face }: { tess: Tessellation; face: number }) {
         </form>
       </Html>
     </group>
+  );
+}
+
+/**
+ * Revolve a sketch about a principal axis through the origin (contract section
+ * 3: revolve {sketch, axis, angle}). The engine revolves every closed profile
+ * of the sketch. Axis = a sketch line waits on contract r19 item 2.
+ */
+function RevolveWidget({ tess, face, sketchId }: { tess: Tessellation; face: number; sketchId: string }) {
+  const tris = useMemo(() => faceTriangles(tess, new Set([face])), [tess, face]);
+  const c = useMemo(() => centroid(tris), [tris]);
+  const [axis, setAxis] = useState<'X' | 'Y' | 'Z'>('Z');
+  const [angle, setAngle] = useState('360');
+  const knob = (ev: React.PointerEvent<HTMLSpanElement>) => {
+    ev.stopPropagation(); ev.preventDefault();
+    const el = ev.currentTarget; el.setPointerCapture(ev.pointerId);
+    const x0 = ev.clientX, a0 = parseFloat(angle) || 0;
+    const mv = (e: PointerEvent) => setAngle(String(Math.max(1, Math.min(360, Math.round((a0 + (e.clientX - x0)) / (e.shiftKey ? 1 : 5)) * (e.shiftKey ? 1 : 5)))));
+    const end = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', end); el.removeEventListener('lostpointercapture', end); };
+    el.addEventListener('pointermove', mv); el.addEventListener('pointerup', end); el.addEventListener('lostpointercapture', end);
+  };
+  const go = async () => {
+    const a = parseFloat(angle);
+    if (!(a > 0 && a <= 360)) return;
+    const id = await addFeature(tess.part, { op: 'revolve', sketch: sketchId, axis, angle: `${a} deg` });
+    if (id) useStore.setState({ selection: null });
+  };
+  return (
+    <Html position={c} zIndexRange={[3, 0]} className="vp-edgeop">
+      <form onSubmit={(e) => { e.preventDefault(); void go(); }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()}
+        title={`Revolves every closed profile of ${sketchId} about the ${axis} axis through the origin`}>
+        <span className="edgeop-unit">Revolve {sketchId} about</span>
+        <span className="seg">{(['X', 'Y', 'Z'] as const).map((a) => <button type="button" key={a} className={axis === a ? 'is-on' : ''} onClick={() => setAxis(a)}>{a}</button>)}</span>
+        <span className="edgeop-knob" onPointerDown={knob} title="Drag sideways (Shift: 1 degree steps)">°</span>
+        <input aria-label="Revolve angle in degrees" value={angle} onChange={(e) => setAngle(e.target.value)} />
+        <button type="submit" className="solid-btn">Revolve</button>
+      </form>
+    </Html>
   );
 }
