@@ -24,3 +24,17 @@ export function fmtQty(q: string): string {
   if (scale[u]) { v *= scale[u][0]; u = scale[u][1]; }
   return `${fmtNum(v)} ${fmtUnit(u)}`;
 }
+
+/** A time in seconds with a unit that reads: 0.02 s, 45 s, 12 min, 3 h. */
+export function fmtTime(t: number): string {
+  const a = Math.abs(t);
+  if (a >= 7200) return `${fmtNum(t / 3600, 3)} h`;
+  if (a >= 120) return `${fmtNum(t / 60, 3)} min`;
+  return `${fmtNum(t, 3)} s`;
+}
+/** True when samples span more than two decades of time (segmented grids, r47): a linear axis would squash the start. */
+export function wantsLogTime(times: number[]): boolean {
+  const pos = times.filter((t) => t > 0);
+  if (pos.length < 3) return false;
+  return Math.max(...pos) / Math.min(...pos) > 100;
+}

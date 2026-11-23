@@ -10,7 +10,7 @@ const Sensitivity = lazy(() => import('./Sensitivity').then((m) => ({ default: m
 import { probeValue, autoDeformScale } from '../viewport/resultMath';
 import type { FieldBlob } from '../lib/fieldBlob';
 import { cssGradient, viridis, cyclic } from '../lib/colormap';
-import { fmtNum, fmtUnit } from '../lib/format';
+import { fmtNum, fmtUnit, fmtTime, wantsLogTime } from '../lib/format';
 import { Icon } from './Icon';
 import type { Check } from '../rpc/types';
 
@@ -154,7 +154,7 @@ function Scrubber({ times }: { times: number[] }) {
         <Icon name={playing ? 'pause' : 'play'} size={16} />
       </button>
       <input type="range" min={0} max={times.length - 1} value={idx} aria-label="Time" onChange={(e) => { setPlaying(false); useStore.setState({ timeIndex: Number(e.target.value) }); }} />
-      <output className="scrub-time">t = {fmtNum(times[idx])} s</output>
+      <output className="scrub-time" title={`sample ${idx + 1} of ${times.length}`}>t = {fmtTime(times[idx])}</output>
     </div>
   );
 }
@@ -250,6 +250,7 @@ function SectionBar({ blob }: { blob: FieldBlob }) {
 }
 
 function Plots({ fieldName }: { fieldName?: string }) {
+  const [timeAxis, setTimeAxis] = useState<'auto' | 'linear' | 'log'>('auto');
   const probes = useStore((s) => s.probes);
   const fields = useStore((s) => s.fields);
   const sectionBlob = useStore((s) => s.sectionBlob);
@@ -271,7 +272,20 @@ function Plots({ fieldName }: { fieldName?: string }) {
     if (sr && sr.times && sr.times.length > 1) plots.push({ key: k, title: k, unit: v.unit, series: [{ name: k, color: '#9bbcff', times: sr.times, values: sr.values }] });
   }
   if (!plots.length) return <p className="results-line muted">{field && field.info.times.length > 1 ? 'Click the model to place a probe; its value over time is plotted here.' : 'Nothing in this result varies over time.'}</p>;
-  return <Suspense fallback={null}><div className="plots">{plots.map((p) => <Plot key={p.key} title={p.title} series={p.series} unit={p.unit} cursor={p.cursor} width={284} cursorAll={useStore.getState().fields[fieldName ?? '']?.info.times[timeIndex]} />)}</div></Suspense>;
+  const allTimes = plots.flatMap((p) => p.series.flatMap((x) => x.times));
+  const auto = wantsLogTime(allTimes);
+  const logTime = timeAxis === 'auto' ? auto : timeAxis === 'log';
+  return (
+    <Suspense fallback={null}>
+      {auto && (
+        <span className="seg seg-sm time-axis" role="group" aria-label="Time axis" title="The samples span more than two decades of time: a log axis keeps the early part readable">
+          <button className={!logTime ? 'is-on' : ''} onClick={() => setTimeAxis('linear')}>Linear time</button>
+          <button className={logTime ? 'is-on' : ''} onClick={() => setTimeAxis('log')}>Log time</button>
+        </span>
+      )}
+      <div className="plots">{plots.map((p) => <Plot key={p.key} title={p.title} series={p.series} unit={p.unit} cursor={p.cursor} width={284} logTime={logTime} cursorAll={useStore.getState().fields[fieldName ?? '']?.info.times[timeIndex]} />)}</div>
+    </Suspense>
+  );
 }
 
 /**
