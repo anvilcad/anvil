@@ -245,3 +245,85 @@ def test_curl_independent_of_gauge(tmp_path, monkeypatch):
         vals.append(res["scalars"]["B_core"]["value"])
     record("solenoid_gauge", B_eps_1e8=vals[0], B_eps_1e12=vals[1], rel_diff=abs(vals[0] - vals[1]) / vals[0])
     assert abs(vals[0] - vals[1]) / vals[0] < 1e-6
+
+
+def test_species_only_file_is_a_validate_error(tmp_path):
+    from anvil_engine.study import StudyRun
+    from anvil_engine.project import Project
+    from anvil_engine.materials import MaterialsDB
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p._invalidate()
+    s = {"id": "x", "quantities": [{"name": "gas", "kind": "mixture", "mechanism": "nasa_gas.yaml",
+                                    "composition": "CH4:1, O2:2"}, {"name": "T_ad", "kind": "scalar", "unit": "K"}],
+         "equations": [{"id": "t", "kind": "algebraic", "expr": "T_ad = equilibrium_T(gas, HP)"}]}
+    v = StudyRun(p, s).validate()
+    assert any(e["kind"] == "validation" and "species thermo only" in e["message"] for e in v["errors"]), v
+
+
+def test_eddy_current_cylinder_bessel(tmp_path):
+    """Long conducting cylinder in an axial AC field (H(curl) + complex):
+    H_z(r) = H_air J0(k r)/J0(k a), k^2 = -j omega mu0 sigma, delta = 5 mm = a/2.
+    Mesh trend of Bm/B0 vs exact 0.6187-0.3569j: 5 mm 0.6278-0.3928j, 3.5 mm 0.6266-0.3855j,
+    2.5 mm 0.6236-0.3717j (lowest-order Nedelec, first order). The rod runs the full box height,
+    the lateral walls carry the uniform-field potential (B0/2)[-y, x, 0] and top/bottom are
+    natural (n x H = 0, exact for a purely axial H): an axially invariant problem."""
+    from scipy.special import jv
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    mu0, f, a, delta = 1.25663706212e-6, 1000.0, 0.010, 0.005
+    w = 2 * math.pi * f
+    sig = 2 / (w * mu0 * delta ** 2)
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p.doc = {"contract_version": 0, "name": "eddy", "parameters": {"a": "10 mm", "box": "40 mm"}, "studies": [],
+             "parts": [
+                 {"id": "rod", "material": "copper-c110", "features": [
+                     {"op": "sketch", "id": "s1", "shapes": [{"type": "circle", "r": "a"}]},
+                     {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "box"}]},
+                 {"id": "air", "material": "air", "features": [
+                     {"op": "sketch", "id": "s1", "shapes": [{"type": "rect", "w": "box", "h": "box"}]},
+                     {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "box"},
+                     {"op": "boolean", "id": "b1", "tool": "rod", "mode": "cut"}]}],
+             "regions": {"air.walls": {"part": "air", "select": "faces_of:e1.side"}}}
+    p._invalidate()
+    s = {"id": "eddy",
+         "parameters": {"B0": "1 T", "omega": f"{w} 1/s"},
+         "constants": [{"name": "mu0", "value": "1.25663706212e-6 H/m", "source": "CODATA 2018"},
+                       {"name": "sig", "value": f"{sig} S/m", "source": "test input (delta = 5 mm at 1 kHz)"}],
+         "quantities": [{"name": "A", "kind": "field", "unit": "T*m", "region": ["air", "rod"], "space": "hcurl"},
+                        {"name": "Bm", "kind": "scalar", "unit": "T"}],
+         "equations": [{"id": "eddy", "kind": "pde", "region": ["air", "rod"],
+                        "expr": "0 = curl(curl(A)/mu0) + j*omega*sig*inside(rod)*A"},
+                       {"id": "bm", "kind": "algebraic", "expr": "Bm = mean(dot(curl(A), e_z), rod)"}],
+         "boundary_conditions": [{"equation": "eddy", "on": "air.walls", "type": "tangential",
+                                  "expr": "[-B0*y/2, B0*x/2, 0]"}],
+         # Joule power needs conj(), which the grammar does not have yet: only B is compared
+         "solver": {"mesh_size": "2.5 mm"}}
+    r, res = run(p, s)
+    k = np.sqrt(-1j * w * mu0 * sig)
+    fr = 2 / (k * a) * jv(1, k * a) / jv(0, k * a)  # rod mean / air field, Bessel solution
+    # A fixed on the walls fixes the FLUX through the box (loop integral of A), not the wall
+    # field: the air (uniform H_z) carries what the rod screens, Phi = B0 * box^2.
+    L = 0.040
+    exact = fr * L ** 2 / (L ** 2 - math.pi * a ** 2 * (1 - fr))
+    bm = res["scalars"]["Bm"]
+    got = complex(bm["re"], bm["im"])
+    err = abs(got - exact) / abs(exact)
+    record("eddy_cylinder", Bm=json.dumps([round(got.real, 5), round(got.imag, 5)]),
+           exact=json.dumps([round(exact.real, 5), round(exact.imag, 5)]), rel_err=err,
+           abs_ratio=abs(got) / abs(exact), phase_err_rad=float(np.angle(got) - np.angle(exact)),
+           dofs=res["resources"]["dofs"], gauge=[c["detail"][:90] for c in res["checks"]] if res["checks"] else "")
+    assert err < 0.03
+
+
+def test_flux_of_hcurl_field_is_not_supported(tmp_path):
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path)
+    s = {"id": "f", "constants": [{"name": "mu0", "value": "1.25663706212e-6 H/m", "source": "CODATA"}],
+         "quantities": [{"name": "A", "kind": "field", "unit": "T*m", "region": "bar", "space": "hcurl"},
+                        {"name": "q", "kind": "scalar", "unit": "A"}],
+         "equations": [{"id": "m", "kind": "pde", "region": "bar", "expr": "curl(curl(A)/mu0) = [0 A/m**2, 0 A/m**2, 1 A/m**2]"},
+                       {"id": "qq", "kind": "algebraic", "expr": "q = flux(A, bar.top)"}]}
+    v = StudyRun(p, s).validate()
+    assert any(e["kind"] == "not_supported" and "H(curl)" in e["message"] for e in v["errors"]), v["errors"]

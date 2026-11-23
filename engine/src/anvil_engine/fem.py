@@ -587,12 +587,30 @@ class Assembler:
         for b in self.dir:
             dofs = self.basis.get_dofs(facets=b.facets)
             if self.hcurl:
-                gv = [sp.sympify(x) for x in np.asarray(b.g.const, dtype=object).flat]
-                if any(x != 0 for x in gv):
-                    raise NotSupported("a non-zero tangential value on an H(curl) field", where=b.where)
+                # Nedelec N0: dof k is the tangential integral of A along mesh edge k
+                # (verified: dof index = edge index, tangent p1 - p0); the midpoint rule
+                # makes it exact for A linear along the edge
                 d = dofs.all()
+                gv = [sp.sympify(x) for x in np.asarray(b.g.const, dtype=object).flat]
+                if all(x == 0 for x in gv):
+                    vals = np.zeros(len(d), dtype=self.dtype)
+                else:
+                    m = self.basis.mesh
+                    e0, e1 = m.edges[0, d], m.edges[1, d]
+                    mid = (m.p[:, e0] + m.p[:, e1]) / 2
+                    tv = m.p[:, e1] - m.p[:, e0]
+                    vals = np.zeros(len(d), dtype=self.dtype)
+                    for c in range(3):
+                        g = gv[c] if len(gv) == 3 else gv[0]
+                        if g == 0:
+                            continue
+                        if not g.free_symbols:
+                            vals = vals + (complex(g) if g.has(sp.I) else float(g)) * tv[c]
+                        else:
+                            f = sp.lambdify(BASE_ARGS, g, "numpy")
+                            vals = vals + np.broadcast_to(f(mid[0], mid[1], mid[2], t, 0, 0, 0), (len(d),)) * tv[c]
                 D_all.append(d)
-                X_all.append(np.zeros(len(d), dtype=self.dtype))
+                X_all.append(vals.astype(self.dtype))
                 continue
             comps = range(1 if self.scalar else 3) if b.components is None else b.components
             for c in comps:

@@ -40,6 +40,7 @@ class Mixture:
     p: float
 
     def solution(self) -> ct.Solution:
+        load_phase(self.mechanism)  # validation-grade error for species-only files
         g = ct.Solution(self.mechanism)
         comp = ", ".join(f"{k}:{v}" for k, v in self.composition.items())
         if self.basis == "mass":
@@ -52,10 +53,23 @@ class Mixture:
 _solutions: dict[str, ct.Solution] = {}
 
 
-def _species_names(mech: str) -> list[str]:
+def load_phase(mech: str) -> ct.Solution:
+    """A mechanism file as a gas phase, or a validation error saying why not."""
     if mech not in _solutions:
-        _solutions[mech] = ct.Solution(mech)
-    return _solutions[mech].species_names
+        try:
+            _solutions[mech] = ct.Solution(mech)
+        except Exception as err:
+            msg = str(err).strip().splitlines()
+            raise StudyError(
+                f"{mech} cannot be used as a mixture mechanism: it defines no usable gas phase "
+                f"(Cantera: {msg[-1] if msg else type(err).__name__}). Files such as nasa_gas.yaml hold species "
+                f"thermo only (no phase, reactions or transport): use them for species:<name> lookups, not as a "
+                f"flame mechanism") from err
+    return _solutions[mech]
+
+
+def _species_names(mech: str) -> list[str]:
+    return load_phase(mech).species_names
 
 
 def resolve_species(mech: str, name: str) -> str:

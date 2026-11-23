@@ -304,6 +304,10 @@ class StudyRun:
             if fs is None or fs.role != "field":
                 self.issues.err(where, f"flux({fld}, {region}): {fld!r} is not a field quantity")
                 continue
+            if getattr(fs, "space", "h1") == "hcurl":
+                self.issues.err(where, f"flux({fld}, {region}) of an H(curl) field (n x nu curl A): not_supported in v0",
+                                kind="not_supported")
+                continue
             if not self.project.has_region(region):
                 self.issues.err(where, f"flux({fld}, {region}): unknown face region {region!r}")
                 continue
