@@ -341,11 +341,8 @@ export async function loadResult(id: string) {
     const keep = get().activeField && fields[get().activeField!] ? get().activeField : first;
     const steps = first ? fields[first].blob.timeSteps : 1;
     set({ activeStudy: id, result, fields, activeField: keep, timeIndex: Math.min(get().timeIndex, steps - 1) || steps - 1 });
-    const f = keep ? fields[keep] : null;
-    if (f) {
-      const part = get().meshes[f.info.region] ? f.info.region : get().project?.regions[f.info.region]?.part;
-      if (part) { const box = boxOfFaces(part, null); if (box) wishCamera({ fitBox: box }); }
-    }
+    // the whole model stays in view when a result opens; the heatmap is on one part of it
+    if (keep) fitAll();
     if (!get().study || get().study?.id !== id) rpc<any>('study.get', { id }).then((r) => set({ study: (r?.study ?? r) as Study })).catch(() => {});
   } catch (e) { fail(e, `loading result ${id}`); }
 }

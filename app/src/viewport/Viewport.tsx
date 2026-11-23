@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, GizmoHelper, GizmoViewport } from '@react-three/drei';
 import { useStore, reportCamera, selectFace } from '../state/store';
+import type { Vec3 } from '../rpc/types';
 import { PartView } from './PartView';
 import { SketchLayer } from './SketchLayer';
 import { ResultView } from './ResultView';
@@ -66,6 +67,15 @@ function CameraRig() {
   const wish = useStore((s) => s.cameraWish);
   const sketching = useStore((s) => !!s.sketch);
   const { camera, controls, size } = useThree() as any;
+  // The last fit stays live until the user moves the camera: if the panels
+  // change size afterwards (results row appears), the fit is redone.
+  const lastFit = useRef<{ box: [Vec3, Vec3]; insets: string } | null>(null);
+  useEffect(() => {
+    if (!controls) return;
+    const h = () => { lastFit.current = null; };
+    controls.addEventListener('start', h);
+    return () => controls.removeEventListener('start', h);
+  }, [controls]);
   const anim = useRef<{ fromP: THREE.Vector3; toP: THREE.Vector3; fromT: THREE.Vector3; toT: THREE.Vector3; fromU: THREE.Vector3; toU: THREE.Vector3; t: number } | null>(null);
 
   useEffect(() => {
@@ -83,17 +93,10 @@ function CameraRig() {
     let toT = wish.target ? new THREE.Vector3(...wish.target) : fromT.clone();
     let toP = wish.position ? new THREE.Vector3(...wish.position) : fromP.clone();
     if (wish.fitBox) {
-      const box = new THREE.Box3(new THREE.Vector3(...wish.fitBox[0]), new THREE.Vector3(...wish.fitBox[1]));
-      const sphere = box.getBoundingSphere(new THREE.Sphere());
-      const dir = fromP.clone().sub(fromT).normalize();
-      const r = Math.max(sphere.radius, 5);
-      // the free area is smaller than the canvas; back off by the tighter ratio
-      const { ox, oy } = panelInsets(size.width, size.height), W = size.width, H = size.height;
-      const shrink = Math.max(W / Math.max(W - 2 * ox, 200), H / Math.max(H - 2 * oy, 200));
-      const dist = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.15 * shrink;
-      toT = sphere.center.clone();
-      toP = toT.clone().addScaledVector(dir, dist);
-    }
+      const f = fitPose(wish.fitBox, fromP.clone().sub(fromT), camera, size.width, size.height);
+      toT = f.target; toP = f.position;
+      lastFit.current = { box: wish.fitBox, insets: insetsKey(size.width, size.height) };
+    } else lastFit.current = null;
     const toU = wish.up ? new THREE.Vector3(...wish.up) : camera.up.clone();
     anim.current = { fromP, toP, fromT, toT, fromU: camera.up.clone(), toU, t: 0 };
   }, [wish?.seq, !!controls]);
@@ -109,6 +112,12 @@ function CameraRig() {
       const v = camera.view;
       if (!v || v.offsetX !== ox || v.offsetY !== oy || v.fullWidth !== size.width || v.fullHeight !== size.height) {
         camera.setViewOffset(size.width, size.height, ox, oy, size.width, size.height);
+      }
+      const lf = lastFit.current;
+      if (lf && !anim.current && controls && lf.insets !== insetsKey(size.width, size.height)) {
+        const f = fitPose(lf.box, camera.position.clone().sub(controls.target), camera, size.width, size.height);
+        anim.current = { fromP: camera.position.clone(), toP: f.position, fromT: controls.target.clone(), toT: f.target, fromU: camera.up.clone(), toU: camera.up.clone(), t: 0 };
+        lf.insets = insetsKey(size.width, size.height);
       }
     }
     const a = anim.current;
@@ -128,6 +137,26 @@ function CameraRig() {
     }
   });
   return null;
+}
+
+function insetsKey(W: number, H: number) { const { ox, oy } = panelInsets(W, H); return `${W}x${H}:${ox},${oy}`; }
+
+/**
+ * Camera pose that shows the whole box inside the area the panels leave free,
+ * with a 12% margin, looking from the current direction. The bounding sphere
+ * must fit both the free height and the free width (the narrower one wins).
+ */
+function fitPose(fitBox: [Vec3, Vec3], viewDir: THREE.Vector3, camera: THREE.PerspectiveCamera, W: number, H: number) {
+  const box = new THREE.Box3(new THREE.Vector3(...fitBox[0]), new THREE.Vector3(...fitBox[1]));
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  const r = Math.max(sphere.radius, 2);
+  const { ox, oy } = panelInsets(W, H);
+  const fy = Math.max(H - 2 * oy, 120) / H, fx = Math.max(W - 2 * ox, 160) / W;
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const tanFree = Math.min(tanV * fy, tanV * (W / H) * fx);
+  const dist = (r * 1.12) / Math.sin(Math.atan(tanFree));
+  const dir = viewDir.lengthSq() > 0 ? viewDir.clone().normalize() : new THREE.Vector3(1, -1.2, 0.9).normalize();
+  return { target: sphere.center.clone(), position: sphere.center.clone().addScaledVector(dir, dist) };
 }
 
 /** Half the space the floating panels take on the right and bottom, in CSS px. */
