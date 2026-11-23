@@ -335,6 +335,7 @@ inherits its failure modes; the agent stays a pure API client. JSON-RPC:
 | `agent.cancel {run_id}` → `{cancelled: bool}` | stop a run |
 | `agent.runs` → `[{run_id, kind, question, state, rejected?}]` | list runs and their state |
 | `agent.reject {run_id, id}` → `{ok}` | record that the user rejected proposal `id` (log only) |
+| `agent.sweep {study, params, outputs?}` → `{run_id}` | one-at-a-time sensitivity sweep (below) |
 
 Notifications go only to the connection that started the run:
 `agent.progress {run_id, event}` with `event.type` one of
@@ -362,6 +363,26 @@ relative to the study document itself, not to the `{study}` reply. The CLI
 applies a patch with `anvil study patch ID FILE`. `final.text` ends with
 rendered `PROPOSAL p1: ...` lines for terminals; clients must use
 `proposals`, not parse the text.
+
+**Sweeps** (`agent.sweep`, CLI `anvil sweep`, MCP `study_sweep`). `params`
+is a list of `"NAME=low:high[:n]"` (n ≥ 2, default 2; bare numbers take the
+current value's unit) naming the study's own parameters or constants;
+project parameters are refused because changing one rebuilds the shared
+geometry. `outputs` are scalar names or `"max(FIELD)"`; default all.
+- The study is copied into scratch ids `<study>~sweep-<k>`, which are always
+  deleted afterwards. The user's study is never modified.
+- Variant 0 is the baseline; every other variant changes exactly one input
+  (one-at-a-time). It is **not a joint range**: combined extremes are not
+  explored, and each summary `text` says so ("one-at-a-time, combined
+  extremes not explored") so a min–max is never read as a worst case.
+- Progress: `agent.progress {run_id, event: {type: "sweep_point", k, param
+  (null = baseline), value, status, failed_checks, outputs: {name: {value,
+  unit}}}}`. Variants whose checks fail are reported with `failed_checks`,
+  not dropped.
+- Done: `agent.done {run_id, final: {type: "sweep", study, params: [{name,
+  baseline, values}], points, summary: [{output, unit, baseline, min, max,
+  swing_by_param, dominant, text}]}}`, or `{type: "error", message}`.
+
 
 ## 12. Engine extensions adopted (from the engine builder, 2026-11-23)
 
@@ -651,3 +672,4 @@ vectors. Measured on the torch, P2 cost 4.2x the time and moved T_max by
 - v0 r19 (2026-11-23): section 18, edges with stable refs, revolve about sketch lines/edges, boolean consumed_by, cross-part measure (CR-10, app builder).
 - v0 r20 (2026-11-23): stated conditions syntax (section 17); flux() and the gradient-integral lint (section 19, CR-11).
 - v0 r21 (2026-11-23): parts build in dependency order; project.changed names tool parts too.
+- v0 r22 (2026-11-23): section 11: agent.sweep, one-at-a-time sensitivity sweeps on scratch copies; summaries say they are not joint ranges (CR-ba-3).
