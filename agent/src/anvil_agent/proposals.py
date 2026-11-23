@@ -95,11 +95,18 @@ def from_research(obj: Any) -> tuple[list[dict[str, Any]], list[str]]:
     return normalize([item])
 
 
-_VERIFIED = re.compile(r"^(materials:|species:|https?://)")
+_VERIFIED = re.compile(r"^(materials:|species:)")
 
 
-def unverified_constants(studies: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Constants whose source is not the DB, Cantera, or a URL."""
+def unverified_constants(studies: list[dict[str, Any]],
+                         trusted_urls: set[str] | None = None) -> list[dict[str, Any]]:
+    """Constants whose source is not the DB, Cantera, or a URL the DB cites.
+
+    A URL alone proves nothing in an ask run (it has no web tools), so it only
+    counts when a materials DB row cites the same page.
+    """
+    from .sources import first_url, norm
+
     out = []
     seen: set[str] = set()
     for st in studies:
@@ -107,6 +114,9 @@ def unverified_constants(studies: list[dict[str, Any]]) -> list[dict[str, Any]]:
             name = str(c.get("name"))
             src = str(c.get("source") or "")
             if name in seen or _VERIFIED.match(src.strip()):
+                continue
+            url = first_url(src)
+            if url and trusted_urls is not None and norm(url) in trusted_urls:
                 continue
             # Values the user gave, and exact definitions, are not research questions.
             if re.match(r"\s*(user|question|given)\b", src, re.I):
@@ -119,13 +129,13 @@ def unverified_constants(studies: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def ensure_research(props: list[dict[str, Any]],
-                    studies: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def ensure_research(props: list[dict[str, Any]], studies: list[dict[str, Any]],
+                    trusted_urls: set[str] | None = None) -> list[dict[str, Any]]:
     """Guarantee a research proposal covers every unverified constant.
 
     Enforced here so it does not depend on the model remembering to do it.
     """
-    missing = [c for c in unverified_constants(studies)
+    missing = [c for c in unverified_constants(studies, trusted_urls or set())
                if not any(p["kind"] == "research" and c["name"] in
                           (p.get("question", "") + p.get("title", "") + p.get("why", ""))
                           for p in props)]

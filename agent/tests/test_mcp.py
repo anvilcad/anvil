@@ -82,3 +82,22 @@ def test_hidden_study_is_invisible(engine_url: str) -> None:
     r = {x["id"]: x["result"] for x in map(json.loads, p.stdout.splitlines())}
     assert r[2]["isError"] and "not available" in r[2]["content"][0]["text"]
     assert "secret" not in r[3]["content"][0]["text"]
+
+
+def test_research_put_requires_fetched_url(engine_url: str, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import os
+    ledger = tmp_path / "fetched"
+    ledger.write_text("example.org/fetched-page\n")
+    rec = {"material_id": "m", "kind": "solid", "property": "k", "value": 1, "unit": "W/(m*K)"}
+    msgs = [{"jsonrpc": "2.0", "id": i, "method": "tools/call",
+             "params": {"name": "materials_put", "arguments": {"record": {**rec, "source": src}}}}
+            for i, src in ((1, "https://www.example.org/fetched-page/ (table 2)"),
+                           (2, "https://example.org/never-opened"), (3, "Incropera Table A.1"))]
+    env = {**os.environ, "ANVIL_MCP_FETCH_LEDGER": str(ledger)}
+    p = subprocess.run([sys.executable, "-m", "anvil_agent", "--url", engine_url, "mcp"],
+                       input="".join(json.dumps(m) + "\n" for m in msgs), env=env,
+                       capture_output=True, text=True, timeout=60, check=False)
+    r = {x["id"]: x["result"] for x in map(json.loads, p.stdout.splitlines())}
+    assert not r[1]["isError"]
+    assert r[2]["isError"] and "not fetched" in r[2]["content"][0]["text"]
+    assert r[3]["isError"] and "URL" in r[3]["content"][0]["text"]

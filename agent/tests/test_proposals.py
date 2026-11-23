@@ -56,8 +56,20 @@ def test_unverified_constants_get_a_research_proposal() -> None:
     props = ensure_research([], [study])
     assert len(props) == 1 and props[0]["kind"] == "research"
     assert "Psat_p" in props[0]["title"] and "h_flame" in props[0]["title"]
-    for name in ("R_u", "M_b", "k_x", "T_fill"):
+    for name in ("R_u", "M_b", "T_fill"):
         assert name not in props[0]["title"]
-    covered = [{"id": "p1", "title": "Research Psat_p and h_flame", "why": "",
+    assert "k_x" in props[0]["title"]  # a typed URL the DB does not cite is not trusted
+    covered = [{"id": "p1", "title": "Research Psat_p, h_flame, k_x", "why": "",
                 "kind": "research", "question": "Psat_p, h_flame"}]
     assert ensure_research(covered, [study]) == covered
+
+
+def test_typed_url_is_not_trusted_unless_the_db_cites_it() -> None:
+    from anvil_agent.proposals import unverified_constants
+
+    st = {"constants": [
+        {"name": "a", "value": "1 kPa", "source": "https://webbook.nist.gov/x (from memory)"},
+        {"name": "b", "value": "2 kPa", "source": "https://www.cited.org/page/ table 3"},
+    ]}
+    names = [c["name"] for c in unverified_constants([st], {"cited.org/page"})]
+    assert names == ["a"]

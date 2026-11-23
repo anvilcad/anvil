@@ -57,6 +57,9 @@ class Server:
         # the agent is being measured against. Enforced here, not by prompt.
         self.hidden = {x for x in os.environ.get("ANVIL_MCP_HIDE_STUDIES", "").split(",") if x}
         self.progress: list[str] = []
+        # Research sessions: materials.put only with a source URL fetched in this
+        # session (ledger written by ask.py from claude's WebFetch calls).
+        self.ledger = os.environ.get("ANVIL_MCP_FETCH_LEDGER") or None
         self.client = EngineClient(url, on_notify=self._notify, client_name="agent")
 
     def _notify(self, method: str, params: dict[str, Any]) -> None:
@@ -76,6 +79,10 @@ class Server:
             return _text({"error": f"unknown tool {name}"}, error=True)
         args = dict(arguments or {})
         full = bool(args.pop("full", False))
+        if m.name == "materials.put" and self.ledger is not None:
+            refusal = self._unfetched_source(args)
+            if refusal:
+                return _text({"error": {"kind": "validation", "message": refusal}}, error=True)
         if self.hidden and self._touches_hidden(m.name, args):
             return _text({"error": {"kind": "validation", "message":
                                     "that study id is not available in this session"}}, error=True)
@@ -96,6 +103,19 @@ class Server:
         except KeyError as exc:
             return _text({"error": f"missing argument {exc}"}, error=True)
         return _text(self._filter(m.name, out) if self.hidden else out)
+
+    def _unfetched_source(self, args: dict[str, Any]) -> str | None:
+        from .sources import first_url, ledger_has
+
+        rec = args.get("record") or {}
+        url = first_url(str(rec.get("source", "")))
+        if url is None:
+            return ("research rows need the URL of the page you read the value on; "
+                    "put the property in not_found if you have none")
+        if not ledger_has(self.ledger, url):
+            return (f"{url} was not fetched in this session. Open it with WebFetch and read "
+                    "the value off the page first; a search snippet or memory is not a source")
+        return None
 
     def _touches_hidden(self, method: str, args: dict[str, Any]) -> bool:
         if method in _STUDY_ARG and args.get("id") in self.hidden:

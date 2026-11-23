@@ -51,8 +51,11 @@ def prompt(name: str) -> str:
     return resources.files("anvil_agent").joinpath("prompts", name).read_text()
 
 
-def mcp_config(url: str | None, hide_studies: list[str] | None = None) -> str:
+def mcp_config(url: str | None, hide_studies: list[str] | None = None,
+               fetch_ledger: str | None = None) -> str:
     env = {"ANVIL_ENGINE_URL": engine_url(url)}
+    if fetch_ledger:
+        env["ANVIL_MCP_FETCH_LEDGER"] = fetch_ledger
     if hide_studies:
         env["ANVIL_MCP_HIDE_STUDIES"] = ",".join(hide_studies)
     return json.dumps({"mcpServers": {"anvil": {
@@ -72,7 +75,8 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
                model: str | None, max_turns: int, on_event: OnEvent,
                transcript: str | None = None,
                on_proc: Callable[[subprocess.Popen[str]], None] | None = None,
-               hide_studies: list[str] | None = None) -> Event:
+               hide_studies: list[str] | None = None,
+               require_fetched_sources: bool = False) -> Event:
     claude = shutil.which("claude")
     if claude is None:
         raise AskError("claude CLI not found on PATH")
@@ -80,7 +84,7 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
     cmd = [claude, "-p", user_prompt,
            "--output-format", "stream-json", "--verbose",
            "--system-prompt", system_prompt,
-           "--mcp-config", mcp_config(url, hide_studies), "--strict-mcp-config",
+           "--mcp-config", "__MCP__", "--strict-mcp-config",
            "--tools", tools,
            "--allowedTools", *allowed,
            "--setting-sources", "",
@@ -92,6 +96,10 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
     tlog = open(transcript, "w") if transcript else None  # noqa: SIM115
     # A neutral cwd: no project CLAUDE.md, nothing to read or write by accident.
     with tempfile.TemporaryDirectory(prefix="anvil-ask-") as cwd:
+        ledger = str(Path(cwd) / ".fetched") if require_fetched_sources else None
+        if ledger:
+            Path(ledger).write_text("")
+        cmd[cmd.index("__MCP__")] = mcp_config(url, hide_studies, ledger)
         proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, bufsize=1)
         assert proc.stdout is not None
@@ -120,6 +128,12 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
                         on_event({"type": "text", "text": block["text"]})
                     elif block.get("type") == "tool_use":
                         names[block.get("id", "")] = block.get("name", "")
+                        fetch_url = (block.get("input") or {}).get("url")
+                        if ledger and block.get("name") == "WebFetch" and fetch_url:
+                            from .sources import norm
+
+                            with open(ledger, "a") as fh:
+                                fh.write(norm(str(fetch_url)) + "\n")
                         on_event({"type": "tool_call", "id": block.get("id", ""),
                                   "tool": block.get("name", "").removeprefix("mcp__anvil__"),
                                   "input": block.get("input")})
@@ -202,7 +216,7 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
                 put[st["id"]] = st  # last version of each study it wrote
         if ev["type"] == "final":
             _attach_proposals(ev, kind="ask", on_event=on_event)
-            _ensure_research(ev, list(put.values()))
+            _ensure_research(ev, list(put.values()), url)
         on_event(ev)
 
     return run_claude(question, system, url=url, tools="", model=model, max_turns=max_turns,
@@ -210,11 +224,17 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
                       hide_studies=hide_studies)
 
 
-def _ensure_research(final: Event, studies: list[dict[str, Any]]) -> None:
+def _ensure_research(final: Event, studies: list[dict[str, Any]], url: str | None) -> None:
     from . import proposals as P
+    from .sources import db_source_urls
 
+    try:
+        with EngineClient(url, client_name="agent") as c:
+            trusted = db_source_urls(c)
+    except EngineError:
+        trusted = set()  # cannot check: then no URL is trusted
     before = len(final.get("proposals") or [])
-    final["proposals"] = P.ensure_research(final.get("proposals") or [], studies)
+    final["proposals"] = P.ensure_research(final.get("proposals") or [], studies, trusted)
     if len(final["proposals"]) > before:
         final["text"] = final.get("text", "").rstrip() + "\n" + P.render(final["proposals"][-1:])
 
@@ -255,7 +275,7 @@ def research(question: str, *, url: str | None = None, model: str | None = None,
 
     final = run_claude(q, prompt("research.md"), url=url, tools="WebSearch,WebFetch",
                        model=model, max_turns=max_turns, on_event=tee,
-                       transcript=transcript, on_proc=on_proc)
+                       transcript=transcript, on_proc=on_proc, require_fetched_sources=True)
     final["source_audit"] = audit.event()["rows"]
     return final
 
