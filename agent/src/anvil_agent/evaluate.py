@@ -77,6 +77,15 @@ def _numbers(results: list[dict[str, Any]]) -> list[tuple[float, str, str]]:
     for r in results:
         sid = r.get("study", "?")
         for name, v in (r.get("scalars") or {}).items():
+            if isinstance(v, dict) and isinstance(v.get("abs"), (int, float)):
+                # complex scalar (section 25): {re, im, abs, phase}
+                for part in ("abs", "re"):
+                    out.append((float(v[part]), v.get("unit") or "", f"{sid}.{name}.{part}"))
+            if isinstance(v, dict) and isinstance(v.get("modes"), list):
+                # per-mode quantity (section 26): every mode is a candidate answer
+                for i, mv in enumerate(v["modes"]):
+                    if isinstance(mv, (int, float)):
+                        out.append((float(mv), v.get("unit") or "", f"{sid}.{name}[mode {i + 1}]"))
             if isinstance(v, dict) and isinstance(v.get("value"), (int, float)):
                 out.append((float(v["value"]), v.get("unit") or "", f"{sid}.{name}"))
                 series = v.get("series") or {}

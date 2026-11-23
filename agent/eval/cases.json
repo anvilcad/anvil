@@ -1,5 +1,5 @@
 {
- "version": 3,
+ "version": 4,
  "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures.",
  "cases": [
   {
@@ -99,6 +99,25 @@
    ],
    "pde": true,
    "note": "Needs flux(u, bar.fixed) (section 19): integrating stress gradients over the clamp is first order."
+  },
+  {
+   "id": "modal-cantilever",
+   "kind": "number",
+   "project": "bar",
+   "question": "The bar is clamped at its bottom face and otherwise free. What is its lowest natural frequency?",
+   "expect": [
+    {
+     "what": "first bending frequency",
+     "value": 793.5,
+     "unit": "Hz",
+     "rel_tol": 0.025
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": true,
+   "note": "Euler-Bernoulli f1 = (1.8751^2/(2 pi)) sqrt(E I/(rho A L^4)) with seed E 193 GPa, rho 8000 kg/m^3, 10x10x100 mm: 793.5 Hz. A 3D P2 model with shear lands slightly lower; 2.5% tolerance. The square section gives two equal bending modes; either matches."
   },
   {
    "id": "expansion",

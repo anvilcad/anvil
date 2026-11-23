@@ -118,3 +118,13 @@ def test_size_decline_found_in_a_real_answer() -> None:
     r = _score(case("induction"), final(text), [], [], events=[], peak={"engine_mb": 450},
                seconds=35)
     assert r["criteria"]["sized"], r["detail"]["size"]
+
+
+def test_numbers_include_modes_and_complex_parts() -> None:
+    from anvil_agent.evaluate import _numbers
+
+    res = [{"study": "m", "scalars": {
+        "f": {"value": 790.0, "unit": "Hz", "modes": [790.0, 791.0, 4800.0]},
+        "I": {"re": 1.0, "im": 2.0, "abs": 2.236, "phase": 1.107, "unit": "A"}}}]
+    labels = {lab for _, _, lab in _numbers(res)}
+    assert "m.f[mode 3]" in labels and "m.I.abs" in labels and "m.I.re" in labels
