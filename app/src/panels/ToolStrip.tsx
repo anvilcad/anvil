@@ -44,6 +44,7 @@ export function ToolStrip() {
         )}
       </div>
       <div className="toolstrip-sep" />
+      <ToolButton icon="measure" label="Measure" hint="D" active={tool === 'measure'} onClick={() => { useStore.setState({ measure: null }); setTool(tool === 'measure' ? 'select' : 'measure'); }} />
       <ToolButton icon="fit" label="Fit view" hint="F" onClick={fitAll} />
     </nav>
   );

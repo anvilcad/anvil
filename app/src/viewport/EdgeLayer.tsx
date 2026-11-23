@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
 import { Html, Line } from '@react-three/drei';
-import { useStore, selectEdge, applyEdgeOp } from '../state/store';
+import { useStore, selectEdge, applyEdgeOp, measurePick } from '../state/store';
 import type { Tessellation } from '../rpc/types';
 import { M2MM } from './meshes';
 import { palette } from '../theme';
@@ -66,7 +66,7 @@ export function EdgeLayer() {
     };
     const move = (ev: PointerEvent) => {
       const st = useStore.getState();
-      if (st.sketch || st.tool !== 'select' || ev.buttons) return;
+      if (st.sketch || (st.tool !== 'select' && st.tool !== 'measure') || ev.buttons) return;
       const b = nearest(ev);
       const h = st.hoverEdge;
       if (!b) { if (h) useStore.setState({ hoverEdge: null }); return; }
@@ -77,6 +77,13 @@ export function EdgeLayer() {
       const d = down.current; down.current = null;
       const h = useStore.getState().hoverEdge;
       if (!d || !h || ev.button !== 0 || Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 4) return;
+      if (useStore.getState().tool === 'measure') {
+        const t = useStore.getState().meshes[h.part];
+        const seg = t ? edgeSegments(t, h.edge_index) : [];
+        const mid = seg.length ? seg[Math.floor(seg.length / 2)] : new THREE.Vector3();
+        void measurePick({ part: h.part, edge_index: h.edge_index, point: mid.toArray() as [number, number, number] });
+        return;
+      }
       void selectEdge(h.part, h.edge_index, ev.shiftKey);
     };
     el.addEventListener('pointermove', move);
@@ -85,7 +92,7 @@ export function EdgeLayer() {
     return () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerdown', pdown); el.removeEventListener('pointerup', pup); };
   }, [gl, camera, size, clip]);
 
-  if (sketching || tool !== 'select') return null;
+  if (sketching || (tool !== 'select' && tool !== 'measure')) return null;
   return (
     <group>
       {hover && meshes[hover.part] && !(sel?.part === hover.part && sel.edges.some((e) => e.edge_index === hover.edge_index)) && (
@@ -94,7 +101,7 @@ export function EdgeLayer() {
       {sel && meshes[sel.part] && sel.edges.map((e) => (
         <Line key={e.edge_index} points={edgeSegments(meshes[sel.part], e.edge_index)} segments color={palette.accent} lineWidth={4} depthTest={false} renderOrder={8} />
       ))}
-      {sel && meshes[sel.part] && <EdgeOpWidget />}
+      {sel && meshes[sel.part] && tool === 'select' && <EdgeOpWidget />}
     </group>
   );
 }

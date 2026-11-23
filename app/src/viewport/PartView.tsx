@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import type { Tessellation } from '../rpc/types';
-import { useStore, selectFace, addFeature } from '../state/store';
+import { useStore, selectFace, addFeature, measurePick } from '../state/store';
 import { partGeometry, edgeGeometry, faceTriangles, geometryFromTriangles, centroid, extrudePreview } from './meshes';
 import { palette } from '../theme';
 import { useClipPlanes, isClipped } from './clip';
@@ -80,6 +80,13 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
         onClick={(e) => {
           if (sketching || ghost || e.delta > 4) return;
           if (useStore.getState().hoverEdge) { e.stopPropagation(); return; }
+          if (useStore.getState().tool === 'measure') {
+            const f = faceOf(e);
+            if (f === null) return;
+            e.stopPropagation();
+            void measurePick({ part, face_index: f, point: e.point.toArray() as [number, number, number] });
+            return;
+          }
           const f = faceOf(e);
           if (f === null) return;
           e.stopPropagation();

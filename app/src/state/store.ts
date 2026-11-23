@@ -5,7 +5,9 @@ import { EngineClient, RpcError } from '../rpc/client';
 import type { EdgePick, Frame, Pick, Project, Result, Study, StudySummary, Tessellation, UiCommand, Vec3 } from '../rpc/types';
 import { base64ToArrayBuffer, parseFieldBlob, type FieldBlob } from '../lib/fieldBlob';
 
-export type Tool = 'select' | 'rect' | 'circle' | 'line' | 'move';
+export type Tool = 'select' | 'rect' | 'circle' | 'line' | 'move' | 'measure';
+export interface MeasurePick { part: string; face_index?: number; edge_index?: number; point: Vec3; pick?: Pick; edge?: EdgePick }
+export interface MeasureState { picks: MeasurePick[]; partInfo?: Record<string, string | string[]>; lines: string[]; busy?: boolean }
 /** Live preview of a transform being dragged (mm / degrees), applied to one part's display. */
 export interface TransformPreview { part: string; translate: Vec3; rotate?: { axis: Vec3; origin: Vec3; angle: number } }
 export interface FaceRef { part: string; face_index: number }
@@ -58,6 +60,7 @@ interface State {
   timeIndex: number;
   probes: Probe[];
   resultsDrawer: boolean;
+  measure: MeasureState | null;
   hoverEdge: { part: string; edge_index: number } | null;
   edgeSel: { part: string; edges: { edge_index: number; pick?: EdgePick }[] } | null;
   transformPreview: TransformPreview | null;
@@ -80,7 +83,7 @@ const initial: State = {
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, activeStudy: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, toasts: [], ask: [],
-  probes: [], resultsDrawer: false, askDrawer: false, hoverEdge: null, edgeSel: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
+  probes: [], resultsDrawer: false, askDrawer: false, measure: null, hoverEdge: null, edgeSel: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
 export const useStore = create<State>(() => initial);
@@ -593,3 +596,64 @@ export async function applyEdgeOp(kind: 'fillet' | 'chamfer', size: number) {
   const id = await addFeature(sel.part, kind === 'fillet' ? { op: 'fillet', edges: refs, r: v } : { op: 'chamfer', edges: refs, d: v });
   if (id) set({ edgeSel: null, hoverEdge: null });
 }
+
+// ---------- measure tool ----------
+const dot3 = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const sub3 = (a: number[], b: number[]) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const len3 = (a: number[]) => Math.hypot(a[0], a[1], a[2]);
+const deg = (r: number) => (r * 180) / Math.PI;
+const mmFromQty = (q?: string) => { if (!q) return null; const m = /^\s*([-+0-9.eE]+)\s*m$/.exec(q); return m ? parseFloat(m[1]) * 1000 : null; };
+
+/** Add a picked face or edge to the measurement (two at most; a third starts over). */
+export async function measurePick(mp: Omit<MeasurePick, 'pick' | 'edge'>) {
+  const prev = get().measure?.picks ?? [];
+  const picks: MeasurePick[] = prev.length >= 2 ? [{ ...mp }] : [...prev, { ...mp }];
+  set({ measure: { picks, lines: [], busy: true } });
+  try {
+    for (const p of picks) {
+      if (p.face_index !== undefined && !p.pick) p.pick = await rpc<Pick>('geometry.pick', { part: p.part, face_index: p.face_index });
+      if (p.edge_index !== undefined && !p.edge) p.edge = await rpc<EdgePick>('geometry.pick_edge', { part: p.part, edge_index: p.edge_index });
+    }
+    const lines: string[] = [];
+    const describeOne = (p: MeasurePick) => {
+      if (p.pick) return `${p.pick.ref}: ${p.pick.surface}, area ${fmtQtyStore(p.pick.area)}`;
+      if (p.edge?.circle) return `${p.edge.ref}: circle, diameter ${fmtNumStore(p.edge.circle.radius * 2000)} mm`;
+      if (p.edge) return `${p.edge.ref}: ${p.edge.curve}, length ${fmtNumStore(mmFromQty(p.edge.length) ?? NaN)} mm`;
+      return '';
+    };
+    picks.forEach((p) => lines.push(describeOne(p)));
+    let partInfo: Record<string, string | string[]> | undefined;
+    if (picks.length === 1) {
+      partInfo = await rpc<any>('geometry.measure', { part: picks[0].part }).catch(() => undefined);
+    } else {
+      const [a, b] = picks;
+      lines.push(`straight line between the picked points: ${fmtNumStore(len3(sub3(a.point, b.point)))} mm`);
+      const fa = a.pick?.frame, fb = b.pick?.frame;
+      if (a.pick && b.pick && a.part === b.part) {
+        const r = await rpc<any>('geometry.measure', { part: a.part, faces: [a.face_index, b.face_index] }).catch(() => null);
+        if (r?.distance) lines.push(`minimum distance between the faces (engine): ${fmtQtyStore(r.distance)}`);
+      }
+      if (fa && fb) {
+        const c = Math.abs(dot3(fa.normal, fb.normal));
+        lines.push(`angle between the faces: ${fmtNumStore(deg(Math.acos(Math.min(1, c))))} deg`);
+        if (c > 0.9999 && a.part !== b.part) lines.push(`gap between the parallel planes (from face frames): ${fmtNumStore(Math.abs(dot3(fa.normal, sub3(fb.origin, fa.origin))) * 1000)} mm`);
+      }
+      const la = a.edge?.line, lb = b.edge?.line;
+      if (la && lb) lines.push(`angle between the edges: ${fmtNumStore(deg(Math.acos(Math.min(1, Math.abs(dot3(la.dir, lb.dir)) / (len3(la.dir) * len3(lb.dir))))))} deg`);
+      if (a.part !== b.part && !(fa && fb)) lines.push('minimum distance across parts needs the engine (contract r19 item 4, pending)');
+    }
+    set({ measure: { picks, lines, partInfo, busy: false } });
+  } catch (e) { fail(e, 'measure'); set({ measure: { picks, lines: [], busy: false } }); }
+}
+const fmtNumStore = (x: number) => (Number.isFinite(x) ? String(Number(x.toPrecision(5))) : '?');
+const fmtQtyStore = (q: string) => {
+  const m = /^\s*([-+0-9.eE]+)\s*(\S*)$/.exec(q ?? '');
+  if (!m) return q;
+  const v = parseFloat(m[1]), u = m[2];
+  if (u === 'm') return `${fmtNumStore(v * 1e3)} mm`;
+  if (u === 'm**2') return `${fmtNumStore(v * 1e6)} mm²`;
+  if (u === 'm**3') return `${fmtNumStore(v * 1e9)} mm³`;
+  if (u === 'kg') return v < 1 ? `${fmtNumStore(v * 1e3)} g` : `${fmtNumStore(v)} kg`;
+  return q;
+};
+export const fmtMeasureQty = fmtQtyStore;

@@ -9,6 +9,7 @@ import { SketchLayer } from './SketchLayer';
 import { ResultView } from './ResultView';
 import { TransformGizmo } from './TransformGizmo';
 import { EdgeLayer } from './EdgeLayer';
+import { MeasureLayer } from './MeasureLayer';
 import { palette } from '../theme';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1); // CAD convention: Z up
@@ -57,6 +58,7 @@ function Scene() {
       {field && <ResultView field={field} failed={failed} />}
       <SketchLayer />
       <EdgeLayer />
+      <MeasureLayer />
       {tool === 'move' && activePart && meshes[activePart] && !field && <TransformGizmo part={activePart} />}
     </>
   );

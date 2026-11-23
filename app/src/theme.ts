@@ -8,6 +8,7 @@ export const palette = {
   accent: '#3c7bff', // layout-dye blue: what machinists brush on metal before marking it
   cut: '#ff8a4c',
   fail: '#e5484d',
+  warn: '#f5b83d',
   grid: '#2b313a',
   gridMajor: '#38404b',
   sketch: '#e8edf3',

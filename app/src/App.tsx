@@ -6,7 +6,7 @@ import { ResultsPanel, ResultsDrawer } from './panels/ResultsPanel';
 import { AskBox, AskDrawer } from './panels/AskBox';
 import { fmtQty } from './lib/format';
 import { Icon } from './panels/Icon';
-import { newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
+import { fmtMeasureQty, newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
 
 export function App() {
   useKeys();
@@ -30,9 +30,10 @@ export function App() {
       <div className={`conn conn-${status}`} title={client?.url}>
         <span className="conn-dot" />{status === 'open' ? 'Engine connected' : status === 'connecting' ? 'Connecting to engine…' : `Engine offline · retrying ${client?.url ?? ''}`}
       </div>
+      {!sketch && tool === 'measure' && <MeasureReadout />}
       {!sketch && tool === 'move' && <div className="mode-pill">Moving {activePart ?? 'nothing'}<span>Drag an arrow to move, a ring to rotate. Shift: fine steps, Alt: no snapping. Double-click an arrow or ring to type a value.</span></div>}
       {sketch && <div className="mode-pill">Sketching on {sketch.plane}<span>Enter to finish, Esc to cancel</span></div>}
-      {!sketch && tool !== 'move' && selection?.pick && (
+      {!sketch && tool !== 'move' && tool !== 'measure' && selection?.pick && (
         <div className="pick-info">
           <span className="pick-ref">{selection.pick.ref}</span>
           <span>{selection.pick.surface}</span>
@@ -44,6 +45,21 @@ export function App() {
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => <div key={t.id} className={`toast toast-${t.tone}`}>{t.text}</div>)}
       </div>
+    </div>
+  );
+}
+
+function MeasureReadout() {
+  const m = useStore((s) => s.measure);
+  const info = m?.partInfo as any;
+  return (
+    <div className="measure-pill" role="status">
+      {!m?.picks.length && <span className="pick-hint">Measuring: click a face or an edge; click a second one to compare. D or Esc to stop.</span>}
+      {m?.busy && <span className="pick-hint">Measuring…</span>}
+      {m?.lines.map((l, i) => <span key={i}>{l}</span>)}
+      {info && !m?.busy && (
+        <span>{info.part}: volume {fmtMeasureQty(info.volume)}{info.mass ? `, mass ${fmtMeasureQty(info.mass)}` : ', no density (set a material)'}{Array.isArray(info.size) ? `, size ${info.size.map((x: string) => fmtMeasureQty(x).replace(' mm', '')).join(' × ')} mm` : ''}</span>
+      )}
     </div>
   );
 }
@@ -84,9 +100,10 @@ function useKeys() {
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); void (e.shiftKey ? redo() : undo()); return; }
       if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); void redo(); return; }
+      if (e.key === 'd') useStore.setState({ tool: s.tool === 'measure' ? 'select' : 'measure', measure: null });
       if (e.key === 'm') useStore.setState({ tool: s.tool === 'move' ? 'select' : 'move' });
       if (e.key === 'f') fitAll();
-      else if (e.key === 'Escape') useStore.setState({ selection: null, highlights: [] });
+      else if (e.key === 'Escape') useStore.setState({ selection: null, highlights: [], edgeSel: null, measure: null, ...(s.tool === 'measure' || s.tool === 'move' ? { tool: 'select' } : {}) });
       else if (e.key === 's') {
         const p = s.selection?.pick;
         if (p?.frame) startSketch(p.ref, p.frame); else startSketch('XY', NAMED_PLANES.XY);
