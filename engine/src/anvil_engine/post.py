@@ -99,6 +99,8 @@ def integrate(e, mesh, element, U, facets, env, field, t=0.0, intorder=4) -> flo
     def f(w):
         nrm = w.n if facets is not None else None
         r = numeval(e, w, env, field, w["u"] if uh is not None else None, nrm, t)
+        if np.ndim(r) == 0:
+            r = np.full(w.x[0].shape, float(r))
         if r.ndim != w.x[0].ndim:
             raise StudyError(f"integral() of a non-scalar: {e}")
         return r

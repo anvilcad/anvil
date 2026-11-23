@@ -324,6 +324,7 @@ class Project:
             raise StudyError("study needs an id")
         with self.lock:
             self.studies[sd["id"]] = copy.deepcopy(sd)
+            self._bump()  # history entries need distinct revisions
             if sd["id"] in self.results:
                 self.stale.add(sd["id"])
             return {"id": sd["id"]}
@@ -333,6 +334,7 @@ class Project:
             if sid not in self.studies:
                 raise StudyError(f"no study {sid!r}")
             del self.studies[sid]
+            self._bump()
             for d in (self.results, self.blobs, self.study_files, self.sections):
                 d.pop(sid, None)
             self.stale.discard(sid)

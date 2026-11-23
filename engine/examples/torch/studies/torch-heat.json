@@ -42,18 +42,18 @@
     },
     {
       "name": "A_p",
-      "value": "3.98292",
-      "source": "NIST Chemistry WebBook, propane Antoine set of Rips 1963 (valid 230.6-320.7 K), https://webbook.nist.gov/cgi/cbook.cgi?ID=C74986&Mask=4"
+      "value": "4.53678",
+      "source": "NIST Chemistry WebBook, propane Antoine set of Helgeson and Sage 1967 (valid 277.6-360.8 K; at 293 K it gives 8.38 bar, matching the reference ~8.36 bar, while the Rips 1963 set reads 8.59 bar), https://webbook.nist.gov/cgi/cbook.cgi?ID=C74986&Mask=4"
     },
     {
       "name": "B_p",
-      "value": "819.296 K",
-      "source": "NIST Chemistry WebBook, propane Antoine set of Rips 1963 (valid 230.6-320.7 K), https://webbook.nist.gov/cgi/cbook.cgi?ID=C74986&Mask=4"
+      "value": "1149.36 K",
+      "source": "NIST Chemistry WebBook, propane Antoine set of Helgeson and Sage 1967 (valid 277.6-360.8 K; at 293 K it gives 8.38 bar, matching the reference ~8.36 bar, while the Rips 1963 set reads 8.59 bar), https://webbook.nist.gov/cgi/cbook.cgi?ID=C74986&Mask=4"
     },
     {
       "name": "C_p",
-      "value": "-24.417 K",
-      "source": "NIST Chemistry WebBook, propane Antoine set of Rips 1963 (valid 230.6-320.7 K), https://webbook.nist.gov/cgi/cbook.cgi?ID=C74986&Mask=4"
+      "value": "24.906 K",
+      "source": "NIST Chemistry WebBook, propane Antoine set of Helgeson and Sage 1967 (valid 277.6-360.8 K; at 293 K it gives 8.38 bar, matching the reference ~8.36 bar, while the Rips 1963 set reads 8.59 bar), https://webbook.nist.gov/cgi/cbook.cgi?ID=C74986&Mask=4"
     },
     {
       "name": "M_b",

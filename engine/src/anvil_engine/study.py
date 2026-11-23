@@ -595,7 +595,23 @@ class StudyRun:
         prog(1.0, status)
         return res
 
+    def _mesh(self, part: str, refine: float):
+        from .mesh import mesh_part
+
+        key = (part, refine)
+        if key not in self._meshes:
+            sol_cfg = self.study.get("solver", {})
+            size = si(sol_cfg["mesh_size"], expect="m") if sol_cfg.get("mesh_size") else None
+            try:
+                self._meshes[key] = mesh_part(self.project.built(part), size, refine)
+            except Exception as err:
+                raise StudyError(f"meshing part {part!r} failed: {err}", "solver") from err
+        return self._meshes[key]
+
     def _run(self, refine: float, prog) -> dict:
+        self._refine = refine
+        if not hasattr(self, "_meshes"):
+            self._meshes = {}
         st = self.study
         tb = st.get("time")
         t_end = si(tb["end"], expect="s") if tb else None
@@ -643,11 +659,7 @@ class StudyRun:
         comp = compile_pde(e.parsed.residual, st, e.unknown, f"equations.{e.id}")
         built = self.project.built(e.part)
         sol_cfg = self.study.get("solver", {})
-        size = si(sol_cfg["mesh_size"], expect="m") if sol_cfg.get("mesh_size") else None
-        try:
-            vm = mesh_part(built, size, refine)
-        except Exception as err:
-            raise StudyError(f"meshing part {e.part!r} failed: {err}", "solver") from err
+        vm = self._mesh(e.part, refine)
         bcs = []
         for b in [b for b in self.bcs if b["eq"] is e]:
             if b["type"] == "natural":
@@ -707,8 +719,17 @@ class StudyRun:
                 info, fld = None, None
             part = self.project.region_part(rname)
             if info is None:
-                # integral of a known expression: mesh the part once
-                raise NotSupported(f"integral() of an expression without a field: {node}")
+                # integral of a known expression (e.g. integral(1, R), the mesh
+                # measure): integrate on the same mesh a field would use
+                from skfem import ElementTetP1
+
+                vm = self._mesh(part, self._refine)
+                facets = None if self.project.is_part(rname) else np.concatenate(
+                    [vm.face_facets[i] for i in self.project.region_faces(rname, part)])
+                st = self._material_overlay({s.name for s in inner.free_symbols}, part, f"equations.{e.id}")
+                vals[sym.name] = integrate(inner, vm.mesh, ElementTetP1(), None, facets,
+                                           self._env(st, known, None), None, 0.0)
+                continue
             if info["eq"].part != part:
                 raise StudyError(f"integral over {rname!r} but field {fld!r} lives on {info['eq'].part!r}")
             vm, S = info["vm"], info["sol"]

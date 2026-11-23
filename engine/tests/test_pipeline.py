@@ -183,3 +183,31 @@ def test_section_cut_of_linear_field(tmp_path):
     tri = np.frombuffer(blob, "<u4", nt * 3, 4 + jl + nv * 12).reshape(-1, 3)
     a = 0.5 * np.linalg.norm(np.cross(pos[tri[:, 1]] - pos[tri[:, 0]], pos[tri[:, 2]] - pos[tri[:, 0]]), axis=1).sum()
     assert abs(a - 1e-4) < 1e-9
+
+
+def test_mean_and_mesh_measure_on_curved_face(tmp_path):
+    """A uniform field on a meshed circle: mean() is exact, integral(1) is the polygon area."""
+    from anvil_engine.project import Project
+    from anvil_engine.materials import MaterialsDB
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p.doc = {"contract_version": 0, "name": "c", "parameters": {}, "parts": [{"id": "rod", "material": "brass-c360",
+             "features": [{"op": "sketch", "id": "s1", "shapes": [{"type": "circle", "r": "4 mm"}]},
+                          {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "10 mm"}]}],
+             "regions": {"rod.end": {"part": "rod", "select": "faces_of:e1.top"},
+                         "rod.base": {"part": "rod", "select": "faces_of:e1.bottom"}}, "studies": []}
+    p._invalidate()
+    s = {"id": "m", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "rod", "initial": "293.15 K"},
+                                   {"name": "T_mean", "kind": "scalar", "unit": "K"},
+                                   {"name": "A_mesh", "kind": "scalar", "unit": "m**2"},
+                                   {"name": "A_brep", "kind": "scalar", "unit": "m**2"}],
+         "equations": [{"id": "heat", "kind": "pde", "region": "rod", "expr": "rho*cp*dt(T) = div(k*grad(T))"},
+                       {"id": "a", "kind": "algebraic", "region": "rod", "expr": "T_mean = mean(T, rod.end)"},
+                       {"id": "b", "kind": "algebraic", "expr": "A_mesh = integral(1, rod.end)"},
+                       {"id": "c", "kind": "algebraic", "expr": "A_brep = area(rod.end)"}],
+         "time": {"end": "1 s", "steps": 2}}
+    r, res = run(p, s)
+    sc = res["scalars"]
+    assert abs(sc["T_mean"]["value"] - 293.15) < 1e-6
+    ratio = sc["A_mesh"]["value"] / sc["A_brep"]["value"]
+    assert 0.95 < ratio < 1.0  # polygon inscribed in the circle
+    assert abs(sc["A_brep"]["value"] - math.pi * 0.004 ** 2) < 1e-12

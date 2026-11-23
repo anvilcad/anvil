@@ -49,7 +49,7 @@ MATH = {
 COORDS = {"x": sp.Symbol("x"), "y": sp.Symbol("y"), "z": sp.Symbol("z"), "t": sp.Symbol("t")}
 NORMAL = sp.Symbol("n")  # outward unit normal, boundary expressions only
 REGION_PREFIX = "__region_"
-RESERVED = set(OPS) | set(MATH) | set(COORDS) | {"I", "n", "volume", "area", "length"}
+RESERVED = set(OPS) | set(MATH) | set(COORDS) | {"I", "n", "volume", "area", "length", "mean"}
 _PY_KEYWORDS = {"lambda", "in", "is", "as", "if", "or", "and", "not", "for", "def", "del", "from", "with", "pass"}
 
 
@@ -104,6 +104,33 @@ def _replace_geo(text: str, geo: dict[str, tuple[str, str]]) -> str:
     return re.sub(r"\b(volume|area|length)\(\s*([A-Za-z_][\w.\-]*)\s*\)", sub, text)
 
 
+def _rewrite_mean(text: str) -> str:
+    """mean(f, R) -> (integral(f, R)/integral(1, R)): both on the same mesh."""
+    out, i = [], 0
+    while True:
+        m = re.search(r"\bmean\(", text[i:])
+        if not m:
+            out.append(text[i:])
+            return "".join(out)
+        j = i + m.start()
+        out.append(text[i:j])
+        k = j + 5
+        depth, last = 1, -1
+        while k < len(text) and depth:
+            c = text[k]
+            depth += c == "("
+            depth -= c == ")"
+            if c == "," and depth == 1:
+                last = k
+            k += 1
+        if depth or last < 0:
+            raise StudyError(f"mean(...) needs two arguments: {text!r}")
+        inner = _rewrite_mean(text[j + 5:last])
+        reg = text[last + 1:k - 1].strip()
+        out.append(f"(integral({inner}, {reg})/integral(1, {reg}))")
+        i = k
+
+
 @dataclass
 class Parsed:
     text: str
@@ -123,7 +150,7 @@ def parse(text: str, where: str = "") -> Parsed:
         raise StudyError("empty expression", where=where)
     regions: dict[str, str] = {}
     geo: dict[str, tuple[str, str]] = {}
-    t = _replace_geo(text, geo)
+    t = _replace_geo(_rewrite_mean(text), geo)
     t = _replace_integral_regions(t, regions)
     t = t.replace("^", "**")
     for kw in _PY_KEYWORDS:
