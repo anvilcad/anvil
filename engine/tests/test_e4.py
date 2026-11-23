@@ -267,7 +267,7 @@ def test_thick_cylinder_limit_load_and_hill(tmp_path):
 def _time_err(case, steps, scheme, ref=None):
     import tempfile
     from helpers import box_project, pde
-    sch = {"be": {}, "bdf2": {"time_scheme": "bdf2"}, "cn": {"theta": 0.5}}[scheme]
+    sch = {"be": {"time_scheme": "be"}, "bdf2": {"time_scheme": "bdf2"}, "cn": {"theta": 0.5}}[scheme]
     tmp = pathlib.Path(tempfile.mkdtemp())
     if case == "lumped":
         p = box_project(tmp, w="10 mm", h="10 mm", L="10 mm", material="copper-c110")
@@ -309,3 +309,56 @@ def test_bdf2_is_second_order():
         assert 1.8 < out[f"{case}_be"][2] < 2.2
         assert 3.5 < out[f"{case}_bdf2"][2] < 4.8
         assert out[f"{case}_bdf2"][1] < 0.1 * out[f"{case}_be"][1]
+
+
+def test_lumped_cooling_bdf2_default(tmp_path):
+    """Contract r45: bdf2 is the default. Same lumped copper cube as test_lumped_cooling, no scheme
+    given, 200 steps over one time constant: T(tau) against Tinf + 80/e. Backward Euler lags ~0.07 K
+    here (pinned in test_analytic); BDF2's time error is ~1e-4 K, so what remains is the 6e-3 K
+    space/lumping error of the probe point (measured: same-mesh limit +6.35e-3 K)."""
+    from helpers import box_project, pde
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="10 mm", material="copper-c110")
+    p.doc["regions"]["bar.all"] = {"part": "bar", "select": "all"}
+    p._invalidate()
+    tau = 8910.0 * 385.0 * 0.01 / (6 * 20.0)
+    st = {"id": "l", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar", "initial": "373 K"}],
+          "parameters": {"T_inf": "293 K"}, "constants": [{"name": "h", "value": "20 W/(m**2*K)", "source": "t"}],
+          "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "rho*cp*dt(T) = div(k*grad(T))"}],
+          "boundary_conditions": [{"equation": "heat", "on": "bar.all", "type": "flux", "expr": "h*(T_inf - T)"}],
+          "time": {"end": f"{tau} s", "steps": 200}, "solver": {"mesh_size": "5 mm"}}
+    r, res = run(p, st)
+    S = pde(r, "T")["sol"]
+    T_end = (S.asm.basis.probes(np.array([[0.0], [0.0], [0.005]])) @ S.U[-1]).item()
+    exact = 293 + 80 / math.e
+    record("lumped_bdf2_default", T_end=T_end, exact=exact, err_K=T_end - exact, scheme=S.asm.P.time_scheme)
+    assert S.asm.P.time_scheme == "bdf2"
+    assert abs(T_end - exact) < 0.01   # BE's lag at the same steps is ~0.07 K
+
+
+def test_agent_written_plasticity_study_regression(tmp_path):
+    """Regression: anvil-ba's blind eval agent wrote this study (bar pulled 0.3 mm past yield, H = 2 GPa,
+    40 increments); at aa47992 it failed at the first yielding increment ("Newton did not converge at
+    load 36.9%") because the divergence guard compared against the previous equilibrium's residual.
+    Kept verbatim (tests/data). Hand reference (uniaxial J2): 21.87 kN and 0.1866 mm; the clamped end is
+    not uniaxial, so the tolerance is 1 %. The study's misplaced plasticity.newton key must warn."""
+    import shutil
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    from anvil_engine.study import StudyRun
+    d = pathlib.Path(__file__).with_name("data")
+    shutil.copy(d / "agent-bar.anvil.json", tmp_path / "bar.anvil.json")
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p.open(str(tmp_path / "bar.anvil.json"))
+    s = json.loads((d / "agent-plasticity-repro.study.json").read_text())
+    v = StudyRun(p, s).validate()
+    assert any("unknown plasticity key 'newton'" in w["message"] for w in v["warnings"]), v["warnings"]
+    r, res = run(p, s)
+    sc = res["scalars"]
+    assert sc["F_pull"]["unit"] == "kN" and sc["dL_perm"]["unit"] == "mm"  # the study's display units
+    F, dl = sc["F_pull"]["value"], sc["dL_perm"]["value"]
+    pl = res["plasticity"][0]
+    record("agent_plasticity_regression", F_pull_kN=F, F_hand_kN=21.87, dL_perm_mm=dl, dL_hand_mm=0.1866,
+           newton=json.dumps(pl["newton_iterations"]), cutbacks=pl["cutbacks"])
+    assert pl["cutbacks"] == 0
+    assert abs(F - 21.87) / 21.87 < 0.01
+    assert abs(dl - 0.1866) / 0.1866 < 0.01

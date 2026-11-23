@@ -1,4 +1,12 @@
 {
+  "agent_plasticity_regression": {
+    "F_hand_kN": 21.87,
+    "F_pull_kN": 21.89632961056405,
+    "cutbacks": 0,
+    "dL_hand_mm": 0.1866,
+    "dL_perm_mm": 0.1869643760470259,
+    "newton": "[2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 8, 6, 7, 6, 7, 6, 6, 6, 5, 5, 5, 5, 5, 5, 5, 5, 4, 5, 6, 5, 5, 6, 6, 5, 5, 5]"
+  },
   "bdf2_order": {
     "lumped_bdf2_err40": 0.007784921315874271,
     "lumped_bdf2_ratio": 4.082031011332523,
@@ -9,40 +17,46 @@
     "semi_be_err40": 0.26234250653357094,
     "semi_be_ratio": 1.9890668901043629
   },
+  "lumped_bdf2_default": {
+    "T_end": 322.4370128658851,
+    "err_K": 0.006657572169729065,
+    "exact": 322.43035529371537,
+    "scheme": "bdf2"
+  },
   "plastic_thermal_driver": {
-    "F_end": 3631.683168316832,
-    "F_end_ref": 3631.6831683168466,
-    "T_spread_K": 1.7621459846850485e-12,
-    "dT_end": -30.00000000000017,
-    "dT_max": 135.00000000000006,
-    "ep_end": 0.00036633663366336417,
-    "ep_ref": 0.00036633663366336726,
-    "max_rel_err": 2.466596750819962e-15,
-    "residual_stress_MPa": 145.2673267326733
+    "F_end": 2724.1111744532327,
+    "F_end_ref": 2724.111174453223,
+    "T_spread_K": 2.2168933355715126e-12,
+    "dT_end": -2.249999999355282,
+    "dT_max": 147.75003810394708,
+    "ep_end": 0.0005178222348983824,
+    "ep_ref": 0.0005178222348983813,
+    "max_rel_err": 3.4780515553720874e-15,
+    "residual_stress_MPa": 108.9644469781293
   },
   "plastic_uniaxial": {
-    "F_end": 6386.138613861373,
+    "F_end": 6386.138613861072,
     "F_exact": 6386.138613861387,
     "ep_exact": 0.0027227722772277226,
     "ep_mean": 0.0027227722772277226,
-    "max_rel_err": 3.862416318537095e-14,
+    "max_rel_err": 1.0819581666723033e-13,
     "newton": "[2, 2, 2, 3, 3, 3, 3, 3, 3, 3]"
   },
   "plastic_unload": {
-    "F_end": -3613.8613861386807,
+    "F_end": -3613.8613861387134,
     "F_exact": -3613.861386138614,
     "ep_exact": 0.0027227722772277226,
-    "ep_mean": 0.0027227722772277213,
-    "rel_err": 1.8497627174277623e-14
+    "ep_mean": 0.002722772277227721,
+    "rel_err": 2.7557689463719726e-14
   },
   "thick_cylinder_first_yield": {
     "p_limit_MPa": 200.09435564215732,
     "p_y_MPa": 108.07320331954406,
     "pvf_at_095": 0.0,
     "pvf_at_110": 0.035876485130210314,
-    "rel_err_u": 0.0022523400875446306,
+    "rel_err_u": 0.002252340087588939,
     "u_bore_exact_um": 9.787829780640038,
-    "u_bore_um": 9.76578425925504
+    "u_bore_um": 9.765784259254607
   },
   "thick_cylinder_limit": {
     "c_fe97_mm": 17.352473630557036,
@@ -51,7 +65,7 @@
     "c_hill_mm": 13.07717787398914,
     "limit_expected_pct": 95.23809523809524,
     "limit_reported_pct": 95.3,
-    "message": "load limit reached at about 95.3% of the applied load (collapse mechanism): the plastic zone covers 100% of the volume and the tangent stiffness fell to 0.0% of elastic; Newton history [0.000732, 0.00",
+    "message": "load limit reached at about 95.3% of the applied load (collapse mechanism): the plastic zone covers 100% of the volume and the tangent stiffness fell to 0.0% of elastic; relative residual history [0.0",
     "p_limit_MPa": 200.09435564215732,
     "pvf_at_080": 0.23924801026088827,
     "pvf_at_097": 0.6703611369972575,

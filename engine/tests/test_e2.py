@@ -279,7 +279,7 @@ def test_radiating_cube_transient(tmp_path):
          "boundary_conditions": [{"equation": "heat", "on": "bar.all", "type": "flux",
                                   "expr": "eps*sigma_SB*(T_inf**4 - T**4)"}],
          "time": {"end": "120 s", "steps": 240},
-         "solver": {"mesh_size": "5 mm"},
+         "solver": {"mesh_size": "5 mm", "time_scheme": "be"},  # the test checks backward Euler's first order
          "checks": ["units", "energy_balance"]}
     ref = solve_ivp(lambda t, T: -eps * SIGMA_SB * 6 * a * a * (T ** 4 - Tinf ** 4) / (rho * cp * a ** 3),
                     (0, 120), [T0], rtol=1e-12, atol=1e-12, dense_output=True)

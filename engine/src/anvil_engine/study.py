@@ -694,6 +694,10 @@ class StudyRun:
             I.err(w, f"the J2 stress {name!r} may appear only as the whole argument of div(), "
                      f"as in '0 = div({name}) + f'")
             return None
+        known_keys = {"stress", "E", "nu", "yield", "hardening", "eigenstrain", "increments", "outputs"}
+        for k in sorted(set(blk) - known_keys):
+            hint = " (Newton settings go in solver.newton: {tol, max_iter})" if k == "newton" else ""
+            I.warn(w, f"unknown plasticity key {k!r} is ignored{hint}")
         inc = blk.get("increments", 10)
         if not isinstance(inc, int) or not 1 <= inc <= 1000:
             I.err(w, "increments must be an integer from 1 to 1000")
@@ -1135,8 +1139,8 @@ class StudyRun:
                         if why:
                             I.err(f"equations.{e.id}", f"{why}: not_supported in v0", kind="not_supported")
         sc = self.study.get("solver", {}) or {}
-        ts = sc.get("time_scheme", "be")
-        if ts not in ("be", "bdf2"):
+        ts = sc.get("time_scheme")
+        if ts is not None and ts not in ("be", "bdf2"):
             I.err("solver.time_scheme", f"time_scheme must be be or bdf2, not {ts!r}")
         elif ts == "bdf2" and float(sc.get("theta", 1.0)) != 1.0:
             I.err("solver.time_scheme", "time_scheme bdf2 and theta are different schemes; set one")
@@ -1519,7 +1523,7 @@ class StudyRun:
         P = fem.Problem(subs, vm.mesh, bcs, order, init, t_end, steps, float(sol_cfg.get("theta", 1.0)), prog,
                         known_fields, rigid, contacts, float(nw.get("tol", 1e-8)), int(nw.get("max_iter", 30)), guess,
                         mesh_h=vm.size, space=getattr(self.base[e.unknown], "space", "h1"),
-                        time_scheme=str(sol_cfg.get("time_scheme", "be")))
+                        time_scheme=_time_scheme(sol_cfg))
         if build_only:
             return P, {"eq": e, "comp": comp, "vm": vm, "bcs": bcs}
         if getattr(e, "plast", None):
@@ -2641,6 +2645,15 @@ def _eval_ops(e):
     if isinstance(e, sp.MatrixBase):
         raise NotSupported(f"an algebraic equation that is a vector: {e}")
     return e
+
+
+def _time_scheme(sol_cfg: dict) -> str:
+    """Contract r45: bdf2 by default (measured: 4.0-4.5x error drop per halving vs 2x for backward
+    Euler, same cost per step). A study that sets only theta asks for the theta scheme."""
+    ts = sol_cfg.get("time_scheme")
+    if ts:
+        return str(ts)
+    return "be" if "theta" in sol_cfg else "bdf2"
 
 
 def _at_times(e, times: list, Us: list):

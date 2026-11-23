@@ -1,0 +1,220 @@
+{
+ "id": "bar-pull-release",
+ "question": "Steel bar, yield 215 MPa, linear isotropic hardening 2 GPa, bottom fixed, sides free, top pulled up 0.3 mm then released: force at 0.3 mm and permanent elongation after release.",
+ "parameters": {
+  "delta": {
+   "value": 0.3,
+   "unit": "mm"
+  }
+ },
+ "constants": [
+  {
+   "name": "sigma_y",
+   "value": "215 MPa",
+   "source": "user-given yield stress"
+  },
+  {
+   "name": "H",
+   "value": "2 GPa",
+   "source": "user-given linear isotropic hardening modulus"
+  },
+  {
+   "name": "E_s",
+   "value": "193 GPa",
+   "source": "materials:steel-304#E"
+  },
+  {
+   "name": "nu_s",
+   "value": {
+    "value": 0.29,
+    "unit": "1"
+   },
+   "source": "materials:steel-304#nu"
+  }
+ ],
+ "definitions": [
+  {
+   "name": "lam_e",
+   "expr": "E_s*nu_s/((1 + nu_s)*(1 - 2*nu_s))"
+  },
+  {
+   "name": "mu_e",
+   "expr": "E_s/(2*(1 + nu_s))"
+  },
+  {
+   "name": "eps_e",
+   "expr": "sym_grad(u_e)"
+  },
+  {
+   "name": "sig_e",
+   "expr": "lam_e*tr(eps_e)*I + 2*mu_e*eps_e"
+  }
+ ],
+ "quantities": [
+  {
+   "name": "u_p",
+   "kind": "field",
+   "shape": "vector",
+   "unit": "m",
+   "region": "bar"
+  },
+  {
+   "name": "u_e",
+   "kind": "field",
+   "shape": "vector",
+   "unit": "m",
+   "region": "bar"
+  },
+  {
+   "name": "F_pull",
+   "kind": "scalar",
+   "unit": "N"
+  },
+  {
+   "name": "F_el",
+   "kind": "scalar",
+   "unit": "N"
+  },
+  {
+   "name": "K_el",
+   "kind": "scalar",
+   "unit": "N/m"
+  },
+  {
+   "name": "dL_perm",
+   "kind": "scalar",
+   "unit": "m"
+  }
+ ],
+ "equations": [
+  {
+   "id": "plastic",
+   "kind": "pde",
+   "region": "bar",
+   "expr": "0 = div(sig_p)",
+   "solve_for": "u_p",
+   "plasticity": {
+    "stress": "sig_p",
+    "E": "E_s",
+    "nu": "nu_s",
+    "yield": "sigma_y",
+    "hardening": "H",
+    "increments": 40,
+    "newton": {
+     "tol": 1e-06,
+     "max_iter": 50
+    },
+    "outputs": {
+     "plastic_strain": "ep",
+     "von_mises": "svm"
+    }
+   }
+  },
+  {
+   "id": "elastic",
+   "kind": "pde",
+   "region": "bar",
+   "expr": "0 = div(sig_e)",
+   "solve_for": "u_e"
+  },
+  {
+   "id": "force",
+   "kind": "algebraic",
+   "expr": "F_pull = dot(flux(u_p, bar.tip), e_z)"
+  },
+  {
+   "id": "force_el",
+   "kind": "algebraic",
+   "expr": "F_el = dot(flux(u_e, bar.tip), e_z)"
+  },
+  {
+   "id": "stiff",
+   "kind": "algebraic",
+   "expr": "K_el = F_el/delta"
+  },
+  {
+   "id": "perm",
+   "kind": "algebraic",
+   "expr": "dL_perm = delta - F_pull/K_el"
+  }
+ ],
+ "boundary_conditions": [
+  {
+   "equation": "plastic",
+   "on": "bar.fixed",
+   "type": "dirichlet",
+   "expr": "[0, 0, 0]"
+  },
+  {
+   "equation": "plastic",
+   "on": "bar.tip",
+   "type": "dirichlet",
+   "expr": "[0, 0, delta]",
+   "components": [
+    "z"
+   ]
+  },
+  {
+   "equation": "plastic",
+   "on": "bar.sides",
+   "type": "natural"
+  },
+  {
+   "equation": "elastic",
+   "on": "bar.fixed",
+   "type": "dirichlet",
+   "expr": "[0, 0, 0]"
+  },
+  {
+   "equation": "elastic",
+   "on": "bar.tip",
+   "type": "dirichlet",
+   "expr": "[0, 0, delta]",
+   "components": [
+    "z"
+   ]
+  },
+  {
+   "equation": "elastic",
+   "on": "bar.sides",
+   "type": "natural"
+  }
+ ],
+ "solver": {
+  "newton": {
+   "tol": 1e-06,
+   "max_iter": 50
+  }
+ },
+ "outputs": [
+  {
+   "quantity": "F_pull",
+   "viz": "value",
+   "display_unit": "kN"
+  },
+  {
+   "quantity": "dL_perm",
+   "viz": "value",
+   "display_unit": "mm"
+  },
+  {
+   "quantity": "F_el",
+   "viz": "value",
+   "display_unit": "kN"
+  },
+  {
+   "quantity": "ep",
+   "viz": "heatmap"
+  },
+  {
+   "quantity": "svm",
+   "viz": "heatmap",
+   "display_unit": "MPa"
+  }
+ ],
+ "checks": [
+  "units",
+  "force_balance",
+  "mesh_convergence"
+ ]
+}

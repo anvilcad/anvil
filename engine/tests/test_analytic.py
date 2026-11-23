@@ -110,7 +110,7 @@ def test_lumped_cooling(tmp_path):
                        "expr": "E_th = integral(rho*cp*(T - T_inf), bar)"}],
         "boundary_conditions": [{"equation": "heat", "on": "bar.all", "type": "flux", "expr": "h*(T_inf - T)"}],
         "time": {"end": f"{t_end} s", "steps": 200},
-        "solver": {"mesh_size": "5 mm"},
+        "solver": {"mesh_size": "5 mm", "time_scheme": "be"},  # this test measures backward Euler's own lag
         "checks": ["units", "energy_balance", "mesh_convergence"],
     }
     r, res = run(p, study)

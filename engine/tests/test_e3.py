@@ -179,7 +179,8 @@ def _joule_transient(tmp_path, steps, extra_eqs=None):
                                  {"equation": "h", "on": "bar.bottom", "type": "dirichlet", "expr": "T0"},
                                  {"equation": "h", "on": "bar.top", "type": "dirichlet", "expr": "T0"}],
          "time": {"end": "600 s", "steps": steps},
-         "solver": {"mesh_size": "2.5 mm", "order": 2, "picard": {"tol": 1e-9}}}
+         "solver": {"mesh_size": "2.5 mm", "order": 2, "picard": {"tol": 1e-9},
+                    "time_scheme": "be"}}  # the test checks backward Euler's first-order halving
     return p, s
 
 

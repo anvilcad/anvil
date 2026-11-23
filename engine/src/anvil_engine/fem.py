@@ -1352,22 +1352,52 @@ def solve_plastic(P: Problem, spec: PlasticSpec, prog=None) -> tuple[Solution, d
         return R, (sig, ep_n, al_n, dg, n, q)
 
     def k_tan(prm, st):
+        """Consistent tangent v : C_ep : u, written in scalars so that skfem's per-pair form calls
+        (900 per P2 element) do no tensor building:
+            K tr(eu) tr(ev) + 2 mu theta (eu:ev - tr(eu) tr(ev)/3) - 2 mu thetabar (n:eu)(n:ev)
+        (the same tangent as plasticity.tangent_apply, which is checked against finite differences)."""
         lam_, mu_, sy_, H_, _ = prm
         dg, n, q = st[3], st[4], st[5]
+        K = lam_ + 2.0 * mu_ / 3.0
+        qs = np.where(q > 0, q, 1.0)
+        theta = np.where(dg > 0, 1.0 - 3.0 * mu_ * dg / qs, 1.0)
+        thetabar = np.where(dg > 0, 1.0 / (1.0 + H_ / (3.0 * mu_)) - (1.0 - theta), 0.0)
+        a1, a2, a3 = K, 2.0 * mu_ * theta, 2.0 * mu_ * thetabar
+        plastic = bool(np.any(dg > 0))
+        nT = _T(n)  # (3, 3, nel, nq)
 
         @BilinearForm
         def kt(u, v, w):
-            de = _sym(u.grad)
-            return np.einsum("ij...,ij...->...",
-                             _T(PL.tangent_apply(de, lam_, mu_, H_, np.asarray(w["dg"].value),
-                                                 np.moveaxis(np.asarray(w["n"].value), (0, 1), (-2, -1)),
-                                                 np.asarray(w["q"].value))), _T(_sym(v.grad)))
-        return kt.assemble(pb, dg=dg, n=_T(n), q=q)
+            gu, gv = u.grad, v.grad
+            eu = 0.5 * (gu + gu.transpose(1, 0, 2, 3))
+            ev = 0.5 * (gv + gv.transpose(1, 0, 2, 3))
+            tu = eu[0, 0] + eu[1, 1] + eu[2, 2]
+            tv = ev[0, 0] + ev[1, 1] + ev[2, 2]
+            ee = (eu * ev).sum(axis=(0, 1))
+            out = w["a1"] * tu * tv + w["a2"] * (ee - tu * tv / 3.0)
+            if plastic:
+                nn = w["n"]
+                out = out - w["a3"] * (nn * eu).sum(axis=(0, 1)) * (nn * ev).sum(axis=(0, 1))
+            return out
+        return kt.assemble(pb, a1=np.broadcast_to(a1, (nel, nq)).copy(), a2=np.broadcast_to(a2, (nel, nq)).copy(),
+                           a3=np.broadcast_to(a3, (nel, nq)).copy(), n=nT)
 
-    def k_el(prm):
-        lam_, mu_, _, _, _ = prm
+    # K_el changes only when E or nu read a field or t; otherwise assemble it once (it was rebuilt on
+    # every Newton call and every increment's stiffness check: 216 s for a 2078-dof bar)
+    el_varies = any(sp.sympify(x).free_symbols for x in (spec.E, spec.nu))
+    kel_cache: dict = {}
+
+    def k_el(prm, key=None):
+        if not el_varies and "K" in kel_cache:
+            return kel_cache["K"]
+        if el_varies and key is not None and key in kel_cache:
+            return kel_cache[key]
         z = np.zeros((nel, nq))
-        return k_tan(prm, (None, None, None, z, np.zeros((nel, nq, 3, 3)), np.ones((nel, nq))))
+        K = k_tan(prm, (None, None, None, z, np.zeros((nel, nq, 3, 3)), np.ones((nel, nq))))
+        kel_cache["K" if not el_varies else key] = K
+        if el_varies and len(kel_cache) > 2:
+            kel_cache.pop(next(iter(kel_cache)))
+        return K
 
     # load path: a transient driver's time grid, else a proportional ramp
     drivers = [kf for kf in P.known if len(kf.times) > 1]
@@ -1394,7 +1424,7 @@ def solve_plastic(P: Problem, spec: PlasticSpec, prog=None) -> tuple[Solution, d
     def newton(U0, t, k, lam_f, ep_, al_):
         nonlocal c
         prm = params(t, k, lam_f)  # also sets ctx.tindex for the generic stiffness/load below
-        Kel = k_el(prm)
+        Kel = k_el(prm, (k, t))
         Kg = asm.stiffness(t)
         if c is None:
             # the generic operator holds the elastic stress term as c*K_el (c = +-1 by how the equation
@@ -1432,13 +1462,18 @@ def solve_plastic(P: Problem, spec: PlasticSpec, prog=None) -> tuple[Solution, d
             if not np.all(np.isfinite(dU)):
                 return U, st, hist, False
             U = U + dU
-            if len(hist) > 3 and hist[-1] > 1e3 * min(hist):
+            # divergence guard on this increment's corrections only: hist[0] is the residual of the
+            # previous equilibrium (the new load enters through the correction), converged to tol, so
+            # comparing against it called any ordinary first-yield iterate "diverging" (anvil-ba's
+            # blind plasticity case failed at the first yielding increment this way)
+            post = hist[1:]
+            if len(post) > 3 and post[-1] > 1e3 * min(post):
                 return U, st, hist, False
         return U, st, hist, False
 
     def rayleigh(U_a, U_b, prm, st):
         d = U_b - U_a
-        ke = float(d @ (k_el(prm) @ d))
+        ke = float(d @ (k_el(prm, None if not el_varies else ("r",)) @ d))
         return float(d @ (k_tan(prm, st) @ d)) / ke if ke > 0 else 1.0
 
     total = len(path)
@@ -1450,26 +1485,29 @@ def solve_plastic(P: Problem, spec: PlasticSpec, prog=None) -> tuple[Solution, d
             tt, kt_, ff = sub[0]
             Un, st, hist, ok = newton(U, tt, kt_, ff, ep, al)
             if ok:
-                ratio = rayleigh(U, Un, params(tt, kt_, ff), st) if report["increments"] else 1.0
+                # the stiffness ratio is only needed to tell collapse from other failures: keep what it
+                # needs and compute it on the failure path
+                last_inc = (U, Un, (tt, kt_, ff), st) if report["increments"] else None
                 U, ep, al = Un, st[1], st[2]
                 report["newton_iterations"].append(len(hist))
                 report["increments"] += 1
                 state_prev = (tt, kt_, ff)
                 t0, k0, f0 = state_prev
                 sub.pop(0)
-                report["_last_ratio"] = ratio
+                report["_last_inc"] = last_inc
                 continue
             if halvings >= 5 or drivers:
                 # a driver step cannot be split (its known field exists only at grid times)
                 pvf = pvf_of(al)
-                rat = report.get("_last_ratio", 1.0)
+                li = report.get("_last_inc")
+                rat = rayleigh(li[0], li[1], params(*li[2]), li[3]) if li is not None else 1.0
                 if not drivers and pvf > 0.3 and rat < 0.05:
                     raise StudyError(f"load limit reached at about {100 * f0:.1f}% of the applied load (collapse "
                                      f"mechanism): the plastic zone covers {100 * pvf:.0f}% of the volume and the "
-                                     f"tangent stiffness fell to {100 * rat:.1f}% of elastic; Newton history "
-                                     f"{[round(h, 6) for h in hist]}", "solver")
+                                     f"tangent stiffness fell to {100 * rat:.1f}% of elastic; relative residual history "
+                                     f"{[float('%.3g' % h) for h in hist]}", "solver")
                 raise StudyError(f"plasticity: Newton did not converge at {'t = %.4g s' % tt if drivers else 'load %.1f%%' % (100 * ff)}"
-                                 f" after {halvings} cutbacks; history {[round(h, 6) for h in hist]}", "solver")
+                                 f" after {halvings} cutbacks; relative residual history {[float('%.3g' % h) for h in hist]}", "solver")
             halvings += 1
             report["cutbacks"] += 1
             mid = 0.5 * (f0 + ff)
@@ -1484,7 +1522,7 @@ def solve_plastic(P: Problem, spec: PlasticSpec, prog=None) -> tuple[Solution, d
         report["plastic_volume_fraction"].append(pvf_of(al))
         prog(0.1 + 0.8 * (kk + 1) / total, f"plasticity {'step' if drivers else 'increment'} {kk + 1}/{total}: "
                                            f"{report['newton_iterations'][-1]} Newton iterations")
-    report.pop("_last_ratio", None)
+    report.pop("_last_inc", None)
     report["sign"] = c
     S = Solution(asm, times, Us)
     S.residuals = residuals
