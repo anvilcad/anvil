@@ -325,6 +325,23 @@ class Engine:
     async def ui_show_result(self, p: dict[str, Any]) -> Any:
         return await self._ui("show_result", p)
 
+    async def annotations_set(self, p: dict[str, Any]) -> Any:
+        snap = p.get("snapshot")
+        self.annotations = {"items": p.get("items") or [],
+                            "snapshot": {"mime": "image/png", "data_b64": snap, "width": 0,
+                                         "height": 0} if snap else None}
+        return {"ok": True}
+
+    async def annotations_list(self, p: dict[str, Any]) -> Any:
+        return getattr(self, "annotations", {"items": [], "snapshot": None})
+
+    async def annotations_clear(self, p: dict[str, Any]) -> Any:
+        self.annotations = {"items": [], "snapshot": None}
+        return {"ok": True}
+
+    async def requirements_list(self, p: dict[str, Any]) -> Any:
+        return {"requirements": self.project.get("requirements") or []}
+
     async def ui_report(self, p: dict[str, Any]) -> Any:
         self.ui_state = p
         return {"ok": True}

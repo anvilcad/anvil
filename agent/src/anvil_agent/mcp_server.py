@@ -45,6 +45,12 @@ def tool_list() -> list[dict[str, Any]]:
             desc += " Returns a summary unless full=true."
         tools.append({"name": m.tool_name, "description": desc, "inputSchema": schema})
     tools.append({
+        "name": "view_snapshot",
+        "description": "Agent-layer tool: the viewport image the user attached, with their "
+                       "annotations drawn on it. Use it to see WHERE they pointed; use "
+                       "annotations_list for the exact faces and refs, which are authoritative.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}})
+    tools.append({
         "name": "study_sweep",
         "description": "Agent-layer tool (not an engine method): one-at-a-time sensitivity sweep. "
                        "Copies the study into scratch ids, solves the baseline plus each listed "
@@ -91,6 +97,8 @@ class Server:
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if name == "study_sweep":
             return self._sweep(arguments or {})
+        if name == "view_snapshot":
+            return self._snapshot()
         m: Method | None = BY_TOOL.get(name)
         if m is None or not m.mcp:
             return _text({"error": f"unknown tool {name}"}, error=True)
@@ -120,6 +128,21 @@ class Server:
         except KeyError as exc:
             return _text({"error": f"missing argument {exc}"}, error=True)
         return _text(self._filter(m.name, out) if self.hidden else out)
+
+    def _snapshot(self) -> dict[str, Any]:
+        try:
+            got = self.client.call("annotations.list")
+        except EngineError as exc:
+            return _text({"error": exc.to_json()}, error=True)
+        snap = (got or {}).get("snapshot") if isinstance(got, dict) else None
+        if not isinstance(snap, dict) or not snap.get("data_b64"):
+            return _text({"snapshot": None, "note": "the user attached no viewport image"})
+        n = len((got or {}).get("items") or [])
+        return {"content": [
+            {"type": "image", "data": snap["data_b64"], "mimeType": snap.get("mime", "image/png")},
+            {"type": "text", "text": f"viewport {snap.get('width')}x{snap.get('height')}, "
+                                     f"{n} annotation(s) drawn; refs in annotations_list"}],
+            "isError": False}
 
     def _sweep(self, args: dict[str, Any]) -> dict[str, Any]:
         from .sweep import SweepError, sweep

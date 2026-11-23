@@ -149,3 +149,57 @@ def ensure_research(props: list[dict[str, Any]], studies: list[dict[str, Any]],
             "question": f"Find cited values for: {detail}"}
     good, _ = normalize([*props, item])
     return good
+
+
+def _targets(call: dict[str, Any]) -> list[str]:
+    """Lock targets (contract 23.2) a proposed engine call would change."""
+    m, p = call.get("method", ""), call.get("params") or {}
+    if m == "param.set":
+        return [f"param:{p.get('name')}"]
+    if m.startswith("feature."):
+        part = p.get("part")
+        out = [f"part:{part}"]
+        if p.get("id"):
+            out.append(f"feature:{part}#{p['id']}")
+        return out
+    if m.startswith("part."):
+        return [f"part:{p.get('id')}"]
+    return []
+
+
+def enforce_locks(props: list[dict[str, Any]],
+                  locks: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Drop proposals that would change a locked target; checked here, not trusted to the model.
+
+    A feature lock is also hit by a lock on its whole part.
+    """
+    locked = {str(lk.get("target")) for lk in locks or [] if lk.get("target")}
+    if not locked:
+        return props, []
+    kept, errors = [], []
+    for p in props:
+        hit = sorted({t for c in p.get("calls") or [] for t in _targets(c) if t in locked}) \
+            if p.get("kind") == "calls" else []
+        if hit:
+            errors.append(f"dropped proposal {p.get('title')!r}: it would change locked "
+                          f"{', '.join(hit)}")
+        else:
+            kept.append(p)
+    return kept, errors
+
+
+def mark_requirement_risk(props: list[dict[str, Any]],
+                          requirements: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Flag geometry-changing proposals with the hard requirements they could break.
+
+    Whether a change actually breaks one is only known after it is applied
+    (engine req:<id> checks), so this flags rather than refuses.
+    """
+    hard = [r for r in requirements or [] if r.get("hard") and r.get("expr")]
+    if not hard:
+        return props
+    out = []
+    for p in props:
+        geom = p.get("kind") == "calls" and any(_targets(c) for c in p.get("calls") or [])
+        out.append({**p, "requirements_to_check": [r["id"] for r in hard]} if geom else p)
+    return out

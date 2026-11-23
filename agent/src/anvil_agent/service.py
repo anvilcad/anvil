@@ -5,7 +5,8 @@ It is a separate process from the engine on purpose: the engine stays free of
 claude, subprocesses and LLM failure modes, and the agent layer stays a client.
 
 Methods:
-  agent.ask      {question, project?, model?}  -> {run_id}
+  agent.ask      {question, project?, model?, snapshot?: bool}  -> {run_id}
+                 snapshot: true points the agent at the stored annotations snapshot
   agent.research {question, study?, model?}    -> {run_id}
   agent.sweep    {study, params: ["NAME=low:high[:n]"], outputs?} -> {run_id}
                  progress events {type: "sweep_point", k, param, value, status, outputs};
@@ -66,7 +67,8 @@ class Service:
             try:
                 if kind == "ask":
                     return ask(question, url=self.engine_url, project=p.get("project"),
-                               model=p.get("model"), on_event=on_event, on_proc=on_proc)
+                               model=p.get("model"), on_event=on_event, on_proc=on_proc,
+                               snapshot=bool(p.get("snapshot")))
                 return research(question, url=self.engine_url, study=p.get("study"),
                                 model=p.get("model"), on_event=on_event, on_proc=on_proc)
             except (EngineError, AskError) as exc:

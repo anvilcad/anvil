@@ -9,10 +9,13 @@ from anvil_agent.ask import SourceAudit
 from anvil_agent.mcp_server import tool_list
 from anvil_agent.methods import METHODS
 
+AGENT_TOOLS = {"study_sweep", "view_snapshot"}  # agent-layer tools, not engine methods
+
 
 def test_tool_names_are_claude_safe() -> None:
     tools = tool_list()
-    assert len(tools) == len([m for m in METHODS if m.mcp]) + 1  # + study_sweep
+    assert len(tools) == len([m for m in METHODS if m.mcp]) + len(AGENT_TOOLS)
+    assert AGENT_TOOLS <= {t["name"] for t in tools}
     assert "history_undo" not in {t["name"] for t in tools}
     for t in tools:
         assert re.fullmatch(r"[A-Za-z0-9_-]{1,64}", t["name"])
@@ -37,7 +40,7 @@ def test_stdio_session(engine_url: str) -> None:
     replies = {r["id"]: r for r in map(json.loads, p.stdout.splitlines())}
     assert set(replies) == {1, 2, 3, 4, 5}
     assert replies[1]["result"]["protocolVersion"] == "2025-06-18"
-    assert len(replies[2]["result"]["tools"]) == len([m for m in METHODS if m.mcp]) + 1
+    assert len(replies[2]["result"]["tools"]) == len([m for m in METHODS if m.mcp]) + len(AGENT_TOOLS)
     ok = replies[3]["result"]
     assert not ok["isError"] and "lhv" in ok["content"][0]["text"]
     bad = replies[4]["result"]
@@ -101,3 +104,23 @@ def test_research_put_requires_fetched_url(engine_url: str, tmp_path) -> None:  
     assert not r[1]["isError"]
     assert r[2]["isError"] and "not fetched" in r[2]["content"][0]["text"]
     assert r[3]["isError"] and "URL" in r[3]["content"][0]["text"]
+
+
+def test_view_snapshot_returns_image_content(engine_url: str) -> None:
+    import base64
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode()
+    set_ = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "view_snapshot", "arguments": {}}}
+    from anvil_agent.client import EngineClient
+    with EngineClient(engine_url) as c:
+        c.call("annotations.set", {"items": [{"id": "a1", "kind": "circle",
+                                              "faces": [{"part": "nozzle", "ref": "e1.top"}],
+                                              "note": "thicker"}],
+                                   "snapshot": png})
+    p = subprocess.run([sys.executable, "-m", "anvil_agent", "--url", engine_url, "mcp"],
+                       input=json.dumps(set_) + "\n", capture_output=True, text=True,
+                       timeout=60, check=False)
+    r = json.loads(p.stdout.splitlines()[0])["result"]
+    assert r["content"][0] == {"type": "image", "data": png, "mimeType": "image/png"}
+    with EngineClient(engine_url) as c:
+        c.call("annotations.clear")

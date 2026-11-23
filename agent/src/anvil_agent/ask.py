@@ -194,20 +194,70 @@ def _console(json_out: bool, log: Callable[[str], None]) -> OnEvent:
     return on_event
 
 
-def _preflight(url: str | None, project: str | None) -> None:
+def _optional(c: EngineClient, method: str) -> Any:
+    """A call an older engine may not have yet: None instead of an error."""
+    try:
+        return c.call(method)
+    except EngineError as exc:
+        if exc.code == -32601 or "not found" in str(exc).lower():
+            return None
+        raise
+
+
+def _preflight(url: str | None, project: str | None) -> dict[str, Any]:
+    """Open the project if asked; return what the user put around the question."""
     with EngineClient(url, client_name="agent") as c:
         if project:
             path = Path(project)
             c.call("project.open", {"path": str(path.resolve()) if path.exists() else project})
-        else:
-            c.call("project.get")
+        doc = (c.call("project.get") or {}).get("document") or {}
+        ann = _optional(c, "annotations.list") or {}
+        reqs = _optional(c, "requirements.list")
+    if isinstance(reqs, dict):
+        reqs = reqs.get("requirements") or reqs.get("items") or []
+    return {"annotations": ann.get("items") or [], "has_snapshot": bool(ann.get("snapshot")),
+            "requirements": reqs or doc.get("requirements") or [],
+            "locks": doc.get("locks") or []}
+
+
+def _context(ctx: dict[str, Any], snapshot: bool) -> str:
+    """What the user drew, required and locked, stated up front (room-studio style).
+
+    The model should not have to discover by tool call that the user pointed
+    at something.
+    """
+    lines = []
+    for a in ctx["annotations"]:
+        faces = ", ".join(f"{f.get('part')} {f.get('ref')}" for f in a.get("faces") or [])
+        lines.append(f"- {a.get('kind')} on {faces or 'no face'}"
+                     + (f': "{a.get("note")}"' if a.get("note") else ""))
+    out = []
+    if lines:
+        out.append("The user drew on the model (annotations_list has the exact refs; the "
+                   "faces named here are what they mean by 'this' or 'here'):\n" + "\n".join(lines))
+    if snapshot and ctx["has_snapshot"]:
+        out.append("They attached a viewport image with the drawing: look at it with "
+                   "view_snapshot before acting.")
+    if ctx["requirements"]:
+        out.append("Project requirements (hard ones must hold after any change you propose):\n"
+                   + "\n".join(f"- {r.get('id')} [{'hard' if r.get('hard') else 'soft'}, "
+                                f"{r.get('kind')}]: {r.get('text')}"
+                                + (f" ({r.get('expr')})" if r.get("expr") else "")
+                                for r in ctx["requirements"]))
+    if ctx["locks"]:
+        out.append("Locked by the user (never change these, not even in a proposal): "
+                   + ", ".join(str(lk.get("target")) for lk in ctx["locks"]))
+    return "\n\n".join(out)
 
 
 def ask(question: str, *, url: str | None = None, project: str | None = None,
         model: str | None = None, max_turns: int = 60, transcript: str | None = None,
         on_event: OnEvent, on_proc: Callable[[Any], None] | None = None,
-        hide_studies: list[str] | None = None) -> Event:
-    _preflight(url, project)
+        hide_studies: list[str] | None = None, snapshot: bool = False) -> Event:
+    ctx = _preflight(url, project)
+    extra = _context(ctx, snapshot)
+    if extra:
+        question = f"{question}\n\n---\n{extra}"
     system = prompt("ask.md").replace("{contract}", contract_text())
 
     put: dict[str, dict[str, Any]] = {}
@@ -220,11 +270,25 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
         if ev["type"] == "final":
             _attach_proposals(ev, kind="ask", on_event=on_event)
             _ensure_research(ev, list(put.values()), url)
+            _guard(ev, ctx, on_event)
         on_event(ev)
 
     return run_claude(question, system, url=url, tools="", model=model, max_turns=max_turns,
                       on_event=tee, transcript=transcript, on_proc=on_proc,
                       hide_studies=hide_studies)
+
+
+def _guard(final: Event, ctx: dict[str, Any], on_event: OnEvent) -> None:
+    """Locks are enforced on proposals in code; hard requirements are flagged."""
+    from . import proposals as P
+
+    kept, errors = P.enforce_locks(final.get("proposals") or [], ctx["locks"])
+    for e in errors:
+        on_event({"type": "error", "message": e})
+    final["proposals"] = P.mark_requirement_risk(kept, ctx["requirements"])
+    if errors:
+        final["text"] = final.get("text", "").rstrip() + "\n" + "\n".join(
+            f"(refused by the agent layer: {e})" for e in errors)
 
 
 def _ensure_research(final: Event, studies: list[dict[str, Any]], url: str | None) -> None:

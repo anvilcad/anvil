@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+from anvil_agent.ask import _context
+from anvil_agent.proposals import enforce_locks, mark_requirement_risk
+
+PROPS = [
+    {"id": "p1", "title": "Lengthen the bar", "kind": "calls",
+     "calls": [{"method": "param.set", "params": {"name": "h", "value": "120 mm"}}]},
+    {"id": "p2", "title": "Widen the bar", "kind": "calls",
+     "calls": [{"method": "param.set", "params": {"name": "w", "value": "12 mm"}}]},
+    {"id": "p3", "title": "Fillet the top", "kind": "calls",
+     "calls": [{"method": "feature.add", "params": {"part": "nozzle", "feature": {}}}]},
+    {"id": "p4", "title": "Use h_air 12", "kind": "study_patch", "study": "s",
+     "patch": [{"op": "replace", "path": "/x", "value": 1}]},
+]
+
+
+def test_locked_targets_are_refused_in_code() -> None:
+    kept, errors = enforce_locks(PROPS, [{"target": "param:h", "by": "user"},
+                                         {"target": "part:nozzle", "by": "user"}])
+    assert [p["id"] for p in kept] == ["p2", "p4"]
+    assert len(errors) == 2 and "param:h" in errors[0] and "part:nozzle" in errors[1]
+
+
+def test_feature_lock_and_no_locks() -> None:
+    upd = {"id": "p5", "title": "x", "kind": "calls",
+           "calls": [{"method": "feature.update", "params": {"part": "bar", "id": "e1",
+                                                            "patch": {}}}]}
+    assert enforce_locks([upd], [{"target": "feature:bar#e1"}])[0] == []
+    assert enforce_locks(PROPS, [])[0] == PROPS
+
+
+def test_hard_requirements_flag_geometry_proposals() -> None:
+    reqs = [{"id": "len", "hard": True, "expr": "length(bar.sides) >= 100 mm"},
+            {"id": "soft", "hard": False, "expr": "mass(bar) <= 1 kg"}]
+    out = mark_requirement_risk(PROPS, reqs)
+    assert out[1]["requirements_to_check"] == ["len"]
+    assert "requirements_to_check" not in out[3]  # a study patch changes no geometry
+
+
+def test_context_states_drawing_requirements_and_locks() -> None:
+    ctx = {"annotations": [{"kind": "circle", "faces": [{"part": "nozzle", "ref": "e1.top"}],
+                            "note": "make this thicker"}],
+           "has_snapshot": True,
+           "requirements": [{"id": "len", "hard": True, "kind": "geometry",
+                             "text": "bar stays 100 mm", "expr": "length(bar.sides) >= 100 mm"}],
+           "locks": [{"target": "param:h"}]}
+    text = _context(ctx, snapshot=True)
+    assert "circle on nozzle e1.top" in text and "make this thicker" in text
+    assert "view_snapshot" in text and "len [hard, geometry]" in text and "param:h" in text
+    assert "view_snapshot" not in _context(ctx, snapshot=False)
+    assert _context({"annotations": [], "has_snapshot": False, "requirements": [],
+                     "locks": []}, snapshot=True) == ""

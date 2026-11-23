@@ -48,4 +48,10 @@ def summarize(method: str, result: Any) -> Any:
             out["header_error"] = f"could not decode blob header: {exc}"
         out["note"] = "blob omitted; use --json / full=true for data_b64"
         return out
+    if method == "annotations.list" and isinstance(result.get("snapshot"), dict):
+        snap = dict(result["snapshot"])
+        data = snap.pop("data_b64", "") or ""
+        snap["bytes"] = len(data) * 3 // 4
+        snap["note"] = "image omitted; view_snapshot shows it"
+        return {**result, "snapshot": snap}
     return result
