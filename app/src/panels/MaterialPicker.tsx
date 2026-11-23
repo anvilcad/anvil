@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { rpc, toast } from '../state/store';
 import { fmtNum, fmtUnit } from '../lib/format';
 import { startRun } from './AskBox';
@@ -19,6 +19,10 @@ export function MaterialPicker({ part, current, onClose }: { part: string; curre
   const [open, setOpen] = useState<string | null>(current ?? null);
   const [mat, setMat] = useState<Material | null>(null);
   const [busy, setBusy] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => { root.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, []);
+  const detailRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (mat) detailRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [mat]);
 
   useEffect(() => {
     let live = true;
@@ -43,7 +47,7 @@ export function MaterialPicker({ part, current, onClose }: { part: string; curre
   const research = (question: string) => startRun('research', question);
 
   return (
-    <div className="matpick" role="dialog" aria-label={`Material for ${part}`}>
+    <div ref={root} className="matpick" role="dialog" aria-label={`Material for ${part}`}>
       <div className="matpick-search">
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search materials, e.g. brass, 6061, copper" aria-label="Search materials"
           onKeyDown={(e) => e.key === 'Escape' && onClose()} />
@@ -58,7 +62,11 @@ export function MaterialPicker({ part, current, onClose }: { part: string; curre
               {h.id === current && <span className="matpick-cur">in use</span>}
             </button>
             {h.id === open && (
-              <div className="matpick-detail">
+              <div className="matpick-detail" ref={detailRef}>
+                <div className="proposal-actions">
+                  {h.id !== current && <button className="solid-btn" disabled={busy} onClick={() => void assign(h.id)}>Use for {part}</button>}
+                  <button className="ghost-btn" onClick={() => research(`Find cited thermal and mechanical properties (k, cp, rho, E, nu, alpha) for ${h.name ?? h.id} (${h.id}); fill gaps and check the existing values.`)}>Research this material</button>
+                </div>
                 {!mat || mat.id !== h.id ? <p className="muted">Loading…</p> : (
                   <>
                     <dl className="value-list">
@@ -73,10 +81,6 @@ export function MaterialPicker({ part, current, onClose }: { part: string; curre
                     {!Object.keys(mat.properties ?? {}).length && <p className="muted">No properties recorded for this material.</p>}
                   </>
                 )}
-                <div className="proposal-actions">
-                  {h.id !== current && <button className="solid-btn" disabled={busy} onClick={() => void assign(h.id)}>Use for {part}</button>}
-                  <button className="ghost-btn" onClick={() => research(`Find cited thermal and mechanical properties (k, cp, rho, E, nu, alpha) for ${h.name ?? h.id} (${h.id}); fill gaps and check the existing values.`)}>Research this material</button>
-                </div>
               </div>
             )}
           </li>

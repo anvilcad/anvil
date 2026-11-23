@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { useStore, askStart, askAppend, askStep, applyProposal, dismissProposal, type AskEntry, type ProposalCard } from '../state/store';
+import { useEffect, useState } from 'react';
+import { rpc, useStore, askStart, askAppend, askStep, applyProposal, dismissProposal, type AskEntry, type ProposalCard } from '../state/store';
 import { ask, research, agentCall, type AskEvent } from '../ask/transport';
 import { Icon } from './Icon';
+import { describeStudyOp, describeCall } from '../lib/describe';
 
 // The agent's final reply uses fixed section keywords (agent/README): ANSWER,
 // STUDY, CHECKS, ASSUMPTIONS, SOURCES, CAVEATS, PROPOSAL. Split on them so the
@@ -119,34 +120,35 @@ export function AskDrawer() {
   );
 }
 
-function describeCall(c: { method: string; params: unknown }): string {
-  const p = JSON.stringify(c.params ?? {});
-  return `${c.method} ${p.length > 90 ? `${p.slice(0, 90)}…` : p}`;
-}
-function describeOp(o: any): string {
-  const v = 'value' in o ? (typeof o.value === 'string' ? o.value : JSON.stringify(o.value)) : '';
-  const short = v.length > 70 ? `${v.slice(0, 70)}…` : v;
-  if (o.op === 'replace') return `set ${o.path} to ${short}`;
-  if (o.op === 'add') return `add ${short} at ${o.path}`;
-  if (o.op === 'remove') return `remove ${o.path}`;
-  if (o.op === 'move') return `move ${o.from} to ${o.path}`;
-  if (o.op === 'copy') return `copy ${o.from} to ${o.path}`;
-  return `check ${o.path} is ${short}`;
-}
-
 function ProposalCardView({ entry, card }: { entry: AskEntry; card: ProposalCard }) {
   const p = card.p;
   const done = card.state === 'applied' || card.state === 'dismissed';
   const verb = p.kind === 'research' ? 'Research it' : 'Apply';
+  const [raw, setRaw] = useState(false);
+  // the study as it is now, so a patch can read "from -> to"; null if it cannot be read
+  const [before, setBefore] = useState<any>(p.kind === 'study_patch' ? undefined : null);
+  const studyId = p.kind === 'study_patch' ? p.study : null;
+  useEffect(() => {
+    if (!studyId || card.state !== 'open') return;
+    let live = true;
+    rpc<any>('study.get', { id: studyId }).then((r) => live && setBefore(r?.study ?? r)).catch(() => live && setBefore(null));
+    return () => { live = false; };
+  }, [studyId, card.state]);
   return (
     <article className={`proposal is-${card.state}`}>
       <header><span className="proposal-tag">Proposed, not applied yet</span><h3>{p.title}</h3></header>
       {p.why && <p className="proposal-why">{p.why}</p>}
       <ul className="proposal-ops">
-        {p.kind === 'calls' && p.calls.map((c, i) => <li key={i}>{describeCall(c)}</li>)}
-        {p.kind === 'study_patch' && p.patch.map((o, i) => <li key={i}>{p.study}: {describeOp(o)}</li>)}
-        {p.kind === 'research' && <li>agent.research: {p.question}</li>}
+        {p.kind === 'calls' && p.calls.map((c, i) => <li key={i}>{describeCall(c as any)}</li>)}
+        {p.kind === 'study_patch' && (before === undefined ? <li className="muted">Reading {p.study}…</li> : p.patch.map((o, i) => { const t = describeStudyOp(o, before); return t ? <li key={i}>{t}</li> : null; }))}
+        {p.kind === 'research' && <li>Research: {p.question}</li>}
       </ul>
+      {p.kind !== 'research' && (
+        <>
+          <button className="link proposal-details-toggle" onClick={() => setRaw(!raw)}>{raw ? 'Hide details' : 'Details'}</button>
+          {raw && <pre className="proposal-raw">{p.kind === 'calls' ? p.calls.map((c) => `${c.method} ${JSON.stringify(c.params)}`).join('\n') : p.patch.map((o) => JSON.stringify(o)).join('\n')}</pre>}
+        </>
+      )}
       {'sources' in p && p.sources?.length ? (
         <p className="proposal-sources">Sources: {p.sources.map((u, i) => <a key={i} href={u} target="_blank" rel="noreferrer">{new URL(u, 'https://x').hostname || u}</a>)}</p>
       ) : null}
