@@ -73,6 +73,7 @@ kbd { margin-left: 8px; color: var(--muted); font: inherit; font-size: 12px; }
 .empty { color: var(--muted); font-size: 14px; margin: 8px 0; }
 .params { display: flex; flex-direction: column; gap: 2px; }
 .param { display: grid; grid-template-columns: 1fr 1.1fr; align-items: center; gap: 8px; min-height: 32px; }
+.param:has(> .lock-btn) { grid-template-columns: 1fr auto 1.1fr; gap: 4px 8px; }
 .param-name { color: var(--text); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 .inline-input, .param-name-input { width: 100%; background: transparent; border: 1px solid transparent; border-radius: var(--r-sm); padding: 4px 8px; font-variant-numeric: tabular-nums; text-align: right; color: var(--text); }
 .param-name-input { text-align: left; border-color: var(--line); }
@@ -446,3 +447,32 @@ button.part-swatch { border: 0; padding: 0; }
 .ask-marks img { width: 100%; border-radius: 6px; border: 1px solid rgb(245 183 0 / .4); }
 .ask-marks figcaption { color: var(--muted); font-size: 13px; }
 .ask-marks ul { margin: 4px 0 0; padding-left: 18px; color: var(--faint); }
+
+/* requirements and locks */
+.req-flag { color: #ff9b9e; font-weight: 500; font-size: 12.5px; }
+.req-note { font-size: 13px; margin: 2px 0 4px; }
+.reqs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.req { display: flex; gap: 8px; align-items: flex-start; padding: 5px 2px; border-radius: 6px; }
+.req:hover { background: rgb(255 255 255 / .03); }
+.req-dot { width: 8px; height: 8px; border-radius: 4px; margin-top: 6px; flex: none; background: var(--faint); }
+.req-pass .req-dot { background: #3fb950; }
+.req-fail .req-dot { background: #e5484d; box-shadow: 0 0 0 3px rgb(229 72 77 / .2); }
+.req-warn .req-dot { background: #f0c674; }
+.req-guidance .req-dot { background: transparent; border: 1.5px solid var(--faint); }
+.req-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.req-text { font-size: 13.5px; color: var(--text); }
+.req-expr { font: 12px var(--mono, ui-monospace, monospace); color: #9bbcff; overflow-wrap: anywhere; }
+.req-meta { font-size: 12px; color: var(--faint); }
+.req-fail .req-meta { color: #ff9b9e; }
+.req-detail { font-size: 12px; color: var(--muted); }
+.req-del { opacity: 0; }
+.req:hover .req-del, .req-del:focus-visible { opacity: 1; }
+.req-form { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.req-form input:not([type=checkbox]) { background: transparent; border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--text); padding: 5px 8px; font: inherit; font-size: 13px; }
+.req-form input.mono { font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; }
+.req-form-row { display: flex; align-items: center; gap: 10px; }
+.req-hard { font-size: 12.5px; color: var(--muted); display: inline-flex; gap: 5px; align-items: center; }
+.lock-btn { color: var(--faint); opacity: 0; }
+.lock-btn.is-locked, .lock-btn.is-inherited { opacity: 1; color: #f0c674; }
+.param:hover .lock-btn, .part-head-row:hover .lock-btn, .feat-row:hover .lock-btn, .lock-btn:focus-visible { opacity: 1; }
+.proposal-locked { display: flex; gap: 6px; align-items: flex-start; color: #f0c674; font-size: 13px; margin: 6px 0; }

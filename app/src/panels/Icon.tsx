@@ -37,6 +37,8 @@ const paths: Record<string, string> = {
   pin: 'M10 17s5-5 5-9a5 5 0 0 0-10 0c0 4 5 9 5 9zM10 6.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3z',
   arrow: 'M4 16L15 5M15 5H9M15 5v6',
   markup: 'M4 16l2.5-.6 8.3-8.3-1.9-1.9-8.3 8.3zM3 6c2-1.5 4-1.5 5 0',
+  lock: 'M6 9V7a4 4 0 0 1 8 0v2M5 9h10v8H5z',
+  unlock: 'M6 9V7a4 4 0 0 1 7.6-1.7M5 9h10v8H5z',
   rollback: 'M3 10h14M7 6l-4 4 4 4',
 };
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {

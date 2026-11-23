@@ -154,3 +154,31 @@ describe('annotations (23.3, mock)', () => {
     await expect(c.call('annotations.set', { items: [{ id: 'x', kind: 'pin', points: [[1, 2]], faces: [] }] })).rejects.toThrow(/metres/);
   });
 });
+
+describe('requirements and locks (23.2, mock)', () => {
+  it('evaluates a volume requirement and reports guidance and not_run honestly', async () => {
+    const vol = (await c.call<any>('geometry.measure', { part: 'body' })).volume as string;
+    const mm3 = parseFloat(vol) * 1e9;
+    await c.call('requirements.put', { requirement: { id: 'r1', text: 'body stays small', kind: 'geometry', hard: true, expr: `volume(body) <= ${Math.ceil(mm3 + 1)} mm**3` } });
+    await c.call('requirements.put', { requirement: { id: 'r2', text: 'body is tiny', kind: 'geometry', hard: false, expr: `volume(body) <= 1 mm**3` } });
+    await c.call('requirements.put', { requirement: { id: 'r3', text: 'looks like a torch', kind: 'geometry', hard: false } });
+    await c.call('requirements.put', { requirement: { id: 'r4', text: 'tip cool', kind: 'performance', hard: true, expr: 'max(T, nozzle) <= 200 degC' } });
+    const st = Object.fromEntries((await c.call<any>('requirements.eval')).status.map((s: any) => [s.id, s.status]));
+    expect(st).toEqual({ r1: 'pass', r2: 'fail', r3: 'guidance', r4: 'not_run' });
+    for (const id of ['r1', 'r2', 'r3', 'r4']) await c.call('requirements.delete', { id });
+    expect((await c.call<any>('requirements.list')).requirements).toEqual([]);
+  });
+  it('refuses an agent connection changing a locked target, and lets the UI', async () => {
+    await c.call('locks.set', { target: 'param:body_len', locked: true });
+    const agent = new EngineClient(`ws://127.0.0.1:${PORT}`, WebSocket as any);
+    agent.connect();
+    await new Promise<void>((r) => { const off = agent.onStatus((s) => { if (s === 'open') { off(); r(); } }); });
+    await agent.call('engine.hello', { client: 'agent' });
+    await expect(agent.call('param.set', { name: 'body_len', value: '100 mm' })).rejects.toMatchObject({ kind: 'locked' });
+    await agent.call('param.set', { name: 'body_d', value: '24 mm' }); // not locked
+    await c.call('param.set', { name: 'body_len', value: '120 mm' }); // the user may
+    await c.call('locks.set', { target: 'param:body_len', locked: false });
+    await agent.call('param.set', { name: 'body_len', value: '120 mm' });
+    agent.close?.();
+  });
+});

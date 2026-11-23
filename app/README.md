@@ -92,6 +92,13 @@ Interactions:
   `agent.ask {question, snapshot: true}`. The snapshot is the WebGL canvas
   itself, cropped to the part no panel covers, so the picture cannot drift
   from what was drawn. The Answer drawer shows it next to the question.
+- **Requirements and locks** (contract 23.2): the Requirements section lists
+  each requirement with live status from `requirements.eval` (re-run on every
+  document change and every new result); text alone is guidance for the
+  agent, an expression is checked. A padlock on part, feature and parameter
+  rows locks them against agent connections; the engine refuses those edits
+  with kind `locked`, the app raises a toast when an agent run hits one, and
+  proposal cards that would change a locked item say so before Apply.
 
 The field heatmap uses viridis because it is perceptually uniform and reads
 under the common colour-vision deficiencies. The accent is "layout-dye blue",
@@ -170,3 +177,9 @@ Other limits:
   that reason; real engine meshes are closed).
 - Material colours are matched on names; an unfamiliar material is drawn
   neutral grey until it gets a colour of its own.
+- **Requirements and locks run on the mock only** (2026-11-23): the engine
+  has neither yet. `locks.set {target, locked}` / `locks.list` and the
+  `requirements.eval` reply `{status: [{id, status, value?, detail?}]}` are
+  this app's proposals (CR-16); the contract names the document fields and
+  `requirements.*` but not these shapes. The mock evaluates only
+  `volume(<part>) <op> <number> <unit>` and reports anything else as not run.

@@ -3,6 +3,7 @@ import type { Feature, Value } from '../rpc/types';
 import { addFeature as addFeatureFromPanel, isDirtyState, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc, toast } from '../state/store';
 import { Icon } from './Icon';
 import { MaterialPicker } from './MaterialPicker';
+import { RequirementsSection, LockToggle } from './Requirements';
 import { useView, cyclePartMode, usePartColor, setPartColor, setColorMode } from '../state/view';
 import { materialLook, SWATCHES } from '../lib/colors';
 
@@ -37,6 +38,7 @@ export function ModelPanel() {
           )}
         </div>
       </header>
+      <RequirementsSection />
       <section className="sheet-section">
         <h2>Parameters</h2>
         <Params params={project.parameters} />
@@ -64,6 +66,7 @@ function Params({ params }: { params: Record<string, Value> }) {
       {Object.entries(params).map(([k, v]) => (
         <label key={k} className="param">
           <span className="param-name">{k}</span>
+          <LockToggle target={`param:${k}`} />
           <InlineEdit value={valueText(v)} onCommit={(nv) => setParam(k, nv)} ariaLabel={`Parameter ${k}`} />
         </label>
       ))}
@@ -149,6 +152,7 @@ function PartHistory({ part, features, material, active }: { part: string; featu
         <button className="part-head" onClick={() => useStore.setState({ activePart: part })}>
           <Icon name="part" size={16} /><span className="part-id">{part}</span>
         </button>
+        <LockToggle target={`part:${part}`} />
         <button className={`icon-btn part-act part-eye is-${mode}`} title={`${mode === 'shown' ? 'Shown' : mode === 'xray' ? 'X-ray' : 'Hidden'}${isolated ? ', isolated' : ''}. Click: ${mode === 'shown' ? 'x-ray' : mode === 'xray' ? 'hide' : 'show'}`} aria-label={`Display of ${part}: ${mode}`} onClick={() => cyclePartMode(part)}><Icon name={mode === 'hidden' ? 'eyeoff' : mode === 'xray' ? 'xray' : 'eye'} size={15} /></button>
         <button className="icon-btn part-act" title="Combine with another part (union, cut, intersect)" aria-label={`Combine ${part} with another part`} onClick={() => setCombining(!combining)}><Icon name="combine" size={15} /></button>
         <span className="toolstrip-anchor">
@@ -179,6 +183,7 @@ function PartHistory({ part, features, material, active }: { part: string; featu
                   <span className="feat-sum">{summary(f)}</span>
                   <span className="feat-id">{f.id}</span>
                 </button>
+                <LockToggle target={`feature:${part}#${f.id}`} />
               </div>
               {err && <p className="feat-err">{err.message}</p>}
               {open === f.id && <FeatureEditor part={part} f={f} />}

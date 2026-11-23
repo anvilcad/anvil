@@ -1,7 +1,9 @@
+import { useLocks } from '../state/reqs';
+import { touches, isLocked, lockLabel } from '../lib/locks';
 import { useMarkup, syncMarks, setMarkTool, toggleMarkup } from '../state/markup';
 import { keyHint } from '../lib/keymap';
 import { useEffect, useState } from 'react';
-import { rpc, useStore, askStart, askAppend, askStep, applyProposal, dismissProposal, type AskEntry, type ProposalCard } from '../state/store';
+import { rpc, useStore, toast, askStart, askAppend, askStep, applyProposal, dismissProposal, type AskEntry, type ProposalCard } from '../state/store';
 import { ask, research, agentCall, type AskEvent } from '../ask/transport';
 import { Icon } from './Icon';
 import { describeStudyOp, describeCall } from '../lib/describe';
@@ -30,7 +32,11 @@ function handler(id: number) {
     if (ev.kind === 'started') askAppend(id, { runId: ev.runId });
     else if (ev.kind === 'unavailable') askAppend(id, { state: 'unavailable', text: ev.text });
     else if (ev.kind === 'done') { askAppend(id, { state: ev.ok ? 'done' : 'error', final: ev.text, proposals: (ev.proposals ?? []).map((p) => ({ p, state: 'open' as const })) }); useStore.setState({ askDrawer: true, resultsDrawer: false }); }
-    else if (ev.kind === 'step') askStep(id, ev.text);
+    else if (ev.kind === 'step') {
+      askStep(id, ev.text);
+      // contract 23.2: the engine refuses agent edits to locked items; say so where the user looks
+      if (/\blocked\b/i.test(ev.text) && ev.text.startsWith('✗')) toast(`The agent tried to change something you locked, and was refused: ${ev.text.slice(2, 160)}`, 'error');
+    }
     else if (ev.kind === 'error') askStep(id, `! ${ev.text}`);
     else if (ev.kind === 'sweep_point') return;
     else askAppend(id, {}, ev.text ? `${ev.text}\n` : '');
@@ -153,6 +159,9 @@ function ProposalCardView({ entry, card }: { entry: AskEntry; card: ProposalCard
   const done = card.state === 'applied' || card.state === 'dismissed';
   const verb = p.kind === 'research' ? 'Research it' : 'Apply';
   const [raw, setRaw] = useState(false);
+  // contract 23.2: say before Apply that this would change something the user locked
+  const locks = useLocks();
+  const hitLocks = p.kind === 'calls' ? [...new Set(p.calls.flatMap((c) => touches(c.method, (c.params ?? {}) as Record<string, unknown>)).filter((t) => isLocked(locks, t)))] : [];
   // the study as it is now, so a patch can read "from -> to"; null if it cannot be read
   const [before, setBefore] = useState<any>(p.kind === 'study_patch' ? undefined : null);
   const studyId = p.kind === 'study_patch' ? p.study : null;
@@ -180,6 +189,7 @@ function ProposalCardView({ entry, card }: { entry: AskEntry; card: ProposalCard
       {'sources' in p && p.sources?.length ? (
         <p className="proposal-sources">Sources: {p.sources.map((u, i) => <a key={i} href={u} target="_blank" rel="noreferrer">{new URL(u, 'https://x').hostname || u}</a>)}</p>
       ) : null}
+      {hitLocks.length > 0 && !done && <p className="proposal-locked"><Icon name="lock" size={13} /> Changes {hitLocks.map(lockLabel).join(', ')}, which you locked. Applying it is your own edit; unlock first if you want agents to keep changing it.</p>}
       {card.message && <p className={`proposal-msg is-${card.state}`}>{card.message}</p>}
       {!done && (
         <div className="proposal-actions">

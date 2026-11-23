@@ -134,6 +134,22 @@ export function createEngine({ log = () => {} } = {}) {
   }
 
   let annotations = [], annotationSnapshot = null;
+  // contract 23.2. The mock evaluates only volume(<part>) against a volume
+  // limit; every other expression reports not_run, saying so.
+  const VOL = { 'mm**3': 1e-9, 'cm**3': 1e-6, 'm**3': 1, l: 1e-3, ml: 1e-6 };
+  const reqStatus = (r) => {
+    if (!r.expr) return { id: r.id, status: 'guidance', detail: 'no expression: shown to the agent, not checked' };
+    if (r.kind === 'performance') return { id: r.id, status: 'not_run', detail: 'evaluated after a solve; the mock engine does not solve' };
+    const m = /^\s*volume\(\s*([\w-]+)\s*\)\s*(<=|>=|<|>)\s*([-+\d.eE]+)\s*(mm\*\*3|cm\*\*3|m\*\*3|l|ml)\s*$/.exec(r.expr);
+    if (!m) return { id: r.id, status: 'not_run', detail: 'the mock engine only evaluates volume(<part>) <op> <number> mm**3' };
+    const p = project.parts.find((q) => q.id === m[1]);
+    if (!p) return { id: r.id, status: 'fail', detail: `no part "${m[1]}"` };
+    const v = volume(built(p)), lim = Number(m[3]) * VOL[m[4]];
+    const ok = { '<=': v <= lim, '>=': v >= lim, '<': v < lim, '>': v > lim }[m[2]];
+    return { id: r.id, status: ok ? 'pass' : 'fail', value: `${(v * 1e9).toPrecision(5)} mm**3`, detail: `volume(${m[1]}) = ${(v * 1e9).toPrecision(5)} mm**3, limit ${m[3]} ${m[4]}` };
+  };
+  const reqs = () => (project.requirements ??= []);
+  const locks = () => (project.locks ??= []);
   const methods = {
     'project.new': ({ name } = {}) => { project = { contract_version: 0, name: name || 'untitled', parameters: {}, parts: [], regions: {}, studies: [] }; studies = {}; changed([], 'part'); return project; },
     'project.open': ({ path }) => { project = JSON.parse(fs.readFileSync(path, 'utf8')); projectPath = path; changed(project.parts.map((p) => p.id), 'part'); return project; },
@@ -181,6 +197,28 @@ export function createEngine({ log = () => {} } = {}) {
       return { items: annotations, snapshot: { mime: 'image/png', data_b64: annotationSnapshot, width: png ? b.readUInt32BE(16) : null, height: png ? b.readUInt32BE(20) : null } };
     },
     'annotations.clear': () => { annotations = []; annotationSnapshot = null; return { ok: true }; },
+    'engine.hello': ({ client } = {}, conn) => { if (conn) conn.client = client ?? 'ui'; return { engine: 'mock', contract_version: 0 }; },
+    'requirements.list': () => ({ requirements: reqs() }),
+    'requirements.put': ({ requirement: r }) => {
+      if (!r?.id || !r.text) throw new RpcError('requirement needs id and text');
+      if (!['geometry', 'performance'].includes(r.kind)) throw new RpcError('kind must be geometry or performance');
+      const list = reqs(); const i = list.findIndex((q) => q.id === r.id);
+      const clean = { id: r.id, text: r.text, kind: r.kind, hard: !!r.hard, ...(r.expr ? { expr: r.expr } : {}) };
+      if (i < 0) list.push(clean); else list[i] = clean;
+      changed([], 'requirement');
+      return { id: r.id };
+    },
+    'requirements.delete': ({ id }) => { project.requirements = reqs().filter((q) => q.id !== id); changed([], 'requirement'); return { ok: true }; },
+    'requirements.eval': () => ({ status: reqs().map(reqStatus) }),
+    // CR-16 proposal: the contract has the locks list but no methods to edit it
+    'locks.list': () => ({ locks: locks() }),
+    'locks.set': ({ target, locked }) => {
+      if (!/^(part:[\w-]+|feature:[\w-]+#[\w-]+|param:[\w-]+)$/.test(target ?? '')) throw new RpcError(`bad lock target "${target}"`);
+      project.locks = locks().filter((l) => l.target !== target);
+      if (locked) project.locks.push({ target, by: 'user' });
+      changed([], 'lock');
+      return { locks: project.locks };
+    },
     'feature.preview': ({ part: pid, feature, after, replace }) => {
       const p = part(pid);
       const feats = p.features.map((f) => ({ ...f }));
@@ -253,12 +291,23 @@ export function createEngine({ log = () => {} } = {}) {
   };
   for (const c of ['camera', 'highlight', 'select', 'show_result']) methods[`ui.${c}`] = (args = {}) => { notify('ui.command', { command: c, args }); return { ok: true }; };
 
-  async function handle(msg) {
+  // contract 23.2: what a mutating call would change, as lock targets
+  const touches = (method, p) => {
+    if (method === 'param.set') return [`param:${p.name}`];
+    if (['feature.add', 'feature.update', 'feature.delete'].includes(method)) return [`part:${p.part}`, ...(p.id ? [`feature:${p.part}#${p.id}`] : [])];
+    if (['part.delete', 'part.set_material', 'part.set_color'].includes(method)) return [`part:${p.id}`];
+    return [];
+  };
+  async function handle(msg, conn) {
     const { id, method, params } = msg;
     const fn = methods[method];
     try {
       if (!fn) throw new RpcError(`method not found: ${method}`, 'not_supported', -32601);
-      const result = await fn(params || {});
+      if (conn?.client === 'agent') {
+        const hit = touches(method, params || {}).find((t) => locks().some((l) => l.target === t));
+        if (hit) throw new RpcError(`${hit} is locked by the user; ${method} refused`, 'locked');
+      }
+      const result = await fn(params || {}, conn);
       return { jsonrpc: '2.0', id, result: result ?? null };
     } catch (e) {
       const known = e instanceof RpcError || e instanceof GeomError || e instanceof ExprError;
@@ -274,7 +323,7 @@ export function createEngine({ log = () => {} } = {}) {
       ws.on('message', async (data) => {
         let msg; try { msg = JSON.parse(String(data)); } catch { ws.send(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error', data: { kind: 'internal' } } })); return; }
         log(`<- ${msg.method}`);
-        const reply = await handle(msg);
+        const reply = await handle(msg, ws);
         if (msg.id !== undefined && msg.id !== null) ws.send(JSON.stringify(reply));
       });
     },
