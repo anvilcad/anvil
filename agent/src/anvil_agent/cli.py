@@ -169,6 +169,8 @@ def _build_parser() -> argparse.ArgumentParser:
     ep = sub.add_parser("eval", parents=leaf,
                         help="run the ask eval suite blind against private engines and score it")
     ep.add_argument("--only", nargs="*", metavar="ID", help="run only these case ids")
+    ep.add_argument("--repeat", type=int, default=1,
+                    help="run each case N times and report a pass rate per case")
     ep.add_argument("--jobs", type=int, default=1,
                     help="cases in parallel, one engine each (default 1: team memory rule)")
     ep.add_argument("--model", default=None)
@@ -304,7 +306,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         return run_eval(only=args.only, jobs=args.jobs, model=args.model, out_dir=args.out,
                         json_out=args.json, log=log, engine_rev=args.engine_rev or None,
-                        engine_cap_mb=args.engine_cap_mb or None)
+                        engine_cap_mb=args.engine_cap_mb or None, repeat=args.repeat)
     if args.group == "desktop":
         from .desktop import DesktopError, run as run_desktop
 

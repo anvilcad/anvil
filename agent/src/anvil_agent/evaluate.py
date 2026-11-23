@@ -463,7 +463,7 @@ def load_cases(snap: Path | None = None) -> list[dict[str, Any]]:
 
 def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: str | None,
              json_out: bool, log: Callable[[str], None], engine_rev: str | None = "HEAD",
-             engine_cap_mb: int | None = 3072) -> int:
+             engine_cap_mb: int | None = 3072, repeat: int = 1) -> int:
     root = repo_root()
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     base = Path(out_dir) if out_dir else root / "agent" / "eval" / "reports"
@@ -498,13 +498,44 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
     log(f"anvil eval: {len(cases)} cases, {jobs} at a time, agent+engine at {rev}, "
         f"engine cap {engine_cap_mb or 'none'} MiB, "
         f"transcripts in {runs}")
+    # One run per case is one sample; LLM answers vary. With --repeat, each case runs
+    # N times (transcripts suffixed .rK) and the report gives a pass rate per case.
+    work = [({**c, "_rep": k}) for k in range(repeat) for c in cases]
+
+    def one(c: dict[str, Any]) -> dict[str, Any]:
+        cc = {k: v for k, v in c.items() if k != "_rep"}
+        if repeat > 1:
+            cc["id"] = f"{c['id']}.r{c['_rep'] + 1}"
+        rec = run_case(cc, model=model, out=runs, log=log, snap=snap,
+                       engine_cap_mb=engine_cap_mb)
+        rec["case"], rec["rep"] = c["id"], c["_rep"] + 1
+        return rec
+
     with cf.ThreadPoolExecutor(jobs) as ex:
-        recs = list(ex.map(lambda c: run_case(c, model=model, out=runs, log=log, snap=snap,
-                                              engine_cap_mb=engine_cap_mb), cases))
+        recs = list(ex.map(one, work))
+    rates: dict[str, dict[str, int]] = {}
+    spread: dict[str, dict[str, Any]] = {}
+    for r in recs:
+        st = rates.setdefault(r["case"], {"pass": 0, "runs": 0})
+        st["runs"] += 1
+        st["pass"] += bool(r.get("pass"))
+        # Variance across repeats: the engine value matched for each expected quantity.
+        for m in (r.get("detail") or {}).get("expect") or []:
+            if m.get("match"):
+                v = spread.setdefault(r["case"], {}).setdefault(
+                    m["what"], {"unit": m["unit"], "values": []})
+                v["values"].append(m["match"]["value"])
+    for per in spread.values():
+        for v in per.values():
+            vals = v["values"]
+            mean = sum(vals) / len(vals)
+            v["min"], v["max"], v["mean"] = min(vals), max(vals), mean
+            v["rel_spread"] = (max(vals) - min(vals)) / abs(mean) if mean else 0.0
     models = sorted({r.get("model") or "?" for r in recs})
     report = {"timestamp": dt.datetime.now().isoformat(timespec="seconds"), "git": rev,
               "prompt_sha": hashlib.sha256(prompt).hexdigest()[:12], "models": models,
               "rev": engine_at, "engine_cap_mb": engine_cap_mb, "unmeasured_changes": tree_dirty if snap else [],
+              "repeat": repeat, "pass_rate": rates, "spread": spread,
               "passed": sum(bool(r.get("pass")) for r in recs), "total": len(recs),
               "engine_errors": sum(bool(r.get("engine_error")) for r in recs),
               "cost_usd": round(sum(r.get("cost_usd") or 0 for r in recs), 2),
@@ -529,6 +560,13 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
             res = "PASS" if r.get("pass") else ("ENGINE" if r.get("engine_error") else "FAIL")
             print(f"{r['id']:<14} {r['kind']:<9} {res:<6} "
                   f"{marks}  {vals or r.get('error', '')}")
+        if repeat > 1:
+            print("\npass rate and spread per case:")
+            for k, v in rates.items():
+                sp = "; ".join(f"{w} {x['min']:.4g}..{x['max']:.4g} {x['unit']} "
+                               f"({100 * x['rel_spread']:.2f}%)"
+                               for w, x in (spread.get(k) or {}).items())
+                print(f"  {k:<14} {v['pass']}/{v['runs']}  {sp}")
         print(f"\n{report['passed']}/{report['total']} passed ({report['engine_errors']} engine "
               f"errors) · agent+engine {engine_at} · models {', '.join(models)} · "
               f"prompt {report['prompt_sha']} · git {rev} · ${report['cost_usd']} equivalent")
