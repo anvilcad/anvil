@@ -544,6 +544,23 @@ database, not a domain module.
 - Results name the mechanism file and the Cantera version.
 - v1 accepts Cantera's bundled mechanisms only.
 
+## 17. Condition-dependent material properties (2026-11-23)
+
+A property may have several rows that differ in `conditions` (emissivity by
+surface finish, k by temperature).
+- `materials.get {id, all_rows?: true}`: with `all_rows`,
+  `properties[name]` is a list of `{row_id, value, unit, conditions, source, added_by}`.
+  Without it, the reply is unchanged (one row per property) for
+  compatibility.
+- Symbol resolution never picks among several rows silently. If a
+  resolved property has more than one row, `study.validate` returns a
+  warning naming the row it used and listing the others.
+- A study selects a row explicitly with a constant sourced as
+  `materials:<id>#<prop>@<row_id>`.
+- The default row is the one whose conditions best match the study's
+  stated conditions, if it has any; otherwise the oldest `seed` row,
+  otherwise the oldest row.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -563,3 +580,4 @@ database, not a domain module.
 - v0 r14 (2026-11-23): section 11: structured proposals on agent.done.final (calls, study_patch, research), agent.reject, event and final shapes (CR-ba-2).
 - v0 r15 (2026-11-23): section 16: multi-part domains and interfaces, sequential coupling, Newton for nonlinear terms, definitions, rigid, mean(), mixture/reactor chemistry (CR-9).
 - v0 r16 (2026-11-23): part.set_material listed (already implemented).
+- v0 r17 (2026-11-23): section 17, condition-dependent material rows: all_rows, no silent choice, explicit @row_id.
