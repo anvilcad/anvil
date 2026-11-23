@@ -63,7 +63,7 @@ export function SketchLayer() {
       </mesh>
       {sk.shapes.map((s, i) => <Line key={i} points={shapePoints(s)} color={palette.sketch} lineWidth={1.6} />)}
       {draft && isReal(draft) && <Line points={shapePoints(draft)} color={palette.sketchDraft} lineWidth={1.6} dashed dashSize={2} gapSize={1.2} />}
-      {draft && isReal(draft) && cur && <Html position={[cur[0], cur[1], 0]} className="vp-dim">{describe(draft)}</Html>}
+      {draft && isReal(draft) && cur && <Html position={[cur[0], cur[1], 0]} zIndexRange={[3, 0]} className="vp-dim">{describe(draft)}</Html>}
       {tool === 'line' && start && cur && <Line points={[new THREE.Vector3(start[0], start[1], 0), new THREE.Vector3(cur[0], cur[1], 0)]} color={palette.sketchDraft} lineWidth={1.6} dashed dashSize={2} gapSize={1.2} />}
       {cur && <mesh position={[cur[0], cur[1], 0]} raycast={() => null}><circleGeometry args={[0.6, 16]} /><meshBasicMaterial color={palette.accent} /></mesh>}
       </group>

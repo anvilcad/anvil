@@ -161,6 +161,34 @@ kbd { margin-left: 8px; color: var(--muted); font: inherit; font-size: 12px; }
 .scrubber input[type=range] { flex: 1; accent-color: var(--accent); }
 .scrub-time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; min-width: 64px; text-align: right; }
 
+/* result reading */
+.results-fill { flex: 1; }
+.reading-tools { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.icon-btn.is-on { background: var(--accent-soft); color: #9bbcff; }
+.deform-scale { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-size: 13px; }
+.deform-scale input { width: 64px; background: var(--raise); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 3px 6px; font-variant-numeric: tabular-nums; }
+.section-bar { display: flex; align-items: center; gap: 10px; padding: 6px 6px 2px; border-top: 1px solid var(--line-soft); margin-top: 6px; }
+.section-bar input[type=range] { flex: 1; max-width: 320px; accent-color: var(--accent); }
+.section-label { font-size: 13px; color: var(--text); font-weight: 500; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
+.seg button { background: none; border: 0; padding: 3px 10px; font-size: 13px; color: var(--muted); }
+.seg button.is-on { background: var(--accent-soft); color: #9bbcff; }
+.section-hint { color: var(--faint); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.muted { color: var(--faint); }
+.plots { display: flex; flex-wrap: wrap; gap: 14px; }
+.plot { margin: 0; }
+.plot svg { display: block; }
+.plot-axis { stroke: var(--line); }
+.plot-cursor { stroke: var(--accent); stroke-dasharray: 3 3; }
+.plot-tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.plot figcaption { display: flex; gap: 10px; font-size: 12px; color: var(--muted); padding-left: 46px; }
+.plot-unit { color: var(--faint); }
+.plot-key { display: inline-flex; align-items: center; gap: 4px; }
+.plot-key i { width: 10px; height: 2px; display: inline-block; }
+.vp-probe button { transform: translate(8px, -50%); white-space: nowrap; background: var(--panel-solid); border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 2px 9px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.vp-probe button b { color: var(--text); font-weight: 600; }
+.vp-probe button:hover { border-color: var(--fail); }
+
 /* ask */
 .ask { position: absolute; left: 76px; right: 352px; bottom: 16px; z-index: 5; display: flex; flex-direction: column; gap: 8px; }
 .ask-form { display: flex; align-items: center; border-radius: 999px; padding: 4px 6px 4px 18px; }

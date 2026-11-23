@@ -1,0 +1,41 @@
+import { fmtNum, fmtUnit } from '../lib/format';
+
+export interface PlotSeries { name: string; color: string; times: number[]; values: number[] }
+
+/** Small line plot over time. One y unit per plot; a vertical cursor marks the scrubber time. */
+export function Plot({ series, unit, cursor, width = 360, height = 120 }: { series: PlotSeries[]; unit: string; cursor?: number; width?: number; height?: number }) {
+  const all = series.flatMap((s) => s.values).filter(Number.isFinite);
+  const ts = series.flatMap((s) => s.times);
+  if (!all.length || !ts.length) return null;
+  let lo = Math.min(...all), hi = Math.max(...all);
+  const big = Math.max(Math.abs(lo), Math.abs(hi));
+  if (Math.abs(lo) < 1e-9 * big) lo = 0; // a numerical zero (1e-18) is shown as 0
+  if (Math.abs(hi) < 1e-9 * big) hi = 0;
+  if (hi - lo < 1e-12 * Math.max(1, Math.abs(hi))) { lo -= 1; hi += 1; }
+  const t0 = Math.min(...ts), t1 = Math.max(...ts) || 1;
+  const pad = { l: 46, r: 8, t: 8, b: 18 };
+  const W = width - pad.l - pad.r, H = height - pad.t - pad.b;
+  const x = (t: number) => pad.l + ((t - t0) / (t1 - t0 || 1)) * W;
+  const y = (v: number) => pad.t + (1 - (v - lo) / (hi - lo)) * H;
+  return (
+    <figure className="plot">
+      <svg width={width} height={height} role="img" aria-label={`${series.map((s) => s.name).join(', ')} over time`}>
+        <line x1={pad.l} x2={pad.l + W} y1={pad.t + H} y2={pad.t + H} className="plot-axis" />
+        <line x1={pad.l} x2={pad.l} y1={pad.t} y2={pad.t + H} className="plot-axis" />
+        <text x={pad.l - 6} y={pad.t + 4} className="plot-tick" textAnchor="end">{fmtNum(hi, 3)}</text>
+        <text x={pad.l - 6} y={pad.t + H} className="plot-tick" textAnchor="end">{fmtNum(lo, 3)}</text>
+        <text x={pad.l} y={height - 4} className="plot-tick">{fmtNum(t0, 3)} s</text>
+        <text x={pad.l + W} y={height - 4} className="plot-tick" textAnchor="end">{fmtNum(t1, 3)} s</text>
+        {cursor !== undefined && <line x1={x(cursor)} x2={x(cursor)} y1={pad.t} y2={pad.t + H} className="plot-cursor" />}
+        {series.map((s) => (
+          <polyline key={s.name} fill="none" stroke={s.color} strokeWidth={1.6}
+            points={s.times.map((t, i) => `${x(t).toFixed(1)},${y(s.values[i]).toFixed(1)}`).join(' ')} />
+        ))}
+      </svg>
+      <figcaption>
+        <span className="plot-unit">{fmtUnit(unit) || 'dimensionless'}</span>
+        {series.map((s) => <span key={s.name} className="plot-key"><i style={{ background: s.color }} />{s.name}</span>)}
+      </figcaption>
+    </figure>
+  );
+}

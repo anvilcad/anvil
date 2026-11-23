@@ -16,6 +16,10 @@ export interface SketchSession { part: string; plane: string; frame: Frame; shap
 export interface Highlight { faces: FaceRef[]; color: string; label?: string }
 export interface CameraWish { position?: Vec3; target?: Vec3; up?: Vec3; fitBox?: [Vec3, Vec3]; seq: number }
 export interface LoadedField { name: string; blob: FieldBlob; info: Result['fields'][string] }
+/** A probe pin on a field: a point inside one triangle of the field mesh, with barycentric weights. */
+export interface Probe { id: number; field: string; source: 'surface' | 'section'; tri: [number, number, number]; w: [number, number, number]; pos: Vec3 }
+export interface SectionState { axis: 'x' | 'y' | 'z'; offset: number; flip: boolean }
+export interface VectorView { arrows: boolean; deform: boolean; scale: number }
 export interface Toast { id: number; text: string; tone: 'info' | 'error' }
 export interface AskEntry { id: number; question: string; text: string; steps: string[]; final?: string; state: 'running' | 'done' | 'unavailable' | 'error'; cancel?: () => void }
 
@@ -47,6 +51,11 @@ interface State {
   fields: Record<string, LoadedField>;
   activeField: string | null;
   timeIndex: number;
+  probes: Probe[];
+  section: SectionState | null;
+  sectionBlob: { key: string; blob: FieldBlob } | null;
+  sectionStatus: 'idle' | 'loading' | 'unsupported' | 'error';
+  vectorView: VectorView;
   showResult: boolean;
   toasts: Toast[];
   ask: AskEntry[];
@@ -57,6 +66,7 @@ const initial: State = {
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, activeStudy: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, toasts: [], ask: [],
+  probes: [], section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
 export const useStore = create<State>(() => initial);
@@ -340,6 +350,7 @@ export async function loadResult(id: string, opts: { fit?: boolean } = {}) {
     const first = Object.keys(fields)[0] ?? null;
     const keep = get().activeField && fields[get().activeField!] ? get().activeField : first;
     const steps = first ? fields[first].blob.timeSteps : 1;
+    set({ probes: [], sectionBlob: null });
     set({ activeStudy: id, result, fields, activeField: keep, timeIndex: Math.min(get().timeIndex, steps - 1) || steps - 1 });
     // the whole model stays in view when a result opens; the heatmap is on one part of it
     if (keep && opts.fit !== false) fitAll();
@@ -356,3 +367,39 @@ export function askStart(question: string) { const id = ++askSeq; set((s) => ({ 
 export function askStep(id: number, step: string) { set((s) => ({ ask: s.ask.map((a) => (a.id === id ? { ...a, steps: [...a.steps, step] } : a)) })); }
 
 function cross(a: Vec3, b: Vec3): Vec3 { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+
+// ---------- result reading: probes, section ----------
+let probeSeq = 0;
+export function addProbe(p: Omit<Probe, 'id'>) { set((s) => ({ probes: [...s.probes, { ...p, id: ++probeSeq }].slice(-6) })); }
+export function removeProbe(id: number) { set((s) => ({ probes: s.probes.filter((p) => p.id !== id) })); }
+export function clearProbes() { set({ probes: [] }); }
+
+/** Plane of the current section, in metres (the wire unit). The kept side is opposite the normal. */
+export function sectionPlane(sec: SectionState): { origin: Vec3; normal: Vec3 } {
+  const a = { x: 0, y: 1, z: 2 }[sec.axis];
+  const origin: Vec3 = [0, 0, 0]; origin[a] = sec.offset / 1000;
+  const normal: Vec3 = [0, 0, 0]; normal[a] = sec.flip ? -1 : 1;
+  return { origin, normal };
+}
+export function setSection(sec: SectionState | null) {
+  set({ section: sec });
+  if (!sec) set({ sectionBlob: null, sectionStatus: 'idle', probes: get().probes.filter((p) => p.source !== 'section') });
+}
+/** Ask the engine for the interior cut (contract r13 study.section). Called on release, not per frame. */
+export async function fetchSection() {
+  const { section, activeStudy, activeField } = get();
+  if (!section || !activeStudy || !activeField) return;
+  const plane = sectionPlane(section);
+  const key = `${activeStudy}/${activeField}/${plane.origin.join(',')}/${plane.normal.join(',')}`;
+  if (get().sectionBlob?.key === key) return;
+  set({ sectionStatus: 'loading', probes: get().probes.filter((p) => p.source !== 'section') });
+  try {
+    const { data_b64 } = await rpc<{ data_b64: string }>('study.section', { id: activeStudy, quantity: activeField, plane });
+    if (get().section !== section) return;
+    set({ sectionBlob: { key, blob: parseFieldBlob(base64ToArrayBuffer(data_b64)) }, sectionStatus: 'idle' });
+  } catch (e) {
+    const unsupported = e instanceof RpcError && (e.code === -32601 || e.kind === 'not_supported');
+    set({ sectionBlob: null, sectionStatus: unsupported ? 'unsupported' : 'error' });
+    if (!unsupported) fail(e, 'section');
+  }
+}

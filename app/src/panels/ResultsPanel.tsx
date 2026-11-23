@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { useStore, selectStudy, solveStudy, deleteStudy } from '../state/store';
+import { useStore, selectStudy, solveStudy, deleteStudy, setSection, fetchSection, clearProbes, type SectionState } from '../state/store';
+import { Plot, type PlotSeries } from './Plot';
+import { probeValue, autoDeformScale } from '../viewport/ResultView';
+import type { FieldBlob } from '../lib/fieldBlob';
 import { cssGradient, viridis } from '../lib/colormap';
 import { fmtNum, fmtUnit } from '../lib/format';
 import { Icon } from './Icon';
@@ -31,11 +34,15 @@ export function ResultsPanel() {
 
   const errText = result?.error ? (typeof result.error === 'string' ? result.error : `${result.error.message ?? 'unknown error'}${result.error.kind ? ` (${result.error.kind})` : ''}`) : '';
   const notRun = result ? result.checks.filter((c) => c.status === 'not_run').length : 0;
+  const warned = result ? result.checks.filter((c) => c.status === 'warn') : [];
+  // Only an all-pass result may say "passed": warn and not_run are named, never folded into a pass.
   const status = !result ? null
     : result.status === 'error' ? { tone: 'fail', text: `Solve failed${errText ? `: ${errText}` : ''}` }
     : failing.length ? { tone: 'fail', text: `Failed: ${failing.map((c) => c.name).join(', ')}` }
+    : warned.length ? { tone: 'warn', text: `Warning: ${warned.map((c) => c.name).join(', ')}${notRun ? `, ${notRun} not run` : ''}` }
     : notRun ? { tone: 'warn', text: `${notRun} ${notRun === 1 ? 'check' : 'checks'} not run` }
-    : { tone: 'pass', text: 'All checks passed' };
+    : result.checks.length ? { tone: 'pass', text: 'All checks passed' }
+    : { tone: 'warn', text: 'No checks ran' };
   const scalars = Object.entries(result?.scalars ?? {});
 
   return (
@@ -66,7 +73,8 @@ export function ResultsPanel() {
               </select>
             )}
             <Legend name={field.name} unit={field.info.unit} range={field.info.range} flagged={flagged} components={field.blob.components} />
-            {field.info.times.length > 1 && <Scrubber times={field.info.times} />}
+            {field.info.times.length > 1 ? <Scrubber times={field.info.times} /> : <span className="results-fill" />}
+            <ReadingTools blob={field.blob} unit={field.info.unit} />
           </>
         )}
         {!field && scalars.length > 0 && !progress && (
@@ -82,6 +90,7 @@ export function ResultsPanel() {
           </button>
         </div>
       </div>
+      {field && <SectionBar blob={field.blob} />}
       {stale && <p className="results-line stale">The model changed since this was solved. Solve again to update it.</p>}
       {expanded && result && (
         <div className="results-more">
@@ -95,6 +104,7 @@ export function ResultsPanel() {
           )}
           {(result.warnings ?? []).map((w, i) => <p key={i} className="results-line warn-line">{w}</p>)}
           <div className="checks" aria-label="Checks">{result.checks.map((c) => <CheckBadge key={c.name} c={c} />)}</div>
+          <Plots fieldName={field?.name} />
           {scalars.length > 0 && (
             <div className="scalars">
               {scalars.map(([k, v]) => (
@@ -165,3 +175,98 @@ function Scrubber({ times }: { times: number[] }) {
 }
 
 export { viridis };
+
+const PROBE_COLORS = ['#f5b83d', '#ff8a4c', '#9bbcff', '#3fb950', '#e5484d', '#dde2e8'];
+
+function ReadingTools({ blob, unit }: { blob: FieldBlob; unit: string }) {
+  const section = useStore((s) => s.section);
+  const vv = useStore((s) => s.vectorView);
+  const probes = useStore((s) => s.probes.length);
+  const toggleSection = () => {
+    if (section) { setSection(null); return; }
+    const box = axisRange(blob, 'x');
+    setSection({ axis: 'x', offset: Number(((box[0] + box[1]) / 2).toFixed(2)), flip: false });
+    void fetchSection();
+  };
+  const setVV = (p: Partial<typeof vv>) => useStore.setState({ vectorView: { ...vv, ...p, scale: p.deform && !vv.scale ? autoDeformScale(blob, unit) : (p.scale ?? vv.scale) } });
+  return (
+    <span className="reading-tools">
+      {probes > 0 && <button className="ghost-btn" onClick={clearProbes} title="Remove all probes">Clear {probes} {probes === 1 ? 'probe' : 'probes'}</button>}
+      <button className={`icon-btn ${section ? 'is-on' : ''}`} aria-pressed={!!section} title="Section: cut the model with a plane" aria-label="Section" onClick={toggleSection}><Icon name="section" size={16} /></button>
+      {blob.components === 3 && <>
+        <button className={`icon-btn ${vv.arrows ? 'is-on' : ''}`} aria-pressed={vv.arrows} title="Show vectors as arrows" aria-label="Arrows" onClick={() => setVV({ arrows: !vv.arrows })}><Icon name="arrows" size={16} /></button>
+        <button className={`icon-btn ${vv.deform ? 'is-on' : ''}`} aria-pressed={vv.deform} title="Deformed shape" aria-label="Deformed shape" onClick={() => setVV({ deform: !vv.deform })}><Icon name="deform" size={16} /></button>
+        {vv.deform && (
+          <label className="deform-scale" title="Displacement scale factor (1 = true scale)">×
+            <input type="number" min={0} step="any" value={Number(vv.scale.toPrecision(3))} onChange={(e) => setVV({ scale: Math.max(0, Number(e.target.value) || 0) })} aria-label="Deform scale factor" />
+          </label>
+        )}
+      </>}
+    </span>
+  );
+}
+
+function axisRange(blob: FieldBlob, axis: SectionState['axis']): [number, number] {
+  const a = { x: 0, y: 1, z: 2 }[axis];
+  let lo = Infinity, hi = -Infinity;
+  for (let i = a; i < blob.positions.length; i += 3) { lo = Math.min(lo, blob.positions[i]); hi = Math.max(hi, blob.positions[i]); }
+  return [lo * 1000, hi * 1000];
+}
+
+let sectionTimer: ReturnType<typeof setTimeout> | null = null;
+function requestSectionSoon() { if (sectionTimer) clearTimeout(sectionTimer); sectionTimer = setTimeout(() => void fetchSection(), 350); }
+
+function SectionBar({ blob }: { blob: FieldBlob }) {
+  const sec = useStore((s) => s.section);
+  const status = useStore((s) => s.sectionStatus);
+  if (!sec) return null;
+  const [lo, hi] = axisRange(blob, sec.axis);
+  const step = Math.max((hi - lo) / 400, 0.01);
+  const set = (p: Partial<SectionState>) => {
+    const next = { ...sec, ...p };
+    if (p.axis && p.axis !== sec.axis) { const r = axisRange(blob, p.axis); next.offset = Number(((r[0] + r[1]) / 2).toFixed(2)); }
+    setSection(next); requestSectionSoon();
+  };
+  return (
+    <div className="section-bar">
+      <span className="section-label">Section</span>
+      <span className="seg" role="group" aria-label="Section axis">
+        {(['x', 'y', 'z'] as const).map((a) => <button key={a} className={sec.axis === a ? 'is-on' : ''} onClick={() => set({ axis: a })}>{a.toUpperCase()}</button>)}
+      </span>
+      <input type="range" min={lo} max={hi} step={step} value={sec.offset} aria-label="Section position" onChange={(e) => set({ offset: Number(e.target.value) })} />
+      <output className="scrub-time">{fmtNum(sec.offset, 4)} mm</output>
+      <button className="ghost-btn" onClick={() => set({ flip: !sec.flip })}>Flip</button>
+      <span className="section-hint">
+        {status === 'loading' ? 'Cutting the volume…'
+          : status === 'unsupported' ? 'Showing the cut skin only: this engine does not serve interior values yet (study.section).'
+          : status === 'error' ? 'The engine could not cut this field.'
+          : 'Click the cut to read a value inside.'}
+      </span>
+    </div>
+  );
+}
+
+function Plots({ fieldName }: { fieldName?: string }) {
+  const probes = useStore((s) => s.probes);
+  const fields = useStore((s) => s.fields);
+  const sectionBlob = useStore((s) => s.sectionBlob);
+  const result = useStore((s) => s.result);
+  const timeIndex = useStore((s) => s.timeIndex);
+  const field = fieldName ? fields[fieldName] : null;
+  const plots: { key: string; unit: string; series: PlotSeries[]; cursor?: number }[] = [];
+  if (field && field.info.times.length > 1) {
+    const ps = probes.filter((p) => p.field === field.name);
+    const series = ps.flatMap((p, i) => {
+      const b = p.source === 'section' ? sectionBlob?.blob : field.blob;
+      if (!b) return [];
+      return [{ name: `probe ${i + 1}${p.source === 'section' ? ' (inside)' : ''}`, color: PROBE_COLORS[i % PROBE_COLORS.length], times: field.info.times, values: field.info.times.map((_, k) => probeValue(b, p, k)) }];
+    });
+    if (series.length) plots.push({ key: 'probes', unit: field.info.unit, series, cursor: field.info.times[timeIndex] });
+  }
+  for (const [k, v] of Object.entries(result?.scalars ?? {})) {
+    const sr = (v as any).series as { times: number[]; values: number[] } | undefined;
+    if (sr && sr.times && sr.times.length > 1) plots.push({ key: k, unit: v.unit, series: [{ name: k, color: '#9bbcff', times: sr.times, values: sr.values }] });
+  }
+  if (!plots.length) return field && field.info.times.length > 1 ? <p className="results-line muted">Click the model to place a probe; its value over time is plotted here.</p> : null;
+  return <div className="plots">{plots.map((p) => <Plot key={p.key} series={p.series} unit={p.unit} cursor={p.cursor} />)}</div>;
+}

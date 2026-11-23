@@ -38,6 +38,15 @@ Interactions:
   scrubber with play. Checks are badges. A result with any failing check (or
   status other than `ok`) is hatched red on the model, the legend and the
   cards, with the failing check named in a banner.
+- **Reading results**: click the heatmap to drop a probe (value and unit at
+  that point, interpolated from the blob; updates with the scrubber; click
+  the label to remove it). The section button cuts the model with an X/Y/Z
+  plane (slider, flip); parts are clipped locally and the interior of the
+  field comes from `study.section`, so probes on the cut read values inside.
+  Vector fields (`components: 3`) add arrows (about 300 area-weighted
+  samples) and a deformed shape with a scale factor (auto: largest
+  displacement drawn as 5% of the part size). Expanded results plot every
+  probe over time, and every scalar that carries a `series`.
 - **Agents drive it**: `ui.camera` (position/target/up or `fit` a part or
   region), `ui.highlight` (faces or regions, colour, label, clear), `ui.select`,
   `ui.show_result`. The UI sends `ui.report` (selection + camera, metres) on change.
@@ -96,6 +105,9 @@ Other limits:
   (`geometry.pick` per face), which is slow on large parts.
 - Highlight labels sit at a face's area centroid, which for a cylinder is on
   its axis, so the label floats inside the part.
-- Undo/redo is not implemented (the engine has no undo method).
+- Sections of parts without a field are not capped: the cut shows the part's
+  inner surface, not a solid face.
+- Arrows are sampled on the surface mesh only, not through the volume.
+- Undo/redo is not implemented yet in the UI (engine history landed in r13).
 - The mock's kernel has no booleans: a pull draws an overlapping prism, and a
   push only works on a prism's top cap. These are mock limits, not app ones.

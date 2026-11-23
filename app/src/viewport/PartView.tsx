@@ -6,6 +6,7 @@ import type { Tessellation } from '../rpc/types';
 import { useStore, selectFace, addFeature } from '../state/store';
 import { partGeometry, edgeGeometry, faceTriangles, geometryFromTriangles, centroid, extrudePreview } from './meshes';
 import { palette } from '../theme';
+import { useClipPlanes, isClipped } from './clip';
 
 interface Props { tess: Tessellation; ghost?: boolean }
 
@@ -28,12 +29,13 @@ export function PartView({ tess, ghost }: Props) {
   const sketching = useStore((s) => !!s.sketch);
   const highlights = useStore((s) => s.highlights);
   const part = tess.part;
+  const clip = useClipPlanes();
   const areas = useMemo(() => faceAreas(tess), [tess]);
   // Coplanar faces tie in the raycast (a sketch profile lying on the face it
   // was drawn on). Prefer the smallest one, so the inner region wins.
   const faceOf = (e: ThreeEvent<PointerEvent | MouseEvent>) => {
     // r3f keeps one intersection per object, so re-cast against this mesh to see every coplanar hit
-    const hits = new THREE.Raycaster(e.ray.origin, e.ray.direction).intersectObject(e.object, false).filter((h) => h.faceIndex != null);
+    const hits = new THREE.Raycaster(e.ray.origin, e.ray.direction).intersectObject(e.object, false).filter((h) => h.faceIndex != null && !isClipped(clip, h.point));
     if (!hits.length) return e.faceIndex == null ? null : tess.face_ids[e.faceIndex] ?? null;
     const d0 = hits[0].distance;
     let best: number | null = null;
@@ -54,29 +56,32 @@ export function PartView({ tess, ghost }: Props) {
         geometry={geom}
         onPointerMove={(e) => {
           if (sketching || ghost) return;
-          e.stopPropagation();
           const f = faceOf(e);
+          if (f === null) return; // clipped away: let whatever is behind take it
+          e.stopPropagation();
           const h = useStore.getState().hover;
           if (f !== null && (h?.part !== part || h.face_index !== f)) useStore.setState({ hover: { part, face_index: f } });
         }}
         onPointerOut={() => { if (useStore.getState().hover?.part === part) useStore.setState({ hover: null }); }}
         onClick={(e) => {
           if (sketching || ghost || e.delta > 4) return;
-          e.stopPropagation();
           const f = faceOf(e);
-          if (f !== null) void selectFace({ part, face_index: f });
+          if (f === null) return;
+          e.stopPropagation();
+          void selectFace({ part, face_index: f });
         }}
       >
         <meshStandardMaterial
           attach="material-0"
+          clippingPlanes={clip} clipShadows side={clip.length ? THREE.DoubleSide : THREE.FrontSide}
           color={palette.clay} roughness={0.62} metalness={0.08}
           transparent={ghost} opacity={ghost ? 0.12 : 1} depthWrite={!ghost}
           polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1}
         />
-        <meshBasicMaterial attach="material-1" color={palette.sketchFill} transparent opacity={ghost ? 0.05 : 0.28} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
+        <meshBasicMaterial attach="material-1" clippingPlanes={clip} color={palette.sketchFill} transparent opacity={ghost ? 0.05 : 0.28} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
       </mesh>
       <lineSegments geometry={edges}>
-        <lineBasicMaterial color={palette.edge} transparent opacity={ghost ? 0.25 : 0.9} />
+        <lineBasicMaterial color={palette.edge} transparent opacity={ghost ? 0.25 : 0.9} clippingPlanes={clip} />
       </lineSegments>
       {hoverFace !== null && hoverFace !== selFace && <FaceOverlay tess={tess} faces={[hoverFace]} color={palette.hover} opacity={0.35} />}
       {selFace !== null && <FaceOverlay tess={tess} faces={[selFace]} color={palette.accent} opacity={0.55} />}
@@ -113,7 +118,7 @@ function FaceOverlay({ tess, faces, color, opacity, label }: { tess: Tessellatio
       <mesh geometry={g} raycast={() => null} renderOrder={2}>
         <meshBasicMaterial color={color} transparent opacity={opacity} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} />
       </mesh>
-      {label && <Html position={c} center className="vp-label" style={{ borderColor: color }}>{label}</Html>}
+      {label && <Html position={c} center zIndexRange={[3, 0]} className="vp-label" style={{ borderColor: color }}>{label}</Html>}
     </group>
   );
 }
@@ -194,7 +199,7 @@ function PushPull({ tess, face }: { tess: Tessellation; face: number }) {
           <meshStandardMaterial color={d < 0 ? palette.cut : palette.accent} transparent opacity={0.38} depthWrite={false} side={THREE.DoubleSide} />
         </mesh>
       )}
-      <Html position={tip} className="vp-pushpull" zIndexRange={[20, 0]}>
+      <Html position={tip} className="vp-pushpull" zIndexRange={[3, 0]}>
         <form
           onSubmit={(ev) => { ev.preventDefault(); const v = parseFloat(typed ?? ''); setTyped(null); if (Number.isFinite(v)) void commit(v); }}
           onPointerDown={(ev) => ev.stopPropagation()}

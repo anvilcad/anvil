@@ -8,7 +8,7 @@ import { WebSocketServer } from 'ws';
 import fs from 'node:fs';
 import { rebuild, tessellate, volume, selectorMatches, GeomError } from './geometry.mjs';
 import { ExprError, evaluate } from './units.mjs';
-import { encodeFieldBlob, fakeField } from './fakefield.mjs';
+import { encodeFieldBlob, fakeField, fakeSection } from './fakefield.mjs';
 
 class RpcError extends Error { constructor(msg, kind = 'validation', code = -32000) { super(msg); this.kind = kind; this.code = code; } }
 
@@ -60,13 +60,25 @@ function seedStudies() {
       ],
       checks: ['units', 'energy_balance', 'mesh_convergence'],
     },
+    'mock-disp': {
+      id: 'mock-disp',
+      question: 'MOCK study: a fake vector field (components 3) for arrows and the deformed view. The numbers are fake.',
+      quantities: [
+        { name: 'u', kind: 'field', unit: 'mm', region: 'body', components: 3 },
+        { name: 'F_tip', kind: 'scalar', unit: 'N', series: true },
+      ],
+      equations: [],
+      time: { end: '10 s', steps: 10 },
+      outputs: [{ quantity: 'u', viz: 'vector', display_unit: 'mm' }, { quantity: 'F_tip', viz: 'value' }],
+      checks: ['force_balance'],
+    },
   };
 }
 
 export function createEngine({ log = () => {} } = {}) {
   let project = seedProject();
   let studies = seedStudies();
-  const results = {}, blobs = {};
+  const results = {}, blobs = {}, sections = {};
   let uiState = null, projectPath = null;
   const clients = new Set();
   const notify = (method, params) => { const msg = JSON.stringify({ jsonrpc: '2.0', method, params }); for (const c of clients) c.send(msg); };
@@ -98,7 +110,9 @@ export function createEngine({ log = () => {} } = {}) {
       if (!pid) continue;
       const tess = tessellate(pid, built(part(pid)), {});
       const components = q.components || 1;
-      const { values, range } = fakeField(tess, { times, lo: 20, hi: 400, components });
+      const [lo, hi] = components === 3 ? [0, 2] : [20, 400];
+      const { values, range } = fakeField(tess, { times, lo, hi, components });
+      sections[`${id}/${q.name}`] = { tess, opts: { times, lo, hi, components } };
       blobs[`${id}/${q.name}`] = encodeFieldBlob({ positions: tess.positions, indices: tess.indices, values, timeSteps: times.length, components }).toString('base64');
       res.fields[q.name] = { region: pid, unit, mesh: `fields/${q.name}.mesh.bin`, times, range };
     }
@@ -173,6 +187,12 @@ export function createEngine({ log = () => {} } = {}) {
 
     'study.delete': ({ id }) => { if (!studies[id]) throw new RpcError(`no study "${id}"`); delete studies[id]; delete results[id]; for (const k of Object.keys(blobs)) if (k.startsWith(`${id}/`)) delete blobs[k]; project.studies = project.studies.filter((s) => s !== id); changed([], 'study'); return { ok: true }; },
     'study.result': ({ id }) => { const r = results[id]; if (!r) throw new RpcError(`study "${id}" has no result yet`); return r; },
+    'study.section': ({ id, quantity, plane }) => {
+      const sc = sections[`${id}/${quantity}`]; if (!sc) throw new RpcError(`no field ${quantity} for ${id}`);
+      const cut = fakeSection(sc.tess, plane, sc.opts);
+      if (!cut) throw new RpcError('section plane does not cut the part', 'geometry');
+      return { data_b64: encodeFieldBlob(cut).toString('base64') };
+    },
     'study.field': ({ id, quantity }) => { const b = blobs[`${id}/${quantity}`]; if (!b) throw new RpcError(`no field ${quantity} for ${id}`); return { data_b64: b }; },
     'materials.get': ({ id }) => ({ id, kind: 'solid', properties: {}, note: 'mock: no materials DB' }),
     'materials.search': () => [],

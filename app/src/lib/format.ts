@@ -1,7 +1,11 @@
 export function fmtNum(x: number, sig = 4): string {
   if (!Number.isFinite(x)) return String(x);
   const a = Math.abs(x);
-  if (a !== 0 && (a < 1e-3 || a >= 1e6)) return x.toExponential(2).replace('e', '×10^').replace('^+', '^');
+  if (a !== 0 && (a < 1e-3 || a >= 1e6)) {
+    const [m, e] = x.toExponential(2).split('e');
+    const sup = String(Number(e)).replace(/[-0-9]/g, (ch) => '⁻⁰¹²³⁴⁵⁶⁷⁸⁹'['-0123456789'.indexOf(ch)]);
+    return `${m}×10${sup}`;
+  }
   return Number(x.toPrecision(sig)).toLocaleString('en-US', { maximumFractionDigits: 6 });
 }
 /** Pretty-print a unit string: kg/s, mm**2 -> mm², degC -> °C */
