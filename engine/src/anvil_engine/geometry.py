@@ -413,8 +413,8 @@ class PartBuilder:
             if tf.geom_type == GeomType.PLANE:
                 n = tf.normal_at(s)
                 if abs(abs(n.dot(d)) - 1) < 1e-6:
-                    off = (s - base_faces[0].center()).dot(d)
-                    role = "bottom" if abs(off) < 1e-9 + 1e-6 * abs(dist) else "top"
+                    off = (s - face_sample_point(base_faces[0])).dot(d)
+                    role = "top" if off > 1e-9 + 1e-6 * abs(dist) else "bottom"
             if role is None:
                 idx = None
                 for i, e in enumerate(base_edges):
@@ -425,10 +425,22 @@ class PartBuilder:
                 role = "side" if idx is None else f"side.{idx}"
             self.candidates.append(Candidate(fid, role, tf, s))
 
+    def _target_faces(self, until):
+        """until: a face ref of this part, or {part, ref} of another (a build dependency)."""
+        if isinstance(until, dict):
+            other = self.other.get(until.get("part"))
+            if not isinstance(other, Built):
+                raise GeometryError(f"until: part {until.get('part')!r} is not built")
+            idx = select_faces(other, until.get("ref", ""))
+            if not idx:
+                raise GeometryError(f"until: {until!r} matches no face")
+            return [other.faces[i] for i in idx]
+        return self.resolve_faces(until)
+
     def op_extrude(self, feat, fid):
-        dist = _len(feat["distance"], self.params)
-        if dist == 0:
-            raise GeometryError(f"{fid}: zero extrude distance")
+        mode_given = feat.get("mode")
+        if mode_given == "new_part":
+            raise GeometryError(f"{fid}: mode new_part is resolved by feature.add (it creates a part)")
         if "sketch" in feat:
             sk = feat["sketch"]
             if sk not in self.sketches:
@@ -439,29 +451,135 @@ class PartBuilder:
             self.consumed |= {(sk, k) for k in range(len(base))}
             edges = self.sketch_edges[sk]
             normal = base[0].normal_at(base[0].center())
-            mode = feat.get("mode", "add" if dist > 0 else "cut")
-            if feat.get("both"):
-                tool = b_extrude(Compound(children=base), amount=abs(dist), both=True)
-            else:
-                tool = b_extrude(Compound(children=base), amount=dist)
-            direction = normal * (1 if dist > 0 else -1)
         elif "on" in feat:
             base = self.resolve_faces(feat["on"])
             pm = _PROFILE.match(feat["on"])
             if pm:
                 self.consumed.add((pm.group(1), int(pm.group(2))))
-            if len(base) != 1:
-                base = [base[0]] if all(b.geom_type == GeomType.PLANE for b in base) and len(base) == 1 else base
             edges = [e for f in base for e in f.edges()]
             normal = base[0].normal_at(face_sample_point(base[0]))
-            mode = feat.get("mode", "add" if dist > 0 else "cut")
-            tool = b_extrude(Compound(children=base), amount=dist)
-            direction = normal * (1 if dist > 0 else -1)
         else:
             raise GeometryError(f"{fid}: extrude needs 'sketch' or 'on'")
+        normal = normal.normalized()
+        origin = face_sample_point(base[0])
+        through = bool(feat.get("through_all"))
+        until = feat.get("until")
+        if through or until is not None:
+            dist = None
+        else:
+            dist = _len(feat["distance"], self.params)
+            if dist == 0:
+                raise GeometryError(f"{fid}: zero extrude distance")
+        # direction: r30 -- a cut with a positive distance goes INTO the material
+        if mode_given == "cut":
+            if dist is not None and dist < 0:
+                raise GeometryError(f"{fid}: a cut takes a positive distance (it goes into the material)")
+            sign = -1.0
+            mode = "cut"
+        elif mode_given is None:
+            mode = "add" if (dist is None or dist > 0) else "cut"  # legacy push/pull: negative = cut
+            sign = 1.0 if (dist is None or dist > 0) else -1.0
+        else:
+            mode = mode_given
+            sign = 1.0 if (dist is None or dist > 0) else -1.0
+        if until is not None:
+            tf = self._target_faces(until)
+            if tf[0].geom_type != GeomType.PLANE:
+                raise GeometryError(f"{fid}: until needs a planar face")
+            d = (tf[0].center() - origin).dot(normal)
+            if abs(d) < 1e-12:
+                raise GeometryError(f"{fid}: the until face lies in the sketch plane")
+            sign, dist = (1.0 if d > 0 else -1.0), abs(d)
+        elif through:
+            boxes = [base[0]] + ([self.body] if self.body is not None else [])
+            bb = Compound(children=boxes).bounding_box()
+            dist = 2.0 * (bb.max - bb.min).length + 1e-3
+        d1 = abs(dist)
+        how = feat.get("direction", "both" if feat.get("both") else "one")
+        taper = _angle(feat.get("draft"), self.params, 0.0)
+        comp = Compound(children=base)
+        dirv = normal * sign
+        if how == "one":
+            tool = b_extrude(comp, amount=d1, dir=dirv, taper=taper)
+        elif how in ("both", "symmetric"):
+            if how == "symmetric":
+                d1, d2 = d1 / 2, d1 / 2
+            else:
+                d2 = abs(_len(feat.get("distance2", feat.get("distance")), self.params))
+            t1 = _single_solid(b_extrude(comp, amount=d1, dir=dirv, taper=taper))
+            t2 = _single_solid(b_extrude(comp, amount=d2, dir=dirv * -1, taper=taper))
+            tool = t1.fuse(t2).clean()
+        else:
+            raise GeometryError(f"{fid}: direction must be one, both or symmetric")
         tool = _single_solid(tool)
-        self._prism_candidates(fid, base, direction, abs(dist), tool, edges)
+        self._prism_candidates(fid, base, dirv, d1, tool, edges)
         self._combine(tool, mode, fid)
+
+    def _profile_faces(self, ref, fid):
+        faces = self.resolve_faces(ref)
+        pm = _PROFILE.match(ref)
+        if pm:
+            self.consumed.add((pm.group(1), int(pm.group(2))))
+        if len(faces) != 1:
+            raise GeometryError(f"{fid}: profile {ref!r} must be one face")
+        return faces[0]
+
+    def _cap_side_candidates(self, fid, tool, first: Face, last: Face | None, edges):
+        for tf in tool.faces():
+            s_ = face_sample_point(tf)
+            role = None
+            if tf.geom_type == GeomType.PLANE:
+                if first.distance_to(s_) < 1e-7:
+                    role = "start"
+                elif last is not None and last.distance_to(s_) < 1e-7:
+                    role = "end"
+            if role is None:
+                role = "side"
+                for i, e in enumerate(edges):
+                    if tf.distance_to(e.position_at(0.5)) < 1e-6:
+                        role = f"side.{i}"
+                        break
+                else:
+                    if tf.geom_type == GeomType.PLANE:
+                        role = "end"
+            self.candidates.append(Candidate(fid, role, tf, s_))
+
+    def op_sweep(self, feat, fid):
+        from build123d import sweep as b_sweep
+
+        prof = self._profile_faces(feat["profile"], fid)
+        path = feat["path"]
+        if isinstance(path, str) and path in self.open_wires:
+            es = self.open_wires[path]
+        elif isinstance(path, str) and path in self.sketch_lines:
+            es = self.sketch_lines[path]
+        else:
+            refs = path if isinstance(path, list) else [path]
+            faces, frefs = self.current_refs()
+            es = [e for r in refs for e in resolve_edges(self.body, faces, frefs, r)]
+        if not es:
+            raise GeometryError(f"{fid}: path {path!r} has no edges (an open sketch wire or edge refs)")
+        try:
+            wire = Wire(es) if len(es) > 1 else Wire([es[0]])
+            tool = _single_solid(b_sweep(prof, path=wire))
+        except Exception as e:
+            raise GeometryError(f"{fid}: sweep failed ({e})") from e
+        self._cap_side_candidates(fid, tool, prof, None, list(prof.edges()))
+        self._combine(tool, feat.get("mode", "add"), fid)
+
+    def op_loft(self, feat, fid):
+        from build123d import loft as b_loft
+
+        refs = feat.get("profiles", [])
+        if len(refs) < 2:
+            raise GeometryError(f"{fid}: loft needs at least two profiles")
+        faces = [self._profile_faces(r, fid) for r in refs]
+        try:
+            tool = _single_solid(b_loft(faces, ruled=bool(feat.get("ruled", False))))
+        except Exception as e:
+            raise GeometryError(f"{fid}: loft failed ({e})") from e
+        self._cap_side_candidates(fid, tool, faces[0], faces[-1], list(faces[0].edges()))
+        self._combine(tool, feat.get("mode", "add"), fid)
 
     def op_revolve(self, feat, fid):
         sk = feat["sketch"]
@@ -762,7 +880,13 @@ def build_order(doc: dict) -> tuple[list[dict], dict[str, str]]:
     """Parts in boolean-dependency order (tools before their targets), and a
     message per part caught in a dependency cycle (contract r21)."""
     parts = {p_["id"]: p_ for p_ in doc.get("parts", [])}
-    deps = {pid: [f.get("tool") for f in p_.get("features", []) if f.get("op") == "boolean" and f.get("tool") in parts]
+    def _dep(f):
+        if f.get("op") == "boolean":
+            return f.get("tool")
+        u = f.get("until")
+        return u.get("part") if isinstance(u, dict) else None
+
+    deps = {pid: [d for d in (_dep(f) for f in p_.get("features", [])) if d in parts and d != pid]
             for pid, p_ in parts.items()}
     order, state, cyc = [], {}, {}
 

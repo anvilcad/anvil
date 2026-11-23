@@ -148,3 +148,52 @@ def test_cross_part_measure():
     built = build_all(doc, {})
     m = measure_pair(resolve_entity(built["p"], face="e1.top"), resolve_entity(built["q"], face="e1.bottom"))
     assert m["distance"] == "0.015 m" and m["angle"] == "0 deg"
+
+
+def _plate_with(extra):
+    part = plate()
+    part["features"] = part["features"][:2] + extra  # 30 x 20 x 10 mm block, no hole
+    return build_part(part, {}, {})
+
+
+def test_extrude_options():
+    import math
+    sk = {"op": "sketch", "id": "s2", "plane": "e1.top", "shapes": [{"type": "rect", "w": "4 mm", "h": "4 mm"}]}
+    b = _plate_with([sk, {"op": "extrude", "id": "c1", "sketch": "s2", "distance": "3 mm", "mode": "cut"}])
+    assert not b.errors and abs(b.shape.volume - (6e-6 - 16e-6 * 3e-3 / 1e-3 * 1e-3)) < 1e-12  # 3 mm deep pocket
+    b = _plate_with([sk, {"op": "extrude", "id": "c1", "sketch": "s2", "distance": "-3 mm", "mode": "cut"}])
+    assert "c1" in b.errors
+    b = _plate_with([sk, {"op": "extrude", "id": "c1", "sketch": "s2", "through_all": True, "mode": "cut"}])
+    assert not b.errors and abs(b.shape.volume - (6e-6 - 16e-6 * 10e-3)) < 1e-12
+    b = _plate_with([sk, {"op": "extrude", "id": "u1", "sketch": "s2", "until": "e1.bottom", "mode": "cut"}])
+    assert not b.errors and abs(b.shape.volume - (6e-6 - 16e-6 * 10e-3)) < 1e-12
+    b = _plate_with([sk, {"op": "extrude", "id": "x1", "sketch": "s2", "distance": "6 mm", "direction": "symmetric"}])
+    assert abs(b.shape.bounding_box().max.Z - 0.013) < 1e-9  # 3 mm above the top, the rest inside
+    b = _plate_with([sk, {"op": "extrude", "id": "x1", "sketch": "s2", "distance": "5 mm", "direction": "both", "distance2": "12 mm"}])
+    assert abs(b.shape.bounding_box().max.Z - 0.015) < 1e-9 and abs(b.shape.bounding_box().min.Z + 0.002) < 1e-9
+    b = _plate_with([sk, {"op": "extrude", "id": "d1", "sketch": "s2", "distance": "5 mm", "draft": "10 deg"}])
+    top = [f for f, r in zip(b.faces, b.refs) if r == "d1.top"]
+    side = 4e-3 - 2 * 5e-3 * math.tan(math.radians(10))
+    assert top and abs(top[0].area - side ** 2) < 1e-10
+
+
+def test_sweep_and_loft():
+    import math
+    part = {"id": "s", "features": [
+        {"op": "sketch", "id": "s1", "plane": "XY", "shapes": [{"type": "circle", "r": "2 mm"}]},
+        {"op": "sketch", "id": "p1", "plane": "XZ", "shapes": [{"type": "line", "a": ["0 mm", "0 mm"], "b": ["0 mm", "30 mm"]}]},
+        {"op": "sweep", "id": "w1", "profile": "s1.profile[0]", "path": "p1"}]}
+    b = build_part(part, {}, {})
+    assert not b.errors, b.errors
+    assert abs(b.shape.volume - math.pi * 0.002 ** 2 * 0.03) < 1e-12
+    assert {"w1.start", "w1.end"} <= set(b.refs) and any(r.startswith("w1.side") for r in b.refs)
+    loft = {"id": "l", "features": [
+        {"op": "sketch", "id": "a", "plane": "XY", "shapes": [{"type": "rect", "w": "10 mm", "h": "10 mm"}]},
+        {"op": "sketch", "id": "b", "plane": {"origin": [0, 0, 0.02], "x_dir": [1, 0, 0], "normal": [0, 0, 1]},
+         "shapes": [{"type": "rect", "w": "4 mm", "h": "4 mm"}]},
+        {"op": "loft", "id": "l1", "profiles": ["a.profile[0]", "b.profile[0]"], "ruled": True}]}
+    b = build_part(loft, {}, {})
+    assert not b.errors, b.errors
+    exact = 0.02 / 3 * (1e-4 + 1.6e-5 + math.sqrt(1e-4 * 1.6e-5))  # frustum
+    assert abs(b.shape.volume - exact) / exact < 1e-9
+    assert {"l1.start", "l1.end"} <= set(b.refs) and sum(r.startswith("l1.side.") for r in b.refs) == 4

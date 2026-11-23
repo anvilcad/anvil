@@ -216,6 +216,8 @@ class Project:
         return out
 
     def feature_add(self, part: str, feature: dict, after: str | None = None) -> dict:
+        if feature.get("op") == "extrude" and feature.get("mode") == "new_part":
+            return self._extrude_new_part(part, feature)
         with self.lock:
             pd = self.part_doc(part)
             feats = pd.setdefault("features", [])
@@ -277,6 +279,40 @@ class Project:
             feats.insert(pos, f)
             fid = f["id"]
         return G.build_part(pd, params, others, strict=fid)
+
+    def _extrude_new_part(self, part: str, feature: dict) -> dict:
+        """mode new_part (23.4): a new part holding a copy of the sketch, its
+        plane frozen to an explicit frame so the new part stands alone."""
+        with self.lock:
+            sk = feature.get("sketch")
+            if not sk:
+                raise G.GeometryError("mode new_part needs a sketch extrude (a face push/pull cannot start a part)")
+            pd = self.part_doc(part)
+            skf = next((f for f in pd.get("features", []) if f.get("id") == sk), None)
+            if skf is None:
+                raise G.GeometryError(f"no sketch {sk!r} in {part!r}")
+            skf = copy.deepcopy(skf)
+            plane = skf.get("plane", "XY")
+            if plane not in ("XY", "YZ", "XZ") and not isinstance(plane, dict):
+                b = G.build_part(pd, self.param_quantities(), {k: v for k, v in self.built_all().items() if k != part},
+                                 upto=sk)
+                faces, refs = b.faces, b.refs
+                hit = [f for f, r in zip(faces, refs) if G.ref_matches(r, plane)]
+                fr = G.face_frame(hit[0]) if hit else None
+                if fr is None:
+                    raise G.GeometryError(f"cannot freeze sketch plane {plane!r}")
+                skf["plane"] = fr
+            pid = feature.get("new_part_id") or f"{part}-{feature.get('id') or 'e'}"
+            k = 2
+            while self.is_part(pid):
+                pid = f"{part}-{feature.get('id') or 'e'}{k}"
+                k += 1
+            ext = {kk: v for kk, v in feature.items() if kk not in ("mode", "new_part_id")}
+            ext["id"] = ext.get("id") or "e1"
+            new_doc = copy.deepcopy(self.doc)
+            new_doc["parts"].append({"id": pid, "material": pd.get("material"), "features": [skf, ext]})
+            self._try(new_doc, pid, ext["id"])
+            return {"id": ext["id"], "part": pid}
 
     def feature_update(self, part: str, fid: str, patch: dict) -> dict:
         with self.lock:

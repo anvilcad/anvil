@@ -1055,7 +1055,16 @@ class StudyRun:
                     continue
                 prog(0.62, f"mesh_convergence: re-solving on a mesh refined {refine:.2f}x")
                 try:
-                    fine = self._run(refine, lambda f, m: prog(0.62 + 0.33 * f, "refined: " + m))
+                    fs = _RssSampler()
+                    fs.start()
+                    try:
+                        fine = self._run(refine, lambda f, m: prog(0.62 + 0.33 * f, "refined: " + m))
+                    finally:
+                        fs.stop()
+                    self._refined_resources = {
+                        "refine_factor": round(refine, 3), "peak_rss": int(fs.peak),
+                        "per_equation": [{"equation": i["eq"].id, "elements": int(i["nelem"]),
+                                          **i["sol"].asm.slog.as_dict()} for i in fine["pde"]]}
                     cc = self._convergence(base, fine)
                     if why:
                         cc["detail"] += f"; {why}"
@@ -1080,6 +1089,8 @@ class StudyRun:
             "dofs": max([p_["dofs"] for p_ in per] or [0]),
             "elements": max([p_["elements"] for p_ in per] or [0]),
             "wall_s": res["solve_seconds"], "per_equation": per}
+        if getattr(self, "_refined_resources", None):
+            res["resources"]["refined"] = self._refined_resources
         prog(1.0, status)
         return res
 

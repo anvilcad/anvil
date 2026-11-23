@@ -125,6 +125,35 @@ Result on 2026-11-23 (24 124 tets, 120 steps, 27 s, status `ok`):
 Checks: units pass, energy balance pass, mesh_convergence warn (1.1 %).
 The heat-transfer coefficients and the flame temperature are labelled engineering estimates in the study. They are not measured, and the answer is only as good as they are.
 
+## Memory (contract 23.1)
+
+A large solve once took a 16 GB laptop from 2 GB to 16 GB plus swap. The engine now works inside a memory budget.
+
+**Budget.** `ANVIL_MEM_BUDGET` sets it (e.g. `6G`); the default is 40 % of RAM, and `engine.info` reports it.
+
+**Isolation.** The server solves each study in a spawned child process. Its address space is capped at its starting size plus the budget (`RLIMIT_AS`). A solve that runs away is stopped and reported as kind `budget`; it never takes the machine.
+
+**Choosing a solver.** Before every linear solve the engine estimates memory and picks a method:
+
+| Method | Memory (fitted on this box) | When it is used |
+|---|---|---|
+| Direct LU (SuperLU) | 3D fill grows like N^1.67 at about 22 bytes per factor nonzero | estimate under min(budget left, 512 MiB) (`ANVIL_DIRECT_MAX`) |
+| pyamg smoothed aggregation + CG (GMRES if non-symmetric) | about 60 bytes per matrix nonzero | otherwise; vector fields use rigid-body modes as the near-null space |
+| none: error of kind `budget` | — | when neither fits; the error names the `mesh_size` that would fit |
+
+| Measured | Direct LU | AMG |
+|---|---|---|
+| P1, 24k unknowns | 555 MiB | 10 MiB |
+| P2 vector, 8k unknowns | 123 MiB | 17 MiB |
+
+**Meshing.** gmsh needs 1.5–4 KB per tet. Running out under the cap is also reported as `budget`.
+
+**mesh_convergence.** It refines less, or reports `not_run`, when the refined run would not fit, and says so.
+
+**Results.** Each result carries `resources`: `peak_rss`, `method`, `dofs`, `elements` and `wall_s`, per equation and for the refined run.
+
+**The bug that caused the 16 GB.** The convergence check compared fields with skfem's `basis.probes()`. Its element finder allocates about points × elements, which is over 2.5 GB at 334k elements. It now interpolates by barycentric weights instead. Bogdan's carbide-torch study (85k → 334k elements) peaks at 1.51 GB in 51 s, and every check passes.
+
 ## E2 verification (tests/test_e2.py, numbers in tests/e2_results.json)
 
 | Case | Result |
@@ -147,7 +176,11 @@ What works today is listed above. What does not exist yet:
 - **PDE scope.** v0 covers linear scalar second-order PDEs (diffusion, reaction, advection) and linear elasticity, one field per PDE. The following fail `validate` with `not_supported`: nonlinear terms in the unknown (k(T), radiation T⁴), coupled multi-field PDEs, a PDE inside an equation loop, and time-varying scalars feeding a PDE. Fluids, combustion as a PDE and electromagnetics do not exist.
 - **Advection.** Standard Galerkin, no stabilisation. At high Péclet numbers it oscillates, and only mesh_convergence will hint at it.
 - **Time stepping.** Backward Euler is first order: 0.08 K lag on the lumped case with 200 steps. Set `solver.theta = 0.5` for Crank–Nicolson.
-- **Solver.** Direct sparse solves (SuperLU), without iterative solvers or preconditioners. Meshes well above about 10⁵ dofs get slow and memory-hungry, and there is no adaptivity.
+- **Solver.**
+  - Direct LU for small problems, AMG-preconditioned Krylov above that.
+  - The `rigid` boundary type needs a direct solve, a saddle point, so above the budget it is refused.
+  - AMG on strongly non-symmetric (advection-dominated) problems is not tuned.
+  - There is no adaptivity.
 - **mesh_convergence** doubles the solve cost and compares against a single refinement, without extrapolation. It is a screen, not an error estimate.
 - **Geometry.** Face refs survive rebuilds only while the face exists. A region whose face was consumed (push/pull over it) resolves empty and fails validate. Region selectors are face-based; `length(region)` sums the region's face edges. Boolean ops need the tool part built earlier in the document.
 - **Materials.** Seed rows cite the page that was actually read. Values no fetched page confirmed say `UNVERIFIED` in their source: ν for brass, 304, copper and ABS, and ABS density. 304 cp and the air properties come from Incropera tables quoted from memory and are labelled so. Validate warns when a study uses an unverified value.
