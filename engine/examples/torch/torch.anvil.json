@@ -7,35 +7,106 @@
     "nozzle_len": "30 mm",
     "body_d": "40 mm",
     "body_len": "120 mm",
-    "valve_d": "4 mm"
+    "valve_d": "4 mm",
+    "jet_d": "0.15 mm"
   },
   "parts": [
     {
       "id": "body",
       "material": "al-6061-t6",
       "features": [
-        {"op": "sketch", "id": "s1", "plane": "XY", "shapes": [{"type": "circle", "r": "body_d/2"}]},
-        {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "body_len"},
-        {"op": "shell", "id": "sh1", "thickness": "1.5 mm", "open": []}
+        {
+          "op": "sketch",
+          "id": "s1",
+          "plane": "XY",
+          "shapes": [
+            {
+              "type": "circle",
+              "r": "body_d/2"
+            }
+          ]
+        },
+        {
+          "op": "extrude",
+          "id": "e1",
+          "sketch": "s1",
+          "distance": "body_len"
+        },
+        {
+          "op": "shell",
+          "id": "sh1",
+          "thickness": "1.5 mm",
+          "open": []
+        }
       ]
     },
     {
       "id": "nozzle",
       "material": "brass-c360",
       "features": [
-        {"op": "sketch", "id": "s1", "plane": "XY", "shapes": [{"type": "circle", "c": ["0 mm", "0 mm"], "r": "nozzle_od/2"}]},
-        {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "nozzle_len"},
-        {"op": "hole", "id": "h1", "on": "e1.top", "d": "nozzle_d", "through": true},
-        {"op": "transform", "id": "t1", "translate": ["0 mm", "0 mm", "body_len"]}
+        {
+          "op": "sketch",
+          "id": "s1",
+          "plane": "XY",
+          "shapes": [
+            {
+              "type": "circle",
+              "c": [
+                "0 mm",
+                "0 mm"
+              ],
+              "r": "nozzle_od/2"
+            }
+          ]
+        },
+        {
+          "op": "extrude",
+          "id": "e1",
+          "sketch": "s1",
+          "distance": "nozzle_len"
+        },
+        {
+          "op": "hole",
+          "id": "h1",
+          "on": "e1.top",
+          "d": "nozzle_d",
+          "through": true
+        },
+        {
+          "op": "transform",
+          "id": "t1",
+          "translate": [
+            "0 mm",
+            "0 mm",
+            "body_len"
+          ]
+        }
       ]
     }
   ],
   "regions": {
-    "nozzle.bore":   {"part": "nozzle", "select": "faces_of:h1"},
-    "nozzle.outer":  {"part": "nozzle", "select": "faces_of:e1.side"},
-    "nozzle.tip":    {"part": "nozzle", "select": "faces_of:e1.top"},
-    "nozzle.base":   {"part": "nozzle", "select": "faces_of:e1.bottom"},
-    "body.wall":     {"part": "body",   "select": "faces_of:e1.side"}
+    "nozzle.bore": {
+      "part": "nozzle",
+      "select": "faces_of:h1"
+    },
+    "nozzle.outer": {
+      "part": "nozzle",
+      "select": "faces_of:e1.side"
+    },
+    "nozzle.tip": {
+      "part": "nozzle",
+      "select": "faces_of:e1.top"
+    },
+    "nozzle.base": {
+      "part": "nozzle",
+      "select": "faces_of:e1.bottom"
+    },
+    "body.wall": {
+      "part": "body",
+      "select": "faces_of:e1.side"
+    }
   },
-  "studies": []
+  "studies": [
+    "studies/torch-heat.json"
+  ]
 }

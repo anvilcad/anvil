@@ -122,3 +122,20 @@ def test_display_unit_and_blob_layout(tmp_path):
     # values follow the linear profile in degC
     z = pos.reshape(-1, 3)[:, 2]
     assert np.allclose(val, 26.85 + 100 * z / 0.1, atol=1e-3)
+
+
+def test_geometry_functions_stay_parametric(tmp_path):
+    p = box_project(tmp_path)
+    s = {"id": "geo", "quantities": [{"name": "m", "kind": "scalar", "unit": "g"},
+                                     {"name": "A_end", "kind": "scalar", "unit": "mm**2"},
+                                     {"name": "P_end", "kind": "scalar", "unit": "mm"}],
+         "equations": [{"id": "mass", "kind": "algebraic", "region": "bar", "expr": "m = rho*volume(bar)"},
+                       {"id": "a", "kind": "algebraic", "expr": "A_end = area(bar.top)"},
+                       {"id": "l", "kind": "algebraic", "expr": "P_end = length(bar.top)"}]}
+    r, res = run(p, s)
+    assert abs(res["scalars"]["m"]["value"] - 8000 * 1e-5 * 1000) < 1e-6  # 80 g
+    assert abs(res["scalars"]["A_end"]["value"] - 100) < 1e-9
+    assert abs(res["scalars"]["P_end"]["value"] - 40) < 1e-9
+    p.param_set("L", "50 mm")
+    r, res = run(p, s)
+    assert abs(res["scalars"]["m"]["value"] - 40) < 1e-6

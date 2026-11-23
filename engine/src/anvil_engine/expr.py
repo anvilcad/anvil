@@ -49,7 +49,7 @@ MATH = {
 COORDS = {"x": sp.Symbol("x"), "y": sp.Symbol("y"), "z": sp.Symbol("z"), "t": sp.Symbol("t")}
 NORMAL = sp.Symbol("n")  # outward unit normal, boundary expressions only
 REGION_PREFIX = "__region_"
-RESERVED = set(OPS) | set(MATH) | set(COORDS) | {"I", "n"}
+RESERVED = set(OPS) | set(MATH) | set(COORDS) | {"I", "n", "volume", "area", "length"}
 _PY_KEYWORDS = {"lambda", "in", "is", "as", "if", "or", "and", "not", "for", "def", "del", "from", "with", "pass"}
 
 
@@ -90,6 +90,20 @@ def _replace_integral_regions(text: str, regions: dict[str, str]) -> str:
     return "".join(out)
 
 
+GEO_FUNCS = ("volume", "area", "length")
+GEO_PREFIX = "__geo_"
+
+
+def _replace_geo(text: str, geo: dict[str, tuple[str, str]]) -> str:
+    """volume(nozzle) / area(nozzle.tip) / length(r) -> placeholder symbols;
+    evaluated from the current B-rep, so studies stay parametric."""
+    def sub(m):
+        key = f"{GEO_PREFIX}{len(geo)}"
+        geo[key] = (m.group(1), m.group(2).strip())
+        return key
+    return re.sub(r"\b(volume|area|length)\(\s*([A-Za-z_][\w.\-]*)\s*\)", sub, text)
+
+
 @dataclass
 class Parsed:
     text: str
@@ -97,6 +111,7 @@ class Parsed:
     rhs: sp.Expr | None
     names: set[str]
     regions: dict[str, str] = field(default_factory=dict)  # placeholder -> region name
+    geo: dict[str, tuple[str, str]] = field(default_factory=dict)  # placeholder -> (fn, region)
 
     @property
     def residual(self):
@@ -107,7 +122,9 @@ def parse(text: str, where: str = "") -> Parsed:
     if not isinstance(text, str) or not text.strip():
         raise StudyError("empty expression", where=where)
     regions: dict[str, str] = {}
-    t = _replace_integral_regions(text, regions)
+    geo: dict[str, tuple[str, str]] = {}
+    t = _replace_geo(text, geo)
+    t = _replace_integral_regions(t, regions)
     t = t.replace("^", "**")
     for kw in _PY_KEYWORDS:
         t = re.sub(rf"\b{kw}\b", kw + "_", t)
@@ -131,7 +148,7 @@ def parse(text: str, where: str = "") -> Parsed:
     except Exception as e:
         raise StudyError(f"cannot parse {text!r}: {e}", where=where) from e
     names = {n for n in idents if n not in OPF and n not in MATH and n != "I" and not n.startswith(REGION_PREFIX)}
-    return Parsed(text, exprs[0], exprs[1] if len(exprs) == 2 else None, names, regions)
+    return Parsed(text, exprs[0], exprs[1] if len(exprs) == 2 else None, names, regions, geo)
 
 
 # ------------------------------------------------------------------ symbols

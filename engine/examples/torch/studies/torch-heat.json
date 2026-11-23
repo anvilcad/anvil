@@ -1,0 +1,375 @@
+{
+  "id": "torch-heat",
+  "question": "Butane gas generation from a 30% butane / 70% propane canister, valve force, and heat exchange through the brass nozzle over the first minute",
+  "parameters": {
+    "x_butane": {
+      "value": 0.3,
+      "unit": "1"
+    },
+    "T_gas": "293.15 K",
+    "T_air": "293.15 K"
+  },
+  "constants": [
+    {
+      "name": "R_u",
+      "value": "8.314462618 J/(mol*K)",
+      "source": "CODATA / SI definition (exact)"
+    },
+    {
+      "name": "p_atm",
+      "value": "101325 Pa",
+      "source": "standard atmosphere (ISO 2533)"
+    },
+    {
+      "name": "p_ref",
+      "value": "1 bar",
+      "source": "unit of the Antoine fits below"
+    },
+    {
+      "name": "A_b",
+      "value": "4.35576",
+      "source": "NIST Chemistry WebBook, n-butane Antoine set of Das, Reed et al. 1973 (log10 P/bar = A - B/(T + C), valid 272.66-425 K), https://webbook.nist.gov/cgi/cbook.cgi?ID=C106978&Mask=4"
+    },
+    {
+      "name": "B_b",
+      "value": "1175.581 K",
+      "source": "NIST Chemistry WebBook, n-butane Antoine set of Das, Reed et al. 1973 (log10 P/bar = A - B/(T + C), valid 272.66-425 K), https://webbook.nist.gov/cgi/cbook.cgi?ID=C106978&Mask=4"
+    },
+    {
+      "name": "C_b",
+      "value": "-2.071 K",
+      "source": "NIST Chemistry WebBook, n-butane Antoine set of Das, Reed et al. 1973 (log10 P/bar = A - B/(T + C), valid 272.66-425 K), https://webbook.nist.gov/cgi/cbook.cgi?ID=C106978&Mask=4"
+    },
+    {
+      "name": "A_p",
+      "value": "3.98292",
+      "source": "NIST Chemistry WebBook, propane Antoine set of Rips 1963 (valid 230.6-320.7 K), https://webbook.nist.gov/cgi/cbook.cgi?ID=C74986&Mask=4"
+    },
+    {
+      "name": "B_p",
+      "value": "819.296 K",
+      "source": "NIST Chemistry WebBook, propane Antoine set of Rips 1963 (valid 230.6-320.7 K), https://webbook.nist.gov/cgi/cbook.cgi?ID=C74986&Mask=4"
+    },
+    {
+      "name": "C_p",
+      "value": "-24.417 K",
+      "source": "NIST Chemistry WebBook, propane Antoine set of Rips 1963 (valid 230.6-320.7 K), https://webbook.nist.gov/cgi/cbook.cgi?ID=C74986&Mask=4"
+    },
+    {
+      "name": "M_b",
+      "source": "species:C4H10,n-butane#M"
+    },
+    {
+      "name": "cpm_b",
+      "source": "species:C4H10,n-butane#cp_mole"
+    },
+    {
+      "name": "h_b",
+      "source": "species:C4H10,n-butane#h_mole"
+    },
+    {
+      "name": "M_p",
+      "source": "species:C3H8#M"
+    },
+    {
+      "name": "cpm_p",
+      "source": "species:C3H8#cp_mole"
+    },
+    {
+      "name": "h_p",
+      "source": "species:C3H8#h_mole"
+    },
+    {
+      "name": "h_O2",
+      "source": "species:O2#h_mole"
+    },
+    {
+      "name": "h_CO2",
+      "source": "species:CO2#h_mole"
+    },
+    {
+      "name": "h_H2O",
+      "source": "species:H2O#h_mole"
+    },
+    {
+      "name": "Cd",
+      "value": "0.8",
+      "source": "assumed discharge coefficient of a small sharp-edged jet; typical range 0.6-0.85 (engineering estimate, not measured)"
+    },
+    {
+      "name": "T_flame",
+      "value": "1900 K",
+      "source": "estimate of flame gas temperature at the nozzle tip; adiabatic butane/air is about 2240 K, the tip sees cooler mixed gas (engineering estimate)"
+    },
+    {
+      "name": "h_flame",
+      "value": "150 W/(m**2*K)",
+      "source": "engineering estimate for a small flame impinging on the tip annulus (order of magnitude)"
+    },
+    {
+      "name": "h_gas",
+      "value": "60 W/(m**2*K)",
+      "source": "engineering estimate for laminar gas flow in a 1.2 mm bore (Nu ~ 4, k_gas ~ 0.017 W/(m K))"
+    },
+    {
+      "name": "h_air",
+      "value": "10 W/(m**2*K)",
+      "source": "natural convection to still air, typical 5-25 W/(m^2 K) (engineering estimate)"
+    }
+  ],
+  "quantities": [
+    {
+      "name": "p_b",
+      "kind": "scalar",
+      "unit": "bar"
+    },
+    {
+      "name": "p_p",
+      "kind": "scalar",
+      "unit": "bar"
+    },
+    {
+      "name": "p_c",
+      "kind": "scalar",
+      "unit": "bar"
+    },
+    {
+      "name": "y_b",
+      "kind": "scalar",
+      "unit": "1"
+    },
+    {
+      "name": "M_g",
+      "kind": "scalar",
+      "unit": "kg/mol"
+    },
+    {
+      "name": "cp_g",
+      "kind": "scalar",
+      "unit": "J/(kg*K)"
+    },
+    {
+      "name": "gam",
+      "kind": "scalar",
+      "unit": "1"
+    },
+    {
+      "name": "mdot",
+      "kind": "scalar",
+      "unit": "mg/s"
+    },
+    {
+      "name": "mdot_b",
+      "kind": "scalar",
+      "unit": "mg/s"
+    },
+    {
+      "name": "LHV_b",
+      "kind": "scalar",
+      "unit": "MJ/kg"
+    },
+    {
+      "name": "LHV_p",
+      "kind": "scalar",
+      "unit": "MJ/kg"
+    },
+    {
+      "name": "P_flame",
+      "kind": "scalar",
+      "unit": "W"
+    },
+    {
+      "name": "F_valve",
+      "kind": "scalar",
+      "unit": "N"
+    },
+    {
+      "name": "T",
+      "kind": "field",
+      "unit": "K",
+      "region": "nozzle",
+      "initial": "293.15 K"
+    },
+    {
+      "name": "Q_tip",
+      "kind": "scalar",
+      "unit": "W"
+    },
+    {
+      "name": "Q_bore",
+      "kind": "scalar",
+      "unit": "W"
+    },
+    {
+      "name": "Q_air",
+      "kind": "scalar",
+      "unit": "W"
+    },
+    {
+      "name": "eta_tip",
+      "kind": "scalar",
+      "unit": "percent"
+    }
+  ],
+  "equations": [
+    {
+      "id": "antoine_b",
+      "kind": "algebraic",
+      "expr": "p_b = p_ref*10**(A_b - B_b/(T_gas + C_b))"
+    },
+    {
+      "id": "antoine_p",
+      "kind": "algebraic",
+      "expr": "p_p = p_ref*10**(A_p - B_p/(T_gas + C_p))"
+    },
+    {
+      "id": "raoult",
+      "kind": "algebraic",
+      "expr": "p_c = x_butane*p_b + (1 - x_butane)*p_p"
+    },
+    {
+      "id": "vapour_y",
+      "kind": "algebraic",
+      "expr": "y_b*p_c = x_butane*p_b"
+    },
+    {
+      "id": "molar_mass",
+      "kind": "algebraic",
+      "expr": "M_g = y_b*M_b + (1 - y_b)*M_p"
+    },
+    {
+      "id": "cp_mix",
+      "kind": "algebraic",
+      "expr": "cp_g*M_g = y_b*cpm_b + (1 - y_b)*cpm_p"
+    },
+    {
+      "id": "gamma",
+      "kind": "algebraic",
+      "expr": "gam*(cp_g - R_u/M_g) = cp_g"
+    },
+    {
+      "id": "choked",
+      "kind": "algebraic",
+      "expr": "mdot = Cd*(pi*jet_d**2/4)*p_c*sqrt(gam*M_g/(R_u*T_gas))*(2/(gam + 1))**((gam + 1)/(2*(gam - 1)))"
+    },
+    {
+      "id": "butane_gen",
+      "kind": "algebraic",
+      "expr": "mdot_b*M_g = mdot*y_b*M_b"
+    },
+    {
+      "id": "lhv_b",
+      "kind": "algebraic",
+      "expr": "LHV_b*M_b = h_b + 13/2*h_O2 - 4*h_CO2 - 5*h_H2O"
+    },
+    {
+      "id": "lhv_p",
+      "kind": "algebraic",
+      "expr": "LHV_p*M_p = h_p + 5*h_O2 - 3*h_CO2 - 4*h_H2O"
+    },
+    {
+      "id": "power",
+      "kind": "algebraic",
+      "expr": "P_flame = mdot_b*LHV_b + (mdot - mdot_b)*LHV_p"
+    },
+    {
+      "id": "valve",
+      "kind": "algebraic",
+      "expr": "F_valve = (p_c - p_atm)*pi*valve_d**2/4"
+    },
+    {
+      "id": "heat",
+      "kind": "pde",
+      "region": "nozzle",
+      "expr": "rho*cp*dt(T) = div(k*grad(T))"
+    },
+    {
+      "id": "q_tip",
+      "kind": "algebraic",
+      "region": "nozzle",
+      "expr": "Q_tip = integral(h_flame*(T_flame - T), nozzle.tip)"
+    },
+    {
+      "id": "q_bore",
+      "kind": "algebraic",
+      "region": "nozzle",
+      "expr": "Q_bore = integral(h_gas*(T - T_gas), nozzle.bore)"
+    },
+    {
+      "id": "q_air",
+      "kind": "algebraic",
+      "region": "nozzle",
+      "expr": "Q_air = integral(h_air*(T - T_air), nozzle.outer)"
+    },
+    {
+      "id": "eta",
+      "kind": "algebraic",
+      "expr": "eta_tip = Q_tip/P_flame"
+    }
+  ],
+  "boundary_conditions": [
+    {
+      "equation": "heat",
+      "on": "nozzle.tip",
+      "type": "flux",
+      "expr": "h_flame*(T_flame - T)"
+    },
+    {
+      "equation": "heat",
+      "on": "nozzle.bore",
+      "type": "flux",
+      "expr": "h_gas*(T_gas - T)"
+    },
+    {
+      "equation": "heat",
+      "on": "nozzle.outer",
+      "type": "flux",
+      "expr": "h_air*(T_air - T)"
+    },
+    {
+      "equation": "heat",
+      "on": "nozzle.base",
+      "type": "natural"
+    }
+  ],
+  "time": {
+    "end": "60 s",
+    "steps": 120
+  },
+  "outputs": [
+    {
+      "quantity": "T",
+      "viz": "heatmap",
+      "display_unit": "degC"
+    },
+    {
+      "quantity": "mdot_b",
+      "viz": "value"
+    },
+    {
+      "quantity": "P_flame",
+      "viz": "value"
+    },
+    {
+      "quantity": "F_valve",
+      "viz": "value"
+    },
+    {
+      "quantity": "p_c",
+      "viz": "value"
+    },
+    {
+      "quantity": "Q_tip",
+      "viz": "series"
+    },
+    {
+      "quantity": "eta_tip",
+      "viz": "series"
+    }
+  ],
+  "checks": [
+    "units",
+    "energy_balance",
+    "mesh_convergence"
+  ]
+}

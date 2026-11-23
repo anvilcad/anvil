@@ -199,9 +199,58 @@ class StudyRun:
         q = Q_(rec["value"], rec["unit"] or "").to_base_units()
         return float(q.magnitude), str(q.units)
 
+    def _geo_value(self, fn: str, region: str) -> float:
+        from build123d import Compound
+
+        pr = self.project
+        if fn == "volume":
+            if not pr.is_part(region):
+                raise StudyError(f"volume() needs a part, {region!r} is not one")
+            shape = pr.built(region).shape
+            if shape is None:
+                raise StudyError(f"part {region!r} has no solid")
+            return float(shape.volume)
+        part = pr.region_part(region)
+        b = pr.built(part)
+        faces = pr.region_faces(region, part)
+        if not faces:
+            raise StudyError(f"region {region!r} resolves to no faces after the last rebuild")
+        if fn == "area":
+            return float(sum(b.faces[i].area for i in faces))
+        # length: total length of the region's edges, each counted once
+        edges = []
+        for i in faces:
+            for e in b.faces[i].edges():
+                if not any(e.is_same(u) for u in edges):
+                    edges.append(e)
+        return float(sum(e.length for e in edges))
+
+    def _geo_syms(self, p: Parsed, st: dict, where: str) -> dict:
+        units = {"volume": "m**3", "area": "m**2", "length": "m"}
+        for key, (fn, region) in p.geo.items():
+            try:
+                v = self._geo_value(fn, region)
+            except StudyError as err:
+                self.issues.add(err, where)
+                continue
+            except Exception as err:
+                self.issues.err(where, f"{fn}({region}) failed: {err}", kind="geometry")
+                continue
+            st[key] = Sym(key, "geometry", units[fn], (), v, source=f"{fn}({region}) of the current geometry")
+        return st
+
+    def _bc_symtab(self, txt, part, where) -> dict:
+        st = self._material_overlay(_names_of(txt), part, where)
+        if isinstance(txt, str) and not _is_plain_quantity(txt) and not txt.strip().startswith("["):
+            try:
+                st = self._geo_syms(parse(txt, where), st, where)
+            except StudyError:
+                pass
+        return st
+
     def _material_overlay(self, names: set[str], part: str | None, where: str) -> dict:
         st = dict(self.base)
-        missing = [n for n in names if n not in st and n not in COORDS and n != "n"]
+        missing = [n for n in names if n not in st and n not in COORDS and n != "n" and not n.startswith("__geo_")]
         if not missing:
             return st
         mat = self.project.part_material(part) if part else None
@@ -268,7 +317,7 @@ class StudyRun:
                                   hint="a later feature may have consumed the face; re-select the region")
                     except StudyError as err:
                         I.add(err, where)
-            st = self._material_overlay(p.names, part, where)
+            st = self._geo_syms(p, self._material_overlay(p.names, part, where), where)
             if any(n not in st and n not in COORDS and n != "n" for n in p.names):
                 continue  # already reported by _material_overlay
             try:
@@ -443,7 +492,7 @@ class StudyRun:
                 continue
             where = b["where"]
             txt = b["text"]
-            st = self._material_overlay(_names_of(txt), e.part, where)
+            st = self._bc_symtab(txt, e.part, where)
             if b["type"] == "dirichlet":
                 try:
                     b["lf"] = self._bc_value(txt, st, e, u.dim, u.shape, where)
@@ -604,7 +653,7 @@ class StudyRun:
             if b["type"] == "natural":
                 continue
             facets = np.concatenate([vm.face_facets[i] for i in b["faces"] if i in vm.face_facets])
-            stb = self._symtab_with(self._material_overlay(_names_of(b["text"]), e.part, b["where"]), known)
+            stb = self._symtab_with(self._bc_symtab(b["text"], e.part, b["where"]), known)
             if b["type"] == "dirichlet":
                 lf = self._bc_value(b["text"], stb, e, self.base[e.unknown].dim, self.base[e.unknown].shape, b["where"])
                 comps = b["doc"].get("components")
@@ -633,7 +682,7 @@ class StudyRun:
     def _env(self, st: dict, known: dict, ti: int | None) -> dict:
         env = {}
         for n, s in st.items():
-            if s.role in ("parameter", "constant", "material"):
+            if s.role in ("parameter", "constant", "material", "geometry"):
                 env[n] = s.value
             elif s.role == "scalar" and n in known:
                 v = known[n]
@@ -839,18 +888,18 @@ class StudyRun:
             pb = b["vm"].mesh.p[:, fverts].T
             _, near = cKDTree(pb).query(pa)
             ncomp = a["comp"].ncomp
-            rel = 0.0
-            for Ua, Ub in zip(a["sol"].U, b["sol"].U):
-                va = fem.vertex_values(a["sol"].asm, Ua, verts)
-                vb = fem.vertex_values(b["sol"].asm, Ub, fverts)[near]
-                if ncomp > 1:
-                    diff = np.linalg.norm(va - vb, axis=1).max()
-                    scale = max(np.linalg.norm(vb, axis=1).max(), 1e-300)
-                else:
-                    diff = np.abs(va - vb).max()
-                    lo, hi = vb.min(), vb.max()
-                    scale = max(hi - lo, 1e-12 * max(abs(hi), 1.0))
-                rel = max(rel, diff / scale)
+            pairs = [(fem.vertex_values(a["sol"].asm, Ua, verts), fem.vertex_values(b["sol"].asm, Ub, fverts)[near])
+                     for Ua, Ub in zip(a["sol"].U, b["sol"].U)]
+            # one scale for the whole run: early steps of a transient have a
+            # tiny range, and judging them against it inflates the change
+            if ncomp > 1:
+                scale = max(max(np.linalg.norm(vb, axis=1).max() for _, vb in pairs), 1e-300)
+                rel = max(np.linalg.norm(va - vb, axis=1).max() for va, vb in pairs) / scale
+            else:
+                lo = min(vb.min() for _, vb in pairs)
+                hi = max(vb.max() for _, vb in pairs)
+                scale = max(hi - lo, 1e-12 * max(abs(hi), 1.0))
+                rel = max(np.abs(va - vb).max() for va, vb in pairs) / scale
             worst = max(worst, rel)
             det.append(f"{a['eq'].unknown}: max surface change {100 * rel:.2g}% of its range "
                        f"({a['nelem']} -> {b['nelem']} elements)")
