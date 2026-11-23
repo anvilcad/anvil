@@ -322,6 +322,20 @@ Verified: interpolation and clamping exact (algebraic, including a degC table); 
 the exact Kirchhoff solution: midpoint 423.6075 K vs 423.6068 K. With the hot end beyond the table,
 43.7 % of the points are reported outside and the solve continues with k clamped.
 
+## Segmented time grids (contract section 35)
+
+`"time": {"segments": [{"end": "1.2 s", "steps": 60}, {"end": "60 s", "steps": 60}, {"end": "3 h", "steps": 60}]}`
+for processes with two time scales (a burn and its cool-down, a load and a hold). Each segment is uniform.
+BDF2 restarts with one backward-Euler step where the step size changes, which keeps it second order:
+with the step doubling at a boundary, the time error still drops 4.07x when every segment's step count
+doubles (lumped cube, against a fine uniform run on the same mesh). Everything that walks the grid follows
+it: transient PDEs, transient Picard loops, the plasticity driver path, `at`.
+
+- Validate warns when a segment's step is more than 20x the previous one.
+- The optional `time_convergence` check re-solves with every segment's step count doubled. It compares
+  the final scalar values and the final field states (same mesh), with the mesh_convergence thresholds
+  (pass below 1 %, warn below 5 %, else fail). It doubles the cost of the solve.
+
 ## Limitations
 
 What works today is listed above. What does not exist yet:

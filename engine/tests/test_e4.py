@@ -498,3 +498,95 @@ def test_plasticity_two_parts_in_series(tmp_path):
     # B cannot yield (2000 MPa against ~253); its mean plastic strain is not zero only because the P1
     # output is continuous: vertices on the joint plane average in A's values (measured 0.17 % of A's)
     assert abs(sc["epa"] - ep_ex) / ep_ex < 0.05 and sc["epb"] < 0.01 * ep_ex
+
+
+def _lumped_seg(tmp, segs, checks=None):
+    from helpers import box_project
+    p = box_project(tmp, w="10 mm", h="10 mm", L="10 mm", material="copper-c110")
+    p.doc["regions"]["bar.all"] = {"part": "bar", "select": "all"}
+    p._invalidate()
+    tau = 8910.0 * 385.0 * 0.01 / (6 * 20.0)
+    st = {"id": "l", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar", "initial": "373 K"},
+                                    {"name": "Tm", "kind": "scalar", "unit": "K"}],
+          "parameters": {"T_inf": "293 K"}, "constants": [{"name": "h", "value": "20 W/(m**2*K)", "source": "t"}],
+          "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "rho*cp*dt(T) = div(k*grad(T))"},
+                        {"id": "m", "kind": "algebraic", "expr": "Tm = mean(T, bar)"}],
+          "boundary_conditions": [{"equation": "heat", "on": "bar.all", "type": "flux", "expr": "h*(T_inf - T)"}],
+          "time": {"segments": [{"end": f"{f * tau} s", "steps": n} for f, n in segs]} if segs != "uniform"
+          else {"end": f"{tau} s", "steps": 1280},
+          "solver": {"mesh_size": "5 mm"}, "checks": checks or []}
+    return p, st
+
+
+def test_segmented_grid_keeps_second_order(tmp_path):
+    """Contract section 35: segments with a BE restart at each boundary keep BDF2 second order: the time
+    error (against a fine uniform run on the same mesh) drops ~4x when every segment's steps double."""
+    from helpers import pde
+    import tempfile
+
+    def T_end(segs):
+        p, st = _lumped_seg(pathlib.Path(tempfile.mkdtemp()), segs)
+        r, res = run(p, st)
+        S = pde(r, "T")["sol"]
+        return (S.asm.basis.probes(np.array([[0.0], [0.0], [0.005]])) @ S.U[-1]).item(), S.times
+    ref, _ = T_end("uniform")
+    # the step doubles at the boundary (0.025 tau -> 0.05 tau), so BDF2 restarts there with one BE step
+    e1, times = T_end([(0.25, 10), (1.0, 15)])
+    e2, _ = T_end([(0.25, 20), (1.0, 30)])
+    e1, e2 = abs(e1 - ref), abs(e2 - ref)
+    dts = np.diff(times)
+    record("segments_order", err_10_15=e1, err_20_30=e2, ratio=e1 / e2, n_times=len(times),
+           dt_first=float(dts[0]), dt_last=float(dts[-1]))
+    assert len(times) == 26 and abs(dts[-1] / dts[0] - 2.0) < 1e-9
+    assert 3.3 < e1 / e2 < 4.8
+
+
+def test_segment_step_jump_warns_and_time_convergence(tmp_path):
+    from anvil_engine.study import StudyRun
+    p, st = _lumped_seg(tmp_path, [(0.01, 60), (30.0, 60)], checks=["time_convergence"])
+    v = StudyRun(p, st).validate()
+    jumps = [w for w in v["warnings"] if "step jumps" in w["message"]]
+    assert jumps and "add an intermediate segment" in jumps[0]["message"], v["warnings"]
+    (tmp_path / "b").mkdir()
+    p2, st2 = _lumped_seg(tmp_path / "b", [(0.25, 10), (1.0, 30)], checks=["time_convergence"])
+    r, res = run(p2, st2)
+    tc = next(c for c in res["checks"] if c["name"] == "time_convergence")
+    record("time_convergence_check", status=tc["status"], value=tc["value"], detail=tc["detail"][:150],
+           jump_warning=jumps[0]["message"][:120])
+    assert tc["status"] == "pass" and tc["value"] < 1e-3
+    assert res["scalars"]["Tm"]["series"]["times"][-1] == pytest.approx(285.863, rel=1e-3)
+
+
+def test_plastic_thermal_driver_on_segments(tmp_path):
+    """The thermal-driver plasticity case on a segmented grid: the plastic path follows the
+    concatenated grid; the reference is still the 1-D return map on the engine's own T(t)."""
+    p = quarter_bar(tmp_path)
+    s = _uni_study("[0, 0, 0]", {"T0": "293.15 K", "q0": "1.2e9 W/m**3", "t1": "1 s"},
+                   time={"segments": [{"end": "0.5 s", "steps": 5}, {"end": "2 s", "steps": 30}]},
+                   eigen="al*(T - T0)*I")
+    s["constants"] = [{"name": "rc", "value": "4e6 J/(m**3*K)", "source": "test input"},
+                      {"name": "al", "value": "12e-6 1/K", "source": "test input"},
+                      {"name": "kc", "value": "16 W/(m*K)", "source": "test input"}]
+    s["quantities"].append({"name": "T", "kind": "field", "unit": "K", "region": "bar", "initial": "293.15 K"})
+    s["equations"].insert(0, {"id": "heat", "kind": "pde", "region": "bar",
+                              "expr": "rc*dt(T) = div(kc*grad(T)) + q0*(t1 - t)/t1", "solve_for": "T"})
+    r, res = run(p, s)
+    Tinfo = next(i for i in r.last_run["pde"] if i["eq"].unknown == "T")
+    sig, ep, al = 0.0, 0.0, 0.0
+    ref = []
+    for U in Tinfo["sol"].U:
+        T = float(np.mean(U))
+        tr = E * (-12e-6 * (T - 293.15) - ep)
+        f = abs(tr) - (SY + H * al)
+        if f > 0:
+            dg = f / (E + H)
+            sig = tr - E * dg * math.copysign(1, tr)
+            ep += dg * math.copysign(1, tr)
+            al += dg
+        else:
+            sig = tr
+        ref.append(A * sig)
+    F = res["scalars"]["F"]["series"]["values"]
+    err = max(abs(a - b) for a, b in zip(F, ref)) / max(abs(x) for x in ref)
+    record("plastic_driver_segments", n_steps=len(F), F_end=F[-1], F_end_ref=ref[-1], max_rel_err=err)
+    assert len(F) == 36 and err < 1e-6

@@ -24,7 +24,7 @@ from .expr import LEN
 from .units import DIMENSIONLESS, Q_, UnitError, dim, fmt_dim, from_si, quantity, si, si_unit, ureg
 
 BALANCE_CHECKS = {"energy_balance", "mass_balance", "force_balance", "balance", "conservation"}
-KNOWN_CHECKS = {"units", "mesh_convergence"} | BALANCE_CHECKS
+KNOWN_CHECKS = {"units", "mesh_convergence", "time_convergence"} | BALANCE_CHECKS
 CONV_FAIL, CONV_WARN = 0.05, 0.01
 BAL_FAIL, BAL_WARN = 0.02, 0.005
 GAP_WARN = 0.05
@@ -1241,6 +1241,28 @@ class StudyRun:
                             why = f"'at' on {e.id!r} inside a transient loop (it is solved at every step)"
                         if why:
                             I.err(f"equations.{e.id}", f"{why}: not_supported in v0", kind="not_supported")
+        tb = self.study.get("time")
+        if isinstance(tb, dict) and "segments" in tb:
+            segs = tb["segments"]
+            if not isinstance(segs, list) or not segs:
+                I.err("time.segments", "segments is a non-empty list of {end, steps}")
+            else:
+                t0, prev = 0.0, None
+                for k, sg in enumerate(segs):
+                    try:
+                        t1, n = si(sg["end"], expect="s"), int(sg.get("steps", 10))
+                    except Exception as err:
+                        I.err(f"time.segments[{k}]", f"each segment needs end (a time) and steps: {err}")
+                        break
+                    if t1 <= t0 or n < 1:
+                        I.err(f"time.segments[{k}]", "segment ends must increase and steps be >= 1")
+                        break
+                    dt = (t1 - t0) / n
+                    if prev is not None and dt > 20 * prev:
+                        I.warn(f"time.segments[{k}]", f"step jumps {prev:.4g} s -> {dt:.4g} s = {dt / prev:.0f}x; "
+                                                      "add an intermediate segment (the first steps after a change "
+                                                      "are where the transient is fastest)")
+                    t0, prev = t1, dt
         sc = self.study.get("solver", {}) or {}
         ts = sc.get("time_scheme")
         if ts is not None and ts not in ("be", "bdf2"):
@@ -1410,6 +1432,8 @@ class StudyRun:
                 except StudyError as err:
                     st_ = "not_run" if err.kind == "budget" else "fail"
                     checks.append({"name": c, "status": st_, "detail": f"refined solve failed: {err}"})
+            elif c == "time_convergence":
+                checks.append(self._time_convergence(base, prog))
             else:
                 checks.append({"name": c, "status": "not_run", "detail": f"unknown check {c!r}"})
         checks += self._requirement_checks(base)
@@ -1454,8 +1478,7 @@ class StudyRun:
         self._series_times = {}
         self._series_axis = {}
         self._coupling = []
-        tb_ = self.study.get("time")
-        self._tgrid = (np.linspace(0.0, si(tb_["end"], expect="s"), int(tb_.get("steps", 100)) + 1) if tb_ else None)
+        self._tgrid = _time_grid(self.study.get("time"))
         from .post import clear_bases
 
         clear_bases()
@@ -1463,10 +1486,9 @@ class StudyRun:
         if not hasattr(self, "_meshes"):
             self._meshes = {}
         st = self.study
-        tb = st.get("time")
-        t_end = si(tb["end"], expect="s") if tb else None
-        steps = int(tb.get("steps", 100)) if tb else 0
-        tgrid = np.linspace(0.0, t_end, steps + 1) if tb else None
+        tgrid = _time_grid(st.get("time"))
+        t_end = float(tgrid[-1]) if tgrid is not None else None
+        steps = len(tgrid) - 1 if tgrid is not None else 0
         known: dict[str, Any] = {}  # scalar name -> float or np.ndarray over tgrid
         fields: dict[str, dict] = {}
         pde_info: list[dict] = []
@@ -1626,7 +1648,8 @@ class StudyRun:
         P = fem.Problem(subs, vm.mesh, bcs, order, init, t_end, steps, float(sol_cfg.get("theta", 1.0)), prog,
                         known_fields, rigid, contacts, float(nw.get("tol", 1e-8)), int(nw.get("max_iter", 30)), guess,
                         mesh_h=vm.size, space=getattr(self.base[e.unknown], "space", "h1"),
-                        time_scheme=_time_scheme(sol_cfg))
+                        time_scheme=_time_scheme(sol_cfg),
+                        times=getattr(self, "_tgrid", None) if steps else None)
         if build_only:
             return P, {"eq": e, "comp": comp, "vm": vm, "bcs": bcs}
         if getattr(e, "plast", None):
@@ -1875,7 +1898,7 @@ class StudyRun:
                 prev_it = [u.copy() for u in new]
             else:
                 raise StudyError(f"the coupled loop {[e.id for e in pdes]} did not converge at step {n} "
-                                 f"(t = {n * t_end / steps:.4g} s) in {max_iter} iterations; change history "
+                                 f"(t = {order[0].grid[n]:.4g} s) in {max_iter} iterations; change history "
                                  f"{[round(h, 12) for h in hist]}", "solver")
             for st in order:
                 st.accept(n)
@@ -2287,6 +2310,60 @@ class StudyRun:
         r_fit = min(r, 0.95 * r_fit)
         est_el = int(max(i["nelem"] for i in base["pde"]) * r_fit ** 3)
         return r_fit, f"refined {r_fit:.2f}x (about {est_el} elements), limited by the memory budget"
+
+    def _time_convergence(self, base: dict, prog) -> dict:
+        """Section 35: re-solve with every segment's (or the single grid's) step count doubled; compare
+        the final values of the scalars and the final state of the fields (same mesh, so same dofs)."""
+        import copy
+
+        name = "time_convergence"
+        tb = self.study.get("time")
+        if not tb:
+            return {"name": name, "status": "not_run", "detail": "no time block in this study"}
+        tb2 = copy.deepcopy(tb)
+        if "segments" in tb2:
+            for sg in tb2["segments"]:
+                sg["steps"] = 2 * int(sg.get("steps", 10))
+        else:
+            tb2["steps"] = 2 * int(tb2.get("steps", 100))
+        keep = {k: copy.copy(getattr(self, k, None)) for k in ("_series_times", "_series_axis", "_coupling",
+                                                                "_tgrid", "_chem_used", "_refine")}
+        saved = self.study
+        self.study = {**saved, "time": tb2}
+        prog(0.62, "time_convergence: re-solving with halved time steps")
+        try:
+            fine = self._run(1.0, lambda f, m: prog(0.62 + 0.33 * f, "halved dt: " + m))
+        except StudyError as err:
+            return {"name": name, "status": "not_run" if err.kind == "budget" else "fail",
+                    "detail": f"the re-solve with halved steps failed: {err}"}
+        finally:
+            self.study = saved
+            for k, v in keep.items():
+                setattr(self, k, v)
+        worst, det = 0.0, []
+        for n, v in base["scalars"].items():
+            w_ = fine["scalars"].get(n)
+            if w_ is None or n.startswith("__"):
+                continue
+            a, b = (np.asarray(x).ravel()[-1] if np.ndim(x) else x for x in (v, w_))
+            try:
+                a, b = complex(a), complex(b)
+            except TypeError:
+                continue
+            rel = abs(a - b) / max(abs(b), 1e-300)
+            worst = max(worst, rel)
+            det.append(f"{n}: {100 * rel:.2g}%")
+        for a in base["pde"]:
+            b = next((x for x in fine["pde"] if x["eq"].id == a["eq"].id), None)
+            if b is None or len(a["sol"].U[-1]) != len(b["sol"].U[-1]):
+                continue
+            ua, ub = a["sol"].U[-1], b["sol"].U[-1]
+            rel = float(np.abs(ua - ub).max() / max(np.abs(ub).max(), 1e-300))
+            worst = max(worst, rel)
+            det.append(f"{a['eq'].unknown} (final state): {100 * rel:.2g}%")
+        st = "fail" if worst > CONV_FAIL else "warn" if worst > CONV_WARN else "pass"
+        return {"name": name, "status": st, "value": float(worst),
+                "detail": "change when every time step is halved: " + ("; ".join(det) or "nothing to compare")}
 
     def _convergence(self, base: dict, fine: dict) -> dict:
         worst, det = 0.0, []
@@ -2764,6 +2841,21 @@ def _eval_ops(e):
     if isinstance(e, sp.MatrixBase):
         raise NotSupported(f"an algebraic equation that is a vector: {e}")
     return e
+
+
+def _time_grid(tb):
+    """The study's time grid: {end, steps} (uniform) or {segments: [{end, steps}, ...]} (section 35),
+    each segment uniform, ends absolute and increasing."""
+    if not tb:
+        return None
+    if "segments" in tb:
+        pts, t0 = [0.0], 0.0
+        for sg in tb["segments"]:
+            t1, n = si(sg["end"], expect="s"), int(sg.get("steps", 10))
+            pts += list(np.linspace(t0, t1, n + 1)[1:])
+            t0 = t1
+        return np.asarray(pts)
+    return np.linspace(0.0, si(tb["end"], expect="s"), int(tb.get("steps", 100)) + 1)
 
 
 def _time_scheme(sol_cfg: dict) -> str:

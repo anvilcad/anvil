@@ -277,6 +277,7 @@ class Problem:
     mesh_h: float | None = None  # for the "mesh size that would fit" in budget errors
     space: str = "h1"  # h1 | hcurl
     time_scheme: str = "be"  # be (theta scheme, theta=1 by default) | bdf2
+    times: Any = None  # explicit time grid (segmented, section 35); default: uniform t_end/steps
 
     @property
     def comp(self) -> Compiled:
@@ -887,8 +888,10 @@ class Stepper:
             raise StudyError("equation has dt() but the study has no time block {end, steps}")
         self.P = P
         self.asm = asm = asm or Assembler(P)
-        self.steps = P.steps
-        self.dt = P.t_end / P.steps
+        self.grid = (np.asarray(P.times, dtype=float) if P.times is not None
+                     else np.linspace(0.0, P.t_end, P.steps + 1))
+        self.steps = len(self.grid) - 1
+        self.dt = float(self.grid[1] - self.grid[0])
         self.transient = bool(P.comp.has_dt)
         self.N = asm.basis.N
         self.Us = Us if Us is not None else []
@@ -934,8 +937,19 @@ class Stepper:
             self.asm.ctx.forget(0)
             self.Us[0] = self._steady_at(0, 0.0, self.Us[0])
 
+    def _dt(self, n: int) -> float:
+        return float(self.grid[n] - self.grid[n - 1])
+
+    def _bdf2_ok(self, n: int) -> bool:
+        """BDF2 needs two equal steps; at a segment boundary (section 35) it restarts with one BE step."""
+        if not self.bdf2 or n < 2:
+            return False
+        d1, d0 = self._dt(n), self._dt(n - 1)
+        return abs(d1 - d0) <= 1e-9 * d1
+
     def step(self, n: int) -> np.ndarray:
-        asm, t = self.asm, n * self.dt
+        asm, t = self.asm, float(self.grid[n])
+        self.dt = self._dt(n)
         asm.ctx.forget(n)
         asm.ctx.tindex = n
         prev = self.Us[n - 1]
@@ -945,7 +959,7 @@ class Stepper:
             asm.ctx.set_state(prev, prev, self.dt)
             if self.M is None:
                 self.M = asm.mass()
-            prev2 = self.Us[n - 2] if self.bdf2 and n >= 2 else None
+            prev2 = self.Us[n - 2] if self._bdf2_ok(n) else None
             U, hist = _newton(asm, self.Us[n] if len(self.Us) > n else prev, t, U_old=prev, dt=self.dt, M=self.M,
                               U_old2=prev2)
             if len(asm.newton_log) >= n:  # a recomputed step replaces its Newton history
@@ -958,13 +972,14 @@ class Stepper:
             else:
                 K_new, L_new = self.K, self.L_old
             th, dt = self.th, self.dt
-            if self.bdf2 and n >= 2:
-                # BDF2 (the first step is backward Euler: its O(dt^2) local error keeps second order)
-                kind = "bdf2"
+            if self._bdf2_ok(n):
+                # BDF2 (the first step, and the first of each segment, is backward Euler: its O(dt^2)
+                # local error keeps second order)
+                kind = ("bdf2", dt)
                 A = 1.5 * self.M / dt + K_new
                 rhs = self.M @ (2.0 * prev - 0.5 * self.Us[n - 2]) / dt - L_new
             else:
-                kind = "theta"
+                kind = ("theta", dt)
                 A = self.M / dt + th * K_new
                 rhs = (self.M / dt - (1 - th) * self.K) @ prev - th * L_new - (1 - th) * self.L_old
             D, xD = asm.dirichlet(t)
@@ -1420,7 +1435,8 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
     elif asm.time_dep and P.t_end and P.steps:
         # loads that depend on t (e.g. load then unload) follow the study's time grid
         drivers = [True]
-        path = [(k * P.t_end / P.steps, k, 1.0) for k in range(P.steps + 1)]
+        grid = np.asarray(P.times, dtype=float) if P.times is not None else np.linspace(0.0, P.t_end, P.steps + 1)
+        path = [(float(t_), k, 1.0) for k, t_ in enumerate(grid)]
     else:
         n_inc = max(1, int(spec.increments))
         path = [(0.0, 0, (k + 1) / n_inc) for k in range(n_inc)]
