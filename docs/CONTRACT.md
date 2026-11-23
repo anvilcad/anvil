@@ -913,8 +913,13 @@ mixture) and `equilibrium_cp(gas, MODE)`.
 - H(curl) solves and complex solves are **direct only** in v0. Plain AMG
   stalls on curl-curl, and the Hiptmair-Xu auxiliary-space AMG is not
   built. Over budget, the engine returns kind `budget` and says so.
-- Not yet supported (validate says `not_supported`): non-zero tangential
-  boundary values, and `flux()` of curl terms.
+- Tangential boundary values (`"type": "tangential"`, zero or not) set
+  n x A on that boundary. Fixing n x A fixes the flux through each loop on
+  the boundary, not the field at the wall: a conductor inside a tight box
+  pushes the screened flux into the air, so a "uniform field" imposed this
+  way reads high near the conductor.
+- Not yet supported (validate says `not_supported`): `flux()` of an
+  H(curl) field.
 
 ## 28. User mechanism files (CR-19, accepted 2026-11-23)
 
@@ -988,3 +993,4 @@ its citation.
 - v0 r34 (2026-11-23): section 25: loops through transient PDEs are not_supported in v0 (validate says so).
 - v0 r35 (2026-11-23): section 27, inside(part), H(curl)/complex direct-only, stated gaps.
 - v0 r36 (2026-11-23): section 28: user mechanism files with citation, licence, size cap and species-count warning (CR-19).
+- v0 r37 (2026-11-23): section 27: non-zero tangential values supported; n x A fixes flux, not wall field.
