@@ -331,12 +331,36 @@ inherits its failure modes; the agent stays a pure API client. JSON-RPC:
 |---|---|
 | `agent.ask {question, project?, model?}` → `{run_id}` | run the study-author loop |
 | `agent.research {question, study?}` → `{run_id}` | materials / substitution research |
-| `agent.cancel {run_id}` | stop a run |
-| `agent.runs` | list runs and their state |
+| `agent.cancel {run_id}` → `{cancelled: bool}` | stop a run |
+| `agent.runs` → `[{run_id, kind, question, state, rejected?}]` | list runs and their state |
+| `agent.reject {run_id, id}` → `{ok}` | record that the user rejected proposal `id` (log only) |
 
-Notifications: `agent.progress {run_id, event: init|text|tool_call|tool_result|source_audit|error, ...}`,
-`agent.done {run_id, final}`. Research proposals are RFC 6902 patches against
-a study; `anvil study patch ID FILE` applies one after the user accepts.
+Notifications go only to the connection that started the run:
+`agent.progress {run_id, event}` with `event.type` one of
+`init {model, mcp_servers}`, `text {text}`, `tool_call {id, tool, input}`,
+`tool_result {id, tool, is_error, output}`, `source_audit {rows, unverified}`
+(research only), `error {message}`; and `agent.done {run_id, final}`.
+
+`final` is `{type: "final", text, is_error, num_turns, duration_ms, proposals}`
+or `{type: "error", message}` (claude failed, or the run was cancelled).
+Research runs add `research: {rows, not_found}` and `source_audit`.
+
+**Proposals** are changes to the user's model that the agent did not make.
+The agent layer validates them and assigns the ids; a malformed one is
+dropped and reported as an `error` progress event, never shown. Each is
+`{id: "p1", title, why, kind, ...}`:
+
+| kind | fields | accept means |
+|---|---|---|
+| `calls` | `calls: [{method, params}]`, method names as in section 6 | run the calls in order, stop at the first error |
+| `study_patch` | `study, patch: [RFC 6902 ops], sources?: [url]` | `study.get` → apply the patch to the `study` document → `study.put` → `study.validate`, show the result |
+| `research` | `question` | `agent.research {question}` |
+
+Rejecting is doing nothing; `agent.reject` only logs it. Patch paths are
+relative to the study document itself, not to the `{study}` reply. The CLI
+applies a patch with `anvil study patch ID FILE`. `final.text` ends with
+rendered `PROPOSAL p1: ...` lines for terminals; clients must use
+`proposals`, not parse the text.
 
 ## 12. Engine extensions adopted (from the engine builder, 2026-11-23)
 
@@ -446,3 +470,4 @@ last `project.save`/`open`, or null if never saved. Dirty means
 - v0 r11 (2026-11-23): section 14 check semantics.
 - v0 r12 (2026-11-23): volume/area/length measures in expressions; no hard-coded measurements.
 - v0 r13 (2026-11-23): section 15: study.section, engine-side history and undo, engine.hello, saved_revision (CR-8).
+- v0 r14 (2026-11-23): section 11: structured proposals on agent.done.final (calls, study_patch, research), agent.reject, event and final shapes (CR-ba-2).
