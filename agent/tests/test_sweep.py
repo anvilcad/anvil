@@ -61,3 +61,24 @@ def test_bare_name_uses_declared_range(capsys: pytest.CaptureFixture[str], engin
     assert rep["summary"][0]["min"] == pytest.approx(4000)
     assert main(["--url", engine_url, "-q", "sweep", "sw-range", "--param", "mdot"]) == 1
     assert "no range" in capsys.readouterr().err
+
+
+def test_project_param_sweep_is_what_if(capsys: pytest.CaptureFixture[str], engine_url: str,
+                                        tmp_path: Path) -> None:
+    from anvil_agent.client import EngineClient
+
+    st = {"id": "sw-proj", "quantities": [{"name": "Q", "kind": "scalar", "unit": "W"}],
+          "constants": [{"name": "LHV", "value": "45.7 MJ/kg", "source": "test"}],
+          "equations": [{"id": "e", "kind": "algebraic", "expr": "Q = mflow * LHV"}],
+          "outputs": [{"quantity": "Q", "viz": "value"}]}
+    with EngineClient(engine_url) as c:
+        c.call("project.new", {"name": "sw"})
+        c.call("param.set", {"name": "mflow", "value": "0.1 g/s"})
+        c.call("study.put", {"study": st})
+    assert main(["--url", engine_url, "--json", "-q", "sweep", "sw-proj",
+                 "--param", "mflow=0.05 g/s:0.2 g/s"]) == 0
+    rep = json.loads(capsys.readouterr().out)
+    assert [p.get("what_if") for p in rep["points"]] == [None, True, True]
+    assert rep["summary"][0]["min"] == pytest.approx(2285)
+    with EngineClient(engine_url) as c:  # the user's parameter is untouched
+        assert c.call("project.get")["document"]["parameters"]["mflow"] == "0.1 g/s"

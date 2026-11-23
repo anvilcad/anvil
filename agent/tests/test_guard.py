@@ -64,3 +64,27 @@ def test_preflight_reads_locks_and_requirements(engine_url: str, torch_project) 
     assert ctx["locks"] == [{"target": "param:nozzle_d", "by": "user"}]
     with EngineClient(engine_url) as c:
         c.call("locks.set", {"target": "param:nozzle_d", "locked": False})
+
+
+def test_requirement_precheck_drops_breaking_param_proposals() -> None:
+    from anvil_agent.proposals import precheck_requirements
+
+    class Fake:
+        def call(self, method, params=None):  # type: ignore[no-untyped-def]
+            if method == "requirements.list":
+                return {"requirements": [{"id": "len", "hard": True}]}
+            h = (params or {}).get("overrides", {}).get("h", "")
+            return {"status": [{"id": "len", "status": "fail" if h == "80 mm" else "pass",
+                                "value": h}]}
+
+    props = [
+        {"id": "p1", "title": "Shorter", "kind": "calls",
+         "calls": [{"method": "param.set", "params": {"name": "h", "value": "80 mm"}}]},
+        {"id": "p2", "title": "Longer", "kind": "calls",
+         "calls": [{"method": "param.set", "params": {"name": "h", "value": "120 mm"}}]},
+        {"id": "p3", "title": "Fillet", "kind": "calls",
+         "calls": [{"method": "feature.add", "params": {"part": "bar", "feature": {}}}]},
+    ]
+    kept, errors = precheck_requirements(props, Fake())
+    assert [p["id"] for p in kept] == ["p2", "p3"]
+    assert kept[0]["requirements_checked"] == "pass" and "len" in errors[0]

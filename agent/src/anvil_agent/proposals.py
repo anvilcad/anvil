@@ -203,3 +203,38 @@ def mark_requirement_risk(props: list[dict[str, Any]],
         geom = p.get("kind") == "calls" and any(_targets(c) for c in p.get("calls") or [])
         out.append({**p, "requirements_to_check": [r["id"] for r in hard]} if geom else p)
     return out
+
+
+def precheck_requirements(props: list[dict[str, Any]], client: Any
+                          ) -> tuple[list[dict[str, Any]], list[str]]:
+    """Refuse param-only proposals that would break a hard geometry requirement.
+
+    requirements.eval {overrides} (contract section 29) evaluates geometry
+    requirements as if the parameters were set, without committing anything.
+    Proposals that also edit features cannot be evaluated that way and keep
+    their requirements_to_check flag.
+    """
+    kept, errors = [], []
+    for p in props:
+        calls = p.get("calls") or []
+        if p.get("kind") != "calls" or not calls or \
+                any(c.get("method") != "param.set" for c in calls):
+            kept.append(p)
+            continue
+        overrides = {c["params"]["name"]: c["params"]["value"] for c in calls}
+        try:
+            got = client.call("requirements.eval", {"overrides": overrides})
+            reqs = {r.get("id"): r for r in (client.call("requirements.list") or {})
+                    .get("requirements") or []}
+        except Exception:  # noqa: BLE001 - no pre-check available: keep the flag
+            kept.append(p)
+            continue
+        broken = [st for st in (got or {}).get("status") or []
+                  if st.get("status") == "fail" and reqs.get(st.get("id"), {}).get("hard")]
+        if broken:
+            errors.append(f"dropped proposal {p.get('title')!r}: with {overrides} it breaks hard "
+                          "requirement(s) " + ", ".join(f"{b['id']} ({b.get('value', '')})"
+                                                        for b in broken))
+        else:
+            kept.append({**p, "requirements_checked": "pass"})
+    return kept, errors

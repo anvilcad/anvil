@@ -9,9 +9,9 @@ parameter, so each output's swing can be attributed to one input. Not a full
 grid: interactions between parameters are not explored, so the min-max of
 an output is NOT a joint worst case, and the summary text says so.
 
-What can be swept: study `parameters` and study `constants`, by name.
-Project parameters are refused for now, because changing one rebuilds the
-user's shared geometry.
+What can be swept: study `parameters` and study `constants` (scratch copies
+of the study), and project parameters (what-if solves of the study itself,
+contract section 29: nothing is committed, the user's geometry is untouched).
 """
 
 from __future__ import annotations
@@ -134,13 +134,15 @@ def sweep(client: EngineClient, study_id: str, specs: list[str], *,
     for spec in specs:
         name, rng = parse_spec(spec)
         current = _get(base, name)
+        project = False
         if current is None:
             proj = (client.call("project.get").get("document") or {}).get("parameters") or {}
-            if name in proj:
-                raise SweepError(f"{name} is a project parameter; sweeping those would rebuild the "
-                                 "shared geometry, which v1 does not do. Copy it into the study's "
-                                 "parameters to sweep it.")
-            raise SweepError(f"{name} is not a parameter or constant of study {study_id}")
+            if name not in proj:
+                raise SweepError(f"{name} is not a parameter or constant of study {study_id} "
+                                 "or of the project")
+            current, project = proj[name], True
+            if rng is None or rng.startswith(":"):
+                raise SweepError(f"{name} is a project parameter: give NAME=low:high")
         if rng is None or rng.startswith(":"):
             declared = _range_of(base, name)
             if declared is None or len(declared) != 2:
@@ -149,8 +151,8 @@ def sweep(client: EngineClient, study_id: str, specs: list[str], *,
             n = rng[1:] if rng else ""
             rng = f"{declared[0]}:{declared[1]}" + (f":{n}" if n else "")
         vals = values_for(rng, current)
-        params.append({"name": name, "baseline": current, "values": vals})
-        plan += [(name, v) for v in vals]
+        params.append({"name": name, "baseline": current, "values": vals, "project": project})
+        plan += [((f"project:{name}" if project else name), v) for v in vals]
 
     if len(plan) > MAX_VARIANTS:
         raise SweepError(f"{len(plan)} solves requested; the cap is {MAX_VARIANTS} (baseline "
@@ -159,16 +161,24 @@ def sweep(client: EngineClient, study_id: str, specs: list[str], *,
     made: list[str] = []
     try:
         for k, (pname, value) in enumerate(plan):
-            st = copy.deepcopy(base)
-            st["id"] = f"{study_id}~sweep-{k}"
-            st["question"] = f"[sweep of {study_id}] " + str(base.get("question", ""))
-            if pname is not None:
-                _set(st, pname, value)
-            client.call("study.put", {"study": st})
-            made.append(st["id"])
-            point: dict[str, Any] = {"k": k, "param": pname, "value": value}
+            what_if = pname is not None and pname.startswith("project:")
+            label = pname.split(":", 1)[1] if what_if and pname else pname
+            point: dict[str, Any] = {"k": k, "param": label, "value": value}
+            overrides: dict[str, Any] | None = None
+            if what_if:
+                target, overrides = study_id, {str(label): value}
+                point["what_if"] = True
+            else:
+                st = copy.deepcopy(base)
+                st["id"] = f"{study_id}~sweep-{k}"
+                st["question"] = f"[sweep of {study_id}] " + str(base.get("question", ""))
+                if pname is not None:
+                    _set(st, pname, value)
+                client.call("study.put", {"study": st})
+                made.append(st["id"])
+                target = st["id"]
             try:
-                res = client.solve(st["id"])
+                res = client.solve(target, overrides)
                 point["status"] = res.get("status")
                 point["failed_checks"] = [c["name"] for c in res.get("checks") or []
                                           if c.get("status") == "fail"]

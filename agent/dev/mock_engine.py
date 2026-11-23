@@ -546,6 +546,23 @@ class Engine:
 
     async def study_solve(self, p: dict[str, Any], ws: ServerConnection | None = None) -> Any:
         s = self._study(p["id"])
+        if p.get("overrides"):
+            # What-if (contract section 29): solve with project params overridden on a
+            # copy; the result lives under a scratch id; nothing is committed.
+            saved = self.project
+            self.project = {**saved, "parameters": {**(saved.get("parameters") or {}),
+                                                    **p["overrides"]}}
+            try:
+                a = self._analyze(s)
+            finally:
+                self.project = saved
+            if a["errors"]:
+                raise RpcError(f"study {p['id']} does not validate", "validation",
+                               {"errors": a["errors"]})
+            self._whatif = getattr(self, "_whatif", 0) + 1
+            rid = f"{s['id']}~whatif-{self._whatif}"
+            asyncio.get_running_loop().create_task(self._solve({**s, "id": rid}, a))
+            return {"result_id": rid, "what_if": True, "overrides": p["overrides"]}
         a = self._analyze(s)
         if a["errors"]:
             raise RpcError(f"study {p['id']} does not validate", "validation",
@@ -611,6 +628,8 @@ class Engine:
         await self.broadcast("study.done", {"id": sid, "status": result["status"]})
 
     async def study_result(self, p: dict[str, Any]) -> Any:
+        if "~whatif-" in p["id"] and p["id"] in self.results:
+            return {**self.results[p["id"]], "what_if": True}
         self._study(p["id"])
         if p["id"] not in self.results:
             raise RpcError(f"study {p['id']} has no result; solve it (results are dropped when "

@@ -260,6 +260,7 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
         on_event: OnEvent, on_proc: Callable[[Any], None] | None = None,
         hide_studies: list[str] | None = None, snapshot: bool = False) -> Event:
     ctx = _preflight(url, project)
+    ctx["url"] = url
     extra = _context(ctx, snapshot)
     if extra:
         question = f"{question}\n\n---\n{extra}"
@@ -288,9 +289,17 @@ def _guard(final: Event, ctx: dict[str, Any], on_event: OnEvent) -> None:
     from . import proposals as P
 
     kept, errors = P.enforce_locks(final.get("proposals") or [], ctx["locks"])
+    kept = P.mark_requirement_risk(kept, ctx["requirements"])
+    if any(r.get("hard") for r in ctx["requirements"]):
+        try:
+            with EngineClient(ctx.get("url"), client_name="agent") as c:
+                kept, more = P.precheck_requirements(kept, c)
+            errors += more
+        except EngineError:
+            pass  # no pre-check possible: the flags stay
     for e in errors:
         on_event({"type": "error", "message": e})
-    final["proposals"] = P.mark_requirement_risk(kept, ctx["requirements"])
+    final["proposals"] = kept
     if errors:
         final["text"] = final.get("text", "").rstrip() + "\n" + "\n".join(
             f"(refused by the agent layer: {e})" for e in errors)

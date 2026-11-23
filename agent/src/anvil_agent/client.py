@@ -154,16 +154,24 @@ class EngineClient:
             if msg.get("method") == method and match(msg.get("params") or {}):
                 return msg.get("params") or {}
 
-    def solve(self, study_id: str) -> dict[str, Any]:
+    def solve(self, study_id: str, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
         """study.solve, wait for study.done, return study.result (CONTRACT.md section 10).
 
         study.solve replies at start ({id, started: true}). A reply that already
         carries a final status is still trusted, so an engine that answers at the
-        end does not hang us.
+        end does not hang us. With `overrides` (section 29) it is a what-if solve:
+        nothing is committed, and the result lives under the reply's result_id.
         """
         self.backlog.clear()
-        reply = self.call("study.solve", {"id": study_id})
+        params: dict[str, Any] = {"id": study_id}
+        if overrides:
+            params["overrides"] = overrides
+        reply = self.call("study.solve", params)
+        rid = reply.get("result_id", study_id) if isinstance(reply, dict) else study_id
         status = reply.get("status") if isinstance(reply, dict) else None
         if status in (None, "running", "queued", "started"):
-            self.wait_for("study.done", lambda p: p.get("id") == study_id)
-        return self.call("study.result", {"id": study_id})
+            done = self.wait_for("study.done", lambda p: p.get("id") == rid)
+            if done.get("status") == "discarded":
+                raise EngineError("the what-if result was discarded: the project changed "
+                                  "while it was solving", kind="solver")
+        return self.call("study.result", {"id": rid})
