@@ -202,10 +202,12 @@ def _find_species(name: str):
         parts = [p.lower() for p in s.name.split(",")]
         if s.name.lower() == nl or nl in parts[1:]:
             return f, s
-    for f, s in _species_list():
-        if s.name.split(",")[0].lower() == nl:
-            return f, s
-    return None
+    by_formula = [(f, s) for f, s in _species_list() if s.name.split(",")[0].lower() == nl]
+    names = sorted({s.name for _, s in by_formula})
+    if len(names) > 1:
+        # e.g. C4H10 is both n-butane and isobutane in nasa_gas.yaml: never pick silently
+        raise LookupError(f"species {name!r} is ambiguous: " + ", ".join(f"species:{n}" for n in names))
+    return by_formula[0] if by_formula else None
 
 
 def species(name: str, T: float = 298.15) -> dict | None:

@@ -17,7 +17,7 @@ import websockets
 from . import geometry as G
 from .expr import StudyError
 from .materials import MaterialsDB, prop_si
-from .project import Project
+from .project import Project, _jsonable
 
 log = logging.getLogger("anvil-engine")
 
@@ -44,7 +44,7 @@ class Engine:
 
     # ---------------------------------------------------------------- notify
     def notify(self, method: str, params: dict):
-        msg = json.dumps({"jsonrpc": "2.0", "method": method, "params": params})
+        msg = json.dumps({"jsonrpc": "2.0", "method": method, "params": params}, default=_jsonable)
         if self.loop is None:
             return
         for ws in list(self.clients):
@@ -231,7 +231,10 @@ class Engine:
         return {"data_b64": base64.b64encode(b).decode()}
 
     def m_materials_get(self, id: str):
-        m = self.p.db.get(id)
+        try:
+            m = self.p.db.get(id)
+        except LookupError as e:
+            raise RpcError(str(e)) from e
         if m is None:
             raise RpcError(f"no material {id!r}")
         return m
@@ -304,7 +307,7 @@ async def handle(engine: Engine, ws):
                 if out is not None:
                     outs.append(out)
             if outs:
-                await ws.send(json.dumps(outs if isinstance(req, list) else outs[0]))
+                await ws.send(json.dumps(outs if isinstance(req, list) else outs[0], default=_jsonable))
     except websockets.ConnectionClosed:
         pass
     finally:
@@ -370,6 +373,7 @@ def main(argv=None):
     s.add_argument("--project", help="open this *.anvil.json at start")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stderr)
+    logging.getLogger("skfem").setLevel(logging.WARNING)  # logs every assembly at INFO
     if a.cmd == "serve":
         try:
             asyncio.run(serve(a.host, a.port, a.project))

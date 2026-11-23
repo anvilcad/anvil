@@ -1,0 +1,124 @@
+"""Validation, scope, algebraic/ODE solvers and the field blob format."""
+
+import json
+import math
+import struct
+
+import numpy as np
+
+from helpers import box_project, run
+from anvil_engine.study import StudyRun
+
+
+def errs(p, study):
+    v = StudyRun(p, study).validate()
+    return v, [e["message"] for e in v["errors"]]
+
+
+HEAT = {"id": "h", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"}],
+        "parameters": {"T1": "300 K"},
+        "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T))"}],
+        "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "T1"}]}
+
+
+def test_dimension_mismatch_is_a_validate_error(tmp_path):
+    p = box_project(tmp_path)
+    s = json.loads(json.dumps(HEAT))
+    s["equations"][0]["expr"] = "rho*dt(T) = div(k*grad(T))"
+    s["time"] = {"end": "1 s", "steps": 2}
+    v, m = errs(p, s)
+    assert not v["valid"] and any("dimension mismatch" in x for x in m), m
+
+
+def test_unresolved_symbol_named(tmp_path):
+    p = box_project(tmp_path)
+    s = json.loads(json.dumps(HEAT))
+    s["equations"][0]["expr"] = "0 = div(kappa*grad(T))"
+    v, m = errs(p, s)
+    assert any("'kappa'" in x for x in m), m
+
+
+def test_nonlinear_is_not_supported(tmp_path):
+    p = box_project(tmp_path)
+    s = json.loads(json.dumps(HEAT))
+    s["equations"][0]["expr"] = "0 = div(k*T*grad(T)/T1)"
+    v = StudyRun(p, s).validate()
+    assert any(e["kind"] == "not_supported" and "nonlinear" in e["message"] for e in v["errors"]), v
+
+
+def test_flux_bc_dimension_checked(tmp_path):
+    p = box_project(tmp_path)
+    s = json.loads(json.dumps(HEAT))
+    s["boundary_conditions"].append({"equation": "heat", "on": "bar.top", "type": "flux", "expr": "T1"})
+    v, m = errs(p, s)
+    assert any("flux has dimension" in x for x in m), m
+
+
+def test_empty_region_fails_validate(tmp_path):
+    p = box_project(tmp_path)
+    p.doc["regions"]["gone"] = {"part": "bar", "select": "faces_of:zz9"}
+    s = json.loads(json.dumps(HEAT))
+    s["boundary_conditions"][0]["on"] = "gone"
+    v, m = errs(p, s)
+    assert any("no faces" in x for x in m), m
+
+
+def test_underdetermined_reported(tmp_path):
+    p = box_project(tmp_path)
+    s = json.loads(json.dumps(HEAT))
+    s["quantities"].append({"name": "Q", "kind": "scalar", "unit": "W"})
+    v, m = errs(p, s)
+    assert any("'Q' is not determined" in x for x in m), m
+
+
+def test_algebraic_nonlinear_system(tmp_path):
+    p = box_project(tmp_path)
+    s = {"id": "alg", "quantities": [{"name": "a", "kind": "scalar", "unit": "m"},
+                                     {"name": "b", "kind": "scalar", "unit": "m", "guess": "1 m"}],
+         "parameters": {"S": "2 m**2", "D": "1 m"},
+         "equations": [{"id": "e1", "kind": "algebraic", "expr": "a*b = S"},
+                       {"id": "e2", "kind": "algebraic", "expr": "b - a = D"}],
+         "checks": ["units", "energy_balance"]}
+    r, res = run(p, s)
+    a, b = res["scalars"]["a"]["value"], res["scalars"]["b"]["value"]
+    assert abs(a * b - 2) < 1e-9 and abs(b - a - 1) < 1e-9
+    assert {c["name"]: c["status"] for c in res["checks"]}["energy_balance"] == "not_run"
+
+
+def test_ode_decay_with_algebraic_output(tmp_path):
+    p = box_project(tmp_path)
+    s = {"id": "ode", "quantities": [{"name": "mass", "kind": "scalar", "unit": "kg", "initial": "2 kg"},
+                                     {"name": "m_out", "kind": "scalar", "unit": "kg/s"}],
+         "parameters": {"tau": "10 s"},
+         "equations": [{"id": "d", "kind": "ode", "expr": "dt(mass) = -mass/tau"},
+                       {"id": "o", "kind": "algebraic", "expr": "m_out = mass/tau"}],
+         "time": {"end": "30 s", "steps": 30}}
+    r, res = run(p, s)
+    x = res["scalars"]["mass"]
+    assert abs(x["value"] - 2 * math.exp(-3)) < 1e-6
+    assert len(x["series"]["values"]) == 31
+    assert abs(res["scalars"]["m_out"]["value"] - 0.2 * math.exp(-3)) < 1e-7
+
+
+def test_display_unit_and_blob_layout(tmp_path):
+    p = box_project(tmp_path)
+    s = json.loads(json.dumps(HEAT))
+    s["boundary_conditions"].append({"equation": "heat", "on": "bar.top", "type": "dirichlet", "expr": "400 K"})
+    s["outputs"] = [{"quantity": "T", "viz": "heatmap", "display_unit": "degC"}]
+    s["solver"] = {"mesh_size": "5 mm"}
+    r, res = run(p, s)
+    f = res["fields"]["T"]
+    assert f["unit"] == "degC" and abs(f["range"][0] - 26.85) < 1e-6 and abs(f["range"][1] - 126.85) < 1e-6
+    blob = r.blobs["T"]
+    (jl,) = struct.unpack("<I", blob[:4])
+    assert (4 + jl) % 4 == 0
+    hdr = json.loads(blob[4:4 + jl])
+    nv, nt, ns, nc = hdr["vertex_count"], hdr["triangle_count"], hdr["time_steps"], hdr["components"]
+    o = 4 + jl
+    pos = np.frombuffer(blob, "<f4", nv * 3, o); o += nv * 12
+    tri = np.frombuffer(blob, "<u4", nt * 3, o); o += nt * 12
+    val = np.frombuffer(blob, "<f4", ns * nv * nc, o); o += ns * nv * nc * 4
+    assert o == len(blob) and tri.max() == nv - 1 and nc == 1
+    # values follow the linear profile in degC
+    z = pos.reshape(-1, 3)[:, 2]
+    assert np.allclose(val, 26.85 + 100 * z / 0.1, atol=1e-3)

@@ -30,7 +30,8 @@ def mesh_part(built: Built, size: float | None = None, refine: float = 1.0) -> V
         raise RuntimeError(f"part {built.part!r} has no geometry")
     bb = built.shape.bounding_box()
     diag = (bb.max - bb.min).length
-    h = (size if size else diag / 15.0) / refine
+    h0 = size if size else diag / 15.0
+    h = h0 / refine
     with _GMSH_LOCK, tempfile.TemporaryDirectory() as td:
         path = os.path.join(td, "part.brep")
         export_brep(built, path)
@@ -41,8 +42,12 @@ def mesh_part(built: Built, size: float | None = None, refine: float = 1.0) -> V
             gmsh.model.add("anvil")
             gmsh.model.occ.importShapes(path)
             gmsh.model.occ.synchronize()
-            gmsh.option.setNumber("Mesh.MeshSizeMax", h)
-            gmsh.option.setNumber("Mesh.MeshSizeMin", h / 20)
+            # MeshSizeFactor scales every size, including the curvature-driven
+            # ones; scaling only MeshSizeMax barely refines curved parts (a
+            # "1.6x refine" of the torch nozzle went 24k -> 28k tets)
+            gmsh.option.setNumber("Mesh.MeshSizeMax", h0)
+            gmsh.option.setNumber("Mesh.MeshSizeMin", h0 / 20)
+            gmsh.option.setNumber("Mesh.MeshSizeFactor", 1.0 / refine)
             gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 16)
             gmsh.option.setNumber("Mesh.Optimize", 1)
             gmsh.model.mesh.generate(3)

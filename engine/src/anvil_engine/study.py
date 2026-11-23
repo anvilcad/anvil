@@ -26,6 +26,7 @@ BALANCE_CHECKS = {"energy_balance", "mass_balance", "force_balance", "balance", 
 KNOWN_CHECKS = {"units", "mesh_convergence"} | BALANCE_CHECKS
 CONV_FAIL, CONV_WARN = 0.05, 0.01
 BAL_FAIL, BAL_WARN = 0.02, 0.005
+GAP_WARN = 0.05
 
 
 # ------------------------------------------------------------------ values
@@ -189,7 +190,10 @@ class StudyRun:
         if "#" not in ref:
             raise StudyError(f"source {src!r} must be <material>#<property>")
         mid, prop = ref.split("#", 1)
-        rec = self.project.db.prop(mid, prop)
+        try:
+            rec = self.project.db.prop(mid, prop)
+        except LookupError as e:
+            raise StudyError(str(e)) from e
         if rec is None:
             raise StudyError(f"materials database has no {prop!r} for {mid!r}")
         q = Q_(rec["value"], rec["unit"] or "").to_base_units()
@@ -806,33 +810,42 @@ class StudyRun:
     def _balance_check(self, name: str, run: dict) -> dict:
         if not run["pde"]:
             return {"name": name, "status": "not_run", "detail": "no PDE: a balance is not definable for this study"}
-        worst, details = 0.0, []
+        worst, gap, details = 0.0, 0.0, []
         for info in run["pde"]:
             try:
-                r, d = _pde_balance(info, self.project)
+                r, d, g = _pde_balance(info, self.project)
             except Exception as err:
                 return {"name": name, "status": "not_run", "detail": f"could not evaluate balance: {err}"}
-            worst = max(worst, r)
+            worst, gap = max(worst, r), max(gap, g)
             details.append(d)
-        st = "fail" if worst > BAL_FAIL else "warn" if worst > BAL_WARN else "pass"
-        return {"name": name, "status": st, "detail": "; ".join(details), "value": worst}
+        st = "fail" if worst > BAL_FAIL else "warn" if (worst > BAL_WARN or gap > GAP_WARN) else "pass"
+        if st == "warn" and gap > GAP_WARN and worst <= BAL_WARN:
+            details.append("balanced, but boundary flux is under-resolved where the gap is large: "
+                           "refine the mesh there before trusting a flux read from the gradient")
+        return {"name": name, "status": st, "detail": "; ".join(details), "value": float(worst), "flux_gap": float(gap)}
 
     def _convergence(self, base: dict, fine: dict) -> dict:
         worst, det = 0.0, []
         for a in base["pde"]:
             b = next(x for x in fine["pde"] if x["eq"].id == a["eq"].id)
+            # compare at the nearest refined surface vertex: probing coarse
+            # vertices inside the refined mesh fails on curved faces, where a
+            # vertex on the true surface lies just outside the finer facets
+            from scipy.spatial import cKDTree
+
             verts, _, _ = fem.surface(a["vm"].mesh)
-            pts = a["vm"].mesh.p[:, verts]
-            Pr = b["sol"].asm.basis.probes(pts)
+            fverts, _, _ = fem.surface(b["vm"].mesh)
+            pa = a["vm"].mesh.p[:, verts].T
+            pb = b["vm"].mesh.p[:, fverts].T
+            _, near = cKDTree(pb).query(pa)
             ncomp = a["comp"].ncomp
             rel = 0.0
             for Ua, Ub in zip(a["sol"].U, b["sol"].U):
                 va = fem.vertex_values(a["sol"].asm, Ua, verts)
-                vb = (Pr @ Ub).reshape(-1, ncomp) if ncomp == 1 else _probe_vec(Pr, Ub, len(verts))
+                vb = fem.vertex_values(b["sol"].asm, Ub, fverts)[near]
                 if ncomp > 1:
-                    va_m, vb_m = np.linalg.norm(va, axis=1), np.linalg.norm(vb, axis=1)
                     diff = np.linalg.norm(va - vb, axis=1).max()
-                    scale = max(vb_m.max(), 1e-300)
+                    scale = max(np.linalg.norm(vb, axis=1).max(), 1e-300)
                 else:
                     diff = np.abs(va - vb).max()
                     lo, hi = vb.min(), vb.max()
@@ -852,7 +865,7 @@ class StudyRun:
             worst = max(worst, rel)
             det.append(f"{n}: {100 * rel:.2g}%")
         st = "fail" if worst > CONV_FAIL else "warn" if worst > CONV_WARN else "pass"
-        return {"name": "mesh_convergence", "status": st, "detail": "; ".join(det), "value": worst}
+        return {"name": "mesh_convergence", "status": st, "detail": "; ".join(det), "value": float(worst)}
 
     # -------------------------------------------------------------- results
     def _results(self, run: dict, checks: list, status: str) -> dict:
@@ -875,7 +888,7 @@ class StudyRun:
             fields[n] = {"region": q.get("region"), "unit": unit, "times": list(map(float, info["sol"].times)),
                          "range": rng, "components": info["comp"].ncomp,
                          "mesh": f"study.field:{self.sid}/{n}",
-                         "elements": info["nelem"], "dofs": info["ndofs"]}
+                         "elements": int(info["nelem"]), "dofs": int(info["ndofs"])}
             if n in outs and outs[n].get("viz"):
                 fields[n]["viz"] = outs[n]["viz"]
             blobs[n] = blob
@@ -978,49 +991,100 @@ def _tarjan(graph: dict[str, set]) -> list[list[str]]:
     return out
 
 
-def _pde_balance(info: dict, project) -> tuple[float, str]:
-    """Integrate the residual with test function 1: storage + volume terms +
-    boundary fluxes should cancel. Each boundary condition is its own term so
-    inflow and outflow do not cancel inside one bucket. Dirichlet-face flux is
-    recovered from the solution gradient, and faces with no condition (F.n = 0
-    by construction) are measured from the solution too, so an under-resolved
-    mesh shows up as imbalance."""
+def _bc_dofs(asm, b) -> list[np.ndarray]:
+    """Per-component dof indices fixed by one dirichlet condition."""
+    dofs = asm.basis.get_dofs(facets=b.facets)
+    if asm.scalar:
+        return [dofs.all()]
+    comps = b.components if b.components is not None else range(3)
+    out = []
+    for c in range(3):
+        out.append(dofs.all([f"u^{c + 1}"]) if c in comps else np.zeros(0, dtype=np.int64))
+    return out
+
+
+def _pde_balance(info: dict, project) -> tuple[float, str, float]:
+    """Global balance with test function 1 (partition of unity, per component):
+    storage + volume terms + flux conditions + dirichlet-face flux = 0.
+
+    Graded on the dirichlet flux taken from the discrete residual at the fixed
+    dofs (the reaction), which is the variationally consistent boundary flux;
+    a nonzero residual then means an assembly/formulation error. The same flux
+    recovered from the solution gradient is reported alongside: a large gap
+    means the boundary flux is under-resolved there (thermal shocks, corner
+    singularities) even when the field itself is accurate -> warn."""
     S = info["sol"]
     asm = S.asm
-    mesh = info["vm"].mesh
-    allbf = mesh.boundary_facets()
-    used = np.concatenate([b.facets for b in info["bcs"]]) if info["bcs"] else np.zeros(0, dtype=np.int64)
-    nat_f = np.setdiff1d(allbf, used)
+    P = asm.P
+    th = P.theta
     ncomp = len(asm.idx)
     times = S.times
     steady = len(times) == 1
+    dir_bcs = [b for b in info["bcs"] if b.kind == "dirichlet"]
+    flux_idx = {id(b): i for i, (b, *_r) in enumerate(asm.flux)}
+    M = asm.mass()
+    # later conditions win on shared dofs, as in Assembler.dirichlet
+    owner: dict[int, int] = {}
+    for bi, b in enumerate(dir_bcs):
+        for c, d in enumerate(_bc_dofs(asm, b)):
+            for i in d:
+                owner[int(i)] = bi
+    sel = [[np.array(sorted(i for i, o in owner.items() if o == bi and (asm.scalar or i % 3 == c)), dtype=np.int64)
+            for c in range(ncomp)] for bi in range(len(dir_bcs))]
     terms: dict[str, np.ndarray] = {}
+    grad_terms: dict[str, np.ndarray] = {}
 
-    def add(name, v):
-        terms[name] = terms.get(name, np.zeros(ncomp)) + v
+    def add(d, name, v):
+        d[name] = d.get(name, np.zeros(ncomp)) + v
 
-    flux_bcs = {id(b): i for i, (b, *_r) in enumerate(asm.flux)}
-    steps = [(0, 0.0, 1.0)] if steady else [(k, times[k], times[k] - times[k - 1]) for k in range(1, len(times))]
+    if steady:
+        steps = [(0, 0.0, 1.0)]
+    else:
+        steps = [(k, times[k], times[k] - times[k - 1]) for k in range(1, len(times))]
+    K_prev = L_prev = None
     for k, t, w in steps:
-        U = S.U[k]  # backward-Euler consistent right-point rule
-        add("volume", w * fem.volume_terms(asm, U, t, "K"))
+        U = S.U[k]
+        K, L = asm.stiffness(t), asm.load(t)
+        if steady:
+            r = K @ U + L
+        else:
+            if K_prev is None:
+                K_prev, L_prev = asm.stiffness(times[k - 1]), asm.load(times[k - 1])
+            Up = S.U[k - 1]
+            r = M @ (U - Up) / w + th * (K @ U + L) + (1 - th) * (K_prev @ Up + L_prev)
+        K_prev, L_prev = K, L
+        tq = t if th == 1.0 or steady else t  # forms evaluated where the scheme evaluates them
+        add(terms, "volume", w * (th * fem.volume_terms(asm, U, tq, "K") +
+                                  ((1 - th) * fem.volume_terms(asm, S.U[k - 1], times[k - 1], "K") if not steady else 0)))
         for b in info["bcs"]:
-            label = f"{b.kind}@{b.where}"
-            if b.kind == "dirichlet":
-                add(label, w * fem.flux_through(asm, U, b.facets, t))
-            else:
-                add(label, w * fem.bc_flux_one(asm, flux_bcs[id(b)], U, t))
-        if len(nat_f) and asm.divs:
-            add("no-condition faces", w * fem.flux_through(asm, U, nat_f, t))
+            if b.kind == "flux":
+                v = th * fem.bc_flux_one(asm, flux_idx[id(b)], U, t)
+                if not steady and th != 1.0:
+                    v = v + (1 - th) * fem.bc_flux_one(asm, flux_idx[id(b)], S.U[k - 1], times[k - 1])
+                add(terms, f"flux@{b.where}", w * v)
+        for bi, b in enumerate(dir_bcs):
+            react = np.array([-r[sel[bi][c]].sum() if len(sel[bi][c]) else 0.0 for c in range(ncomp)])
+            add(terms, f"dirichlet@{b.where}", w * react)
+            add(grad_terms, f"dirichlet@{b.where}", w * fem.flux_through(asm, U, b.facets, t))
     if not steady:
         terms["storage"] = fem.volume_terms(asm, S.U[-1], times[-1], "M") - fem.volume_terms(asm, S.U[0], 0.0, "M")
     vals = np.array(list(terms.values()))
     total = vals.sum(axis=0)
-    mag = np.abs(vals).max(axis=0)
-    rel = np.where(mag > 1e-300, np.abs(total) / np.maximum(mag, 1e-300), 0.0)
-    worst = float(rel.max())
+    # one scale for all components: an unloaded component's noise must not be
+    # judged against its own (noise-sized) magnitude
+    mag = max(float(np.abs(vals).max()), 1e-300)
+    worst = float((np.abs(total) / mag).max())
+    gap = 0.0
+    gap_desc = []
+    for name, g in grad_terms.items():
+        dgap = float((np.abs(g - terms[name]) / mag).max())
+        gap = max(gap, dgap)
+        gap_desc.append(f"{name} {100 * dgap:.2g}%")
     desc = ", ".join(f"{k} {np.array2string(v, precision=4)}" for k, v in terms.items() if np.any(np.abs(v) > 0))
-    return worst, f"{info['eq'].id}: residual {100 * worst:.3g}% of the largest term ({desc})"
+    d = f"{info['eq'].id}: residual {100 * worst:.3g}% of the largest term ({desc})"
+    if gap_desc:
+        d += "; gradient-recovered dirichlet flux differs by " + ", ".join(gap_desc)
+    return worst, d, gap
 
 
 def field_blob(info: dict, unit: str) -> tuple[bytes, list[float]]:
