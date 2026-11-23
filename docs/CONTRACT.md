@@ -831,6 +831,68 @@ Two forms are valid:
   `{"value": [1, 0, 0], "unit": "1"}`, or with a unit, `{"value": [0, 0, -9.81], "unit": "m/s**2"}`.
 `e_x`, `e_y` and `e_z` are predefined unit vectors.
 
+## 25. Eigenproblems, two-way coupling, curl and complex fields (CR-18, accepted 2026-11-23)
+
+**Eigenproblems.** A new equation kind is `eigen`:
+
+```json
+{"id": "modes", "kind": "eigen", "region": "beam", "expr": "0 = div(sig) + rho*lam*u",
+ "eigenvalue": "lam", "modes": 6, "shift": "0 1/s**2"}
+```
+
+- The equation is linear in the field and in the eigenvalue symbol. The
+  engine splits it into `K x = lam M x`; the terms that carry `lam` form `M`.
+- `lam` is a declared scalar quantity with a unit, and units are checked as
+  for any equation.
+- Buckling uses the same grammar, for example
+  `0 = div(sig(u)) + lam*div(S0*grad(u))`, where `S0` is a prestress
+  field from an earlier solve.
+- Solver: shift-invert Lanczos when the factorisation fits the section
+  23.1 budget, otherwise LOBPCG with an AMG preconditioner, otherwise
+  kind `budget`.
+- If the eigensolver returns fewer modes than requested, or does not
+  converge, that is a `solver` error, never a short list.
+- Boundary conditions are as for `pde`, except that `rigid` is not allowed.
+  A free body returns its rigid modes near 0, reported as such.
+- Results:
+  - `scalars.lam = {value: lowest, unit, modes: [all n]}`.
+  - The field carries `"axis": "modes"` and `"modes": [1..n]`; transient
+    and quasi-static fields carry `"axis": "times"`. The blob's step axis
+    is that axis, in the same layout.
+  - Mode shapes are mass-normalised.
+  - For a displacement vector field, each mode reports its effective modal
+    mass fraction per direction: `participation: [{x, y, z}]`.
+- Algebraic equations that use `lam` are evaluated per mode, giving a
+  series over modes, e.g. `f = sqrt(lam)/(2*pi)`.
+
+**Two-way coupling (Picard).** A loop through PDEs is no longer
+`not_supported`. There is no new grammar.
+- Options: `"solver": {"picard": {"tol": 1e-6, "max_iter": 50, "relax": 1.0 | "aitken"}}`.
+- The equations of the loop are solved in dependency order and repeated
+  until the largest relative change of any field or scalar in the loop is
+  below `tol`. In a transient, the loop iterates within each time step.
+- Results carry `"coupling": [{loop: [ids], iterations, residuals: [...], relax}]`.
+- Non-convergence is kind `solver`, with the residual history.
+
+**Curl, H(curl) and complex fields.**
+- New operators `curl(F)` and `cross(a, b)`.
+- A vector field may declare `"space": "hcurl"` (Nedelec elements).
+  The default is `"h1"`.
+- A field may declare `"complex": true`. `j` is then the imaginary unit and
+  is reserved: a study that defines `j` fails validation. The engine solves
+  the real and imaginary parts as one coupled real system.
+- New boundary type `"tangential"` (hcurl fields): `n x A = value`.
+- **Gauge.** The curl-curl null space is regularised by a small `eps*A`
+  term. The value of `eps` appears in `resources`, and the balance check
+  states how much of the residual the regularisation accounts for.
+- **Complex results.** A complex field returns the fields `<name>.re`,
+  `<name>.im` and `<name>.abs`. Complex scalars are `{re, im, abs, phase}`.
+- `flux(A, region)` for curl terms is the tangential flux `n x (nu curl A)`.
+
+**Chemistry additions.** `equilibrium_gamma(gas, MODE)`,
+`equilibrium_M(gas, MODE)` (the mean molar mass of the equilibrium
+mixture) and `equilibrium_cp(gas, MODE)`.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -865,3 +927,4 @@ Two forms are valid:
 - v0 r29 (2026-11-23): 23.2 requirement and lock methods, eval reply shape, agent-connection rule (CR-16).
 - v0 r30 (2026-11-23): 23.4 cut depth goes into the material; until may name another part's face (CR-17).
 - v0 r31 (2026-11-23): section 24, vector literals inline and as parameters, plus predefined e_x/e_y/e_z.
+- v0 r32 (2026-11-23): section 25: eigen kind with modal mass fractions, Picard two-way coupling (relax/aitken), curl/cross, hcurl and complex fields with a reported gauge, explicit field step axis, chemistry gamma/M/cp (CR-18).
