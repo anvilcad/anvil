@@ -648,6 +648,26 @@ region and suggests flux(). The default stays P1 for scalars and P2 for
 vectors. Measured on the torch, P2 cost 4.2x the time and moved T_max by
 0.004 K.
 
+## 20. Live previews (CR-12, 2026-11-23)
+
+`feature.preview {part, feature, after?, replace?}` returns the same reply
+as `geometry.tessellate` for that part, computed as if `feature` were
+inserted after `after` (default: the end). With `replace: "<feature id>"`,
+it is computed as if that feature's fields were replaced by `feature`.
+
+- **Nothing is committed**: no document change, no history entry, no
+  `project.changed`, no autosave, and the revision is unchanged.
+- A feature that would fail returns the same JSON-RPC error `feature.add`
+  would, so the UI can say "radius too large" before Apply.
+- Face and edge refs in the reply are exactly what `feature.add` would
+  produce.
+- **It previews this part only.** Parts that depend on it (boolean
+  targets, section 18) are not rebuilt. A preview is not the assembly.
+- **Cost**: one rebuild of one part per call. Previews must not wait
+  behind a running solve. The engine serves them on a separate path or
+  returns a `busy` error the client can retry. Clients keep at most one
+  preview in flight and debounce (~120 ms).
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -673,3 +693,4 @@ vectors. Measured on the torch, P2 cost 4.2x the time and moved T_max by
 - v0 r20 (2026-11-23): stated conditions syntax (section 17); flux() and the gradient-integral lint (section 19, CR-11).
 - v0 r21 (2026-11-23): parts build in dependency order; project.changed names tool parts too.
 - v0 r22 (2026-11-23): section 11: agent.sweep, one-at-a-time sensitivity sweeps on scratch copies; summaries say they are not joint ranges (CR-ba-3).
+- v0 r23 (2026-11-23): section 20, feature.preview (CR-12, app builder).
