@@ -548,6 +548,13 @@ export async function openProject() {
   if (!path) return;
   try { await rpc('project.open', { path }); resetView(); await refreshAll(); toast(`Opened ${path.split('/').pop()}`); } catch (e) { fail(e, 'open'); }
 }
+/** Open a bundled example as a temporary copy (Electron only); Save as keeps it somewhere real. */
+export async function openExample(name: string) {
+  if (!(await settleUnsaved())) return;
+  const path = await (bridge() as { example?: (n: string) => Promise<string | null> } | null)?.example?.(name);
+  if (!path) { toast(`The ${name} example is not available here.`, 'error'); return; }
+  try { await rpc('project.open', { path }); resetView(); await refreshAll(); toast(`Opened the ${name} example (a copy; Save as to keep it)`); } catch (e) { fail(e, 'open the example'); }
+}
 export async function saveProject(as = false): Promise<boolean> {
   let path = get().projectPath;
   if (as || !path) {

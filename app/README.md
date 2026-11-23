@@ -4,21 +4,17 @@ The desktop UI for anvil: Electron + React + three.js (react-three-fiber). It
 draws what the engine says and sends every action to the engine as a
 JSON-RPC call (`docs/CONTRACT.md`); it holds no model state of its own.
 
-## How it works
+## Using it
 
-| Piece | What |
-|---|---|
-| `src/rpc/` | JSON-RPC 2.0 WebSocket client (reconnects; calls fail fast while offline) and the contract's types |
-| `src/state/store.ts` | zustand store: cached engine state plus purely visual state (selection, tool, camera wishes). Engine notifications and `ui.command` land here |
-| `src/viewport/` | three.js scene in **millimetres** (the wire is SI metres): parts, face picking, push/pull gizmo, sketch layer, heatmap shader, camera rig |
-| `src/panels/` | tool strip, parameters + history sheet, results strip, Ask box |
-| `src/ask/transport.ts` | the one function the Ask box uses: JSON-RPC to `anvil serve` (ws://127.0.0.1:7879) |
-| `dev/mock-engine/` | **MOCK engine, test fixture only**: prism kernel, FAKE results |
-| `test/` | vitest: the app's client code against the mock over a real socket |
-| `dev/drive-ui.mjs` | call engine methods (e.g. `ui.camera`, `ui.highlight`) the way an agent would |
-| `dev/roundtrip-refs.mjs` | integration probe: pick every face, push/pull each planar ref 5 mm, delete it. Destructive; point it at a private engine |
+Start it with `bin/anvil-app` (see Install). An empty project offers three
+starts: sketch on the XY plane, open a copy of the example torch, or describe
+what you want to the agent in the Ask box. `?` shows every shortcut.
 
-Interactions:
+The screen: the model fills the window; tools are on the left, the project
+(requirements, parameters, parts and their history) on the right, the result
+of the selected study and the Ask box along the bottom.
+
+What each tool does:
 
 - **Push/pull**: click a flat face, then drag it (or its arrow), or type a
   distance into the box next to it. A blue ghost shows the solid being added
@@ -28,6 +24,33 @@ Interactions:
   face; otherwise pick XY/XZ/YZ (build123d frames). Rect (drag), circle
   (drag from centre), line (click points; double-click or right-click ends).
   1 mm grid snap. Enter finishes (`feature.add {op:"sketch", ...}`), Esc cancels.
+- **Sketch dimensions**: each shape shows its size (width × height, ⌀,
+  length). Click one to type a number, a parameter name or an expression
+  (`body_d - 2*wall`); "+ parameter" turns the value into a new parameter,
+  so the sketch stays parametric in the engine.
+- **Live previews**: while you drag or type a pull, a fillet size or a
+  revolve angle, the engine computes the result (`feature.preview`) and it is
+  drawn as a translucent blue solid; nothing is committed until you release
+  or Apply. A refused value (a fillet too large for its edge) is named before
+  Apply.
+- **Edges: fillet and chamfer**: hover an edge (it highlights within 8 px),
+  click it, Shift+click for more. A small box offers fillet or chamfer and a
+  size; drag the knob or type, then Apply. `Tab` cycles what a click picks
+  under the pointer: edge, face, whole part.
+- **Move and rotate** (`M`): arrows move the active part, rings rotate it.
+  Moves snap to the other parts (flush faces, centred on each other, the
+  snap is named in the drag label); Shift for fine steps, Alt for none.
+  Double-click an arrow or ring to type a value. Each move is a `transform`
+  feature, so it is in the history and undoable.
+- **Revolve**: select a sketch profile and press "Revolve…": axis X, Y, Z or
+  one of the sketch's own lines, and an angle.
+- **Combine**: the link icon on a part row unions, cuts or intersects another
+  part into it (`boolean`). The tool part stays editable and is drawn as a
+  ghost.
+- **Measure** (`D`): click two things (faces, edges, points, whole parts with
+  `Tab`, on the same or different parts). The engine reports the minimum
+  distance and, for faces, the angle. One pick alone shows a face's area or
+  an edge's length (diameter for a circle), and the part's volume and mass.
 - **History**: each feature row opens an inline editor (distance, sketch
   shape values, delete). The dot column rolls the view back to that step
   (`geometry.tessellate {upto}`), without changing the model.
@@ -105,6 +128,60 @@ Interactions:
   and result (add, cut, new part). The engine previews the exact feature, so
   a refusal shows before Apply and Apply stays disabled until it is fixed.
   History names cuts "Cut" and lists the options.
+
+### Shortcuts
+
+Generated from `src/lib/keymap.ts`, the table the app itself uses
+(`node dev/gen-keys.mjs`; a test fails if this copy goes stale). Remap any of
+them in the `?` sheet; remaps are stored on that computer only.
+
+<!-- keys:start -->
+| Group | Action | Keys | When |
+|---|---|---|---|
+| Tools | Select and push/pull | `V` | modelling |
+| Tools | Move or rotate the active part | `M` | modelling |
+| Tools | Sketch on the selected face, or on XY | `S` | modelling |
+| Tools | Measure | `D` | modelling |
+| Tools | Cycle what a click picks: edge, face, whole part | `Tab` | modelling |
+| Tools | Clear the selection, leave the tool | `Escape` | modelling |
+| Tools | Mark up the model for the agent | `A` | modelling |
+| Tools | Type a question to the agent | `/` | modelling |
+| Sketch | Rectangle | `R` | while sketching |
+| Sketch | Circle | `C` | while sketching |
+| Sketch | Line | `L` | while sketching |
+| Sketch | Undo the last shape | `Ctrl+Z` | while sketching |
+| Sketch | Finish the sketch | `Enter` | while sketching |
+| Sketch | Cancel the sketch | `Escape` | while sketching |
+| View | Fit everything in view | `F` | modelling |
+| View | Front view | `1` | modelling |
+| View | Right view | `2` | modelling |
+| View | Top view | `3` | modelling |
+| View | Isometric view | `0` | modelling |
+| View | X-ray every part | `X` | modelling |
+| View | Section the model | `Shift+X` | modelling |
+| View | Isolate the active part / show all | `I` | modelling |
+| Project | Undo | `Ctrl+Z` | modelling |
+| Project | Redo | `Ctrl+Shift+Z` or `Ctrl+Y` | modelling |
+| Project | New project | `Ctrl+N` | always |
+| Project | Open project | `Ctrl+O` | always |
+| Project | Save | `Ctrl+S` | always |
+| Project | Save as | `Ctrl+Shift+S` | always |
+| Project | Show these shortcuts | `?` | always |
+<!-- keys:end -->
+
+## How it works
+
+| Piece | What |
+|---|---|
+| `src/rpc/` | JSON-RPC 2.0 WebSocket client (reconnects; calls fail fast while offline) and the contract's types |
+| `src/state/store.ts` | zustand store: cached engine state plus purely visual state (selection, tool, camera wishes). Engine notifications and `ui.command` land here |
+| `src/viewport/` | three.js scene in **millimetres** (the wire is SI metres): parts, face picking, push/pull gizmo, sketch layer, heatmap shader, camera rig |
+| `src/panels/` | tool strip, parameters + history sheet, results strip, Ask box |
+| `src/ask/transport.ts` | the one function the Ask box uses: JSON-RPC to `anvil serve` (ws://127.0.0.1:7879) |
+| `dev/mock-engine/` | **MOCK engine, test fixture only**: prism kernel, FAKE results |
+| `test/` | vitest: the app's client code against the mock over a real socket |
+| `dev/drive-ui.mjs` | call engine methods (e.g. `ui.camera`, `ui.highlight`) the way an agent would |
+| `dev/roundtrip-refs.mjs` | integration probe: pick every face, push/pull each planar ref 5 mm, delete it. Destructive; point it at a private engine |
 
 The field heatmap uses viridis because it is perceptually uniform and reads
 under the common colour-vision deficiencies. The accent is "layout-dye blue",

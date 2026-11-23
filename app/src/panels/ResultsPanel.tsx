@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, lazy, Suspense } from 'react';
 import { useStore, selectStudy, solveStudy, deleteStudy, setSection, fetchSection, clearProbes, type SectionState } from '../state/store';
-import { Plot, type PlotSeries } from './Plot';
-import { Sensitivity, rangeText } from './Sensitivity';
-import { probeValue, autoDeformScale } from '../viewport/ResultView';
+import type { PlotSeries } from './Plot';
+const Plot = lazy(() => import('./Plot').then((m) => ({ default: m.Plot })));
+import { rangeText } from './sweepText';
+const Sensitivity = lazy(() => import('./Sensitivity').then((m) => ({ default: m.Sensitivity })));
+import { probeValue, autoDeformScale } from '../viewport/resultMath';
 import type { FieldBlob } from '../lib/fieldBlob';
 import { cssGradient, viridis } from '../lib/colormap';
 import { fmtNum, fmtUnit } from '../lib/format';
@@ -245,7 +247,7 @@ function Plots({ fieldName }: { fieldName?: string }) {
     if (sr && sr.times && sr.times.length > 1) plots.push({ key: k, title: k, unit: v.unit, series: [{ name: k, color: '#9bbcff', times: sr.times, values: sr.values }] });
   }
   if (!plots.length) return <p className="results-line muted">{field && field.info.times.length > 1 ? 'Click the model to place a probe; its value over time is plotted here.' : 'Nothing in this result varies over time.'}</p>;
-  return <div className="plots">{plots.map((p) => <Plot key={p.key} title={p.title} series={p.series} unit={p.unit} cursor={p.cursor} width={284} cursorAll={useStore.getState().fields[fieldName ?? '']?.info.times[timeIndex]} />)}</div>;
+  return <Suspense fallback={null}><div className="plots">{plots.map((p) => <Plot key={p.key} title={p.title} series={p.series} unit={p.unit} cursor={p.cursor} width={284} cursorAll={useStore.getState().fields[fieldName ?? '']?.info.times[timeIndex]} />)}</div></Suspense>;
 }
 
 /**
@@ -306,7 +308,7 @@ export function ResultsDrawer() {
             </dl>
           </section>
         )}
-        <Sensitivity studyId={result.study} />
+        <Suspense fallback={null}><Sensitivity studyId={result.study} /></Suspense>
         <section className="sheet-section flush">
           <h2>Over time</h2>
           <Plots fieldName={field?.name} />

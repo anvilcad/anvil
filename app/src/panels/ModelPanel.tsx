@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, lazy, Suspense } from 'react';
 import type { Feature, Value } from '../rpc/types';
 import { addFeature as addFeatureFromPanel, isDirtyState, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc, toast } from '../state/store';
 import { Icon } from './Icon';
-import { MaterialPicker } from './MaterialPicker';
+const MaterialPicker = lazy(() => import('./MaterialPicker').then((m) => ({ default: m.MaterialPicker })));
 import { RequirementsSection, LockToggle } from './Requirements';
 import { useView, cyclePartMode, usePartColor, setPartColor, setColorMode } from '../state/view';
 import { materialLook, SWATCHES } from '../lib/colors';
@@ -165,7 +165,7 @@ function PartHistory({ part, features, material, active }: { part: string; featu
       </div>
       {consumed && <p className="part-note">Used as a tool by {consumed.split('#')[0]} ({consumed.split('#')[1]}); shown as a ghost, still editable.</p>}
       {combining && <CombineMenu part={part} onClose={() => setCombining(false)} />}
-      {picking && <MaterialPicker part={part} current={material} onClose={() => setPicking(false)} />}
+      {picking && <Suspense fallback={null}><MaterialPicker part={part} current={material} onClose={() => setPicking(false)} /></Suspense>}
       <ol className="history" aria-label={`History of ${part}`}>
         {features.map((f, i) => {
           const rolledBack = i > scrubIndex;

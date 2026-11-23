@@ -1,12 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { create } from 'zustand';
 import { ACTIONS, keysOf, comboOf, conflicts, rebind, resetKey, resetAll, isRemapped, onKeymapChange } from '../lib/keymap';
 import { Icon } from './Icon';
 
-const useSheet = create<{ open: boolean; capturing: string | null }>(() => ({ open: false, capturing: null }));
-export function toggleKeySheet() { useSheet.setState((s) => ({ open: !s.open, capturing: null })); }
-/** True while the sheet waits for a new key; the global handler stays out of the way. */
-export function keySheetCapturing() { return !!useSheet.getState().capturing; }
+import { useSheet } from './keySheetState';
 
 let version = 0;
 onKeymapChange(() => { version++; });

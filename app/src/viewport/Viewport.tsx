@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, lazy, Suspense } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, GizmoHelper, GizmoViewport } from '@react-three/drei';
@@ -6,13 +6,14 @@ import { useStore, reportCamera, selectFace } from '../state/store';
 import type { Vec3 } from '../rpc/types';
 import { PartView } from './PartView';
 import { SketchLayer } from './SketchLayer';
-import { ResultView } from './ResultView';
+const ResultView = lazy(() => import('./ResultView').then((m) => ({ default: m.ResultView })));
 import { TransformGizmo } from './TransformGizmo';
 import { EdgeLayer } from './EdgeLayer';
 import { MeasureLayer } from './MeasureLayer';
 import { PreviewGhost } from './PreviewGhost';
 import { MarkupLayer } from './MarkupLayer';
 import { palette } from '../theme';
+import { mark } from '../lib/timing';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1); // CAD convention: Z up
 
@@ -23,7 +24,7 @@ export function Viewport() {
       camera={{ position: [180, -220, 160], fov: 35, near: 0.5, far: 20000 }}
       gl={{ antialias: true, preserveDrawingBuffer: true, stencil: true }}
       dpr={[1, 2]}
-      onCreated={({ gl }) => { gl.localClippingEnabled = true; }}
+      onCreated={({ gl }) => { gl.localClippingEnabled = true; mark('canvas-created'); }}
       onPointerMissed={(e) => { const st = useStore.getState(); if (e.button === 0 && !st.sketch && !st.hoverEdge) { void selectFace(null); useStore.setState({ edgeSel: null }); } }}
     >
       <Scene />
@@ -56,8 +57,9 @@ function Scene() {
       <directionalLight position={[200, -150, 300]} intensity={1.6} />
       <directionalLight position={[-250, 200, 80]} intensity={0.45} />
       <FloorGrid />
+      <FrameMarks />
       {Object.values(meshes).map((t) => <PartView key={t.part} tess={t} ghost={!!field && t.part === fieldPart} />)}
-      {field && <ResultView field={field} failed={failed} />}
+      {field && <Suspense fallback={null}><ResultView field={field} failed={failed} /></Suspense>}
       <SketchLayer />
       <EdgeLayer />
       <MeasureLayer />
@@ -66,6 +68,13 @@ function Scene() {
       {tool === 'move' && activePart && meshes[activePart] && !field && <TransformGizmo part={activePart} />}
     </>
   );
+}
+
+/** first-frame: the canvas drew once; model-frame: it drew with at least one part in it */
+function FrameMarks() {
+  const n = useStore((s) => Object.keys(s.meshes).length);
+  useFrame(() => { mark('first-frame'); if (n > 0) mark('model-frame'); });
+  return null;
 }
 
 function FloorGrid() {

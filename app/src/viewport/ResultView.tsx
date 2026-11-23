@@ -8,6 +8,8 @@ import { viridis } from '../lib/colormap';
 import { fmtNum, fmtUnit } from '../lib/format';
 import { M2MM } from './meshes';
 import { useClipPlanes, isClipped } from './clip';
+import { lengthFactor, probeValue } from './resultMath';
+export { probeValue, autoDeformScale, lengthFactor } from './resultMath';
 
 // Heatmap shader: viridis (same polynomial as lib/colormap.ts) with simple
 // lambert shading. A result with failed checks gets red diagonal hatching in
@@ -60,9 +62,6 @@ function heatMaterial(flat = false) {
   });
 }
 
-/** Metres per unit for length units a displacement may be reported in; 1 for anything else. */
-const LENGTH_TO_M: Record<string, number> = { m: 1, mm: 1e-3, cm: 1e-2, um: 1e-6, µm: 1e-6, in: 0.0254 };
-export const lengthFactor = (unit: string) => LENGTH_TO_M[unit?.trim()] ?? 1;
 
 /** Positions in mm, optionally deformed by scale * u (components:3). `deform` already includes the unit factor. */
 function positionsAt(blob: FieldBlob, step: number, deform: number): Float32Array {
@@ -73,23 +72,6 @@ function positionsAt(blob: FieldBlob, step: number, deform: number): Float32Arra
     for (let i = 0; i < pos.length; i++) pos[i] += blob.values[base + i] * deform * M2MM;
   }
   return pos;
-}
-
-/** Scalar value of a probe at a step: barycentric blend of its triangle's vertex values. */
-export function probeValue(blob: FieldBlob, p: Probe, step: number): number {
-  const v = stepScalars(blob, step);
-  return p.w[0] * v[p.tri[0]] + p.w[1] * v[p.tri[1]] + p.w[2] * v[p.tri[2]];
-}
-
-/** Deform scale giving a max displacement of 5% of the part's size. */
-export function autoDeformScale(blob: FieldBlob, unit = 'm'): number {
-  if (blob.components !== 3) return 0;
-  const f = lengthFactor(unit);
-  const box = new THREE.Box3().setFromArray(blob.positions);
-  const diag = box.getSize(new THREE.Vector3()).length();
-  let maxU = 0;
-  for (let i = 0; i < blob.values.length; i += 3) maxU = Math.max(maxU, Math.hypot(blob.values[i], blob.values[i + 1], blob.values[i + 2]));
-  return maxU > 0 ? (0.05 * diag) / (maxU * f) : 1;
 }
 
 function useHeatGeometry(blob: FieldBlob, step: number, deform: number) {

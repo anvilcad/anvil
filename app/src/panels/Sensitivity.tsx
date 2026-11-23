@@ -1,12 +1,9 @@
+import { rangeText } from './sweepText';
 import { useStore, startSweep, sweepableInputs } from '../state/store';
 import type { SweepSummary } from '../ask/transport';
 import { fmtNum, fmtUnit } from '../lib/format';
 
 /** "167 °C (56–200)": baseline with the one-at-a-time min–max beside it. */
-export function rangeText(s: SweepSummary) {
-  return `${fmtNum(s.baseline)} ${fmtUnit(s.unit)} (${fmtNum(s.min)}–${fmtNum(s.max)})`.replace('  ', ' ');
-}
-
 /** Bars of swing (max - min of the output when only that input moves), largest first. */
 export function tornadoRows(s: SweepSummary) {
   return Object.entries(s.swing_by_param ?? {}).map(([name, swing]) => ({ name, swing: Math.abs(swing) })).sort((a, b) => b.swing - a.swing);
@@ -63,3 +60,5 @@ export function Sensitivity({ studyId }: { studyId: string }) {
     </section>
   );
 }
+
+export { rangeText } from './sweepText';

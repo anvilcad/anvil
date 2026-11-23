@@ -1,7 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, lazy, Suspense } from 'react';
+import { mark } from './lib/timing';
 import { Viewport } from './viewport/Viewport';
 import { useView, toggleXray, toggleCut, toggleIsolate } from './state/view';
 import { CutBar } from './panels/CutBar';
+import { EmptyStart } from './panels/EmptyStart';
 import { MarkupBar } from './panels/MarkupBar';
 import { useMarkup, toggleMarkup, setMarkTool } from './state/markup';
 import { ToolStrip } from './panels/ToolStrip';
@@ -11,11 +13,15 @@ import { AskBox, AskDrawer } from './panels/AskBox';
 import { fmtQty } from './lib/format';
 import { Icon } from './panels/Icon';
 import { ACTIONS, actionFor, comboOf, keyHint } from './lib/keymap';
-import { KeySheet, toggleKeySheet, keySheetCapturing } from './panels/KeySheet';
+import { toggleKeySheet, keySheetCapturing, useSheet } from './panels/keySheetState';
+// loaded on first use: none of these is needed for the first frame
+const KeySheet = lazy(() => import('./panels/KeySheet').then((m) => ({ default: m.KeySheet })));
 import { viewFrom, cyclePick, fmtMeasureQty, newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
 
 export function App() {
   useKeys();
+  useEffect(() => mark('react-mounted'), []);
+  const sheetOpen = useSheet((s) => s.open);
   const status = useStore((s) => s.status);
   const client = useStore((s) => s.client);
   const sketch = useStore((s) => s.sketch);
@@ -30,7 +36,8 @@ export function App() {
       <Viewport />
       <ToolStrip />
       <CutBar />
-      <KeySheet />
+      <EmptyStart />
+      {sheetOpen && <Suspense fallback={null}><KeySheet /></Suspense>}
       <MarkupBar />
       {askDrawer ? <AskDrawer /> : drawer ? <ResultsDrawer /> : <ModelPanel />}
       <ResultsPanel />

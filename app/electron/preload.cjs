@@ -5,5 +5,8 @@ contextBridge.exposeInMainWorld('anvil', {
   openDialog: () => ipcRenderer.invoke('anvil:open-dialog'),
   saveDialog: (suggested) => ipcRenderer.invoke('anvil:save-dialog', suggested),
   confirmDiscard: (name) => ipcRenderer.invoke('anvil:confirm-discard', name),
+  example: (name) => ipcRenderer.invoke('anvil:example', name),
+  hasExample: (name) => ipcRenderer.invoke('anvil:has-example', name),
   setTitle: (t) => ipcRenderer.invoke('anvil:set-title', t),
+  timing: (name, t) => ipcRenderer.send('anvil:timing', name, t ?? Date.now()),
 });

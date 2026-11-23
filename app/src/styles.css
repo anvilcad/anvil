@@ -490,3 +490,12 @@ button.part-swatch { border: 0; padding: 0; }
 .pull-opts-anchor { transform: translate(28px, -50%); }
 .pull-opts { width: max-content; }
 .pull-opts .seg button { white-space: nowrap; }
+
+/* empty project */
+.empty-start { position: absolute; top: 42%; left: calc((100% - 340px) / 2); transform: translate(-50%, -50%); z-index: 5; max-width: 520px; color: var(--muted); font-size: 14.5px; }
+.empty-title { color: var(--text); font-size: 17px; font-weight: 500; margin: 0 0 10px; }
+.empty-start ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.empty-start .link { color: #9bbcff; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+.empty-start .link:hover { text-decoration: underline; }
+.empty-start kbd { font: 500 11.5px var(--mono, ui-monospace, monospace); color: var(--muted); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 1px 5px; margin-left: 4px; }
+.empty-hint { margin: 14px 0 0; color: var(--faint); font-size: 13px; }

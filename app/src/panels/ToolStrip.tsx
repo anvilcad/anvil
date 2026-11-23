@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useStore, startSketch, finishSketch, cancelSketch, undoSketchShape, fitAll, NAMED_PLANES, type Tool } from '../state/store';
 import { Icon } from './Icon';
-import { toggleKeySheet } from './KeySheet';
+import { toggleKeySheet } from './keySheetState';
 import { keyHint as k, onKeymapChange } from '../lib/keymap';
 import { useSyncExternalStore } from 'react';
 let kv = 0; onKeymapChange(() => { kv++; });

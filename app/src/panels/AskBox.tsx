@@ -2,12 +2,12 @@ import { useLocks } from '../state/reqs';
 import { touches, isLocked, lockLabel } from '../lib/locks';
 import { useMarkup, syncMarks, setMarkTool, toggleMarkup } from '../state/markup';
 import { keyHint } from '../lib/keymap';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, lazy, Suspense } from 'react';
 import { rpc, useStore, toast, askStart, askAppend, askStep, applyProposal, dismissProposal, type AskEntry, type ProposalCard } from '../state/store';
 import { ask, research, agentCall, type AskEvent } from '../ask/transport';
 import { Icon } from './Icon';
 import { describeStudyOp, describeCall } from '../lib/describe';
-import { Markdown } from '../lib/markdown';
+const Markdown = lazy(() => import('../lib/markdown').then((m) => ({ default: m.Markdown })));
 
 // The agent's final reply uses fixed section keywords (agent/README): ANSWER,
 // STUDY, CHECKS, ASSUMPTIONS, SOURCES, CAVEATS, PROPOSAL. Split on them so the
@@ -133,8 +133,8 @@ export function AskDrawer() {
           <div className="ask-final">
             {sections.map((s, i) => (
               s.key === 'ANSWER' || s.key === ''
-                ? <div key={i} className="ask-answer"><Markdown text={s.body} /></div>
-                : <div key={i} className="ask-sec"><span>{LABEL[s.key]}</span><Markdown text={s.body} /></div>
+                ? <div key={i} className="ask-answer"><Suspense fallback={<p>{s.body}</p>}><Markdown text={s.body} /></Suspense></div>
+                : <div key={i} className="ask-sec"><span>{LABEL[s.key]}</span><Suspense fallback={<p>{s.body}</p>}><Markdown text={s.body} /></Suspense></div>
             ))}
           </div>
         )}

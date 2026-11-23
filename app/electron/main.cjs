@@ -1,3 +1,4 @@
+const T0 = Date.now(); // launch reference for [timing] marks
 // Electron main process. Kept as plain CommonJS so it needs no build step.
 const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
 const path = require('node:path');
@@ -36,6 +37,25 @@ function createWindow() {
   }
 }
 
+// [timing] marks from the renderer, ms since this process started. ANVIL_TIMING_QUIT=1
+// quits after the first frame that shows the model, for scripted launch measurements.
+ipcMain.on('anvil:timing', (_e, name, t) => {
+  console.log(`[timing] ${name} +${t - T0}ms`);
+  if (name === 'model-frame' && process.env.ANVIL_TIMING_QUIT) setTimeout(() => app.quit(), 50);
+});
+// Example projects are opened as a copy in the temp dir: the engine saves to the path it
+// opened, and Ctrl+S must never overwrite the repo's example. Results (out/) are not copied.
+const EXAMPLES = process.env.ANVIL_EXAMPLES || path.join(__dirname, '..', '..', 'engine', 'examples');
+ipcMain.handle('anvil:example', (_e, name) => {
+  const src = path.join(EXAMPLES, name);
+  const file = path.join(src, `${name}.anvil.json`);
+  if (!/^[\w-]+$/.test(name) || !fs.existsSync(file)) return null;
+  const dst = fs.mkdtempSync(path.join(require('node:os').tmpdir(), `anvil-${name}-`));
+  fs.copyFileSync(file, path.join(dst, `${name}.anvil.json`));
+  if (fs.existsSync(path.join(src, 'studies'))) fs.cpSync(path.join(src, 'studies'), path.join(dst, 'studies'), { recursive: true });
+  return path.join(dst, `${name}.anvil.json`);
+});
+ipcMain.handle('anvil:has-example', (_e, name) => /^[\w-]+$/.test(name) && fs.existsSync(path.join(EXAMPLES, name, `${name}.anvil.json`)));
 ipcMain.handle('anvil:config', () => ({
   engineUrl: process.env.ANVIL_ENGINE_URL || 'ws://127.0.0.1:7878',
   agentUrl: process.env.ANVIL_AGENT_URL || 'ws://127.0.0.1:7879',
