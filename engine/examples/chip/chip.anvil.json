@@ -1,0 +1,180 @@
+{
+  "contract_version": 0,
+  "name": "chip-on-heatsink",
+  "parameters": {
+    "base_w": "40 mm",
+    "base_t": "4 mm",
+    "fin_h": "20 mm",
+    "fin_t": "1.5 mm",
+    "die_w": "12 mm",
+    "die_t": "1 mm",
+    "pad_t": "0.5 mm"
+  },
+  "parts": [
+    {
+      "id": "sink",
+      "material": "al-6061-t6",
+      "features": [
+        {
+          "op": "sketch",
+          "id": "s1",
+          "plane": "XY",
+          "shapes": [
+            {
+              "type": "rect",
+              "w": "base_w",
+              "h": "base_w"
+            }
+          ]
+        },
+        {
+          "op": "extrude",
+          "id": "e1",
+          "sketch": "s1",
+          "distance": "base_t"
+        },
+        {
+          "op": "sketch",
+          "id": "s2",
+          "plane": "e1.top",
+          "shapes": [
+            {
+              "type": "rect",
+              "c": [
+                "-16 mm",
+                "0 mm"
+              ],
+              "w": "fin_t",
+              "h": "base_w"
+            },
+            {
+              "type": "rect",
+              "c": [
+                "-8 mm",
+                "0 mm"
+              ],
+              "w": "fin_t",
+              "h": "base_w"
+            },
+            {
+              "type": "rect",
+              "c": [
+                "0 mm",
+                "0 mm"
+              ],
+              "w": "fin_t",
+              "h": "base_w"
+            },
+            {
+              "type": "rect",
+              "c": [
+                "8 mm",
+                "0 mm"
+              ],
+              "w": "fin_t",
+              "h": "base_w"
+            },
+            {
+              "type": "rect",
+              "c": [
+                "16 mm",
+                "0 mm"
+              ],
+              "w": "fin_t",
+              "h": "base_w"
+            }
+          ]
+        },
+        {
+          "op": "extrude",
+          "id": "fins",
+          "sketch": "s2",
+          "distance": "fin_h"
+        }
+      ]
+    },
+    {
+      "id": "pad",
+      "material": "gap-pad-3000s30",
+      "features": [
+        {
+          "op": "sketch",
+          "id": "s1",
+          "plane": "XY",
+          "shapes": [
+            {
+              "type": "rect",
+              "w": "die_w",
+              "h": "die_w"
+            }
+          ]
+        },
+        {
+          "op": "extrude",
+          "id": "e1",
+          "sketch": "s1",
+          "distance": "pad_t"
+        },
+        {
+          "op": "transform",
+          "id": "t1",
+          "translate": [
+            "0 mm",
+            "0 mm",
+            "-0.5 mm"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "die",
+      "material": "silicon",
+      "features": [
+        {
+          "op": "sketch",
+          "id": "s1",
+          "plane": "XY",
+          "shapes": [
+            {
+              "type": "rect",
+              "w": "die_w",
+              "h": "die_w"
+            }
+          ]
+        },
+        {
+          "op": "extrude",
+          "id": "e1",
+          "sketch": "s1",
+          "distance": "die_t"
+        },
+        {
+          "op": "transform",
+          "id": "t1",
+          "translate": [
+            "0 mm",
+            "0 mm",
+            "-1.5 mm"
+          ]
+        }
+      ]
+    }
+  ],
+  "regions": {
+    "die.plus": {
+      "part": "die",
+      "select": "faces_of:e1.side.2"
+    },
+    "die.minus": {
+      "part": "die",
+      "select": "faces_of:e1.side.0"
+    },
+    "sink.air": {
+      "part": "sink",
+      "select": "faces_of:e1.top|faces_of:e1.side|faces_of:e1.bottom|faces_of:fins"
+    }
+  },
+  "studies": [
+    "studies/chip-heat.json"
+  ]
+}

@@ -9,10 +9,11 @@ from skfem import Basis, FacetBasis, Functional
 from .expr import COORDS, IDENT, NotSupported, StudyError
 
 
-def numeval(e, w, env: dict, field: str | None, fdat, normal=None, t: float = 0.0):
+def numeval(e, w, env: dict, field, fdat, normal=None, t: float = 0.0):
     """Evaluate e at quadrature points. env: name -> SI value (float or vector).
-    fdat: skfem DiscreteField of the field (value, grad) or None."""
+    field/fdat: one field name and its skfem DiscreteField, or dicts name -> data."""
     qshape = w.x[0].shape
+    fmap = field if isinstance(field, dict) else ({field: fdat} if field else {})
 
     def rec(e):
         if isinstance(e, sp.Number) or e in (sp.pi, sp.E):
@@ -29,8 +30,8 @@ def numeval(e, w, env: dict, field: str | None, fdat, normal=None, t: float = 0.
                 return w.x["xyz".index(n)]
             if n == "t":
                 return np.full(qshape, t)
-            if n == field:
-                return fdat.value
+            if n in fmap:
+                return fmap[n].value
             if n not in env or env[n] is None:
                 raise StudyError(f"{n!r} has no value here")
             v = np.asarray(env[n], dtype=float)
@@ -54,10 +55,10 @@ def numeval(e, w, env: dict, field: str | None, fdat, normal=None, t: float = 0.
             name = type(e).__name__
             if name == "grad":
                 a = e.args[0]
-                if isinstance(a, sp.Symbol) and a.name == field:
-                    return fdat.grad
-                if not (a.free_symbols & {sp.Symbol(field)} if field else set()):
-                    return np.zeros((3,) + qshape)
+                if isinstance(a, sp.Symbol) and a.name in fmap:
+                    return fmap[a.name].grad
+                if not (a.free_symbols & {sp.Symbol(f) for f in fmap}):
+                    return np.zeros(np.shape(rec(a))[:-len(qshape)] + (3,) + qshape) if a.free_symbols else np.zeros((3,) + qshape)
                 raise NotSupported(f"grad of a compound expression in post-processing: {e}")
             if name == "sym_grad":
                 g = rec(sp.Function("grad")(e.args[0]))
@@ -87,22 +88,36 @@ def numeval(e, w, env: dict, field: str | None, fdat, normal=None, t: float = 0.
     return rec(e)
 
 
-def integrate(e, mesh, element, U, facets, env, field, t=0.0, intorder=4, elements=None) -> float:
-    """integral of scalar e over the volume (facets None; optionally only `elements`) or over facets."""
+def integrate(e, mesh, element, U, facets, env, field, t=0.0, intorder=4, elements=None, more=None) -> float:
+    """integral of scalar e over the volume (facets None; optionally only `elements`) or over facets.
+    `more`: further fields on the same mesh, [(name, element, U)], interpolated at the same points."""
     if facets is None:
         b = Basis(mesh, element, intorder=intorder, elements=elements)
     else:
         b = FacetBasis(mesh, element, facets=facets, intorder=intorder)
     uh = b.interpolate(U) if U is not None else None
+    extra = {}
+    for name, el, Um in (more or []):
+        bb = (Basis(mesh, el, elements=b.tind, quadrature=b.quadrature) if facets is None
+              else FacetBasis(mesh, el, facets=b.find, quadrature=b.quadrature))
+        extra[f"__m_{name}"] = bb.interpolate(Um)
 
     @Functional
     def f(w):
         nrm = w.n if facets is not None else None
-        r = numeval(e, w, env, field, w["u"] if uh is not None else None, nrm, t)
+        fm = {}
+        if uh is not None and field:
+            fm[field] = w["u"]
+        for name, _el, _U in (more or []):
+            fm[name] = w[f"__m_{name}"]
+        r = numeval(e, w, env, fm, None, nrm, t)
         if np.ndim(r) == 0:
             r = np.full(w.x[0].shape, float(r))
         if r.ndim != w.x[0].ndim:
             raise StudyError(f"integral() of a non-scalar: {e}")
         return r
 
-    return float(f.assemble(b, u=uh) if uh is not None else f.assemble(b))
+    kw = dict(extra)
+    if uh is not None:
+        kw["u"] = uh
+    return float(f.assemble(b, **kw))

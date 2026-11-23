@@ -880,19 +880,38 @@ class StudyRun:
                     it["lf"] = [self._iface_lf(e, it, side, comps[it["sides"][side][0]]) for side in (0, 1)]
                 except StudyError as err:
                     I.add(err, it["where"])
-            for n in e.parsed.names:
-                s_ = self.base.get(n)
-                if s_ is not None and s_.role == "field" and n != e.unknown:
-                    fr = s_.region
-                    frs = sorted(fr) if isinstance(fr, list) else ([self._region_part(fr)] if fr else [])
-                    if frs != sorted(e.parts):
-                        I.err(f"equations.{e.id}", f"field {n!r} (on {frs}) feeds {e.unknown!r} (on {sorted(e.parts)}); "
-                              "coupled fields must live on the same parts", kind="not_supported")
             self._check_bcs(e, comp)
             if comp.has_dt and not self.study.get("time"):
                 I.err(f"equations.{e.id}", "equation has dt() but the study has no time block")
             if comp.has_dt and self.quantities[e.unknown].get("initial") is None:
                 I.err(f"quantities.{e.unknown}", f"{e.unknown!r} is transient and needs 'initial'")
+        self._mesh_groups()
+
+    def _mesh_groups(self):
+        """PDEs coupled through fields share one mesh over the union of their
+        parts; each assembles on its own parts (a field is zero elsewhere)."""
+        pdes = [e for e in self.eqs if e.kind == "pde" and e.unknown]
+        by_field = {e.unknown: e for e in pdes}
+        parent = {e.id: e.id for e in pdes}
+
+        def find(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        for e in pdes:
+            for n in e.parsed.names:
+                if n in by_field and n != e.unknown:
+                    parent[find(e.id)] = find(by_field[n].id)
+        groups: dict[str, set] = {}
+        for e in pdes:
+            groups.setdefault(find(e.id), set()).update(e.parts)
+        for e in pdes:
+            e.mesh_parts = sorted(groups[find(e.id)])
+            if [x for x in self.ifaces if x["eq"] is e] and e.mesh_parts != sorted(e.parts):
+                self.issues.err(f"equations.{e.id}", "a contact interface in an equation coupled to fields on other "
+                                "parts", kind="not_supported")
 
     def _check_bcs(self, e: Eq, comp):
         I = self.issues
@@ -1083,7 +1102,7 @@ class StudyRun:
     def _solve_pde(self, e: Eq, known: dict, refine: float, t_end, steps, prog, fields: dict | None = None) -> dict:
         fields = fields or {}
         sol_cfg = self.study.get("solver", {})
-        vm = self._mesh(e.parts, refine)
+        vm = self._mesh(getattr(e, "mesh_parts", e.parts), refine)
         its = [x for x in self.ifaces if x["eq"] is e]
         if its:
             from .mesh import split_interfaces
@@ -1114,8 +1133,12 @@ class StudyRun:
             from .lower import field_symbols
 
             vs, gs = field_symbols(n, nc)
+            act = None
+            if len(info["sol"].asm.active_tets) < vm.mesh.nelements:
+                act = np.zeros(vm.mesh.nelements, dtype=bool)
+                act[info["sol"].asm.active_tets] = True
             known_fields.append(fem.KnownField(n, info["sol"].asm.elem, nc, list(info["sol"].times),
-                                               info["sol"].U, vs, gs))
+                                               info["sol"].U, vs, gs, act))
         bcs = []
         rigid = any(b["type"] == "rigid" for b in self.bcs if b["eq"] is e)
         for b in [b for b in self.bcs if b["eq"] is e]:
@@ -1196,9 +1219,9 @@ class StudyRun:
         for k, node in enumerate(find_ops(e.parsed.residual, "integral")):
             inner, rkey = node.args
             rname = e.parsed.regions[rkey.name]
-            fnames = [n for n in (s.name for s in inner.free_symbols) if n in fields]
-            if len(fnames) > 1:
-                raise NotSupported(f"integral over two fields at once: {node}")
+            fnames = sorted(n for n in (s.name for s in inner.free_symbols) if n in fields)
+            if len(fnames) > 1 and len({id(fields[n]["vm"]) for n in fnames}) > 1:
+                raise NotSupported(f"integral over fields on different meshes: {node}")
             sym = sp.Symbol(f"__int{k}")
             repl[node] = sym
             if fnames:
@@ -1227,9 +1250,12 @@ class StudyRun:
             elements = vm.part_tets[part] if vol else None
             st = self._material_overlay({s.name for s in inner.free_symbols}, part, f"equations.{e.id}")
             out = []
+            others = [fields[n] for n in fnames[1:]]
             for ti, (t, U) in enumerate(zip(S.times, S.U)):
                 env = self._env(st, known, ti if len(S.times) > 1 else None)
-                out.append(integrate(inner, vm.mesh, S.asm.basis.elem, U, facets, env, fld, t, elements=elements))
+                more = [(n, o["sol"].asm.elem, o["sol"].U[min(ti, len(o["sol"].U) - 1)]) for n, o in zip(fnames[1:], others)]
+                out.append(integrate(inner, vm.mesh, S.asm.basis.elem, U, facets, env, fld, t, elements=elements,
+                                     more=more))
             vals[sym.name] = np.array(out) if len(out) > 1 else out[0]
         return e.parsed.residual.xreplace(repl), vals
 
@@ -1399,7 +1425,7 @@ class StudyRun:
             # compare at the nearest refined surface vertex: probing coarse
             # vertices inside the refined mesh fails on curved faces, where a
             # vertex on the true surface lies just outside the finer facets
-            verts, _, _ = fem.surface(a["vm"].mesh, a["vm"].contact_facets())
+            verts, _, _ = fem.surface(a["vm"].mesh, a["vm"].contact_facets(), a["sol"].asm.active_tets)
             pa = a["vm"].mesh.p[:, verts]
             # a vertex belongs to one part (split interfaces duplicate nodes per side)
             cm = a["vm"].mesh
@@ -1896,7 +1922,7 @@ def field_blob(info: dict, unit: str) -> tuple[bytes, list[float]]:
 
     mesh = info["vm"].mesh
     S = info["sol"]
-    verts, tris, _ = fem.surface(mesh, info["vm"].contact_facets())
+    verts, tris, _ = fem.surface(mesh, info["vm"].contact_facets(), info["sol"].asm.active_tets)
     pos = mesh.p[:, verts].T.astype("<f4")
     ncomp = info["comp"].ncomp
     vals = []

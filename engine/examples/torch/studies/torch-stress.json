@@ -1,0 +1,205 @@
+{
+  "id": "torch-stress",
+  "question": "Thermal stress and growth of the brass nozzle while the flame heats it for 60 s, base clamped in the body",
+  "parameters": {
+    "T_gas": "293.15 K",
+    "T_air": "293.15 K",
+    "T0": "293.15 K",
+    "e_z": {
+      "value": [
+        0,
+        0,
+        1
+      ],
+      "unit": ""
+    }
+  },
+  "constants": [
+    {
+      "name": "T_flame",
+      "value": "1900 K",
+      "source": "estimate of flame gas temperature at the nozzle tip; adiabatic butane/air is about 2240 K, the tip sees cooler mixed gas (engineering estimate)"
+    },
+    {
+      "name": "h_flame",
+      "value": "150 W/(m**2*K)",
+      "source": "engineering estimate for a small flame impinging on the tip annulus (order of magnitude)"
+    },
+    {
+      "name": "h_gas",
+      "value": "60 W/(m**2*K)",
+      "source": "engineering estimate for laminar gas flow in a 1.2 mm bore (Nu ~ 4, k_gas ~ 0.017 W/(m K))"
+    },
+    {
+      "name": "h_air",
+      "value": "10 W/(m**2*K)",
+      "source": "natural convection to still air, typical 5-25 W/(m^2 K) (engineering estimate)"
+    }
+  ],
+  "definitions": [
+    {
+      "name": "lam",
+      "expr": "E*nu/((1 + nu)*(1 - 2*nu))"
+    },
+    {
+      "name": "mu",
+      "expr": "E/(2*(1 + nu))"
+    },
+    {
+      "name": "eps",
+      "expr": "sym_grad(u)"
+    },
+    {
+      "name": "sig",
+      "expr": "lam*tr(eps)*I + 2*mu*eps - (3*lam + 2*mu)*alpha*(T - T0)*I"
+    },
+    {
+      "name": "dev",
+      "expr": "sig - tr(sig)/3*I"
+    },
+    {
+      "name": "vm",
+      "expr": "sqrt(3/2*tr(dot(dev, dev)))"
+    }
+  ],
+  "quantities": [
+    {
+      "name": "T",
+      "kind": "field",
+      "unit": "K",
+      "region": "nozzle",
+      "initial": "293.15 K"
+    },
+    {
+      "name": "u",
+      "kind": "field",
+      "unit": "m",
+      "region": "nozzle",
+      "shape": "vector"
+    },
+    {
+      "name": "vm_mean",
+      "kind": "scalar",
+      "unit": "MPa"
+    },
+    {
+      "name": "vm_bore",
+      "kind": "scalar",
+      "unit": "MPa"
+    },
+    {
+      "name": "growth",
+      "kind": "scalar",
+      "unit": "um"
+    },
+    {
+      "name": "T_mean",
+      "kind": "scalar",
+      "unit": "K"
+    },
+    {
+      "name": "growth_free",
+      "kind": "scalar",
+      "unit": "um"
+    }
+  ],
+  "equations": [
+    {
+      "id": "heat",
+      "kind": "pde",
+      "region": "nozzle",
+      "expr": "rho*cp*dt(T) = div(k*grad(T))"
+    },
+    {
+      "id": "stress",
+      "kind": "pde",
+      "region": "nozzle",
+      "expr": "0 = div(sig)"
+    },
+    {
+      "id": "vmm",
+      "kind": "algebraic",
+      "region": "nozzle",
+      "expr": "vm_mean = mean(vm, nozzle)"
+    },
+    {
+      "id": "vmb",
+      "kind": "algebraic",
+      "region": "nozzle",
+      "expr": "vm_bore = mean(vm, nozzle.bore)"
+    },
+    {
+      "id": "grow",
+      "kind": "algebraic",
+      "expr": "growth = mean(dot(u, e_z), nozzle.tip)"
+    },
+    {
+      "id": "tm",
+      "kind": "algebraic",
+      "expr": "T_mean = mean(T, nozzle)"
+    },
+    {
+      "id": "free",
+      "kind": "algebraic",
+      "region": "nozzle",
+      "expr": "growth_free = alpha*(T_mean - T0)*length(nozzle.bore)/2"
+    }
+  ],
+  "boundary_conditions": [
+    {
+      "equation": "heat",
+      "on": "nozzle.tip",
+      "type": "flux",
+      "expr": "h_flame*(T_flame - T)"
+    },
+    {
+      "equation": "heat",
+      "on": "nozzle.bore",
+      "type": "flux",
+      "expr": "h_gas*(T_gas - T)"
+    },
+    {
+      "equation": "heat",
+      "on": "nozzle.outer",
+      "type": "flux",
+      "expr": "h_air*(T_air - T)"
+    },
+    {
+      "equation": "stress",
+      "on": "nozzle.base",
+      "type": "dirichlet",
+      "expr": "0"
+    }
+  ],
+  "time": {
+    "end": "60 s",
+    "steps": 12
+  },
+  "solver": {
+    "mesh_size": "1.5 mm"
+  },
+  "outputs": [
+    {
+      "quantity": "T",
+      "viz": "heatmap",
+      "display_unit": "degC"
+    },
+    {
+      "quantity": "u",
+      "viz": "heatmap",
+      "display_unit": "um"
+    },
+    {
+      "quantity": "vm_mean",
+      "viz": "series"
+    },
+    {
+      "quantity": "growth",
+      "viz": "series"
+    }
+  ],
+  "checks": [
+    "units",
+    "energy_balance"
+  ]
+}

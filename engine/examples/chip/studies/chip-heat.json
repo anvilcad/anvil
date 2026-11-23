@@ -1,0 +1,168 @@
+{
+  "id": "chip-heat",
+  "question": "A die dissipating Joule heat through a thermal pad into a finned aluminium heatsink: power, temperatures, heat path",
+  "parameters": {
+    "V0": "1 V",
+    "T_air": "298.15 K"
+  },
+  "constants": [
+    {
+      "name": "sigma_e",
+      "value": "5000 S/m",
+      "source": "demo assumption: effective die conductivity chosen so the 12x12x1 mm die dissipates about 5 W at 1 V between two side electrodes; a real die's power map comes from the circuit, not from this"
+    },
+    {
+      "name": "h_air",
+      "value": "25 W/(m**2*K)",
+      "source": "engineering estimate for gentle forced air over fins (natural convection is 5-10, forced 25-250)"
+    }
+  ],
+  "quantities": [
+    {
+      "name": "V",
+      "kind": "field",
+      "unit": "V",
+      "region": "die"
+    },
+    {
+      "name": "T",
+      "kind": "field",
+      "unit": "K",
+      "region": [
+        "die",
+        "pad",
+        "sink"
+      ]
+    },
+    {
+      "name": "P_joule",
+      "kind": "scalar",
+      "unit": "W"
+    },
+    {
+      "name": "I_in",
+      "kind": "scalar",
+      "unit": "A"
+    },
+    {
+      "name": "Q_sink",
+      "kind": "scalar",
+      "unit": "W"
+    },
+    {
+      "name": "T_die",
+      "kind": "scalar",
+      "unit": "degC"
+    },
+    {
+      "name": "T_sink",
+      "kind": "scalar",
+      "unit": "degC"
+    },
+    {
+      "name": "R_th",
+      "kind": "scalar",
+      "unit": "K/W"
+    }
+  ],
+  "equations": [
+    {
+      "id": "current",
+      "kind": "pde",
+      "region": "die",
+      "expr": "0 = div(sigma_e*grad(V))"
+    },
+    {
+      "id": "heat",
+      "kind": "pde",
+      "region": [
+        "die",
+        "pad",
+        "sink"
+      ],
+      "expr": "0 = div(k*grad(T)) + sigma_e*dot(grad(V), grad(V))"
+    },
+    {
+      "id": "power",
+      "kind": "algebraic",
+      "region": "die",
+      "expr": "P_joule = integral(sigma_e*dot(grad(V), grad(V)), die)"
+    },
+    {
+      "id": "current_in",
+      "kind": "algebraic",
+      "expr": "I_in = flux(V, die.plus)"
+    },
+    {
+      "id": "sink_out",
+      "kind": "algebraic",
+      "expr": "Q_sink = flux(T, sink.air)"
+    },
+    {
+      "id": "t_die",
+      "kind": "algebraic",
+      "expr": "T_die = mean(T, die)"
+    },
+    {
+      "id": "t_sink",
+      "kind": "algebraic",
+      "expr": "T_sink = mean(T, sink)"
+    },
+    {
+      "id": "r_th",
+      "kind": "algebraic",
+      "expr": "R_th*P_joule = T_die - T_air"
+    }
+  ],
+  "boundary_conditions": [
+    {
+      "equation": "current",
+      "on": "die.plus",
+      "type": "dirichlet",
+      "expr": "V0"
+    },
+    {
+      "equation": "current",
+      "on": "die.minus",
+      "type": "dirichlet",
+      "expr": "0"
+    },
+    {
+      "equation": "heat",
+      "on": "sink.air",
+      "type": "flux",
+      "expr": "h_air*(T_air - T)"
+    }
+  ],
+  "solver": {
+    "mesh_size": "3 mm"
+  },
+  "outputs": [
+    {
+      "quantity": "T",
+      "viz": "heatmap",
+      "display_unit": "degC"
+    },
+    {
+      "quantity": "V",
+      "viz": "heatmap"
+    },
+    {
+      "quantity": "P_joule",
+      "viz": "value"
+    },
+    {
+      "quantity": "T_die",
+      "viz": "value"
+    },
+    {
+      "quantity": "R_th",
+      "viz": "value"
+    }
+  ],
+  "checks": [
+    "units",
+    "energy_balance",
+    "mesh_convergence"
+  ]
+}

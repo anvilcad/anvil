@@ -37,6 +37,9 @@ NB_C110 = "National Bronze C11000 datasheet, https://www.nationalbronze.com/pdfs
 INCROPERA_A4 = "Incropera et al., Fundamentals of Heat and Mass Transfer, Table A.4, air at 300 K (from memory of the table; not checked against a page)"
 INCROPERA_A1 = "Incropera et al., Fundamentals of Heat and Mass Transfer, Table A.1, AISI 304 at 300 K (from memory of the table; not checked against a page)"
 POWERTEC_ABS = "Powertec ABS technical page (generic MatWeb-style entry), https://portal.powertec.com.au/technical-library/manufacturing/materials/abs-plastic"
+IOFFE_SI = "Ioffe Institute NSM archive, Si thermal properties, https://www.ioffe.ru/SVA/NSM/Semicond/Si/thermal.html (300 K)"
+IOFFE_SI_B = "Ioffe Institute NSM archive, Si basic parameters, https://www.ioffe.ru/SVA/NSM/Semicond/Si/basic.html"
+GAPPAD = "Bergquist Gap Pad 3000S30 datasheet (ASTM D5470 / D792), https://static.rapidonline.com/pdf/38-1030e.pdf"
 UNVERIFIED = "UNVERIFIED typical handbook value; no fetched source confirmed it. Replace via research agent."
 
 RT = {"T": "293 K"}
@@ -80,9 +83,16 @@ SEED = [
     ("abs", "solid", None, "E", 2.30e9, "Pa", {}, POWERTEC_ABS),
     ("abs", "solid", None, "rho", 1050, "kg/m**3", {}, UNVERIFIED + " (grades span about 1030-1100)"),
     ("abs", "solid", None, "nu", 0.35, "", {}, UNVERIFIED),
+    # silicon
+    ("silicon", "solid", "Silicon (crystalline)", "k", 130, "W/(m*K)", {"T": "300 K"}, IOFFE_SI),
+    ("silicon", "solid", None, "cp", 700, "J/(kg*K)", {"T": "300 K"}, IOFFE_SI),
+    ("silicon", "solid", None, "rho", 2329, "kg/m**3", {"T": "300 K"}, IOFFE_SI_B),
+    # thermal interface pad
+    ("gap-pad-3000s30", "solid", "Bergquist Gap Pad 3000S30 thermal pad", "k", 3.0, "W/(m*K)", {}, GAPPAD),
+    ("gap-pad-3000s30", "solid", None, "rho", 3200, "kg/m**3", {}, GAPPAD),
 ]
 
-SEED_VERSION = "1"
+SEED_VERSION = "2"
 
 
 def data_dir() -> Path:

@@ -50,6 +50,7 @@ class KnownField:
     U: list[np.ndarray]
     value_syms: list
     grad_syms: list  # [comp][j]
+    active: np.ndarray | None = None  # bool per tet: where the field lives (zero elsewhere)
 
     def at(self, k: int) -> np.ndarray:
         return self.U[min(k, len(self.U) - 1)]
@@ -117,12 +118,37 @@ class Ctx:
                     kb = Basis(self.mesh, kf.elem, elements=basis.tind, quadrature=basis.quadrature)
                 d = kb.interpolate(kf.at(self.tindex))
                 if kf.ncomp == 1:
-                    vals += [d.value] + [d.grad[j] for j in range(3)]
+                    vv = [d.value] + [d.grad[j] for j in range(3)]
                 else:
-                    vals += [d.value[i] for i in range(kf.ncomp)]
-                    vals += [d.grad[i][j] for i in range(kf.ncomp) for j in range(3)]
+                    vv = [d.value[i] for i in range(kf.ncomp)] + \
+                         [d.grad[i][j] for i in range(kf.ncomp) for j in range(3)]
+                if kf.active is not None:
+                    # outside its own parts the field is zero, value and gradient alike
+                    tets = basis.tind if not isinstance(basis, FacetBasis) else self.mesh.f2t[0, basis.find]
+                    m = kf.active[tets][:, None].astype(float)
+                    vv = [a * m for a in vv]
+                vals += vv
             self._cache[key] = (basis, vals)
         return vals
+
+
+class _Memo:
+    """Coefficient values per assembly: skfem calls a form once per pair of
+    local basis functions (900 times per element for P2 vectors), and the
+    coefficients only depend on the quadrature points, not on the pair."""
+
+    def __init__(self):
+        self.d: dict = {}
+
+    def ev(self, c, w, t, n=None, ex=()):
+        if isinstance(c, float):
+            return c
+        k = id(c)
+        v = self.d.get(k)
+        if v is None:
+            v = _ev(c, w, t, n, ex)
+            self.d[k] = v
+        return v
 
 
 def _ev(c, w, t: float, n=None, ex=()):
@@ -301,6 +327,14 @@ class Assembler:
                 self.contact.append((fb, fo, _map_arr(g.const, self.ctx.lam),
                                      {k: _map_arr(v, self.ctx.lam) for k, v in g.coef.items()}, sf.divs[0][0], where))
         self.dir = [b for b in P.bcs if b.kind == "dirichlet"]
+        # a field on a subset of a shared mesh: dofs no own tet touches are zero
+        own = np.concatenate([s_.elements for s_ in P.subs])
+        self.active_tets = own
+        if len(own) < P.mesh.nelements:
+            used = np.unique(self.basis.element_dofs[:, own])
+            self.inactive = np.setdiff1d(np.arange(self.basis.N), used)
+        else:
+            self.inactive = np.zeros(0, dtype=np.int64)
         self.time_dep = any(s.comp.depends_t for s in P.subs) or any(
             any(v.has(T) for v in list(b.g.const.flat) + [q for cc in b.g.coef.values() for q in cc.flat])
             for b in P.bcs if b.g is not None)
@@ -315,31 +349,39 @@ class Assembler:
         sc, idx, ctx = self.scalar, self.idx, self.ctx
         K = None
         for sf in self.subs:
+            memo = _Memo()
+            ex_box: list = []
+
             @BilinearForm
-            def a(u, v, w, sf=sf):
-                ex = ctx.extra(w, sf.basis)
+            def a(u, v, w, sf=sf, memo=memo, ex_box=ex_box):
+                if not ex_box:
+                    ex_box.append(ctx.extra(w, sf.basis))
+                ex = ex_box[0]
+                E = memo.ev
                 tot = 0.0
                 for i in idx:
                     vi = _val(v, i[0] if i else 0, sc)
                     for k, C in sf.cK.items():
                         if _nz(C[i]):
-                            tot = tot + _ev(C[i], w, t, None, ex) * _atom(u, k, sc) * vi
+                            tot = tot + E(C[i], w, t, None, ex) * _atom(u, k, sc) * vi
                 for s, F0, FC in sf.divs:
-                    sv = s if isinstance(s, float) else _ev(s, w, t, None, ex)
+                    sv = s if isinstance(s, float) else E(s, w, t, None, ex)
                     for i in idx:
                         for j in range(3):
                             dv = _grad(v, i[0] if i else 0, j, sc)
                             for k, C in FC.items():
                                 cij = C[i + (j,)]
                                 if _nz(cij):
-                                    tot = tot - sv * _ev(cij, w, t, None, ex) * _atom(u, k, sc) * dv
+                                    tot = tot - sv * E(cij, w, t, None, ex) * _atom(u, k, sc) * dv
                 return tot
 
             Ks = a.assemble(sf.basis)
             K = Ks if K is None else K + Ks
         for b, fb, g0, gC, s in self.flux:
+            memo = _Memo()
+
             @BilinearForm
-            def ab(u, v, w, gC=gC, s=s, fb=fb):
+            def ab(u, v, w, gC=gC, s=s, fb=fb, memo=memo):
                 ex = ctx.extra(w, fb)
                 tot = 0.0
                 sv = _sgn(s)
@@ -347,7 +389,7 @@ class Assembler:
                     vi = _val(v, i[0] if i else 0, sc)
                     for k, C in gC.items():
                         if _nz(C[i]):
-                            tot = tot + sv * _ev(C[i], w, t, w.n, ex) * _atom(u, k, sc) * vi
+                            tot = tot + sv * memo.ev(C[i], w, t, w.n, ex) * _atom(u, k, sc) * vi
                 return tot
 
             K = K + ab.assemble(fb)
@@ -380,15 +422,17 @@ class Assembler:
             if not sf.cM:
                 continue
 
+            memo = _Memo()
+
             @BilinearForm
-            def m(u, v, w, sf=sf):
+            def m(u, v, w, sf=sf, memo=memo):
                 ex = ctx.extra(w, sf.basis)
                 tot = 0.0
                 for i in idx:
                     vi = _val(v, i[0] if i else 0, sc)
                     for k, C in sf.cM.items():
                         if _nz(C[i]):
-                            tot = tot + _ev(C[i], w, 0.0, None, ex) * _val(u, k[1], sc) * vi
+                            tot = tot + memo.ev(C[i], w, 0.0, None, ex) * _val(u, k[1], sc) * vi
                 return tot
 
             Ms = m.assemble(sf.basis)
@@ -401,20 +445,23 @@ class Assembler:
         sc, idx, ctx = self.scalar, self.idx, self.ctx
         L = np.zeros(self.basis.N)
         for sf in (self.subs if only in (None, "vol") else []):
+            memo = _Memo()
+
             @LinearForm
-            def l(v, w, sf=sf):
+            def l(v, w, sf=sf, memo=memo):
                 ex = ctx.extra(w, sf.basis)
+                E = memo.ev
                 tot = 0.0 * w.x[0]
                 for i in idx:
                     vi = _val(v, i[0] if i else 0, sc)
                     if _nz(sf.c0[i]):
-                        tot = tot + _ev(sf.c0[i], w, t, None, ex) * vi
+                        tot = tot + E(sf.c0[i], w, t, None, ex) * vi
                 for s, F0, FC in sf.divs:
-                    sv = s if isinstance(s, float) else _ev(s, w, t, None, ex)
+                    sv = s if isinstance(s, float) else E(s, w, t, None, ex)
                     for i in idx:
                         for j in range(3):
                             if _nz(F0[i + (j,)]):
-                                tot = tot - sv * _ev(F0[i + (j,)], w, t, None, ex) * _grad(v, i[0] if i else 0, j, sc)
+                                tot = tot - sv * E(F0[i + (j,)], w, t, None, ex) * _grad(v, i[0] if i else 0, j, sc)
                 return tot
 
             L = L + l.assemble(sf.basis)
@@ -466,6 +513,9 @@ class Assembler:
                     vals = np.broadcast_to(f(x[0], x[1], x[2], t, 0, 0, 0), (len(d),)).astype(float)
                 D_all.append(d)
                 X_all.append(vals)
+        if len(self.inactive):
+            D_all.insert(0, self.inactive)
+            X_all.insert(0, np.zeros(len(self.inactive)))
         if not D_all:
             return np.zeros(0, dtype=np.int64), np.zeros(0)
         D = np.concatenate(D_all)
@@ -706,14 +756,28 @@ def solve(P: Problem) -> Solution:
 
 # ---------------------------------------------------------------- post-processing
 
-def surface(mesh, skip=None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def surface(mesh, skip=None, tets=None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(vertex ids into mesh.p, triangles in local numbering (outward), facet ids).
-    `skip`: facets that are boundary only because an interface was split."""
-    bf = mesh.boundary_facets()
+    `skip`: facets that are boundary only because an interface was split.
+    `tets`: only the surface of these tets (a field living on some parts)."""
+    if tets is not None and len(tets) < mesh.nelements:
+        act = np.zeros(mesh.nelements, dtype=bool)
+        act[tets] = True
+        f2t = mesh.f2t
+        a0 = act[f2t[0]]
+        a1 = np.where(f2t[1] >= 0, act[np.maximum(f2t[1], 0)], False)
+        bf = np.nonzero(a0 ^ a1)[0]
+        # orient by the active owner: put it first
+        f2t = f2t.copy()
+        swap = ~a0 & a1
+        f2t[0, swap] = f2t[1, swap]
+    else:
+        bf = mesh.boundary_facets()
+        f2t = mesh.f2t
     if skip is not None and len(skip):
         bf = np.setdiff1d(bf, skip)
     tri = mesh.facets[:, bf].T.copy()
-    t2 = mesh.f2t[0, bf]
+    t2 = f2t[0, bf]
     p = mesh.p
     a, b, c = p[:, tri[:, 0]], p[:, tri[:, 1]], p[:, tri[:, 2]]
     nrm = np.cross((b - a).T, (c - a).T)
