@@ -954,6 +954,25 @@ its citation.
 - **Species-only files.** A file such as `nasa_gas.yaml` named as a mixture
   mechanism is a validation error that says so.
 
+## 29. What-if solves with parameter overrides (CR-ba-5, 2026-11-23)
+
+`study.solve {id, overrides: {<project param>: <value>, ...}}` solves the
+study as if those project parameters had those values.
+- **Nothing is committed**: no change to the document, revision, history or
+  autosave. Geometry is rebuilt on a copy, inside the solve child.
+- The result is returned as normal. It carries
+  `overrides: {...}` and `what_if: true`, and is stored under a scratch
+  result id (`<study>~whatif-<k>`), never as the study's own result.
+  `study.result {id: <scratch id>}` reads it.
+- Scratch results are dropped when the project changes or on
+  `study.delete` of the parent.
+- Locks do not apply, because nothing in the model changes. The result says
+  which locked parameters were overridden.
+- `agent.sweep` may then sweep project parameters (box size, wall
+  thickness) through overrides. `requirements.eval` may accept the same
+  `overrides` for geometry requirements, giving the agent layer a real
+  pre-check for proposals.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -994,3 +1013,4 @@ its citation.
 - v0 r35 (2026-11-23): section 27, inside(part), H(curl)/complex direct-only, stated gaps.
 - v0 r36 (2026-11-23): section 28: user mechanism files with citation, licence, size cap and species-count warning (CR-19).
 - v0 r37 (2026-11-23): section 27: non-zero tangential values supported; n x A fixes flux, not wall field.
+- v0 r37 (2026-11-23): section 29, what-if solves via study.solve overrides; requirements.eval overrides (CR-ba-5).
