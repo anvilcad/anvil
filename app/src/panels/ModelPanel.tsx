@@ -288,6 +288,8 @@ function setPath(o: any, k: string, v: string) {
   const arr = [...(o[a] ?? ['0 mm', '0 mm'])]; arr[Number(b)] = v; return { ...o, [a]: arr };
 }
 function opLabel(f: Feature) {
+  if (f.op === 'extrude' && f.mode === 'cut') return 'Cut';
+  if (f.op === 'extrude' && f.mode === 'new_part') return 'New part';
   if (f.op === 'extrude' && f.on) return String(f.distance ?? '').trim().startsWith('-') ? 'Push' : 'Pull';
   return f.op[0].toUpperCase() + f.op.slice(1);
 }
@@ -295,6 +297,12 @@ function summary(f: Feature): string {
   if (f.op === 'sketch') { const s = (f.shapes as any[]) ?? []; return `${s.length} ${s.length === 1 ? 'shape' : 'shapes'} on ${f.plane}`; }
   if (f.op === 'revolve') return `${f.angle ?? '360 deg'} about ${typeof f.axis === 'string' ? f.axis : 'axis'}`;
   if (f.op === 'boolean' && typeof f.tool === 'string') return `${f.mode ?? 'union'} with ${f.tool}`;
+  if (f.op === 'extrude' && (f.direction || f.until || f.through_all || f.draft)) {
+    // contract 23.4 options, in the order a machinist would say them
+    const ext = f.through_all ? 'through all' : f.until ? `up to ${f.until}` : String(f.distance ?? '');
+    const dir = f.direction === 'symmetric' ? 'symmetric' : f.direction === 'both' ? `+ ${f.distance2 ?? '0 mm'} back` : '';
+    return [ext, dir, f.draft ? `draft ${f.draft}` : ''].filter(Boolean).join(', ');
+  }
   if (Array.isArray(f.edges)) return `${f.r ?? f.d ?? ''} on ${f.edges.length} ${f.edges.length === 1 ? 'edge' : 'edges'}`.trim();
   const k = SUMMARY_ORDER.find((x) => f[x] !== undefined);
   if (!k) return '';

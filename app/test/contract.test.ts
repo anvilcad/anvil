@@ -182,3 +182,21 @@ describe('requirements and locks (23.2, mock)', () => {
     agent.close?.();
   });
 });
+
+describe('extrude options (23.4, mock)', () => {
+  const pv = (f: Record<string, unknown>) => c.call<Tessellation>('feature.preview', { part: 'body', feature: { op: 'extrude', on: 'e1.top', ...f } });
+  it('symmetric and both extend around the face', async () => {
+    expect((await pv({ distance: '10 mm', direction: 'symmetric' })).bbox[1][2]).toBeCloseTo(0.125);
+    expect((await pv({ distance: '10 mm', direction: 'both', distance2: '4 mm' })).bbox[1][2]).toBeCloseTo(0.13);
+  });
+  it('cut takes a positive depth into the face', async () => {
+    expect((await pv({ distance: '20 mm', mode: 'cut' })).bbox[1][2]).toBeCloseTo(0.1);
+  });
+  it('up to a face that is not parallel is an error', async () => {
+    await expect(pv({ until: 'e1.side' })).rejects.toThrow(/parallel|planar/);
+  });
+  it('refuses what the mock cannot build instead of approximating', async () => {
+    await expect(pv({ distance: '5 mm', draft: '3 deg' })).rejects.toMatchObject({ kind: 'not_supported' });
+    await expect(pv({ through_all: true, mode: 'cut' })).rejects.toMatchObject({ kind: 'not_supported' });
+  });
+});

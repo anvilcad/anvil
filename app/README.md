@@ -99,6 +99,12 @@ Interactions:
   rows locks them against agent connections; the engine refuses those edits
   with kind `locked`, the app raises a toast when an agent run hits one, and
   proposal cards that would change a locked item say so before Apply.
+- **Extrude options** (contract 23.4): "Options" beside the pull box opens
+  direction (one side, both with a second distance, symmetric), extent
+  (distance, up to a face you click on the same part, through all), draft,
+  and result (add, cut, new part). The engine previews the exact feature, so
+  a refusal shows before Apply and Apply stays disabled until it is fixed.
+  History names cuts "Cut" and lists the options.
 
 The field heatmap uses viridis because it is perceptually uniform and reads
 under the common colour-vision deficiencies. The accent is "layout-dye blue",
@@ -178,8 +184,12 @@ Other limits:
 - Material colours are matched on names; an unfamiliar material is drawn
   neutral grey until it gets a colour of its own.
 - **Requirements and locks run on the mock only** (2026-11-23): the engine
-  has neither yet. `locks.set {target, locked}` / `locks.list` and the
-  `requirements.eval` reply `{status: [{id, status, value?, detail?}]}` are
-  this app's proposals (CR-16); the contract names the document fields and
-  `requirements.*` but not these shapes. The mock evaluates only
-  `volume(<part>) <op> <number> <unit>` and reports anything else as not run.
+  has neither yet (contract r29 pins the shapes the app uses). The mock
+  evaluates only `volume(<part>) <op> <number> <unit>` and reports anything
+  else as not run.
+- **Extrude options run on the mock only** (2026-11-23). The mock builds
+  direction, up-to-face (parallel faces of the same part) and add/cut, and
+  refuses draft, through all and new part rather than faking them. "Up to
+  face" accepts only faces of the extruded part, because a face ref names a
+  face within one part. Sweep and loft have no UI yet; they wait on the
+  engine.

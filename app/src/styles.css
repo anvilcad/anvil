@@ -476,3 +476,17 @@ button.part-swatch { border: 0; padding: 0; }
 .lock-btn.is-locked, .lock-btn.is-inherited { opacity: 1; color: #f0c674; }
 .param:hover .lock-btn, .part-head-row:hover .lock-btn, .feat-row:hover .lock-btn, .lock-btn:focus-visible { opacity: 1; }
 .proposal-locked { display: flex; gap: 6px; align-items: flex-start; color: #f0c674; font-size: 13px; margin: 6px 0; }
+
+/* extrude options */
+.pull-opts-btn { margin-left: 6px; font-size: 12px; padding: 2px 8px; white-space: nowrap; }
+.pull-opts-btn.is-set { color: #9bbcff; }
+.pull-opts { margin-top: 6px; background: var(--panel-solid); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; min-width: 300px; }
+.pull-row { display: flex; align-items: center; gap: 8px; }
+.pull-k { width: 70px; color: var(--muted); font-size: 12.5px; flex: none; }
+.pull-in { width: 60px; background: transparent; border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--text); padding: 2px 6px; text-align: right; font: inherit; font-size: 13px; }
+.pull-u { color: var(--faint); font-size: 12.5px; }
+.pull-ref { font: 12px var(--mono, ui-monospace, monospace); color: #9bbcff; }
+.pull-err { color: #ff9b9e; font-size: 12.5px; margin: 0; max-width: 320px; }
+.pull-opts-anchor { transform: translate(28px, -50%); }
+.pull-opts { width: max-content; }
+.pull-opts .seg button { white-space: nowrap; }

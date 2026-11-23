@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
-import type { Tessellation } from '../rpc/types';
-import { useStore, selectFace, addFeature, measurePick, requestPreview } from '../state/store';
+import type { Tessellation, Pick } from '../rpc/types';
+import { useStore, selectFace, addFeature, measurePick, requestPreview, rpc, toast } from '../state/store';
 import { partGeometry, edgeGeometry, faceTriangles, geometryFromTriangles, centroid, extrudePreview } from './meshes';
 import { palette } from '../theme';
 import { useClipPlanes, useCutPlane, isClipped } from './clip';
@@ -120,6 +120,8 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
           const f = faceOf(e);
           if (f === null) return;
           e.stopPropagation();
+          const hook = useStore.getState().facePickHook;
+          if (hook) { void rpc<Pick>('geometry.pick', { part, face_index: f }).then(hook).catch((err) => toast(String(err.message ?? err), 'error')); return; }
           useStore.setState({ edgeSel: null });
           void selectFace({ part, face_index: f });
         }}
@@ -191,24 +193,30 @@ function PushPull({ tess, face }: { tess: Tessellation; face: number }) {
   const [d, setD] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [typed, setTyped] = useState<string | null>(null);
+  const [opts, setOpts] = useState<PullOpts>(DEFAULT_PULL);
+  const [optsOpen, setOptsOpen] = useState(false);
+  const plain = isPlainPull(opts);
+  const feature = (dist: number) => pullFeature(pick!.ref, dist, opts);
   // instant client ghost of a straight prism; the engine preview (when available) replaces it with the real result
   const enginePv = useStore((s) => s.preview.supported && s.preview.part === tess.part && !!s.preview.tess);
-  const preview = useMemo(() => (Math.abs(d) > 1e-6 && !enginePv ? extrudePreview(tris, n, d) : null), [tris, n, d, enginePv]);
+  const preview = useMemo(() => (Math.abs(d) > 1e-6 && !enginePv && plain ? extrudePreview(tris, n, d) : null), [tris, n, d, enginePv, plain]);
+  const needsDistance = opts.extent === 'distance';
   useEffect(() => {
-    if (!pick || Math.abs(d) < 0.01) { requestPreview(tess.part, null); return; }
-    requestPreview(tess.part, { op: 'extrude', on: pick.ref, distance: `${Number(d.toFixed(3))} mm` });
-  }, [d, pick?.ref, tess.part]);
+    if (!pick || (needsDistance && Math.abs(d) < 0.01) || (opts.extent === 'until' && !opts.until)) { requestPreview(tess.part, null); return; }
+    requestPreview(tess.part, feature(d));
+  }, [d, pick?.ref, tess.part, opts]);
+  const pvError = useStore((s) => (s.preview.part === tess.part ? s.preview.error : undefined));
   useEffect(() => () => requestPreview(tess.part, null), [tess.part]);
   const quat = useMemo(() => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n), [n]);
   const size = useMemo(() => { const b = new THREE.Box3().setFromArray(tris); return Math.max(6, Math.min(30, b.getSize(new THREE.Vector3()).length() * 0.35)); }, [tris]);
   const anchor = useRef<THREE.Vector3 | null>(null);
 
   const commit = async (dist: number) => {
-    if (!pick || Math.abs(dist) < 0.01) { setD(0); return; }
-    const distance = `${Number(dist.toFixed(3))} mm`;
-    await addFeature(tess.part, { op: 'extrude', on: pick.ref, distance });
+    if (!pick || (needsDistance && Math.abs(dist) < 0.01) || (opts.extent === 'until' && !opts.until)) { setD(0); return; }
+    await addFeature(tess.part, feature(dist));
     setD(0);
   };
+  useEffect(() => () => { if (useStore.getState().facePickHook) useStore.setState({ facePickHook: null }); }, []);
 
   const distanceAt = (ev: PointerEvent) => {
     const rect = gl.domElement.getBoundingClientRect();
@@ -276,9 +284,73 @@ function PushPull({ tess, face }: { tess: Tessellation; face: number }) {
             onKeyDown={(ev) => { if (ev.key === 'Escape') { setTyped(null); setD(0); (ev.target as HTMLInputElement).blur(); } }}
           />
           <span>mm</span>
+          <button type="button" className={`ghost-btn pull-opts-btn ${!plain ? 'is-set' : ''}`} onClick={() => setOptsOpen(!optsOpen)} title="Both sides, up to a face, through all, draft, cut or new part">{plain ? 'Options' : pullSummary(opts)}</button>
         </form>
       </Html>
+      {/* anchored at the face, not the arrow tip, so it stays put while the distance changes */}
+      {optsOpen && (
+        <Html position={c} zIndexRange={[3, 0]} className="pull-opts-anchor">
+          <PullOptions part={tess.part} opts={opts} setOpts={setOpts} onApply={() => void commit(d)} error={pvError} />
+        </Html>
+      )}
     </group>
+  );
+}
+
+// ---------- extrude options (contract 23.4) ----------
+interface PullOpts { direction: 'one' | 'both' | 'symmetric'; d2: string; extent: 'distance' | 'until' | 'through'; until: string | null; draft: string; mode: 'add' | 'cut' | 'new_part' }
+const DEFAULT_PULL: PullOpts = { direction: 'one', d2: '', extent: 'distance', until: null, draft: '', mode: 'add' };
+const isPlainPull = (o: PullOpts) => o.direction === 'one' && o.extent === 'distance' && !parseFloat(o.draft) && o.mode === 'add';
+const mm = (x: number) => `${Number(x.toFixed(3))} mm`;
+export function pullFeature(on: string, dist: number, o: PullOpts): Record<string, unknown> {
+  const f: Record<string, unknown> = { op: 'extrude', on };
+  if (o.extent === 'distance') f.distance = mm(dist);
+  if (o.extent === 'until' && o.until) f.until = o.until;
+  if (o.extent === 'through') f.through_all = true;
+  if (o.direction !== 'one') f.direction = o.direction;
+  if (o.direction === 'both') f.distance2 = mm(parseFloat(o.d2) || 0);
+  if (parseFloat(o.draft)) f.draft = `${parseFloat(o.draft)} deg`;
+  if (o.mode !== 'add') f.mode = o.mode;
+  return f;
+}
+function pullSummary(o: PullOpts) {
+  return [o.direction !== 'one' && o.direction, o.extent === 'until' && 'up to face', o.extent === 'through' && 'through all', parseFloat(o.draft) && `draft ${parseFloat(o.draft)}°`, o.mode !== 'add' && (o.mode === 'cut' ? 'cut' : 'new part')].filter(Boolean).join(', ');
+}
+
+function PullOptions({ part, opts, setOpts, onApply, error }: { part: string; opts: PullOpts; setOpts: (o: PullOpts) => void; onApply: () => void; error?: string }) {
+  const set = (p: Partial<PullOpts>) => setOpts({ ...opts, ...p });
+  const picking = useStore((s) => !!s.facePickHook);
+  // `until` is a face ref of this part (refs are per part); a face of another part would be misread
+  const pickUntil = () => useStore.setState({ facePickHook: (p) => {
+    useStore.setState({ facePickHook: null });
+    if (p.part !== part) { toast(`Pick a face of ${part}: "up to face" takes a face of the part being extruded, and that one is on ${p.part}.`, 'error'); return; }
+    setOpts({ ...opts, extent: 'until', until: p.ref });
+  } });
+  const Seg = <K extends keyof PullOpts>({ k, items }: { k: K; items: [PullOpts[K], string, string][] }) => (
+    <span className="seg seg-sm">{items.map(([v, label, title]) => <button type="button" key={String(v)} className={opts[k] === v ? 'is-on' : ''} title={title} onClick={() => set({ [k]: v } as Partial<PullOpts>)}>{label}</button>)}</span>
+  );
+  return (
+    <div className="pull-opts" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="pull-row"><span className="pull-k">Direction</span>
+        <Seg k="direction" items={[['one', 'One side', 'Along the face normal'], ['both', 'Both', 'Two distances, one each way'], ['symmetric', 'Symmetric', 'Half the distance each way']]} />
+      </div>
+      {opts.direction === 'both' && <div className="pull-row"><span className="pull-k">Other side</span><input className="pull-in" value={opts.d2} onChange={(e) => set({ d2: e.target.value })} placeholder="0" aria-label="Distance on the other side, mm" /><span className="pull-u">mm</span></div>}
+      <div className="pull-row"><span className="pull-k">Extent</span>
+        <Seg k="extent" items={[['distance', 'Distance', 'The typed or dragged distance'], ['until', 'Up to face', 'Stop at a face you click'], ['through', 'Through all', 'Through the whole part (for cuts)']]} />
+      </div>
+      {opts.extent === 'until' && (
+        <div className="pull-row"><span className="pull-k">Face</span>
+          {opts.until ? <code className="pull-ref">{opts.until}</code> : <span className="muted">none yet</span>}
+          <button type="button" className={`ghost-btn ${picking ? 'is-on' : ''}`} onClick={pickUntil}>{picking ? 'Click a face…' : opts.until ? 'Pick another' : 'Pick a face'}</button>
+        </div>
+      )}
+      <div className="pull-row"><span className="pull-k">Draft</span><input className="pull-in" value={opts.draft} onChange={(e) => set({ draft: e.target.value })} placeholder="0" aria-label="Draft angle in degrees" /><span className="pull-u">°</span></div>
+      <div className="pull-row"><span className="pull-k">Result</span>
+        <Seg k="mode" items={[['add', 'Add', 'Join to this part'], ['cut', 'Cut', 'Remove from this part'], ['new_part', 'New part', 'Make a separate part']]} />
+      </div>
+      {error && <p className="pull-err" title={error}>{error.length > 140 ? `${error.slice(0, 140)}…` : error}</p>}
+      <div className="pull-row"><button type="button" className="solid-btn" onClick={onApply} disabled={!!error} title={error ? 'The engine refuses this; change the options first' : undefined}>Apply</button><button type="button" className="ghost-btn" onClick={() => setOpts(DEFAULT_PULL)}>Reset</button></div>
+    </div>
   );
 }
 

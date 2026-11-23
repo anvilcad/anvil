@@ -205,7 +205,27 @@ export function rebuild(part, params, upto) {
         const { profiles, wires } = sketchProfiles(feat.shapes || [], params);
         sketches.set(feat.id, { id: feat.id, frame, profiles, wires });
       } else if (feat.op === 'extrude') {
-        const d = length(feat.distance, params);
+        // contract 23.4 options. The mock does direction, up-to-face and add/cut
+        // by sign; anything it cannot build it refuses rather than approximates.
+        if (feat.draft) throw new GeomError('mock: draft is not supported', 'not_supported');
+        if (feat.through_all) throw new GeomError('mock: through_all is not supported', 'not_supported');
+        if (feat.mode === 'new_part') throw new GeomError('mock: mode "new_part" is not supported', 'not_supported');
+        let d;
+        if (feat.until) {
+          const src = feat.on && faceIndex().get(feat.on), dst = faceIndex().get(feat.until);
+          if (!src?.frame || !dst?.frame) throw new GeomError(`extrude until: "${feat.until}" is not a planar face the mock knows`, 'not_supported');
+          const n = src.frame.n ?? src.frame.normal;
+          const dn = dst.frame.n ?? dst.frame.normal;
+          if (Math.abs(Math.abs(v.dot(n, dn)) - 1) > 1e-6) throw new GeomError(`extrude until: "${feat.until}" is not parallel to "${feat.on}"`, 'geometry');
+          d = v.dot(v.sub(dst.frame.origin, src.frame.origin), n);
+        } else d = length(feat.distance, params);
+        if (feat.mode === 'cut') d = -Math.abs(d);
+        const dir = feat.direction ?? 'one';
+        if (dir !== 'one' && (feat.mode === 'cut' || d < 0)) throw new GeomError('mock: both/symmetric only for adding material', 'not_supported');
+        // both/symmetric: start below the face by `back`, total height d + back
+        const back = dir === 'symmetric' ? d / 2 : dir === 'both' ? length(feat.distance2 ?? '0 mm', params) : 0;
+        if (dir === 'symmetric') d = d / 2;
+        const shift = (fr) => (back ? { ...fr, origin: v.add(fr.origin, v.mul(fr.n, -back)) } : fr);
         if (feat.sketch) {
           const sk = sketches.get(feat.sketch);
           if (!sk) throw new GeomError(`extrude: sketch "${feat.sketch}" not found before ${feat.id}`);
@@ -214,8 +234,8 @@ export function rebuild(part, params, upto) {
           which.forEach((k, j) => {
             const p = sk.profiles[k];
             if (!p) throw new GeomError(`extrude: sketch "${feat.sketch}" has no profile ${k}`);
-            const frame = d >= 0 ? sk.frame : { origin: v.add(sk.frame.origin, v.mul(sk.frame.n, d)), x: sk.frame.x, n: sk.frame.n };
-            prisms.push({ ref: j === 0 ? feat.id : `${feat.id}[${j}]`, frame, profile: p, h: Math.abs(d), feature: feat.id });
+            const frame = d >= 0 ? shift(sk.frame) : { origin: v.add(sk.frame.origin, v.mul(sk.frame.n, d)), x: sk.frame.x, n: sk.frame.n };
+            prisms.push({ ref: j === 0 ? feat.id : `${feat.id}[${j}]`, frame, profile: p, h: Math.abs(d) + back, feature: feat.id });
             consumed.add(`${feat.sketch}:${k}`);
           });
         } else if (feat.on) {
@@ -224,7 +244,7 @@ export function rebuild(part, params, upto) {
           if (!fc.frame) throw new GeomError(`push/pull on a ${fc.surface} face is not supported by the mock`, 'not_supported');
           if (fc.sketch) {
             const sk = sketches.get(fc.sketch);
-            prisms.push({ ref: feat.id, frame: sk.frame, profile: fc.profile, h: Math.abs(d), feature: feat.id, ...(d < 0 ? { frame: { ...sk.frame, origin: v.add(sk.frame.origin, v.mul(sk.frame.n, d)) } } : {}) });
+            prisms.push({ ref: feat.id, frame: shift(sk.frame), profile: fc.profile, h: Math.abs(d) + back, feature: feat.id, ...(d < 0 ? { frame: { ...sk.frame, origin: v.add(sk.frame.origin, v.mul(sk.frame.n, d)) } } : {}) });
             consumed.add(`${fc.sketch}:${fc.profileIndex}`);
           } else if (d >= 0) {
             let profile = fc.profile;
@@ -232,7 +252,7 @@ export function rebuild(part, params, upto) {
               // bottom cap: its frame normal points away from the prism; mirror the profile so it stays CCW about that normal
               profile = profile.kind === 'circle' ? { kind: 'circle', c: [profile.c[0], -profile.c[1]], r: profile.r } : { kind: 'poly', pts: ccw(profile.pts.map(([a, b]) => [a, -b])) };
             }
-            prisms.push({ ref: feat.id, frame: frameFromFace(fc), profile, h: d, feature: feat.id });
+            prisms.push({ ref: feat.id, frame: shift(frameFromFace(fc)), profile, h: d + back, feature: feat.id });
           } else {
             // Negative push on a prism's top cap: shorten that prism. Anything else would need booleans.
             const m = /^(.*)\.top$/.exec(feat.on);
