@@ -47,6 +47,27 @@ Interactions:
   samples) and a deformed shape with a scale factor (auto: largest
   displacement drawn as 5% of the part size). Expanded results plot every
   probe over time, and every scalar that carries a `series`.
+- **Ask and proposals**: a question runs `agent.ask` on `anvil serve`; while it
+  works, a chip in the Ask input shows the step count and Stop. The answer
+  opens in the right-hand drawer (never over the model), split into its
+  sections, markdown tables rendered. Proposals from the agent become cards
+  that say in plain words what they would change ("nozzle.base: insulated ->
+  held at T_air"), raw ops behind Details. Apply runs calls in order (stops at
+  the first failure and says which), or study.get -> RFC 6902 patch ->
+  study.put -> study.validate; then every study is re-validated and the
+  outcome shows on the card. Research cards start `agent.research`. Dismiss
+  logs `agent.reject`.
+- **Materials**: click a part's material to search the materials DB, read
+  each property with its conditions and source, assign it
+  (`part.set_material`), or research it: the question names the properties
+  other materials of the same kind have and this one lacks.
+- **Undo/redo**: engine-side history (`history.undo/redo`), buttons top-left
+  whose tooltips name the step and who made it, Ctrl+Z / Ctrl+Shift+Z.
+- **Files**: the project name opens New / Open / Save / Save as (native
+  dialogs, Ctrl+N/O/S/Shift+S); unsaved changes show as a dot and in the
+  window title, and replacing an unsaved project asks Save / Don't save /
+  Cancel. The engine opens the path, so app and engine must share a machine
+  (they do under `anvil desktop`).
 - **Agents drive it**: `ui.camera` (position/target/up or `fit` a part or
   region), `ui.highlight` (faces or regions, colour, label, clear), `ui.select`,
   `ui.show_result`. The UI sends `ui.report` (selection + camera, metres) on change.
@@ -110,6 +131,9 @@ Other limits:
 - Sections of parts without a field are not capped: the cut shows the part's
   inner surface, not a solid face.
 - Arrows are sampled on the surface mesh only, not through the volume.
-- Undo/redo is not implemented yet in the UI (engine history landed in r13).
+- `ANVIL_INJECT_ASK=file.json` (dev only) loads a recorded agent answer, shown
+  as "[recorded, dev fixture]", to exercise proposal cards without a live run.
+- Research runs cannot be scoped to a private engine: the agent service talks
+  to the engine it was started with.
 - The mock's kernel has no booleans: a pull draws an overlapping prism, and a
   push only works on a prism's top cap. These are mock limits, not app ones.

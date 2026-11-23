@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Feature, Value } from '../rpc/types';
-import { useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc } from '../state/store';
+import { isDirtyState, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc } from '../state/store';
 import { Icon } from './Icon';
 import { MaterialPicker } from './MaterialPicker';
 
@@ -12,12 +12,28 @@ export function ModelPanel() {
   const project = useStore((s) => s.project);
   const activePart = useStore((s) => s.activePart);
   const [newPart, setNewPart] = useState(false);
-  const dirty = useStore((s) => s.revision !== null && s.revision !== s.savedRevision);
+  const dirty = useStore(isDirtyState);
+  const path = useStore((s) => s.projectPath);
+  const [menu, setMenu] = useState(false);
+  useEffect(() => { (window as any).anvil?.setTitle?.(`${dirty ? '● ' : ''}${project?.name ?? 'anvil'} - anvil`); }, [dirty, project?.name]);
   if (!project) return <aside className="sheet"><p className="empty">Waiting for the engine…</p></aside>;
   return (
     <aside className="sheet" aria-label="Model">
       <header className="sheet-head">
-        <h1>{project.name}{dirty && <span className="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes" />}</h1>
+        <div className="proj-row">
+          <button className="proj-name" onClick={() => setMenu(!menu)} aria-haspopup="menu" aria-expanded={menu} title={path ?? 'Not saved yet'}>
+            <h1>{project.name}{dirty && <span className="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes" />}</h1>
+          </button>
+          {menu && (
+            <div className="popover proj-menu" role="menu" onMouseLeave={() => setMenu(false)}>
+              <button role="menuitem" onClick={() => { setMenu(false); void newProject(); }}>New<kbd>Ctrl+N</kbd></button>
+              <button role="menuitem" onClick={() => { setMenu(false); void openProject(); }}>Open…<kbd>Ctrl+O</kbd></button>
+              <button role="menuitem" onClick={() => { setMenu(false); void saveProject(); }}>Save<kbd>Ctrl+S</kbd></button>
+              <button role="menuitem" onClick={() => { setMenu(false); void saveProject(true); }}>Save as…<kbd>Ctrl+Shift+S</kbd></button>
+              <p className="popover-note">{path ? path : 'Not saved yet'}</p>
+            </div>
+          )}
+        </div>
       </header>
       <section className="sheet-section">
         <h2>Parameters</h2>

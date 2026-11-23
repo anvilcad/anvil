@@ -92,7 +92,7 @@ export function ResultsPanel() {
         </div>
       </div>
       {field && <SectionBar blob={field.blob} />}
-      {stale && <p className="results-line stale">The model changed since this was solved. Solve again to update it.</p>}
+      {stale && result && <p className="results-line stale">The model changed since this was solved. Solve again to update it.</p>}
     </section>
   );
 }

@@ -3,6 +3,7 @@ import { rpc, useStore, askStart, askAppend, askStep, applyProposal, dismissProp
 import { ask, research, agentCall, type AskEvent } from '../ask/transport';
 import { Icon } from './Icon';
 import { describeStudyOp, describeCall } from '../lib/describe';
+import { Markdown } from '../lib/markdown';
 
 // The agent's final reply uses fixed section keywords (agent/README): ANSWER,
 // STUDY, CHECKS, ASSUMPTIONS, SOURCES, CAVEATS, PROPOSAL. Split on them so the
@@ -99,8 +100,8 @@ export function AskDrawer() {
           <div className="ask-final">
             {sections.map((s, i) => (
               s.key === 'ANSWER' || s.key === ''
-                ? <p key={i} className="ask-answer">{s.body}</p>
-                : <div key={i} className="ask-sec"><span>{LABEL[s.key]}</span><p>{s.body}</p></div>
+                ? <div key={i} className="ask-answer"><Markdown text={s.body} /></div>
+                : <div key={i} className="ask-sec"><span>{LABEL[s.key]}</span><Markdown text={s.body} /></div>
             ))}
           </div>
         )}

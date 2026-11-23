@@ -1,5 +1,5 @@
 // Electron main process. Kept as plain CommonJS so it needs no build step.
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 
@@ -38,6 +38,27 @@ ipcMain.handle('anvil:config', () => ({
   // DEV ONLY: ANVIL_INJECT_ASK=file.json loads a recorded agent answer into the Ask drawer (tests of proposal cards)
   injectAsk: process.env.ANVIL_INJECT_ASK ? JSON.parse(fs.readFileSync(process.env.ANVIL_INJECT_ASK, 'utf8')) : null,
 }));
+
+// Native file dialogs for project new/open/save. Paths go to the engine, which
+// runs on the same machine under `anvil desktop`.
+const FILTERS = [{ name: 'anvil project', extensions: ['anvil.json', 'json'] }];
+ipcMain.handle('anvil:open-dialog', async (e) => {
+  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), { title: 'Open project', filters: FILTERS, properties: ['openFile'] });
+  return r.canceled ? null : r.filePaths[0];
+});
+ipcMain.handle('anvil:save-dialog', async (e, suggested) => {
+  const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender), { title: 'Save project', filters: FILTERS, defaultPath: suggested || 'untitled.anvil.json' });
+  if (r.canceled || !r.filePath) return null;
+  return /\.anvil\.json$/.test(r.filePath) ? r.filePath : r.filePath.replace(/(\.json)?$/, '.anvil.json');
+});
+ipcMain.handle('anvil:confirm-discard', async (e, name) => {
+  const r = await dialog.showMessageBox(BrowserWindow.fromWebContents(e.sender), {
+    type: 'warning', buttons: ['Save', "Don't save", 'Cancel'], defaultId: 0, cancelId: 2,
+    message: `Save changes to ${name}?`, detail: 'Your changes will be lost if you do not save them.',
+  });
+  return ['save', 'discard', 'cancel'][r.response];
+});
+ipcMain.handle('anvil:set-title', (e, title) => { BrowserWindow.fromWebContents(e.sender)?.setTitle(title); });
 
 ipcMain.handle('anvil:capture', async (e, file) => {
   const win = BrowserWindow.fromWebContents(e.sender);

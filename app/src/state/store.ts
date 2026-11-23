@@ -57,6 +57,7 @@ interface State {
   history: { entries: { revision: number; label: string; source?: string }[]; cursor: number } | null;
   revision: number | null;
   savedRevision: number | null;
+  projectPath: string | null;
   askDrawer: boolean;
   section: SectionState | null;
   sectionBlob: { key: string; blob: FieldBlob } | null;
@@ -72,7 +73,7 @@ const initial: State = {
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, activeStudy: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, toasts: [], ask: [],
-  probes: [], resultsDrawer: false, askDrawer: false, history: null, revision: null, savedRevision: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
+  probes: [], resultsDrawer: false, askDrawer: false, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
 export const useStore = create<State>(() => initial);
@@ -113,7 +114,7 @@ export async function connect(url: string) {
 /** project.get returns {document, ...} on the real engine; the bare document is accepted too. */
 async function getProject(): Promise<Project> {
   const r = await rpc<any>('project.get');
-  if (r && r.document) set({ revision: r.revision ?? null, savedRevision: r.saved_revision ?? null });
+  if (r && r.document) set({ revision: r.revision ?? null, savedRevision: r.saved_revision ?? null, projectPath: r.path ?? null });
   return (r && r.document ? r.document : r) as Project;
 }
 /** Engine-side history (contract r13): cursor = number of applied entries. */
@@ -476,4 +477,50 @@ export function dismissProposal(entryId: number, pid: string, reject: (runId: st
   const entry = get().ask.find((a) => a.id === entryId);
   setCard(entryId, pid, { state: 'dismissed' });
   if (entry?.runId) reject(entry.runId, pid);
+}
+
+// ---------- project files (native dialogs via the Electron bridge) ----------
+const bridge = () => (globalThis as any).window?.anvil;
+/**
+ * Unsaved changes: the revision differs from the last saved one. A project
+ * that was never saved (saved_revision null) only counts once it has edits in
+ * its history, so a fresh "New" does not nag.
+ */
+export const isDirtyState = (s: State) => (s.revision === null ? false : s.savedRevision === null ? (s.history?.cursor ?? 0) > 0 : s.revision !== s.savedRevision);
+const isDirty = () => isDirtyState(get());
+/** Before replacing the open project: ask to save unsaved changes. Returns false to abort. */
+async function settleUnsaved(): Promise<boolean> {
+  if (!isDirty()) return true;
+  const b = bridge();
+  if (!b?.confirmDiscard) return true;
+  const choice = await b.confirmDiscard(get().project?.name ?? 'this project');
+  if (choice === 'cancel') return false;
+  if (choice === 'save') return await saveProject();
+  return true;
+}
+function resetView() {
+  set({ selection: null, scrub: {}, result: null, fields: {}, activeField: null, activeStudy: null, study: null, probes: [], section: null, sectionBlob: null, highlights: [], resultsDrawer: false, askDrawer: false });
+}
+export async function newProject() {
+  if (!(await settleUnsaved())) return;
+  try { await rpc('project.new', {}); resetView(); await refreshAll(); toast('New project'); } catch (e) { fail(e, 'new project'); }
+}
+export async function openProject() {
+  if (!(await settleUnsaved())) return;
+  const path = await bridge()?.openDialog?.();
+  if (!path) return;
+  try { await rpc('project.open', { path }); resetView(); await refreshAll(); toast(`Opened ${path.split('/').pop()}`); } catch (e) { fail(e, 'open'); }
+}
+export async function saveProject(as = false): Promise<boolean> {
+  let path = get().projectPath;
+  if (as || !path) {
+    path = await bridge()?.saveDialog?.(path ?? `${get().project?.name ?? 'untitled'}.anvil.json`);
+    if (!path) return false;
+  }
+  try {
+    const r = await rpc<{ path: string }>('project.save', { path });
+    await getProject().then((project) => set({ project }));
+    toast(`Saved ${String(r?.path ?? path).split('/').pop()}`);
+    return true;
+  } catch (e) { fail(e, 'save'); return false; }
 }

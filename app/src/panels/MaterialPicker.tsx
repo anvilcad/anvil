@@ -45,6 +45,19 @@ export function MaterialPicker({ part, current, onClose }: { part: string; curre
     finally { setBusy(false); }
   };
   const research = (question: string) => startRun('research', question);
+  /** Ask for what this material lacks compared with others of its kind in the DB; else ask to check what it has. */
+  const researchMaterial = async (h: Hit) => {
+    // compare against the whole DB, not the filtered search list
+    const all = await rpc<any>('materials.search', { q: '' }).then((r) => (Array.isArray(r) ? r : r?.results ?? []) as Hit[]).catch(() => [] as Hit[]);
+    const peers = all.filter((x) => x.kind === h.kind && x.id !== h.id);
+    const have = new Set(Object.keys((await rpc<Material>('materials.get', { id: h.id }).catch(() => null))?.properties ?? {}));
+    const others = await Promise.all(peers.map((x) => rpc<Material>('materials.get', { id: x.id }).catch(() => null)));
+    const missing = [...new Set(others.flatMap((m) => Object.keys(m?.properties ?? {})))].filter((k) => !have.has(k)).sort();
+    const name = `${h.name ?? h.id} (${h.id})`;
+    research(missing.length
+      ? `Find cited values for ${missing.join(', ')} of ${name}; it already has ${[...have].sort().join(', ') || 'nothing'}. State the conditions (temperature, surface finish) each value applies to.`
+      : `Check the cited properties of ${name} (${[...have].sort().join(', ')}) against primary sources and report any that disagree.`);
+  };
 
   return (
     <div ref={root} className="matpick" role="dialog" aria-label={`Material for ${part}`}>
@@ -65,7 +78,7 @@ export function MaterialPicker({ part, current, onClose }: { part: string; curre
               <div className="matpick-detail" ref={detailRef}>
                 <div className="proposal-actions">
                   {h.id !== current && <button className="solid-btn" disabled={busy} onClick={() => void assign(h.id)}>Use for {part}</button>}
-                  <button className="ghost-btn" onClick={() => research(`Find cited thermal and mechanical properties (k, cp, rho, E, nu, alpha) for ${h.name ?? h.id} (${h.id}); fill gaps and check the existing values.`)}>Research this material</button>
+                  <button className="ghost-btn" onClick={() => void researchMaterial(h)}>Research this material</button>
                 </div>
                 {!mat || mat.id !== h.id ? <p className="muted">Loading…</p> : (
                   <>

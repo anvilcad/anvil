@@ -6,7 +6,7 @@ import { ResultsPanel, ResultsDrawer } from './panels/ResultsPanel';
 import { AskBox, AskDrawer } from './panels/AskBox';
 import { fmtQty } from './lib/format';
 import { Icon } from './panels/Icon';
-import { undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
+import { newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
 
 export function App() {
   useKeys();
@@ -62,6 +62,11 @@ function HistoryButtons() {
 function useKeys() {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && ['s', 'S', 'o', 'n'].includes(e.key)) {
+        e.preventDefault();
+        if (e.key === 'o') void openProject(); else if (e.key === 'n') void newProject(); else void saveProject(e.shiftKey);
+        return;
+      }
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
       const s = useStore.getState();
