@@ -280,7 +280,7 @@ export function ResultsDrawer() {
             <span>{result.status === 'error' ? (errText || 'no error detail from the engine') : 'Treat these numbers as unverified.'}</span>
           </div>
         )}
-        {(result.warnings ?? []).map((w, i) => <p key={i} className="results-line warn-line">{w}</p>)}
+        {(result.warnings ?? []).map((w, i) => <p key={i} className="results-line warn-line">{typeof w === 'string' ? w : `${w.where ? `${w.where}: ` : ''}${w.message}`}</p>)}
         <section className="sheet-section flush">
           <h2>Checks</h2>
           <ul className="check-list">

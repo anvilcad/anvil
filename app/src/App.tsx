@@ -3,6 +3,7 @@ import { mark } from './lib/timing';
 import { Viewport } from './viewport/Viewport';
 import { useView, toggleXray, toggleCut, toggleIsolate } from './state/view';
 import { CutBar } from './panels/CutBar';
+import { Boundary } from './panels/Boundary';
 import { EmptyStart } from './panels/EmptyStart';
 import { MarkupBar } from './panels/MarkupBar';
 import { useMarkup, toggleMarkup, setMarkTool } from './state/markup';
@@ -39,8 +40,8 @@ export function App() {
       <EmptyStart />
       {sheetOpen && <Suspense fallback={null}><KeySheet /></Suspense>}
       <MarkupBar />
-      {askDrawer ? <AskDrawer /> : drawer ? <ResultsDrawer /> : <ModelPanel />}
-      <ResultsPanel />
+      <Boundary name={askDrawer ? 'answer' : drawer ? 'result details' : 'model panel'}>{askDrawer ? <AskDrawer /> : drawer ? <ResultsDrawer /> : <ModelPanel />}</Boundary>
+      <Boundary name="results bar"><ResultsPanel /></Boundary>
       <AskBox />
       <HistoryButtons />
       <div className={`conn conn-${status}`} title={client?.url}>

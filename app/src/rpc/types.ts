@@ -46,7 +46,8 @@ export interface Result {
   fields: Record<string, FieldInfo>;
   checks: Check[];
   error?: string | { kind?: string; message?: string };
-  warnings?: string[];
+  /** strings in early engines; {where, message} since validate-style warnings reached results */
+  warnings?: (string | { where?: string; message: string })[];
   stale?: boolean;
   resources?: Resources;
   coupling?: CouplingReport[];
