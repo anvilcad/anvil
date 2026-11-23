@@ -512,7 +512,10 @@
     "units"
    ],
    "pde": true,
-   "note": "Uniaxial J2 with linear hardening: strain 3e-3, yield strain 215/193000 = 1.114e-3, tangent E*H/(E+H) = 1.979 GPa, stress 218.73 MPa, force 21.87 kN; plastic strain (sigma - sigma_y)/H = 1.866e-3, elongation 0.1866 mm. A fully clamped bottom (instead of a roller) adds a small end effect; the 3% force tolerance covers it. The elongation must come from the engine (e.g. mean plastic strain x length), not the agent's arithmetic."
+   "note": "Uniaxial J2 with linear hardening: strain 3e-3, yield strain 215/193000 = 1.114e-3, tangent E*H/(E+H) = 1.979 GPa, stress 218.73 MPa, force 21.87 kN; plastic strain (sigma - sigma_y)/H = 1.866e-3, elongation 0.1866 mm. A fully clamped bottom (instead of a roller) adds a small end effect; the 3% force tolerance covers it. The elongation must come from the engine (e.g. mean plastic strain x length), not the agent's arithmetic.",
+   "requires_engine": [
+    "plasticity.py"
+   ]
   }
  ]
 }

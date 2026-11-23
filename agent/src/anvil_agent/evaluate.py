@@ -262,6 +262,15 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
     env = {**os.environ, "ANVIL_DATA": str(data)}
     if snap is not None:
         env["PYTHONPATH"] = str(snap / "engine" / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    # A case that needs engine work not at the measured revision measures the engine,
+    # not the agent: skip it and say so (manager, 2026-11-23, uncommitted E4 plasticity).
+    missing = [m for m in case.get("requires_engine") or []
+               if not ((snap or repo_root()) / "engine" / "src" / "anvil_engine" / m).exists()]
+    if missing:
+        log(f"  {case['id']:<14} ENGINE NOT READY (no {', '.join(missing)} at this rev)")
+        return {"id": case["id"], "kind": case["kind"], "question": case["question"],
+                "engine_not_ready": missing, "pass": None, "seconds": 0,
+                "peak_rss_mb": {"engine_mb": 0, "agent_mb": 0, "total_mb": 0}}
     cap_mb = int((case.get("budget") or {}).get("engine_mb") or engine_cap_mb or 0)
     cmd = [str(eng_bin), "serve", "--port", str(port)]
     if cap_mb and shutil.which("systemd-run"):
@@ -616,7 +625,9 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
               "prompt_sha": hashlib.sha256(prompt).hexdigest()[:12], "models": models,
               "rev": engine_at, "engine_cap_mb": engine_cap_mb, "unmeasured_changes": tree_dirty if snap else [],
               "repeat": repeat, "pass_rate": rates, "spread": spread,
-              "passed": sum(bool(r.get("pass")) for r in recs), "total": len(recs),
+              "not_ready": [r["id"] for r in recs if r.get("engine_not_ready")],
+              "passed": sum(bool(r.get("pass")) for r in recs),
+              "total": len([r for r in recs if not r.get("engine_not_ready")]),
               "engine_errors": sum(bool(r.get("engine_error")) for r in recs),
               "cost_usd": round(sum(r.get("cost_usd") or 0 for r in recs), 2),
               "peak_rss_mb_max": max((r.get("peak_rss_mb") or {}).get("total_mb", 0)
@@ -638,7 +649,8 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
                 f"{m['match']['value']:.4g} vs {m['expected']:.4g} {m['unit']}"
                 if m.get("match") else f"none vs {m['expected']:.4g} {m['unit']}"
                 for m in (r.get("detail") or {}).get("expect") or [])
-            res = "PASS" if r.get("pass") else ("ENGINE" if r.get("engine_error") else "FAIL")
+            res = "PASS" if r.get("pass") else ("ENGINE" if r.get("engine_error") else
+                                                 "NOTRDY" if r.get("engine_not_ready") else "FAIL")
             print(f"{r['id']:<14} {r['kind']:<9} {res:<6} "
                   f"{marks}  {vals or r.get('error', '')}")
         if repeat > 1:
