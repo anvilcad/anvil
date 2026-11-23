@@ -40,6 +40,12 @@ def _ck2yaml(root: Path, chem: bytes, thermo: bytes | None, transport: bytes | N
     tool = root / "engine" / ".venv" / "bin" / "ck2yaml"
     if not tool.exists():
         raise MechanismError("Chemkin input needs Cantera's ck2yaml, which is not installed")
+    # Strip a UTF-8 byte-order mark: ck2yaml rejects it, and USC Mech II's
+    # thermdat.txt (a widely mirrored copy) starts with one.
+    bom = b"\xef\xbb\xbf"
+    chem = chem.removeprefix(bom)
+    thermo = thermo.removeprefix(bom) if thermo else thermo
+    transport = transport.removeprefix(bom) if transport else transport
     with tempfile.TemporaryDirectory(prefix="anvil-ck-") as d:
         dp = Path(d)
         (dp / "chem.inp").write_bytes(chem)

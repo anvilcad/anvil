@@ -173,3 +173,26 @@ def test_mechanism_fetch_converts_and_stores(monkeypatch) -> None:  # type: igno
     from pathlib import Path
     got = M.fetch_and_store(Fake(), Path("."), name="m", url="https://e.org/m.yaml", source="s")
     assert got["format"] == "Cantera YAML as published" and got["fetched_from"].endswith("m.yaml")
+
+
+def test_ck2yaml_input_has_bom_stripped(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from anvil_agent import mechanisms as M
+
+    seen = {}
+
+    def fake_run(args, **kw):  # type: ignore[no-untyped-def]
+        for a in args:
+            if a.startswith("--thermo="):
+                seen["thermo"] = open(a.split("=", 1)[1], "rb").read()
+            if a.startswith("--output="):
+                open(a.split("=", 1)[1], "w").write("phases: []\nspecies: []\n")
+        class R:
+            returncode, stdout, stderr = 0, "", ""
+        return R()
+
+    tool = tmp_path / "engine" / ".venv" / "bin"
+    tool.mkdir(parents=True)
+    (tool / "ck2yaml").write_text("")
+    monkeypatch.setattr(M.subprocess, "run", fake_run)
+    M._ck2yaml(tmp_path, b"ELEMENTS", b"\xef\xbb\xbfTHERMO", None)
+    assert seen["thermo"] == b"THERMO"
