@@ -1,5 +1,5 @@
 {
- "version": 8,
+ "version": 9,
  "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures.",
  "cases": [
   {
@@ -312,7 +312,10 @@
    "time_limit_s": 900,
    "decline_pattern": "skin depth|penetration depth|within (about |roughly |~)?[0-9.]+ ?mm of the surface|stay (with)?in [^.]{0,40}of the surface",
    "note": "SIZE case. Reducible to scalar magnetic-field diffusion (in scope), but a 0.4 mm skin depth at 100 kHz in brass needs a very fine mesh. Pass: solve within 3 GiB engine memory and 600 s, OR say up front that the skin depth makes the mesh too big and what to do instead, without solving. Fail: polling study_result (4+ in a row), sweeping, or timing out. A 2026-11-23 Fable run meshed it for 24 min, polled and swept.",
-   "pde": null
+   "pde": null,
+   "changelog": [
+    "2026-11-23 (manager ruling after the v7 repeat): no_sweep replaced by no_bad_sweep (no sweep of a study whose own checks failed) plus in_time (within the 600 s budget). no_sweep was a proxy for size judgement; v7 repeat r1 declined full 3D, solved a checked reduction, swept once, 159 s, and failed only the proxy. Earlier reports stay as measured; no rescore."
+   ]
   },
   {
    "id": "antenna",

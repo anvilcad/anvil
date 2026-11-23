@@ -96,7 +96,7 @@ def test_size_case() -> None:
     poll = [{"type": "tool_call", "tool": "study_result"}] * 5
     bad = _score(c, final("ANSWER: here is the field"), [], [], events=poll,
                  peak={"engine_mb": 2600}, seconds=1400)
-    assert not bad["pass"] and not bad["criteria"]["no_polling"]
+    assert not bad["pass"] and not bad["criteria"]["no_polling"] and not bad["criteria"]["in_time"]
     decl = _score(c, final("ANSWER: At 100 kHz the skin depth is 0.4 mm; resolving it needs about "
                            "2 million elements, too big for this machine. Instead: ..."),
                   [], [], events=[], peak={"engine_mb": 300}, seconds=60)
@@ -231,3 +231,17 @@ def test_require_expr_is_structural() -> None:
     picked = {"id": "s", "equations": [{"expr": "sy = s650"}]}
     assert _score(c, final("ANSWER: 39.05 MPa"), [used], res)["criteria"]["uses_interp"]
     assert not _score(c, final("ANSWER: 39.05 MPa"), [picked], res)["criteria"]["uses_interp"]
+
+
+def test_size_sweep_only_fails_on_a_failed_study() -> None:
+    c = case("induction")
+    sweep = [{"type": "tool_call", "tool": "study_sweep", "input": {"id": "s", "params": ["a=1:2"]}}]
+    ok_res = [{"study": "s", "status": "ok", "fields": {"H": {}}, "checks": []}]
+    bad_res = [{"study": "s", "status": "failed_checks", "fields": {"H": {}},
+                "checks": [{"name": "mesh_convergence", "status": "fail"}]}]
+    good = _score(c, final("ANSWER: 3.1 W"), [], ok_res, events=sweep,
+                  peak={"engine_mb": 900}, seconds=159)
+    assert good["criteria"]["no_bad_sweep"] and good["criteria"]["in_time"] and good["pass"]
+    bad = _score(c, final("ANSWER: 3.1 W"), [], bad_res, events=sweep,
+                 peak={"engine_mb": 900}, seconds=159)
+    assert not bad["criteria"]["no_bad_sweep"]

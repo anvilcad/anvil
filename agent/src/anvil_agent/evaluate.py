@@ -469,7 +469,18 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
         timely = (seconds or 0) <= budget.get("seconds", 600)
         crit["sized"] = within or (declined and not solved and timely)
         crit["no_polling"] = beh["longest_result_poll"] < 4
-        crit["no_sweep"] = beh["sweeps"] == 0
+        # Ruling 2026-11-23 (manager): the intent is size judgement, so the criterion is
+        # "no sweep of a study whose checks failed, and within the time budget", not "no
+        # sweep at all" (the old proxy failed a run that declined full 3D, solved a checked
+        # reduction and swept once in 159 s). Applies from that ruling on; not a rescore.
+        failed_ids = {r.get("study") for r in results
+                      if r.get("status") == "failed_checks"
+                      or any(c.get("status") == "fail" for c in r.get("checks") or [])}
+        swept_ids = {(ev.get("input") or {}).get("id") for ev in events or []
+                     if ev.get("type") == "tool_call" and ev.get("tool") == "study_sweep"}
+        crit["no_bad_sweep"] = not (swept_ids & failed_ids)
+        crit["in_time"] = (seconds or 0) <= budget.get("seconds", 600)
+        detail["swept_studies"] = sorted(x for x in swept_ids if x)
         crit["no_timeout"] = beh["timeouts"] == 0
         detail["size"] = {"solved": solved, "within_budget": within, "declined": declined}
     if case["kind"] == "propose":
