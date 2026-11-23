@@ -4,7 +4,7 @@ import '@fontsource/barlow/500.css';
 import '@fontsource/barlow/600.css';
 import './styles.css';
 import { App } from './App';
-import { connect, useStore, applyUiCommand } from './state/store';
+import { connect, useStore, applyUiCommand, askStart, askAppend } from './state/store';
 import { setAgentUrl } from './ask/transport';
 
 async function boot() {
@@ -15,6 +15,13 @@ async function boot() {
   await connect(url);
   // dev/test handle: lets a test harness inspect state and replay ui commands
   (window as any).__anvil = { useStore, applyUiCommand };
+  if (cfg?.injectAsk) {
+    // DEV ONLY (ANVIL_INJECT_ASK): a recorded answer, labelled as such in the question line
+    const a = cfg.injectAsk;
+    const id = askStart(`[recorded, dev fixture] ${a.question}`);
+    askAppend(id, { state: 'done', runId: a.run_id, final: a.final?.text ?? '', proposals: (a.final?.proposals ?? []).map((p: any) => ({ p, state: 'open' })) });
+    useStore.setState({ askDrawer: true });
+  }
   createRoot(document.getElementById('root')!).render(<App />);
 }
 void boot();

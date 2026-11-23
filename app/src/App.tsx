@@ -5,7 +5,8 @@ import { ModelPanel } from './panels/ModelPanel';
 import { ResultsPanel, ResultsDrawer } from './panels/ResultsPanel';
 import { AskBox, AskDrawer } from './panels/AskBox';
 import { fmtQty } from './lib/format';
-import { useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
+import { Icon } from './panels/Icon';
+import { undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
 
 export function App() {
   useKeys();
@@ -23,6 +24,7 @@ export function App() {
       {askDrawer ? <AskDrawer /> : drawer ? <ResultsDrawer /> : <ModelPanel />}
       <ResultsPanel />
       <AskBox />
+      <HistoryButtons />
       <div className={`conn conn-${status}`} title={client?.url}>
         <span className="conn-dot" />{status === 'open' ? 'Engine connected' : status === 'connecting' ? 'Connecting to engine…' : `Engine offline · retrying ${client?.url ?? ''}`}
       </div>
@@ -43,6 +45,20 @@ export function App() {
   );
 }
 
+function HistoryButtons() {
+  const h = useStore((s) => s.history);
+  if (!h) return null;
+  const u = h.cursor > 0 ? h.entries[h.cursor - 1] : null;
+  const r = h.cursor < h.entries.length ? h.entries[h.cursor] : null;
+  const who = (e: { source?: string } | null) => (e?.source && e.source !== 'ui' ? ` (by ${e.source})` : '');
+  return (
+    <div className="history-btns">
+      <button className="icon-btn" disabled={!u} onClick={() => void undo()} aria-label={u ? `Undo ${u.label}` : 'Nothing to undo'} title={u ? `Undo: ${u.label}${who(u)}  (Ctrl+Z)` : 'Nothing to undo'}><Icon name="undo" size={16} /></button>
+      <button className="icon-btn" disabled={!r} onClick={() => void redo()} aria-label={r ? `Redo ${r.label}` : 'Nothing to redo'} title={r ? `Redo: ${r.label}${who(r)}  (Ctrl+Shift+Z)` : 'Nothing to redo'}><Icon name="redo" size={16} /></button>
+    </div>
+  );
+}
+
 function useKeys() {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -58,6 +74,8 @@ function useKeys() {
         else if (e.key === 'l') useStore.setState({ tool: 'line' });
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); void (e.shiftKey ? redo() : undo()); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); void redo(); return; }
       if (e.key === 'f') fitAll();
       else if (e.key === 'Escape') useStore.setState({ selection: null, highlights: [] });
       else if (e.key === 's') {

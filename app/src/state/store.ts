@@ -54,6 +54,9 @@ interface State {
   timeIndex: number;
   probes: Probe[];
   resultsDrawer: boolean;
+  history: { entries: { revision: number; label: string; source?: string }[]; cursor: number } | null;
+  revision: number | null;
+  savedRevision: number | null;
   askDrawer: boolean;
   section: SectionState | null;
   sectionBlob: { key: string; blob: FieldBlob } | null;
@@ -69,7 +72,7 @@ const initial: State = {
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, activeStudy: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, toasts: [], ask: [],
-  probes: [], resultsDrawer: false, askDrawer: false, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
+  probes: [], resultsDrawer: false, askDrawer: false, history: null, revision: null, savedRevision: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
 export const useStore = create<State>(() => initial);
@@ -96,7 +99,10 @@ export function rpc<T = any>(method: string, params?: unknown): Promise<T> {
 export async function connect(url: string) {
   const c = new EngineClient(url);
   set({ client: c });
-  c.onStatus((status) => { set({ status }); if (status === 'open') void refreshAll(); });
+  c.onStatus((status) => {
+    set({ status });
+    if (status === 'open') { c.call('engine.hello', { client: 'ui' }).catch(() => {}); void refreshAll(); void refreshHistory(); }
+  });
   c.on('project.changed', (p: { parts?: string[]; reason?: string }) => void onProjectChanged(p));
   c.on('study.progress', (p: { id: string; fraction: number; message?: string }) => set((s) => ({ progress: { ...s.progress, [p.id]: { fraction: p.fraction, message: p.message } } })));
   c.on('study.done', (p: { id: string }) => { set((s) => { const pr = { ...s.progress }; delete pr[p.id]; return { progress: pr }; }); void refreshStudies(); if (p.id === get().activeStudy) void loadResult(p.id); });
@@ -107,7 +113,18 @@ export async function connect(url: string) {
 /** project.get returns {document, ...} on the real engine; the bare document is accepted too. */
 async function getProject(): Promise<Project> {
   const r = await rpc<any>('project.get');
+  if (r && r.document) set({ revision: r.revision ?? null, savedRevision: r.saved_revision ?? null });
   return (r && r.document ? r.document : r) as Project;
+}
+/** Engine-side history (contract r13): cursor = number of applied entries. */
+export async function refreshHistory() {
+  try { set({ history: await rpc('history.list') }); } catch { set({ history: null }); }
+}
+export async function undo() {
+  try { const r = await rpc<{ label: string }>('history.undo'); toast(`Undid ${r.label}`); } catch (e) { fail(e, 'undo'); }
+}
+export async function redo() {
+  try { const r = await rpc<{ label: string }>('history.redo'); toast(`Redid ${r.label}`); } catch (e) { fail(e, 'redo'); }
 }
 export async function refreshAll() {
   try {
@@ -122,7 +139,9 @@ export async function refreshAll() {
   } catch (e) { fail(e, 'loading project'); }
 }
 
-async function onProjectChanged(p: { parts?: string[]; reason?: string }) {
+async function onProjectChanged(p: { parts?: string[]; reason?: string; revision?: number }) {
+  if (typeof p.revision === 'number') set({ revision: p.revision });
+  void refreshHistory();
   try {
     const project = await getProject();
     set({ project });
@@ -132,7 +151,7 @@ async function onProjectChanged(p: { parts?: string[]; reason?: string }) {
     // face indices may have shifted: re-pick the selection rather than trust it
     const sel = get().selection;
     if (sel && parts.includes(sel.part)) set({ selection: null });
-    if (p.reason === 'study' || p.reason === 'param') await refreshStudies();
+    if (p.reason === 'study' || p.reason === 'param' || p.reason === 'history') await refreshStudies();
   } catch (e) { fail(e, 'refreshing after change'); }
 }
 

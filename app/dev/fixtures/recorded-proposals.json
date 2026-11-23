@@ -1,0 +1,22 @@
+{
+  "_comment": "DEV FIXTURE for the proposal cards. Shaped like agent.done.final from the live torch-heat sensitivity run on 2026-11-23 (card p1 follows that run's 'Bracket the base condition' proposal); p2 is hand-written. Not an agent output; used only via ANVIL_INJECT_ASK against a private engine copy.",
+  "question": "Which estimated inputs in torch-heat most limit how far the nozzle heat result can be trusted?",
+  "run_id": "fixture-1",
+  "final": {
+    "type": "final",
+    "text": "ANSWER: (recorded fixture) h_flame dominates; the insulated-base assumption is second.\nCAVEATS: fixture for exercising Apply and undo, not a live answer.",
+    "proposals": [
+      {"id": "p1", "kind": "study_patch", "study": "torch-heat",
+       "title": "Bracket the base condition: hold nozzle.base at T_air",
+       "why": "The insulated base is a model assumption; holding it at T_air is the opposite extreme.",
+       "patch": [
+         {"op": "test", "path": "/boundary_conditions/3/type", "value": "natural"},
+         {"op": "replace", "path": "/boundary_conditions/3", "value": {"equation": "heat", "on": "nozzle.base", "type": "dirichlet", "expr": "T_air"}}
+       ]},
+      {"id": "p2", "kind": "calls",
+       "title": "Name the body's top face body.top",
+       "why": "A named region lets a later study put a contact condition between nozzle and body.",
+       "calls": [{"method": "region.set", "params": {"name": "body.top", "part": "body", "select": "faces_of:e1.top"}}]}
+    ]
+  }
+}

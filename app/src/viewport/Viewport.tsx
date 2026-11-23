@@ -24,7 +24,7 @@ export function Viewport() {
       <Scene />
       <OrbitControls makeDefault enableDamping dampingFactor={0.12} zoomToCursor />
       <CameraRig />
-      <GizmoHelper alignment="top-left" margin={[72, 92]}>
+      <GizmoHelper alignment="top-left" margin={[60, 132]}>
         <GizmoViewport axisColors={['#e5484d', '#3fb950', '#3c7bff']} labelColor="#dde2e8" axisHeadScale={0.9} hideNegativeAxes />
       </GizmoHelper>
     </Canvas>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Feature, Value } from '../rpc/types';
 import { useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc } from '../state/store';
 import { Icon } from './Icon';
+import { MaterialPicker } from './MaterialPicker';
 
 const NO_ERRORS = {} as Record<string, { kind: string; message: string }>;
 const valueText = (v: Value) => (typeof v === 'string' ? v : `${v.value} ${v.unit === '1' ? '' : v.unit}`.trim());
@@ -11,11 +12,12 @@ export function ModelPanel() {
   const project = useStore((s) => s.project);
   const activePart = useStore((s) => s.activePart);
   const [newPart, setNewPart] = useState(false);
+  const dirty = useStore((s) => s.revision !== null && s.revision !== s.savedRevision);
   if (!project) return <aside className="sheet"><p className="empty">Waiting for the engine…</p></aside>;
   return (
     <aside className="sheet" aria-label="Model">
       <header className="sheet-head">
-        <h1>{project.name}</h1>
+        <h1>{project.name}{dirty && <span className="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes" />}</h1>
       </header>
       <section className="sheet-section">
         <h2>Parameters</h2>
@@ -79,11 +81,16 @@ function PartHistory({ part, features, material, active }: { part: string; featu
   const errors = useStore((s) => s.meshes[part]?.errors) ?? NO_ERRORS;
   const scrubIndex = scrub ? features.findIndex((f) => f.id === scrub) : features.length - 1;
   const [open, setOpen] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   return (
     <div className={`part ${active ? 'is-active' : ''}`}>
-      <button className="part-head" onClick={() => useStore.setState({ activePart: part })}>
-        <Icon name="part" size={16} /><span className="part-id">{part}</span>{material && <span className="part-mat">{material}</span>}
-      </button>
+      <div className="part-head-row">
+        <button className="part-head" onClick={() => useStore.setState({ activePart: part })}>
+          <Icon name="part" size={16} /><span className="part-id">{part}</span>
+        </button>
+        <button className={`part-mat ${material ? '' : 'is-missing'}`} title="Material: click to change" onClick={() => setPicking(!picking)}>{material ?? 'Set material'}</button>
+      </div>
+      {picking && <MaterialPicker part={part} current={material} onClose={() => setPicking(false)} />}
       <ol className="history" aria-label={`History of ${part}`}>
         {features.map((f, i) => {
           const rolledBack = i > scrubIndex;

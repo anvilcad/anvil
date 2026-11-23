@@ -87,7 +87,27 @@ kbd { margin-left: 8px; color: var(--muted); font: inherit; font-size: 12px; }
 .part-head { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 6px 4px; border-radius: var(--r-sm); color: var(--muted); }
 .part.is-active .part-head { color: var(--text); }
 .part-id { font-weight: 600; }
-.part-mat { margin-left: auto; font-size: 13px; color: var(--faint); }
+.part-head-row { display: flex; align-items: center; }
+.part-head-row .part-head { flex: 1; width: auto; }
+.part-mat { margin-left: auto; font-size: 13px; color: var(--faint); background: none; border: 1px solid transparent; border-radius: var(--r-sm); padding: 2px 6px; }
+.part-mat:hover { color: var(--text); border-color: var(--line); }
+.part-mat.is-missing { color: var(--warn); }
+.matpick { margin: 4px 0 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: rgb(0 0 0 / .18); }
+.matpick-search { display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 10px; border-bottom: 1px solid var(--line-soft); }
+.matpick-search input { flex: 1; background: none; border: 0; outline: none; padding: 6px 0; }
+.matpick-list { list-style: none; margin: 0; padding: 4px; max-height: 360px; overflow: auto; }
+.matpick-row { width: 100%; display: grid; grid-template-columns: 1fr auto; gap: 0 8px; text-align: left; background: none; border: 0; padding: 6px 8px; border-radius: var(--r-sm); }
+.matpick-row:hover, .is-open > .matpick-row { background: var(--raise); }
+.matpick-name { font-weight: 500; }
+.matpick-meta { grid-column: 1; color: var(--faint); font-size: 12px; }
+.matpick-cur { grid-row: 1; grid-column: 2; font-size: 12px; color: var(--pass); }
+.matpick-detail { padding: 6px 8px 10px; display: flex; flex-direction: column; gap: 8px; }
+.matpick-empty { padding: 8px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.prop-row { flex-wrap: wrap; }
+.prop-row dt small { color: var(--faint); font-size: 11px; }
+.prop-src { flex-basis: 100%; margin: 0; font-size: 11px; color: var(--faint); line-height: 1.35; }
+.prop-src a { color: #9bbcff; }
+.prop-src.is-missing { color: var(--warn); }
 .history { list-style: none; margin: 0; padding: 0 0 0 4px; position: relative; }
 .history::before { content: ''; position: absolute; left: 13px; top: 10px; bottom: 10px; width: 1px; background: var(--line); }
 .feat-row { display: flex; align-items: center; }
@@ -270,6 +290,9 @@ kbd { margin-left: 8px; color: var(--muted); font: inherit; font-size: 12px; }
 .conn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 .conn-open .conn-dot { background: var(--pass); }
 .conn-closed .conn-dot { background: var(--fail); }
+.history-btns { position: absolute; left: 16px; top: 52px; display: flex; gap: 2px; padding: 2px; border-radius: 999px; z-index: 5; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(14px); }
+.history-btns .icon-btn { width: 28px; height: 28px; border-radius: 999px; }
+.dirty-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-left: 8px; vertical-align: middle; }
 .pick-info { position: absolute; left: calc(50% - 138px); bottom: 124px; transform: translateX(-50%); display: flex; gap: 12px; align-items: center; padding: 6px 14px; border-radius: 999px; font-size: 13px; color: var(--muted); z-index: 5; white-space: nowrap; max-width: calc(100% - 460px); overflow: hidden; }
 .pick-ref { color: #9bbcff; font-weight: 600; }
 .pick-region { color: var(--text); background: var(--raise); padding: 1px 8px; border-radius: 999px; }
@@ -289,4 +312,7 @@ kbd { margin-left: 8px; color: var(--muted); font: inherit; font-size: 12px; }
 .vp-pushpull span { color: var(--muted); font-size: 13px; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-@media (max-width: 1100px) { .sheet { width: 270px; } .results, .ask { right: 300px; } .toasts { right: 300px; } .pick-info { display: none; } }
+@media (max-width: 1100px) { .sheet { width: 270px; } .results, .ask { right: 300px; } .toasts { right: 300px; } .history-btns { position: absolute; left: 16px; top: 52px; display: flex; gap: 2px; padding: 2px; border-radius: 999px; z-index: 5; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(14px); }
+.history-btns .icon-btn { width: 28px; height: 28px; border-radius: 999px; }
+.dirty-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-left: 8px; vertical-align: middle; }
+.pick-info { display: none; } }

@@ -1,0 +1,103 @@
+import { useEffect, useState } from 'react';
+import { rpc, toast } from '../state/store';
+import { fmtNum, fmtUnit } from '../lib/format';
+import { startRun } from './AskBox';
+import { Icon } from './Icon';
+
+interface Hit { id: string; kind?: string; name?: string; properties?: number | Record<string, unknown>; source?: string }
+interface Prop { value: number | string; unit?: string; conditions?: Record<string, string>; source?: string; added_by?: string }
+interface Material { id: string; name?: string; kind?: string; properties?: Record<string, Prop> }
+
+/**
+ * Inline material picker for one part: search the materials DB, see each
+ * candidate's properties with their sources, assign it (part.set_material),
+ * or start a research run for what is missing.
+ */
+export function MaterialPicker({ part, current, onClose }: { part: string; current?: string; onClose: () => void }) {
+  const [q, setQ] = useState('');
+  const [hits, setHits] = useState<Hit[] | null>(null);
+  const [open, setOpen] = useState<string | null>(current ?? null);
+  const [mat, setMat] = useState<Material | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => {
+      rpc<any>('materials.search', { q }).then((r) => { if (live) setHits(Array.isArray(r) ? r : r?.results ?? []); }).catch(() => live && setHits([]));
+    }, 180);
+    return () => { live = false; clearTimeout(t); };
+  }, [q]);
+  useEffect(() => {
+    if (!open) { setMat(null); return; }
+    let live = true;
+    rpc<Material>('materials.get', { id: open }).then((m) => live && setMat(m)).catch(() => live && setMat({ id: open }));
+    return () => { live = false; };
+  }, [open]);
+
+  const assign = async (id: string) => {
+    setBusy(true);
+    try { await rpc('part.set_material', { id: part, material: id }); toast(`${part} is now ${id}`); onClose(); }
+    catch (e) { toast(`Could not assign ${id}: ${(e as Error).message}`, 'error'); }
+    finally { setBusy(false); }
+  };
+  const research = (question: string) => startRun('research', question);
+
+  return (
+    <div className="matpick" role="dialog" aria-label={`Material for ${part}`}>
+      <div className="matpick-search">
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search materials, e.g. brass, 6061, copper" aria-label="Search materials"
+          onKeyDown={(e) => e.key === 'Escape' && onClose()} />
+        <button className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="close" size={14} /></button>
+      </div>
+      <ul className="matpick-list">
+        {hits?.map((h) => (
+          <li key={h.id} className={`${h.id === open ? 'is-open' : ''} ${h.id === current ? 'is-current' : ''}`}>
+            <button className="matpick-row" onClick={() => setOpen(open === h.id ? null : h.id)}>
+              <span className="matpick-name">{h.name ?? h.id}</span>
+              <span className="matpick-meta">{h.id}{h.kind ? ` · ${h.kind}` : ''}{typeof h.properties === 'number' ? ` · ${h.properties} props` : ''}</span>
+              {h.id === current && <span className="matpick-cur">in use</span>}
+            </button>
+            {h.id === open && (
+              <div className="matpick-detail">
+                {!mat || mat.id !== h.id ? <p className="muted">Loading…</p> : (
+                  <>
+                    <dl className="value-list">
+                      {Object.entries(mat.properties ?? {}).map(([k, p]) => (
+                        <div key={k} className="value-row prop-row" title={p.source ?? 'no source recorded'}>
+                          <dt>{k}{p.conditions && Object.keys(p.conditions).length ? <small> @ {Object.values(p.conditions).join(', ')}</small> : null}</dt>
+                          <dd>{typeof p.value === 'number' ? fmtNum(p.value) : p.value}<small>{fmtUnit(p.unit ?? '')}</small></dd>
+                          <p className={`prop-src ${p.source ? '' : 'is-missing'}`}>{p.source ? sourceText(p.source) : 'No source recorded'}{p.added_by ? ` (${p.added_by})` : ''}</p>
+                        </div>
+                      ))}
+                    </dl>
+                    {!Object.keys(mat.properties ?? {}).length && <p className="muted">No properties recorded for this material.</p>}
+                  </>
+                )}
+                <div className="proposal-actions">
+                  {h.id !== current && <button className="solid-btn" disabled={busy} onClick={() => void assign(h.id)}>Use for {part}</button>}
+                  <button className="ghost-btn" onClick={() => research(`Find cited thermal and mechanical properties (k, cp, rho, E, nu, alpha) for ${h.name ?? h.id} (${h.id}); fill gaps and check the existing values.`)}>Research this material</button>
+                </div>
+              </div>
+            )}
+          </li>
+        ))}
+        {hits && !hits.length && (
+          <li className="matpick-empty">
+            <p className="muted">{q ? `Nothing in the database matches "${q}".` : 'The materials database is empty.'}</p>
+            {q && <button className="ghost-btn" onClick={() => research(`Find cited material properties for "${q}" and add them to the materials database.`)}>Research "{q}"</button>}
+          </li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
+/** Sources are free text that often ends in a URL; show the text and make the URL a link. */
+function sourceText(src: string) {
+  const m = /(https?:\/\/\S+)/.exec(src);
+  if (!m) return src;
+  const before = src.slice(0, m.index).replace(/[,;\s]+$/, '');
+  let host = m[1];
+  try { host = new URL(m[1]).hostname; } catch { /* keep raw */ }
+  return <>{before}{before ? ', ' : ''}<a href={m[1]} target="_blank" rel="noreferrer">{host}</a>{src.slice(m.index + m[1].length)}</>;
+}
