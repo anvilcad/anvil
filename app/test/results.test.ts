@@ -66,3 +66,10 @@ describe('coupling summaries (r32, r43)', () => {
       .toBe('T ↔ s: 40 steps, 3.3 iterations per step on average, at most 9 at step 0; step 0 took 9. Relaxation 1.');
   });
 });
+
+import { namesText } from '../src/panels/ResultsPanel';
+describe('check names in the pill', () => {
+  it('collapses repeats from per-call-site checks', () => {
+    expect(namesText([{ name: 'interp_range' }, { name: 'interp_range' }, { name: 'units' }])).toBe('interp_range ×2, units');
+  });
+});

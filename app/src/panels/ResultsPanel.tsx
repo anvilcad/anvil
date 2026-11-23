@@ -45,8 +45,8 @@ export function ResultsPanel() {
   // Only an all-pass result may say "passed": warn and not_run are named, never folded into a pass.
   const status = !result ? null
     : result.status === 'error' ? { tone: 'fail', text: `Solve failed${errText ? `: ${errText}` : ''}` }
-    : failing.length ? { tone: 'fail', text: `Failed: ${failing.map((c) => c.name).join(', ')}` }
-    : warned.length ? { tone: 'warn', text: `Warning: ${warned.map((c) => c.name).join(', ')}${notRun ? `, ${notRun} not run` : ''}` }
+    : failing.length ? { tone: 'fail', text: `Failed: ${namesText(failing)}` }
+    : warned.length ? { tone: 'warn', text: `Warning: ${namesText(warned)}${notRun ? `, ${notRun} not run` : ''}` }
     : notRun ? { tone: 'warn', text: `${notRun} ${notRun === 1 ? 'check' : 'checks'} not run` }
     : result.checks.length ? { tone: 'pass', text: passText(result.checks.map((c) => c.name)) }
     : { tone: 'warn', text: 'No checks ran' };
@@ -166,6 +166,13 @@ export { viridis };
  * convergence and a balance. Otherwise name what passed, so one units check
  * is not read as full verification.
  */
+/** Check names for the pill: repeats collapse ("interp_range ×3"), one per call site in section 34. */
+export function namesText(checks: { name: string }[]): string {
+  const n = new Map<string, number>();
+  for (const c of checks) n.set(c.name, (n.get(c.name) ?? 0) + 1);
+  return [...n].map(([k, v]) => (v > 1 ? `${k} ×${v}` : k)).join(', ');
+}
+
 export function passText(names: string[]): string {
   const full = names.includes('mesh_convergence') && names.some((n) => n.endsWith('balance'));
   if (full) return 'All checks passed';
@@ -310,9 +317,9 @@ export function ResultsDrawer() {
         <section className="sheet-section flush">
           <h2>Checks</h2>
           <ul className="check-list">
-            {result.checks.map((c) => (
-              <li key={c.name} className={`check-${c.status}`}>
-                <span className="badge-dot" aria-hidden /><span className="check-name">{c.name}</span>
+            {result.checks.map((c, i) => (
+              <li key={`${c.name}-${c.where ?? ''}-${i}`} className={`check-${c.status}`}>
+                <span className="badge-dot" aria-hidden /><span className="check-name">{c.name}{c.where && <small className="check-where"> {c.where}</small>}</span>
                 <span className="check-status">{c.status === 'not_run' ? 'not run' : c.status}</span>
                 {c.detail && <p className="check-detail">{c.detail}</p>}
               </li>

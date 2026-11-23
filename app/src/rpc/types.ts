@@ -34,7 +34,7 @@ export interface Pick {
 export interface StudySummary { id: string; question?: string; has_result?: boolean; stale?: boolean }
 export interface Study { id: string; question?: string; outputs?: { quantity: string; viz?: string; display_unit?: string }[]; [k: string]: unknown }
 export type CheckStatus = 'pass' | 'fail' | string;
-export interface Check { name: string; status: CheckStatus; detail?: string }
+export interface Check { name: string; status: CheckStatus; detail?: string; /** where the check applies, e.g. an interp() call site (section 34) */ where?: string; value?: number; x_min?: number; x_max?: number }
 /** Contract r32/r33: a field steps over times (transient) or over modes (eigen); participation is per mode for displacement fields. */
 export interface FieldInfo { region: string | string[]; unit: string; mesh: string; times: number[]; range: [number, number]; axis?: 'times' | 'modes'; modes?: number[]; participation?: { x: number; y: number; z: number }[] }
 /** A scalar: real (optionally one value per mode, r32) or complex {re, im, abs, phase in radians} (r33). */
