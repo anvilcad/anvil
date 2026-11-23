@@ -529,3 +529,4 @@ button.part-swatch { border: 0; padding: 0; }
 .mass-bars i:nth-child(2) { background: #3fb950; }
 .mass-bars i:nth-child(3) { background: #e5484d; }
 .coupling svg { display: block; margin: 4px 0 8px; background: rgb(255 255 255 / .03); border-radius: 4px; }
+.modes-table td.mode-pair { border-left: 2px solid var(--line); padding-left: 6px; }

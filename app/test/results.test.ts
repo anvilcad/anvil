@@ -27,3 +27,11 @@ describe('r32/r33 result helpers', () => {
     expect(stepsOf({ region: 'b', unit: 'K', mesh: '', times: [0, 5], range: [0, 1] })).toEqual([0, 5]);
   });
 });
+
+import { degenerateGroups } from '../src/panels/ModalView';
+describe('degenerate modes', () => {
+  it('groups frequencies within 1e-4 and keeps the rest single', () => {
+    expect(degenerateGroups([791.5, 791.52, 4749, 4749.3, 6000])).toEqual([[0, 1], [2, 3], [4]]);
+    expect(degenerateGroups([412, 1380])).toEqual([[0], [1]]);
+  });
+});

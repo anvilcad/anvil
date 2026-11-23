@@ -65,6 +65,22 @@ export function ModePicker({ field }: { field: LoadedField }) {
   );
 }
 
+/**
+ * Modes whose frequencies agree to 1e-4 are degenerate (e.g. the two bending
+ * directions of a square beam): the solver returns an arbitrary rotation
+ * within the group, so only the group's summed participation is physical.
+ */
+export function degenerateGroups(values: number[], rel = 1e-4): number[][] {
+  const groups: number[][] = [];
+  values.forEach((v, i) => {
+    const g = groups[groups.length - 1];
+    const prev = g ? values[g[g.length - 1]] : undefined;
+    if (g && prev !== undefined && Math.abs(v - prev) <= rel * Math.max(Math.abs(v), Math.abs(prev))) g.push(i);
+    else groups.push([i]);
+  });
+  return groups;
+}
+
 /** Drawer table: every per-mode scalar, and participation per direction when the field has it. */
 export function ModesSection({ result, field }: { result: Result; field: LoadedField | null }) {
   const ms = modeScalars(result);
@@ -72,6 +88,11 @@ export function ModesSection({ result, field }: { result: Result; field: LoadedF
   const n = Math.max(0, ...ms.map(([, v]) => v.modes!.length), part?.length ?? 0);
   const idx = useStore((s) => s.timeIndex);
   if (!n) return null;
+  const f = freqOf(result);
+  const groups = f ? degenerateGroups(f[1].modes!) : Array.from({ length: n }, (_, i) => [i]);
+  const groupOf = (i: number) => groups.find((g) => g.includes(i))!;
+  const sum = (g: number[], d: 'x' | 'y' | 'z') => g.reduce((a, i) => a + (part?.[i]?.[d] ?? 0), 0);
+  const anyPair = groups.some((g) => g.length > 1);
   return (
     <section className="sheet-section flush">
       <h2>Modes</h2>
@@ -82,12 +103,18 @@ export function ModesSection({ result, field }: { result: Result; field: LoadedF
             <tr key={i} className={i === idx ? 'is-on' : ''} onClick={() => useStore.setState({ timeIndex: i })}>
               <td>{i + 1}</td>
               {ms.map(([k, v]) => <td key={k}>{v.modes![i] !== undefined ? fmtNum(v.modes![i]) : ''}</td>)}
-              {part && <td>{part[i] ? <span className="mass-bars">{(['x', 'y', 'z'] as const).map((d) => <i key={d} title={`${d}: ${fmtNum(part[i][d] * 100, 3)}%`} style={{ height: `${Math.max(1, part[i][d] * 100)}%` }} />)}</span> : ''}</td>}
+              {part && groupOf(i)[0] === i && (
+                <td rowSpan={groupOf(i).length} className={groupOf(i).length > 1 ? 'mode-pair' : ''}
+                  title={groupOf(i).length > 1 ? `Modes ${groupOf(i).map((k) => k + 1).join(' and ')} share a frequency; the split between them is arbitrary, this is their sum` : undefined}>
+                  <span className="mass-bars">{(['x', 'y', 'z'] as const).map((d) => <i key={d} title={`${d}: ${fmtNum(sum(groupOf(i), d) * 100, 3)}%`} style={{ height: `${Math.max(1, sum(groupOf(i), d) * 100)}%` }} />)}</span>
+                  {groupOf(i).length > 1 && <small> pair</small>}
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="results-line muted">Mode shapes are mass-normalised: their size on screen is relative, not a displacement.</p>
+      <p className="results-line muted">Mode shapes are mass-normalised: their size on screen is relative, not a displacement.{anyPair ? ' Modes with the same frequency are grouped: the solver may return any mix of them, so only their summed mass fraction means something.' : ''}</p>
     </section>
   );
 }
