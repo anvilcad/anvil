@@ -1,0 +1,22 @@
+{
+  "_comment": "DEV FIXTURE for the Sensitivity display. Shaped like agent.done.final for agent.sweep (contract section 11). Values are taken from the live one-at-a-time sensitivity answer on torch-heat (2026-11-23, mean tip temperature at 60 s), attached here to the mock study only to draw the UI. Not a sweep output.",
+  "study": "mock-heat",
+  "final": {
+    "type": "sweep", "study": "mock-heat",
+    "params": [
+      {"name": "h_flame", "baseline": "150 W/(m**2*K)", "values": ["35 W/(m**2*K)", "300 W/(m**2*K)"]},
+      {"name": "T_flame", "baseline": "1900 K", "values": ["1500 K", "2250 K"]},
+      {"name": "h_gas", "baseline": "60 W/(m**2*K)", "values": ["170 W/(m**2*K)"]},
+      {"name": "h_air", "baseline": "10 W/(m**2*K)", "values": ["5 W/(m**2*K)", "25 W/(m**2*K)"]}
+    ],
+    "points": [
+      {"k": 0, "param": null, "value": null, "status": "ok", "outputs": {"max(T)": {"value": 166.3, "unit": "degC"}, "Q": {"value": 10.49, "unit": "W"}}},
+      {"k": 1, "param": "h_flame", "value": "35 W/(m**2*K)", "status": "ok", "outputs": {"max(T)": {"value": 55.8, "unit": "degC"}, "Q": {"value": 2.63, "unit": "W"}}},
+      {"k": 2, "param": "h_flame", "value": "300 W/(m**2*K)", "status": "failed_checks", "failed_checks": ["mesh_convergence"], "outputs": {"max(T)": {"value": 295.1, "unit": "degC"}, "Q": {"value": 19.13, "unit": "W"}}}
+    ],
+    "summary": [
+      {"output": "max(T)", "unit": "degC", "baseline": 166.3, "min": 55.8, "max": 295.1, "swing_by_param": {"h_flame": 239.3, "T_flame": 68.2, "h_gas": 9.8, "h_air": 12.0}, "dominant": "h_flame", "text": "max(T) 166.3 degC, 55.8 to 295.1 over the swept inputs; dominated by h_flame. One-at-a-time, combined extremes not explored."},
+      {"output": "Q", "unit": "W", "baseline": 10.49, "min": 2.63, "max": 19.13, "swing_by_param": {"h_flame": 16.5, "T_flame": 4.9, "h_gas": 0.07, "h_air": 0.08}, "dominant": "h_flame", "text": "Q 10.49 W, 2.63 to 19.13; dominated by h_flame. One-at-a-time, combined extremes not explored."}
+    ]
+  }
+}

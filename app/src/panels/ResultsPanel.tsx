@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore, selectStudy, solveStudy, deleteStudy, setSection, fetchSection, clearProbes, type SectionState } from '../state/store';
 import { Plot, type PlotSeries } from './Plot';
+import { Sensitivity, rangeText } from './Sensitivity';
 import { probeValue, autoDeformScale } from '../viewport/ResultView';
 import type { FieldBlob } from '../lib/fieldBlob';
 import { cssGradient, viridis } from '../lib/colormap';
@@ -262,6 +263,8 @@ export function ResultsDrawer() {
   const flagged = result.status !== 'ok' || failing.length > 0;
   const errText = result.error ? (typeof result.error === 'string' ? result.error : `${result.error.message ?? 'unknown error'}${result.error.kind ? ` (${result.error.kind})` : ''}`) : '';
   const scalars = Object.entries(result.scalars ?? {});
+  const sweepRun = useStore.getState().sweeps[result.study];
+  const sweptRange = (name: string) => { const s = sweepRun?.final?.summary.find((x) => x.output === name); return s ? <span title={s.text}>{rangeText(s)}</span> : null; };
   return (
     <aside className="sheet drawer" aria-label="Result details">
       <header className="sheet-head drawer-head">
@@ -297,12 +300,13 @@ export function ResultsDrawer() {
               {scalars.map(([k, v]) => (
                 <div key={k} className="value-row">
                   <dt>{k}</dt>
-                  <dd>{fmtNum(v.value)}<small>{fmtUnit(v.unit)}</small></dd>
+                  <dd>{sweptRange(k) ?? <>{fmtNum(v.value)}<small>{fmtUnit(v.unit)}</small></>}</dd>
                 </div>
               ))}
             </dl>
           </section>
         )}
+        <Sensitivity studyId={result.study} />
         <section className="sheet-section flush">
           <h2>Over time</h2>
           <Plots fieldName={field?.name} />

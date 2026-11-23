@@ -37,6 +37,7 @@ ipcMain.handle('anvil:config', () => ({
   agentUrl: process.env.ANVIL_AGENT_URL || 'ws://127.0.0.1:7879',
   // DEV ONLY: ANVIL_INJECT_ASK=file.json loads a recorded agent answer into the Ask drawer (tests of proposal cards)
   injectAsk: process.env.ANVIL_INJECT_ASK ? JSON.parse(fs.readFileSync(process.env.ANVIL_INJECT_ASK, 'utf8')) : null,
+  injectSweep: process.env.ANVIL_INJECT_SWEEP ? JSON.parse(fs.readFileSync(process.env.ANVIL_INJECT_SWEEP, 'utf8')) : null,
 }));
 
 // Native file dialogs for project new/open/save. Paths go to the engine, which

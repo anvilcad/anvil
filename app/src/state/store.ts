@@ -26,6 +26,7 @@ export interface LoadedField { name: string; blob: FieldBlob; info: Result['fiel
 export interface Probe { id: number; field: string; source: 'surface' | 'section'; tri: [number, number, number]; w: [number, number, number]; pos: Vec3 }
 export interface SectionState { axis: 'x' | 'y' | 'z'; offset: number; flip: boolean }
 export interface VectorView { arrows: boolean; deform: boolean; scale: number }
+export interface SweepRun { study: string; params: string[]; total: number; points: import('../ask/transport').SweepPoint[]; final?: import('../ask/transport').SweepFinal; state: 'running' | 'done' | 'error' | 'unavailable'; error?: string; cancel?: () => void; stale?: boolean }
 export interface Toast { id: number; text: string; tone: 'info' | 'error' }
 export interface ProposalCard { p: import('../ask/transport').Proposal; state: 'open' | 'applying' | 'applied' | 'dismissed' | 'failed'; message?: string }
 export interface AskEntry { id: number; kind: 'ask' | 'research'; runId?: string; question: string; text: string; steps: string[]; final?: string; proposals: ProposalCard[]; state: 'running' | 'done' | 'unavailable' | 'error'; cancel?: () => void }
@@ -60,6 +61,7 @@ interface State {
   timeIndex: number;
   probes: Probe[];
   resultsDrawer: boolean;
+  sweeps: Record<string, SweepRun>;
   /** Tab cycles what a click under the cursor takes: 0 edge (if one is near), 1 face, 2 whole part. */
   pickCycle: 0 | 1 | 2;
   edgeCandidate: { part: string; edge_index: number } | null;
@@ -86,7 +88,7 @@ const initial: State = {
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, activeStudy: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, toasts: [], ask: [],
-  probes: [], resultsDrawer: false, askDrawer: false, pickCycle: 0, edgeCandidate: null, measure: null, hoverEdge: null, edgeSel: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
+  probes: [], resultsDrawer: false, askDrawer: false, sweeps: {}, pickCycle: 0, edgeCandidate: null, measure: null, hoverEdge: null, edgeSel: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
 export const useStore = create<State>(() => initial);
@@ -667,3 +669,28 @@ const fmtQtyStore = (q: string) => {
   return q;
 };
 export const fmtMeasureQty = fmtQtyStore;
+
+// ---------- sensitivity sweeps (agent.sweep, contract section 11) ----------
+/** Inputs a one-click sweep varies: study constants/parameters that carry a range. */
+export function sweepableInputs(study: Study | null): { name: string; low: string; high: string }[] {
+  const out: { name: string; low: string; high: string }[] = [];
+  const add = (name: string, r: unknown) => { if (Array.isArray(r) && r.length === 2) out.push({ name, low: String(r[0]), high: String(r[1]) }); };
+  for (const c of ((study as any)?.constants ?? []) as any[]) add(c.name, c.range);
+  for (const [k, v] of Object.entries(((study as any)?.parameters ?? {}) as Record<string, any>)) if (v && typeof v === 'object') add(k, v.range);
+  return out;
+}
+export async function startSweep(studyId: string, inputs: { name: string; low: string; high: string }[], n = 2) {
+  const { sweep } = await import('../ask/transport');
+  // the agent sweeps each input's declared range (contract r24); only the point count is ours
+  const params = inputs.map((i) => (n > 2 ? `${i.name}=:${n}` : i.name));
+  const total = 1 + inputs.length * n;
+  set((s) => ({ sweeps: { ...s.sweeps, [studyId]: { study: studyId, params, total, points: [], state: 'running' } } }));
+  const upd = (patch: Partial<SweepRun>) => set((s) => ({ sweeps: { ...s.sweeps, [studyId]: { ...s.sweeps[studyId], ...patch } } }));
+  const h = await sweep(studyId, params, (ev) => {
+    if (ev.kind === 'sweep_point') set((s) => ({ sweeps: { ...s.sweeps, [studyId]: { ...s.sweeps[studyId], points: [...s.sweeps[studyId].points, ev.point] } } }));
+    else if (ev.kind === 'unavailable') upd({ state: 'unavailable', error: ev.text });
+    else if (ev.kind === 'done') upd(ev.sweep ? { state: 'done', final: ev.sweep } : { state: 'error', error: ev.text });
+    else if (ev.kind === 'error') upd({ error: ev.text });
+  });
+  upd({ cancel: h.cancel });
+}

@@ -9,12 +9,18 @@ export type Proposal =
   | { id: string; title: string; why?: string; kind: 'study_patch'; study: string; patch: import('../lib/jsonpatch').PatchOp[]; sources?: string[] }
   | { id: string; title: string; why?: string; kind: 'research'; question: string };
 
+/** agent.sweep final (contract section 11, r22). */
+export interface SweepSummary { output: string; unit: string; baseline: number; min: number; max: number; swing_by_param: Record<string, number>; dominant?: string; text: string }
+export interface SweepFinal { type: 'sweep'; study: string; params: { name: string; baseline: unknown; values: unknown[] }[]; points: SweepPoint[]; summary: SweepSummary[] }
+export interface SweepPoint { k: number; param: string | null; value: unknown; status: string; failed_checks?: string[]; outputs: Record<string, { value: number; unit: string }> }
+
 export type AskEvent =
   | { kind: 'started'; runId: string }
+  | { kind: 'sweep_point'; point: SweepPoint }
   | { kind: 'text'; text: string }
   | { kind: 'step'; text: string }      // tool calls and results, one line each
   | { kind: 'error'; text: string }
-  | { kind: 'done'; text: string; ok: boolean; proposals?: Proposal[]; research?: { rows?: unknown[]; not_found?: unknown[] } }
+  | { kind: 'done'; text: string; ok: boolean; proposals?: Proposal[]; research?: { rows?: unknown[]; not_found?: unknown[] }; sweep?: SweepFinal }
   | { kind: 'unavailable'; text: string };
 
 let client: EngineClient | null = null;
@@ -39,8 +45,9 @@ export async function agentCall<T = any>(method: string, params: unknown): Promi
 
 export function ask(question: string, onEvent: (e: AskEvent) => void) { return run('agent.ask', question, onEvent); }
 export function research(question: string, onEvent: (e: AskEvent) => void) { return run('agent.research', question, onEvent); }
+export function sweep(study: string, params: string[], onEvent: (e: AskEvent) => void, outputs?: string[]) { return run('agent.sweep', study, onEvent, { study, params, ...(outputs ? { outputs } : {}) }); }
 
-async function run(method: 'agent.ask' | 'agent.research', question: string, onEvent: (e: AskEvent) => void): Promise<{ cancel: () => void }> {
+async function run(method: 'agent.ask' | 'agent.research' | 'agent.sweep', question: string, onEvent: (e: AskEvent) => void, body?: Record<string, unknown>): Promise<{ cancel: () => void }> {
   const c = await open();
   if (!c) { onEvent({ kind: 'unavailable', text: `The agent service is not running (${agentUrl}). Start it with: anvil serve` }); return { cancel: () => {} }; }
   let runId: string | null = null;
@@ -52,12 +59,15 @@ async function run(method: 'agent.ask' | 'agent.research', question: string, onE
       else if (ev.type === 'tool_call') onEvent({ kind: 'step', text: `→ ${ev.tool} ${short(ev.input, 120)}` });
       else if (ev.type === 'tool_result' && ev.is_error) onEvent({ kind: 'step', text: `✗ ${ev.tool}: ${short(ev.output)}` });
       else if (ev.type === 'error') onEvent({ kind: 'error', text: ev.message ?? 'error' });
+      else if (ev.type === 'sweep_point') onEvent({ kind: 'sweep_point', point: ev as SweepPoint });
       else if (ev.type === 'source_audit' && ev.unverified?.length) onEvent({ kind: 'step', text: `unverified sources: ${short(ev.unverified)}` });
     } else if (method === 'agent.done') {
       const f = p.final ?? {};
       onEvent(f.type === 'final'
         ? { kind: 'done', text: f.text ?? '', ok: !f.is_error, proposals: Array.isArray(f.proposals) ? f.proposals : [], research: f.research }
-        : { kind: 'done', text: f.message ?? 'agent run failed', ok: false });
+        : f.type === 'sweep'
+          ? { kind: 'done', text: '', ok: true, sweep: f as SweepFinal }
+          : { kind: 'done', text: f.message ?? 'agent run failed', ok: false });
       offP(); offD();
     }
   };
@@ -65,7 +75,7 @@ async function run(method: 'agent.ask' | 'agent.research', question: string, onE
   const offP = c.on('agent.progress', route('agent.progress'));
   const offD = c.on('agent.done', route('agent.done'));
   try {
-    const r = await c.call<{ run_id: string }>(method, { question });
+    const r = await c.call<{ run_id: string }>(method, body ?? { question });
     runId = r.run_id;
     onEvent({ kind: 'started', runId });
     for (const [m, p] of early) if (p.run_id === runId) handle(m, p);

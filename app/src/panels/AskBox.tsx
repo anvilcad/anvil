@@ -30,6 +30,7 @@ function handler(id: number) {
     else if (ev.kind === 'done') { askAppend(id, { state: ev.ok ? 'done' : 'error', final: ev.text, proposals: (ev.proposals ?? []).map((p) => ({ p, state: 'open' as const })) }); useStore.setState({ askDrawer: true, resultsDrawer: false }); }
     else if (ev.kind === 'step') askStep(id, ev.text);
     else if (ev.kind === 'error') askStep(id, `! ${ev.text}`);
+    else if (ev.kind === 'sweep_point') return;
     else askAppend(id, {}, ev.text ? `${ev.text}\n` : '');
   };
 }

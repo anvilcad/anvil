@@ -22,6 +22,11 @@ async function boot() {
     askAppend(id, { state: 'done', runId: a.run_id, final: a.final?.text ?? '', proposals: (a.final?.proposals ?? []).map((p: any) => ({ p, state: 'open' })) });
     useStore.setState({ askDrawer: true });
   }
+  if (cfg?.injectSweep) {
+    // DEV ONLY (ANVIL_INJECT_SWEEP): a recorded-shape sweep result for drawing the Sensitivity section
+    const w = cfg.injectSweep;
+    useStore.setState((s) => ({ sweeps: { ...s.sweeps, [w.study]: { study: w.study, params: [], total: w.final.points.length, points: w.final.points, final: w.final, state: 'done' } } }));
+  }
   createRoot(document.getElementById('root')!).render(<App />);
 }
 void boot();
