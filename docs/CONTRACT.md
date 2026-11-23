@@ -403,6 +403,33 @@ only that profile.
   10×10×100 mm cantilever was 46.6% too stiff on P1 and 0.88% off on P2
   (vs Timoshenko).
 
+## 15. Sections, history, dirty state (CR-8, accepted 2026-11-23)
+
+**study.section** `{id, quantity, plane:{origin, normal} (metres), time_index?}`
+→ `{data_b64}`, using the same blob layout as `study.field`: the triangles where
+the plane cuts the volume mesh, with values interpolated onto them, for all
+time steps or the one requested. The UI calls it when the user releases the
+section plane and clips the surface mesh locally in between. Probing is
+client-side interpolation of a blob; there is no probe method.
+
+**Engine-side undo/redo.** The engine is the only state holder, and agents
+edit the same project, so client-side inverse ops would break as soon as an
+agent edits between a user's edit and its undo.
+- Every mutating call records the document (and studies) before and after
+  as one history entry, labelled by method.
+- `history.undo` / `history.redo` → `{revision, label}`;
+  `history.list` → `{entries:[{revision, label, source}], cursor}`. A
+  mutation after an undo drops the redo tail.
+- `engine.hello {client: "ui" | "agent" | "cli" | <name>}`, sent once per
+  connection, sets `source`, so the UI can show "Undo: Pull 20 mm" and tell
+  an agent's edit from the user's.
+- Results stay attached to the revision they were solved at; stale marking
+  as before.
+
+**Dirty state.** `project.get` adds `saved_revision`: the revision at the
+last `project.save`/`open`, or null if never saved. Dirty means
+`revision != saved_revision`. `project.changed` carries `revision`.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -418,3 +445,4 @@ only that profile.
 - v0 r10 (2026-11-23): section 13, reply shapes pinned from the engine; persistence; sketch profile details.
 - v0 r11 (2026-11-23): section 14 check semantics.
 - v0 r12 (2026-11-23): volume/area/length measures in expressions; no hard-coded measurements.
+- v0 r13 (2026-11-23): section 15: study.section, engine-side history and undo, engine.hello, saved_revision (CR-8).
