@@ -203,11 +203,7 @@ function PushPull({ tess, face }: { tess: Tessellation; face: number }) {
   const needsDistance = opts.extent === 'distance';
   useEffect(() => {
     if (!pick || (needsDistance && Math.abs(d) < 0.01) || (opts.extent === 'until' && !opts.until)) { requestPreview(tess.part, null); return; }
-    // the engine resolves new_part only in feature.add (it makes a part); the solid is the same shape as
-    // an add of the same extrude, so that is what the preview shows
-    const f = feature(d);
-    if (f.mode === 'new_part') delete f.mode;
-    requestPreview(tess.part, f);
+    requestPreview(tess.part, feature(d)); // new_part too: the engine previews the would-be part (abe3029)
   }, [d, pick?.ref, tess.part, opts]);
   const pvError = useStore((s) => (s.preview.part === tess.part ? s.preview.error : undefined));
   useEffect(() => () => requestPreview(tess.part, null), [tess.part]);

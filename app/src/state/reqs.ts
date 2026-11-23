@@ -8,7 +8,7 @@ import { useStore, rpc, toast } from './store';
  * own edits still go through.
  */
 export interface Requirement { id: string; text: string; expr?: string; kind: 'geometry' | 'performance'; hard: boolean }
-export interface ReqStatus { id: string; status: 'pass' | 'fail' | 'warn' | 'not_run' | 'guidance'; value?: number | string; detail?: string }
+export interface ReqStatus { id: string; status: 'pass' | 'fail' | 'warn' | 'not_run' | 'guidance'; value?: number | string; value_si?: number; detail?: string }
 interface ReqState { status: Record<string, ReqStatus>; supported: boolean; locksSupported: boolean; evaluating: boolean }
 export const useReqs = create<ReqState>(() => ({ status: {}, supported: true, locksSupported: true, evaluating: false }));
 

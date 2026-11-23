@@ -290,7 +290,6 @@ Other limits:
   study grammar.
 - Extrude options, sweep and loft run on the engine (20f45f7). "New part"
   is offered only on sketch profiles: the engine starts a part only from a
-  sketch extrude. Its preview is drawn as an add of the same extrude, since
-  the engine does not preview new_part. Sweep paths are whole sketches (their
+  sketch extrude. The engine previews the would-be part. Sweep paths are whole sketches (their
   open strokes); edge-ref paths have no UI. Loft takes two profiles, each the
   first profile of its sketch.
