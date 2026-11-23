@@ -148,7 +148,7 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
         return faces.length ? <FaceOverlay key={i} tess={tess} faces={faces} color={h.color} opacity={0.6} label={h.label} /> : null;
       })}
       {selFace !== null && selection?.pick?.frame && !sketching && !ghost && <PushPull tess={tess} face={selFace} />}
-      {selFace !== null && selection?.pick && (selection.pick.sketch || /\.profile\[\d+\]$/.test(selection.pick.ref)) && !sketching && !ghost && <RevolveWidget tess={tess} face={selFace} sketchId={selection.pick.feature} />}
+      {selFace !== null && selection?.pick && (selection.pick.sketch || /\.profile\[\d+\]$/.test(selection.pick.ref)) && !sketching && !ghost && <ProfileOps tess={tess} face={selFace} sketchId={selection.pick.feature} profileRef={selection.pick.ref} />}
     </group>
   );
 }
@@ -203,7 +203,11 @@ function PushPull({ tess, face }: { tess: Tessellation; face: number }) {
   const needsDistance = opts.extent === 'distance';
   useEffect(() => {
     if (!pick || (needsDistance && Math.abs(d) < 0.01) || (opts.extent === 'until' && !opts.until)) { requestPreview(tess.part, null); return; }
-    requestPreview(tess.part, feature(d));
+    // the engine resolves new_part only in feature.add (it makes a part); the solid is the same shape as
+    // an add of the same extrude, so that is what the preview shows
+    const f = feature(d);
+    if (f.mode === 'new_part') delete f.mode;
+    requestPreview(tess.part, f);
   }, [d, pick?.ref, tess.part, opts]);
   const pvError = useStore((s) => (s.preview.part === tess.part ? s.preview.error : undefined));
   useEffect(() => () => requestPreview(tess.part, null), [tess.part]);
@@ -289,8 +293,8 @@ function PushPull({ tess, face }: { tess: Tessellation; face: number }) {
       </Html>
       {/* anchored at the face, not the arrow tip, so it stays put while the distance changes */}
       {optsOpen && (
-        <Html position={c} zIndexRange={[3, 0]} className="pull-opts-anchor">
-          <PullOptions part={tess.part} opts={opts} setOpts={setOpts} onApply={() => void commit(d)} error={pvError} />
+        <Html position={c} zIndexRange={[9, 6]} className="pull-opts-anchor">
+          <PullOptions part={tess.part} fromSketch={/\.profile\[\d+\]$/.test(pick?.ref ?? '')} opts={opts} setOpts={setOpts} onApply={() => void commit(d)} error={pvError} />
         </Html>
       )}
     </group>
@@ -298,12 +302,15 @@ function PushPull({ tess, face }: { tess: Tessellation; face: number }) {
 }
 
 // ---------- extrude options (contract 23.4) ----------
-interface PullOpts { direction: 'one' | 'both' | 'symmetric'; d2: string; extent: 'distance' | 'until' | 'through'; until: string | null; draft: string; mode: 'add' | 'cut' | 'new_part' }
+type FaceTarget = string | { part: string; ref: string };
+interface PullOpts { direction: 'one' | 'both' | 'symmetric'; d2: string; extent: 'distance' | 'until' | 'through'; until: FaceTarget | null; draft: string; mode: 'add' | 'cut' | 'new_part' }
 const DEFAULT_PULL: PullOpts = { direction: 'one', d2: '', extent: 'distance', until: null, draft: '', mode: 'add' };
 const isPlainPull = (o: PullOpts) => o.direction === 'one' && o.extent === 'distance' && !parseFloat(o.draft) && o.mode === 'add';
 const mm = (x: number) => `${Number(x.toFixed(3))} mm`;
-export function pullFeature(on: string, dist: number, o: PullOpts): Record<string, unknown> {
-  const f: Record<string, unknown> = { op: 'extrude', on };
+export function pullFeature(on: string, dist: number, o: Omit<PullOpts, 'until'> & { until: FaceTarget | null }): Record<string, unknown> {
+  // contract 23.4: a new part starts from a sketch extrude {sketch, profile}; push/pull `on` a face cannot start one
+  const prof = /^(.+)\.profile\[(\d+)\]$/.exec(on);
+  const f: Record<string, unknown> = o.mode === 'new_part' && prof ? { op: 'extrude', sketch: prof[1], profile: Number(prof[2]) } : { op: 'extrude', on };
   // contract r30: a cut's distance is positive and goes into the material; a drag the other way still means depth
   if (o.extent === 'distance') f.distance = mm(o.mode === 'cut' ? Math.abs(dist) : dist);
   if (o.extent === 'until' && o.until) f.until = o.until;
@@ -318,14 +325,13 @@ function pullSummary(o: PullOpts) {
   return [o.direction !== 'one' && o.direction, o.extent === 'until' && 'up to face', o.extent === 'through' && 'through all', parseFloat(o.draft) && `draft ${parseFloat(o.draft)}°`, o.mode !== 'add' && (o.mode === 'cut' ? 'cut' : 'new part')].filter(Boolean).join(', ');
 }
 
-function PullOptions({ part, opts, setOpts, onApply, error }: { part: string; opts: PullOpts; setOpts: (o: PullOpts) => void; onApply: () => void; error?: string }) {
+function PullOptions({ part, fromSketch, opts, setOpts, onApply, error }: { part: string; fromSketch: boolean; opts: PullOpts; setOpts: (o: PullOpts) => void; onApply: () => void; error?: string }) {
   const set = (p: Partial<PullOpts>) => setOpts({ ...opts, ...p });
   const picking = useStore((s) => !!s.facePickHook);
-  // `until` is a face ref of this part (refs are per part); a face of another part would be misread
+  // contract r30b: a face of this part is a bare ref; another part's face is {part, ref} and makes that part a build dependency
   const pickUntil = () => useStore.setState({ facePickHook: (p) => {
     useStore.setState({ facePickHook: null });
-    if (p.part !== part) { toast(`Pick a face of ${part}: "up to face" takes a face of the part being extruded, and that one is on ${p.part}.`, 'error'); return; }
-    setOpts({ ...opts, extent: 'until', until: p.ref });
+    setOpts({ ...opts, extent: 'until', until: p.part === part ? p.ref : { part: p.part, ref: p.ref } });
   } });
   const Seg = <K extends keyof PullOpts>({ k, items }: { k: K; items: [PullOpts[K], string, string][] }) => (
     <span className="seg seg-sm">{items.map(([v, label, title]) => <button type="button" key={String(v)} className={opts[k] === v ? 'is-on' : ''} title={title} onClick={() => set({ [k]: v } as Partial<PullOpts>)}>{label}</button>)}</span>
@@ -341,13 +347,14 @@ function PullOptions({ part, opts, setOpts, onApply, error }: { part: string; op
       </div>
       {opts.extent === 'until' && (
         <div className="pull-row"><span className="pull-k">Face</span>
-          {opts.until ? <code className="pull-ref">{opts.until}</code> : <span className="muted">none yet</span>}
+          {opts.until ? <code className="pull-ref">{typeof opts.until === 'string' ? opts.until : `${opts.until.part} ${opts.until.ref}`}</code> : <span className="muted">none yet</span>}
           <button type="button" className={`ghost-btn ${picking ? 'is-on' : ''}`} onClick={pickUntil}>{picking ? 'Click a face…' : opts.until ? 'Pick another' : 'Pick a face'}</button>
         </div>
       )}
       <div className="pull-row"><span className="pull-k">Draft</span><input className="pull-in" value={opts.draft} onChange={(e) => set({ draft: e.target.value })} placeholder="0" aria-label="Draft angle in degrees" /><span className="pull-u">°</span></div>
       <div className="pull-row"><span className="pull-k">Result</span>
-        <Seg k="mode" items={[['add', 'Add', 'Join to this part'], ['cut', 'Cut', 'Remove from this part'], ['new_part', 'New part', 'Make a separate part']]} />
+        <Seg k="mode" items={[['add', 'Add', 'Join to this part'], ['cut', 'Cut', 'Remove from this part'], ...(fromSketch ? [['new_part', 'New part', 'Make a separate part'] as ['new_part', string, string]] : [])]} />
+        {!fromSketch && <span className="muted pull-u" title="The engine starts a new part only from a sketch profile, not from a face of a solid">new part: sketch profiles only</span>}
       </div>
       {error && <p className="pull-err" title={error}>{error.length > 140 ? `${error.slice(0, 140)}…` : error}</p>}
       <div className="pull-row"><button type="button" className="solid-btn" onClick={onApply} disabled={!!error} title={error ? 'The engine refuses this; change the options first' : undefined}>Apply</button><button type="button" className="ghost-btn" onClick={() => setOpts(DEFAULT_PULL)}>Reset</button></div>
@@ -360,10 +367,13 @@ function PullOptions({ part, opts, setOpts, onApply, error }: { part: string; op
  * 3: revolve {sketch, axis, angle}). The engine revolves every closed profile
  * of the sketch. Axis = a sketch line waits on contract r19 item 2.
  */
-function RevolveWidget({ tess, face, sketchId }: { tess: Tessellation; face: number; sketchId: string }) {
+/** Operations on a sketch profile: revolve, sweep along a path, loft to another profile (contract 3, 23.4). */
+function ProfileOps({ tess, face, sketchId, profileRef }: { tess: Tessellation; face: number; sketchId: string; profileRef: string }) {
   const tris = useMemo(() => faceTriangles(tess, new Set([face])), [tess, face]);
   const c = useMemo(() => centroid(tris), [tris]);
-  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<null | 'revolve' | 'sweep' | 'loft'>(null);
+  const open = mode === 'revolve';
+  const setOpen = (v: boolean) => setMode(v ? 'revolve' : null);
   const [axis, setAxis] = useState<string>('Z');
   // lines drawn in this sketch can be the axis (contract r19 item 2): "<sketch>.line[k]"
   const sketchFeat = useStore((s) => s.project?.parts.find((p) => p.id === tess.part)?.features.find((q) => q.id === sketchId));
@@ -392,9 +402,18 @@ function RevolveWidget({ tess, face, sketchId }: { tess: Tessellation; face: num
     const id = await addFeature(tess.part, { op: 'revolve', sketch: sketchId, axis, angle: `${a} deg` });
     if (id) useStore.setState({ selection: null });
   };
-  if (!open) return (
-    <Html position={c} zIndexRange={[3, 0]} className="vp-edgeop">
-      <button className="ghost-btn revolve-open" onPointerDown={(e) => e.stopPropagation()} onClick={() => setOpen(true)} title="Revolve this sketch about an axis">Revolve…</button>
+  if (!mode) return (
+    <Html position={c} zIndexRange={[3, 0]} className="vp-edgeop profile-ops-anchor">
+      <span className="profile-ops" onPointerDown={(e) => e.stopPropagation()}>
+        <button className="ghost-btn revolve-open" onClick={() => setOpen(true)} title="Revolve this sketch about an axis">Revolve…</button>
+        <button className="ghost-btn revolve-open" onClick={() => setMode('sweep')} title="Sweep this profile along a path drawn in another sketch">Sweep…</button>
+        <button className="ghost-btn revolve-open" onClick={() => setMode('loft')} title="Loft this profile to a profile in another sketch">Loft…</button>
+      </span>
+    </Html>
+  );
+  if (mode === 'sweep' || mode === 'loft') return (
+    <Html position={c} zIndexRange={[9, 6]} className="vp-edgeop profile-ops-anchor">
+      <SweepLoftForm kind={mode} part={tess.part} sketchId={sketchId} profileRef={profileRef} onClose={() => setMode(null)} />
     </Html>
   );
   return (
@@ -408,5 +427,42 @@ function RevolveWidget({ tess, face, sketchId }: { tess: Tessellation; face: num
         <button type="submit" className="solid-btn">Revolve</button>
       </form>
     </Html>
+  );
+}
+
+/**
+ * Sweep {profile, path: "<sketch id>"} (the path sketch's open strokes) or
+ * loft {profiles: [this, other], ruled?} (contract 23.4). Candidates are the
+ * part's other sketches; the engine previews the exact feature.
+ */
+function SweepLoftForm({ kind, part, sketchId, profileRef, onClose }: { kind: 'sweep' | 'loft'; part: string; sketchId: string; profileRef: string; onClose: () => void }) {
+  const features = useStore((s) => s.project?.parts.find((p) => p.id === part)?.features);
+  const sketches = useMemo(() => (features ?? []).filter((f) => f.op === 'sketch' && f.id !== sketchId), [features, sketchId]);
+  const paths = useMemo(() => sketches.filter((f) => ((f.shapes as { type?: string }[] | undefined) ?? []).some((x) => x.type === 'line')), [sketches]);
+  // a loft target needs a closed profile: a sketch of only lines (a sweep path) has none
+  const closed = useMemo(() => sketches.filter((f) => ((f.shapes as { type?: string }[] | undefined) ?? []).some((x) => x.type !== 'line')), [sketches]);
+  const choices = kind === 'sweep' ? paths.map((f) => f.id) : closed.map((f) => `${f.id}.profile[0]`);
+  const [pick, setPick] = useState<string>(choices[0] ?? '');
+  const [ruled, setRuled] = useState(false);
+  const feature = useMemo(() => (!pick ? null : kind === 'sweep'
+    ? { op: 'sweep', profile: profileRef, path: pick }
+    : { op: 'loft', profiles: [profileRef, pick], ...(ruled ? { ruled: true } : {}) }), [kind, pick, ruled, profileRef]);
+  const pvError = useStore((s) => (s.preview.part === part ? s.preview.error : undefined));
+  useEffect(() => {
+    requestPreview(part, feature);
+    return () => requestPreview(part, null);
+  }, [part, feature]);
+  const go = async () => { if (feature && (await addFeature(part, feature))) { useStore.setState({ selection: null }); onClose(); } };
+  return (
+    <form className="sweep-form" onSubmit={(e) => { e.preventDefault(); void go(); }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+      <span className="edgeop-unit">{kind === 'sweep' ? `Sweep ${profileRef} along` : `Loft ${profileRef} to`}</span>
+      {choices.length
+        ? <select value={pick} onChange={(e) => setPick(e.target.value)} aria-label={kind === 'sweep' ? 'Path sketch' : 'Second profile'}>{choices.map((x) => <option key={x} value={x}>{x}</option>)}</select>
+        : <span className="muted">{kind === 'sweep' ? 'no other sketch with lines in this part: draw the path as lines in a new sketch' : 'no other sketch in this part: sketch the second profile on another plane'}</span>}
+      {kind === 'loft' && choices.length > 0 && <label className="req-hard"><input type="checkbox" checked={ruled} onChange={(e) => setRuled(e.target.checked)} /> ruled</label>}
+      {pvError && <span className="edgeop-err sweep-err" title={pvError}>{pvError.replace(/^part '[^']*' feature '[^']*' \([^)]*\): /, '')}</span>}
+      <button type="submit" className="solid-btn" disabled={!feature || !!pvError}>{kind === 'sweep' ? 'Sweep' : 'Loft'}</button>
+      <button type="button" className="ghost-btn" onClick={onClose}>Cancel</button>
+    </form>
   );
 }

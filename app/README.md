@@ -42,8 +42,10 @@ What each tool does:
   snap is named in the drag label); Shift for fine steps, Alt for none.
   Double-click an arrow or ring to type a value. Each move is a `transform`
   feature, so it is in the history and undoable.
-- **Revolve**: select a sketch profile and press "Revolve…": axis X, Y, Z or
-  one of the sketch's own lines, and an angle.
+- **Revolve, sweep, loft**: select a sketch profile. "Revolve…" takes an axis
+  (X, Y, Z or one of the sketch's own lines) and an angle; "Sweep…" a path,
+  the open strokes of another sketch in the part; "Loft…" a second profile
+  in another sketch, optionally ruled. Each is previewed by the engine.
 - **Combine**: the link icon on a part row unions, cuts or intersects another
   part into it (`boolean`). The tool part stays editable and is drawn as a
   ghost.
@@ -270,10 +272,10 @@ Other limits:
   to the engine it was started with.
 - The mock's kernel has no booleans: a pull draws an overlapping prism, and a
   push only works on a prism's top cap. These are mock limits, not app ones.
-- **Markup is not yet wired to a real agent.** As of 2026-11-23 the engine
-  has no `annotations.*` and the agent service no `snapshot`; the round trip
-  is exercised against `dev/mock-engine` and `dev/mock-agent` (a service with
-  no model that reports what it received). The snapshot travels as
+- **Markup has not been through a real agent run.** The engine's
+  `annotations.*` (r28) is checked against the app; an Ask with marks has run
+  only against `dev/mock-agent` (a service with no model that reports what it
+  received), because a real run costs a claude run and possibly a solve. The snapshot travels as
   `annotations.set {snapshot: <base64 PNG>}`, capped at 2 MB (contract r28);
   the app shrinks the picture until it fits.
 - Marks are session state: not saved with the project and not undoable.
@@ -283,13 +285,12 @@ Other limits:
   that reason; real engine meshes are closed).
 - Material colours are matched on names; an unfamiliar material is drawn
   neutral grey until it gets a colour of its own.
-- **Requirements and locks run on the mock only** (2026-11-23): the engine
-  has neither yet (contract r29 pins the shapes the app uses). The mock
-  evaluates only `volume(<part>) <op> <number> <unit>` and reports anything
-  else as not run.
-- **Extrude options run on the mock only** (2026-11-23). The mock builds
-  direction, up-to-face (parallel faces of the same part) and add/cut, and
-  refuses draft, through all and new part rather than faking them. "Up to
-  face" accepts only faces of the extruded part, because a face ref names a
-  face within one part. Sweep and loft have no UI yet; they wait on the
-  engine.
+- The mock engine evaluates requirements only of the form
+  `volume(<part>) <op> <number> <unit>`; the real engine (r29) evaluates the
+  study grammar.
+- Extrude options, sweep and loft run on the engine (20f45f7). "New part"
+  is offered only on sketch profiles: the engine starts a part only from a
+  sketch extrude. Its preview is drawn as an add of the same extrude, since
+  the engine does not preview new_part. Sweep paths are whole sketches (their
+  open strokes); edge-ref paths have no UI. Loft takes two profiles, each the
+  first profile of its sketch.

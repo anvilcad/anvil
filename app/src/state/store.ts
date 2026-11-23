@@ -209,8 +209,10 @@ export async function selectFace(f: FaceRef | null) {
 // ---------- features ----------
 export async function addFeature(part: string, feature: Record<string, unknown>) {
   try {
-    const r = await rpc<{ id: string }>('feature.add', { part, feature });
-    toast(`Added ${feature.op} ${r.id}`);
+    const r = await rpc<{ id: string; part?: string }>('feature.add', { part, feature });
+    // contract 23.4: mode "new_part" answers with the part it made
+    if (r.part && r.part !== part) { toast(`Made part ${r.part} (${feature.op} ${r.id})`); set({ activePart: r.part, selection: null }); }
+    else toast(`Added ${feature.op} ${r.id}`);
     return r.id;
   } catch (e) { fail(e, `${feature.op}`); return null; }
 }
