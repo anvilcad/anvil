@@ -359,3 +359,55 @@ def test_unknown_species_lists_candidates(tmp_path):
          "equations": [{"id": "t", "kind": "algebraic", "expr": "T_ad = equilibrium_T(gas, HP)"}]}
     v = StudyRun(p, s).validate()
     assert any("C3H9" in e["message"] and "candidates" in e["message"] for e in v["errors"]), v
+
+
+def test_flux_function_consistent(tmp_path):
+    """flux(T, R): reaction-based, exact for P1 where the face gradient is 1.3% off."""
+    from helpers import box_project
+    p = box_project(tmp_path)
+    k0, beta, T0, L, A = 16.2, 2e-3, 300.0, 0.1, 1e-4
+    s = {"id": "kTf", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar", "guess": "450 K"},
+                                     {"name": "Q_in", "kind": "scalar", "unit": "W"},
+                                     {"name": "Q_out", "kind": "scalar", "unit": "W"},
+                                     {"name": "Q_grad", "kind": "scalar", "unit": "W"}],
+         "parameters": {"T0": "300 K", "T1": "600 K", "T2": "300 K"},
+         "constants": [{"name": "k0", "value": "16.2 W/(m*K)", "source": "test input"},
+                       {"name": "beta", "value": "2e-3 1/K", "source": "test input"}],
+         "definitions": [{"name": "kT", "expr": "k0*(1 + beta*(T - T0))"}],
+         "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(kT*grad(T))"},
+                       {"id": "qi", "kind": "algebraic", "expr": "Q_in = flux(T, bar.bottom)"},
+                       {"id": "qo", "kind": "algebraic", "expr": "Q_out = flux(T, bar.top)"},
+                       {"id": "qg", "kind": "algebraic", "region": "bar", "expr": "Q_grad = integral(-kT*dot(grad(T), n), bar.top)"}],
+         "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "T1"},
+                                 {"equation": "heat", "on": "bar.top", "type": "dirichlet", "expr": "T2"}],
+         "solver": {"mesh_size": "5 mm"}}
+    r, res = run(p, s)
+    th = lambda T: k0 * ((T - T0) + beta / 2 * (T - T0) ** 2)
+    Q = A * (th(600) - th(300)) / L
+    sc = res["scalars"]
+    record("flux_function_kT_P1", Q_in=sc["Q_in"]["value"], Q_out=sc["Q_out"]["value"], Q_exact=Q,
+           rel_err_flux=abs(sc["Q_in"]["value"] - Q) / Q, rel_err_gradient=abs(sc["Q_grad"]["value"] - Q) / Q)
+    assert abs(sc["Q_in"]["value"] - Q) / Q < 1e-6       # into the body at the hot face
+    assert abs(sc["Q_out"]["value"] + Q) / Q < 1e-6      # out of it at the cold face
+
+
+def test_flux_function_force(tmp_path):
+    """Vector field: flux(u, clamp) is the reaction force on the body at the clamp."""
+    from helpers import box_project
+    from test_analytic import ELASTIC
+    p = box_project(tmp_path)
+    s = {"id": "cf", "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"},
+                                    {"name": "F_x", "kind": "scalar", "unit": "N"},
+                                    {"name": "F_tip", "kind": "scalar", "unit": "N"}],
+         "parameters": {"t_tip": "[-1e6, 0, 0] Pa", "e_x": {"value": [1, 0, 0], "unit": ""}},
+         "equations": [{"id": "elastic", "kind": "pde", "region": "bar", "expr": ELASTIC},
+                       {"id": "fx", "kind": "algebraic", "expr": "F_x = dot(flux(u, bar.bottom), e_x)"},
+                       {"id": "ft", "kind": "algebraic", "expr": "F_tip = dot(flux(u, bar.top), e_x)"}],
+         "boundary_conditions": [{"equation": "elastic", "on": "bar.bottom", "type": "dirichlet", "expr": "0"},
+                                 {"equation": "elastic", "on": "bar.top", "type": "traction", "expr": "t_tip"}],
+         "solver": {"mesh_size": "5 mm", "order": 2}}
+    r, res = run(p, s)
+    sc = res["scalars"]
+    record("flux_function_force", F_clamp_x=sc["F_x"]["value"], F_tip_x=sc["F_tip"]["value"])
+    assert abs(sc["F_tip"]["value"] + 100.0) < 1e-6
+    assert abs(sc["F_x"]["value"] - 100.0) < 1e-6

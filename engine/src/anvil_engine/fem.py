@@ -836,3 +836,25 @@ def contact_flux(asm: Assembler, k: int, U: np.ndarray, t: float) -> np.ndarray:
 
         out.append(f.assemble(fb, u=uh, o=oh))
     return np.array(out)
+
+
+def bc_flux_on(asm: Assembler, k: int, U: np.ndarray, t: float, facets: np.ndarray) -> np.ndarray:
+    """sgn(s) oint g(u) over a subset of the k-th flux condition's facets."""
+    sc, idx = asm.scalar, asm.idx
+    b, _fb, g0, gC, s = asm.flux[k]
+    fb = FacetBasis(asm.P.mesh, asm.elem, facets=facets, intorder=asm.intorder)
+    uh = fb.interpolate(U)
+    out = []
+    for i in idx:
+        @Functional
+        def f(w, i=i):
+            ex = asm.ctx.extra(w, fb)
+            r = (_ev(g0[i], w, t, w.n, ex) if _nz(g0[i]) else 0.0) + 0.0 * w.x[0]
+            if not asm.nonlinear:
+                for kk, C in gC.items():
+                    if _nz(C[i]):
+                        r = r + _ev(C[i], w, t, w.n, ex) * _atom(w["u"], kk, sc)
+            return _sgn(s) * r
+
+        out.append(f.assemble(fb, u=uh))
+    return np.array(out)

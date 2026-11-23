@@ -50,7 +50,7 @@ COORDS = {"x": sp.Symbol("x"), "y": sp.Symbol("y"), "z": sp.Symbol("z"), "t": sp
 NORMAL = sp.Symbol("n")  # outward unit normal, boundary expressions only
 REGION_PREFIX = "__region_"
 RESERVED = set(OPS) | set(MATH) | set(COORDS) | {"I", "n", "volume", "area", "length", "mean",
-                                                 "equilibrium_T", "equilibrium_p", "equilibrium_X"}
+                                                 "equilibrium_T", "equilibrium_p", "equilibrium_X", "flux"}
 _PY_KEYWORDS = {"lambda", "in", "is", "as", "if", "or", "and", "not", "for", "def", "del", "from", "with", "pass"}
 
 
@@ -149,6 +149,18 @@ def _replace_chem(text: str, calls: dict) -> str:
     return _CHEM_DOT.sub(lambda mt: f"{mt.group(1)}__{mt.group(2)}", text)
 
 
+FLUX_PREFIX = "__flux_"
+_FLUX = re.compile(r"\bflux\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_][\w.\-]*)\s*\)")
+
+
+def _replace_flux(text: str, fl: dict) -> str:
+    def sub(m):
+        key = f"{FLUX_PREFIX}{len(fl)}"
+        fl[key] = (m.group(1), m.group(2))
+        return key
+    return _FLUX.sub(sub, text)
+
+
 @dataclass
 class Parsed:
     text: str
@@ -158,6 +170,7 @@ class Parsed:
     regions: dict[str, str] = field(default_factory=dict)  # placeholder -> region name
     geo: dict[str, tuple[str, str]] = field(default_factory=dict)  # placeholder -> (fn, region)
     chem: dict = field(default_factory=dict)  # placeholder -> (fn, mixture, mode, species)
+    flux: dict = field(default_factory=dict)  # placeholder -> (field, region)
 
     @property
     def residual(self):
@@ -170,7 +183,8 @@ def parse(text: str, where: str = "") -> Parsed:
     regions: dict[str, str] = {}
     geo: dict[str, tuple[str, str]] = {}
     chem: dict = {}
-    t = _replace_geo(_rewrite_mean(_replace_chem(text, chem)), geo)
+    fl: dict = {}
+    t = _replace_geo(_rewrite_mean(_replace_flux(_replace_chem(text, chem), fl)), geo)
     t = _replace_integral_regions(t, regions)
     t = t.replace("^", "**")
     for kw in _PY_KEYWORDS:
@@ -195,8 +209,9 @@ def parse(text: str, where: str = "") -> Parsed:
     except Exception as e:
         raise StudyError(f"cannot parse {text!r}: {e}", where=where) from e
     names = {n for n in idents if n not in OPF and n not in MATH and n != "I" and not n.startswith(REGION_PREFIX)}
-    names = {n for n in names if not n.startswith(CHEM_PREFIX)}
-    return Parsed(text, exprs[0], exprs[1] if len(exprs) == 2 else None, names, regions, geo, chem)
+    names = {n for n in names if not n.startswith(CHEM_PREFIX) and not n.startswith(FLUX_PREFIX)}
+    names |= {f for f, _r in fl.values()}  # the equation depends on the field's solve
+    return Parsed(text, exprs[0], exprs[1] if len(exprs) == 2 else None, names, regions, geo, chem, fl)
 
 
 # ------------------------------------------------------------------ symbols

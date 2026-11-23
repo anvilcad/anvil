@@ -30,6 +30,31 @@ A study may use these boundary types:
 - `flux` (aliases `neumann`, `traction`, `robin`). The value is n·(|a|F) for the equation's single `a*div(F)` term. For `rho*cp*dt(T) = div(k*grad(T))` and for `= k*laplacian(T)` alike, that is k ∂T/∂n, the rate into the body per area. For elasticity it is the traction σ·n. The value may be linear in the unknown (Robin) and may use the outward normal `n`.
 - `natural` (alias `insulated`). This is also the default on faces with no condition: zero flux.
 
+### Beyond one linear PDE (E2)
+
+| Capability | How it is written | How it works |
+|---|---|---|
+| several parts in one PDE | `"region": ["nozzle", "body"]` | gmsh fragment gives a conformal mesh (perfect contact). Each part uses its own material. |
+| contact resistance | `"interfaces": [{"between": [A, B], "type": "contact", "expr": "h_c*(T_other - T)"}]` | Interface nodes are duplicated for one side, and the term is assembled on both sides. |
+| one equation feeding another | just use the field: `... - E/(1-2*nu)*alpha*(T - T0)*I` | Equations are solved in dependency order (`order` in the results). A steady equation fed by a transient field is solved quasi-statically. |
+| nonlinear terms | `div(k0*(1 + beta*(T - T0))*grad(T))`, flux `eps*sigma_SB*(T_inf**4 - T**4)` | Newton with the symbolic Jacobian, with backtracking. Transients use backward Euler. |
+| named sub-expressions | `"definitions": [{"name": "eps", "expr": "sym_grad(u)"}]` | inlined before checking |
+| free body | `{"type": "rigid"}` | removes the rigid-body modes that the dirichlet conditions leave free |
+| heat flow / force through a face | `flux(T, region)`, `flux(u, region)` | Consistent: the reaction on dirichlet faces and the BC integral on flux faces. |
+| averages | `mean(f, region)` | `integral(f)/integral(1)` on the same mesh |
+| equilibrium chemistry | `T_ad = equilibrium_T(gas, HP)`, `equilibrium_X(gas, HP, CO2)` | Cantera, with `gas` a `mixture` quantity |
+| kinetics | `{"kind": "reactor", "mixture": "gas", "model": "const_pressure"}` | Cantera ReactorNet. Exposes the series `gas.T`, `gas.p` and `gas.X_<sp>`. |
+
+**Why `flux()` and not the gradient.**
+
+| Reading of Q | Error on the k(T) slab |
+|---|---|
+| P1 face gradient, `integral(-k*dot(grad(T), n), R)` | −1.3 % |
+| `flux(T, R)` | 1e-15 |
+| P2 face gradient | −0.017 %, at about 4× the solve cost |
+
+Defaulting scalar fields to P2 would not pay for itself. On the torch it took the solve from 4.2 s to 17.8 s and moved T_max by 0.004 K and Q_tip by 1e-5 relative, because those flows integrate boundary-condition expressions, which are already consistent. `validate` warns when a study integrates a gradient over a dirichlet face.
+
 ### Checks, and what they can and cannot tell you
 
 - **Balance.** The test function 1 is integrated over the domain and over time: storage + volume terms + every boundary term = 0. The result is graded on the variationally consistent Dirichlet flux, the residual at the fixed dofs. A fail therefore means a formulation or assembly error.
@@ -100,6 +125,21 @@ Result on 2026-11-23 (24 124 tets, 120 steps, 27 s, status `ok`):
 Checks: units pass, energy balance pass, mesh_convergence warn (1.1 %).
 The heat-transfer coefficients and the flame temperature are labelled engineering estimates in the study. They are not measured, and the answer is only as good as they are.
 
+## E2 verification (tests/test_e2.py, numbers in tests/e2_results.json)
+
+| Case | Result |
+|---|---|
+| Two-layer slab (304 / Al-6061), perfect contact | interface T exact to 1.5e-12 K, Q to 4e-13 |
+| Same, with contact h_c = 2000 W/m²K | the 10.29 K jump is exact to 1.4e-12 K |
+| Free 304 bar heated by 100 K (heat → thermo-elastic) | ΔL = αΔTL to 1.6e-14; residual stress 1e-11 MPa |
+| Same bar with u_z clamped at both ends | σ_zz = −EαΔT = −331.96 MPa, to 2e-14 |
+| k(T) slab, Kirchhoff transform | field error 0.043 K (P1) and 2.5e-5 K (P2); 5 Newton iterations |
+| Radiating rod tip | 1.6e-12 K; 4 Newton iterations |
+| Radiating copper cube, transient (202 K drop) | 0.32 K at dt = 0.5 s and 0.17 K at dt = 0.25 s, vs the lumped ODE (ratio 1.84, first order) |
+| Stoichiometric propane/air T_ad | 2265.7 K vs 2250 K (Engineering Toolbox, dissociation not stated): +0.70 % |
+| CH4/air constant-pressure reactor | ends at its HP equilibrium to 9e-9 K |
+| `flux()` | Q exact to 1e-15 (P1, k(T)); clamp reaction +100.000 N for a −100 N tip load |
+
 ## Limitations
 
 What works today is listed above. What does not exist yet:
@@ -112,4 +152,10 @@ What works today is listed above. What does not exist yet:
 - **Geometry.** Face refs survive rebuilds only while the face exists. A region whose face was consumed (push/pull over it) resolves empty and fails validate. Region selectors are face-based; `length(region)` sums the region's face edges. Boolean ops need the tool part built earlier in the document.
 - **Materials.** Seed rows cite the page that was actually read. Values no fetched page confirmed say `UNVERIFIED` in their source: ν for brass, 304, copper and ABS, and ABS density. 304 cp and the air properties come from Incropera tables quoted from memory and are labelled so. Validate warns when a study uses an unverified value.
 - **Cantera.** The engine has thermo only (cp, h, s, M at 298.15 K and 1 atm, ideal gas). It does no kinetics or equilibrium, and has no butane kinetics bundled.
+- **Cantera 3.2.0 wheel on CPython 3.14.10 / numpy 2.5.5.** `import cantera` segfaults (exit 139) when it is the first extension module imported in a process; importing anything first, e.g. `ruamel.yaml`, avoids it, and the engine does. `gas["CO2"]` trips numpy's resize refcheck, so the engine indexes `X` by `species_index`.
+- **GRI-Mech 3.0** is validated for methane/natural gas. Its propane/butane kinetics are not trustworthy: propane did not ignite at 1000 K within 0.1 s. Equilibrium (thermo only) is fine for C3/C4. v1 accepts only Cantera's bundled mechanisms.
+- **E2 scope gaps:**
+  - not_supported: a state-dependent factor outside `div`; contact interfaces in a nonlinear problem; theta ≠ 1 for nonlinear transients; a two-way loop between PDEs (no Picard iteration yet).
+  - A coupled field must live on the same parts (and mesh) as the equation that reads it.
+  - `flux()` counts a fixed dof that is shared with a neighbouring dirichlet face (an edge node) in both faces' totals.
 - **One shared project state.** It is shared by every client, on purpose.

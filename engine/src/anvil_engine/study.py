@@ -241,6 +241,43 @@ class StudyRun:
                 self.implicit_units[name] = unit
             self.reactor_outputs[m] = list(outs)
 
+    def _flux_pde_doc(self, fld: str):
+        """The pde equation that solves `fld` (before planning): solve_for, else
+        the only pde whose sole field it is, else the only pde mentioning it."""
+        pdes = [e for e in self.study.get("equations", []) if e.get("kind") == "pde"]
+        cand = [e for e in pdes if e.get("solve_for") == fld]
+        if not cand:
+            fields = {n for n, s_ in self.base.items() if s_.role == "field"}
+            mention = [e for e in pdes if re.search(rf"\b{re.escape(fld)}\b", e.get("expr", ""))]
+            sole = [e for e in mention if {n for n in fields if re.search(rf"\b{re.escape(n)}\b", e.get("expr", ""))} == {fld}]
+            cand = sole or mention
+        return cand[0] if len(cand) == 1 else None
+
+    def _flux_syms(self, p: Parsed, st: dict, where: str) -> dict:
+        for key, (fld, region) in p.flux.items():
+            fs = self.base.get(fld)
+            if fs is None or fs.role != "field":
+                self.issues.err(where, f"flux({fld}, {region}): {fld!r} is not a field quantity")
+                continue
+            if not self.project.has_region(region):
+                self.issues.err(where, f"flux({fld}, {region}): unknown face region {region!r}")
+                continue
+            doc = self._flux_pde_doc(fld)
+            if doc is None:
+                self.issues.err(where, f"flux({fld}, ...): cannot tell which pde solves {fld!r}; add solve_for")
+                continue
+            try:
+                pp = self._parse(doc["expr"], where)
+                part = self.project.region_part(region)
+                stp = self._material_overlay(pp.names, part, where)
+                D = check(pp.lhs if pp.lhs != 0 else pp.rhs, stp, where)
+            except StudyError as err:
+                self.issues.add(err, where)
+                continue
+            dimq = D.d * LEN ** 3
+            st[key] = Sym(key, "flux", _unit_for(dimq), D.shape, None, source=f"flux({fld}, {region})")
+        return st
+
     def _chem_syms(self, p: Parsed, st: dict, where: str) -> dict:
         if not p.chem:
             return st
@@ -362,6 +399,7 @@ class StudyRun:
     def _material_overlay(self, names: set[str], part: str | None, where: str) -> dict:
         st = dict(self.base)
         missing = [n for n in names if n not in st and n not in COORDS and n != "n" and not n.startswith("__geo_")
+                   and not n.startswith("__flux_")
                    and not (n.endswith("_other") and n[:-6] in st and st[n[:-6]].role == "field")]
         if not missing:
             return st
@@ -454,6 +492,7 @@ class StudyRun:
             symtabs, ok = {}, True
             for pt in (parts or [None]):
                 st = self._chem_syms(p, self._geo_syms(p, self._material_overlay(p.names, pt, where), where), where)
+                st = self._flux_syms(p, st, where)
                 if any(n not in st and n not in COORDS and n != "n" for n in p.names):
                     ok = False  # already reported by _material_overlay, naming the part
                     continue
@@ -794,6 +833,26 @@ class StudyRun:
                 if n in assigned and assigned[n] is not e:
                     deps[e.id].add(assigned[n].id)
         self.order = [[next(e for e in eqs if e.id == i) for i in comp] for comp in _tarjan(deps)]
+        self._lint_gradient_flux()
+
+    def _lint_gradient_flux(self):
+        """integral(..grad(T)..n.., R) over a dirichlet face of T's pde: the
+        gradient is first order there (1.3% off on the k(T) slab with P1);
+        flux(T, R) is the consistent value."""
+        dir_regions = {(b["eq"].unknown, b["on"]) for b in self.bcs if b["type"] == "dirichlet"}
+        for e in self.eqs:
+            for node in find_ops(e.parsed.residual, "integral"):
+                inner, rkey = node.args
+                rname = e.parsed.regions.get(getattr(rkey, "name", ""), "")
+                if not inner.has(sp.Symbol("n")):
+                    continue
+                for g in find_ops(inner, "grad"):
+                    f = g.args[0]
+                    if isinstance(f, sp.Symbol) and (f.name, rname) in dir_regions:
+                        self.issues.warn(f"equations.{e.id}",
+                                         f"integral of grad({f.name}).n over the dirichlet region {rname!r} reads the "
+                                         f"flux from the gradient (first order); flux({f.name}, {rname}) is the "
+                                         "consistent value")
 
     def _scope(self):
         I = self.issues
@@ -1126,6 +1185,14 @@ class StudyRun:
     def _integrals(self, e: Eq, fields: dict, known: dict, tgrid) -> tuple[sp.Expr, dict]:
         """Replace each integral(...) in e by a symbol; return symbol -> values (float or per-time array)."""
         repl, vals = {}, {}
+        for key, (fld, region) in e.parsed.flux.items():
+            info = fields.get(fld)
+            if info is None:
+                raise StudyError(f"flux({fld}, {region}) needs {fld!r} solved first", "solver")
+            part = self.project.region_part(region)
+            faces = self.project.region_faces(region, part)
+            v = consistent_flux(info, info["vm"].facets(part, faces, True))
+            vals[key] = (v[:, 0] if v.shape[1] == 1 else v) if v.shape[0] > 1 else (v[0, 0] if v.shape[1] == 1 else v[0])
         for k, node in enumerate(find_ops(e.parsed.residual, "integral")):
             inner, rkey = node.args
             rname = e.parsed.regions[rkey.name]
@@ -1177,8 +1244,11 @@ class StudyRun:
         st_all = {}
         for e in comp:
             st_all.update(e.symtab)
+        # a 1-D flux value is a vector (steady vector field) or a time series (transient scalar)
+        vector_extra = {n for n, v in extra.items() if n.startswith("__flux_") and np.ndim(v) == 1
+                        and not _is_series_flux(n, comp, fields)}
         series = [n for n in list(known) + list(extra)
-                  if isinstance((known | extra).get(n), np.ndarray)]
+                  if isinstance((known | extra).get(n), np.ndarray) and n not in vector_extra]
         used_series = [n for n in series if any(sp.Symbol(n) in r.free_symbols for r in residuals)]
         nt = len(tgrid) if (used_series and tgrid is not None) else None
         if used_series and nt is None:
@@ -1187,7 +1257,12 @@ class StudyRun:
         def subs_at(ti):
             env = self._env(st_all, known, ti)
             for n, v in extra.items():
-                env[n] = v[ti] if isinstance(v, np.ndarray) and ti is not None else v
+                if isinstance(v, np.ndarray) and v.ndim == 2:  # (times, components)
+                    env[n] = v[ti if ti is not None else -1]
+                elif isinstance(v, np.ndarray) and ti is not None and n not in vector_extra:
+                    env[n] = v[ti]
+                else:
+                    env[n] = v
             sub = {}
             for r in residuals:
                 for s in r.free_symbols:
@@ -1196,10 +1271,13 @@ class StudyRun:
                     if s.name not in env:
                         raise StudyError(f"{s.name!r} has no value when solving {', '.join(unknowns)}", "solver")
                     val = env[s.name]
-                    if np.ndim(val):
-                        raise NotSupported(f"vector {s.name!r} in an algebraic equation")
-                    sub[s] = sp.Float(float(val))
-            return [sp.sympify(r).xreplace(sub) for r in residuals]
+                    if np.ndim(val) == 1:
+                        sub[s] = sp.ImmutableMatrix([sp.Float(float(c)) for c in val])
+                    elif np.ndim(val):
+                        raise NotSupported(f"tensor {s.name!r} in an algebraic equation")
+                    else:
+                        sub[s] = sp.Float(float(val))
+            return [_eval_ops(sp.sympify(r).xreplace(sub)) for r in residuals]
 
         def solve_once(rs, guess):
             # linear fast path
@@ -1663,6 +1741,86 @@ def section_data(info: dict, unit: str):
     if unit:
         vals = np.asarray(from_si(vals, unit), dtype=float)
     return mesh.p.copy(), mesh.t.copy(), vals.astype(np.float32)
+
+
+def _is_series_flux(n, comp, fields) -> bool:
+    """A 1-D flux value is a time series for scalar fields, a vector for steady vector fields."""
+    for e in comp:
+        if n in e.parsed.flux:
+            info = fields.get(e.parsed.flux[n][0])
+            return info is not None and len(info["sol"].times) > 1
+    return False
+
+
+def _eval_ops(e):
+    """After vectors are substituted as matrices: evaluate dot/tr so an
+    algebraic residual is a plain scalar expression."""
+    def dot(a, b):
+        a, b = sp.ImmutableMatrix(a), sp.ImmutableMatrix(b)
+        return (a.T * b)[0, 0]
+
+    for _ in range(3):
+        e = e.replace(lambda x: isinstance(x, sp.Function) and type(x).__name__ == "dot", lambda x: dot(*x.args))
+        e = e.replace(lambda x: isinstance(x, sp.Function) and type(x).__name__ == "tr",
+                      lambda x: sp.ImmutableMatrix(x.args[0]).trace())
+    if isinstance(e, sp.MatrixBase):
+        raise NotSupported(f"an algebraic equation that is a vector: {e}")
+    return e
+
+
+def _unit_for(d) -> str:
+    """An SI unit string for a dimensionality (for checking only)."""
+    base = {"[length]": "m", "[mass]": "kg", "[time]": "s", "[temperature]": "K", "[current]": "A",
+            "[substance]": "mol", "[luminosity]": "cd"}
+    parts = [f"{base[k]}**{v:g}" for k, v in dict(d).items() if k in base]
+    return "*".join(parts) if parts else ""
+
+
+def consistent_flux(info: dict, facets: np.ndarray) -> np.ndarray:
+    """Flux INTO the body through the given boundary facets (section 12
+    convention), per saved time (rows) and component (cols): the reaction at
+    fixed dofs on dirichlet facets, the BC integral on flux facets, the
+    interface term on split interfaces, 0 elsewhere."""
+    S = info["sol"]
+    asm = S.asm
+    P = asm.P
+    th = P.theta
+    facets = np.asarray(facets, dtype=np.int64)
+    ncomp = len(asm.idx)
+    comp_of = np.zeros(asm.basis.N, dtype=int) if asm.scalar else np.arange(asm.basis.N) % 3
+    dir_f = np.intersect1d(facets, np.concatenate([b.facets for b in asm.dir]) if asm.dir else np.zeros(0, int))
+    dofs = np.unique(asm.basis.get_dofs(facets=dir_f).flatten()) if len(dir_f) else np.zeros(0, dtype=np.int64)
+    Dall, _ = asm.dirichlet(0.0)
+    dofs = np.intersect1d(dofs, Dall)
+    sgn = 1.0 if asm.subs[0].divs and isinstance(asm.subs[0].divs[0][0], float) and asm.subs[0].divs[0][0] >= 0 else -1.0
+    out = []
+    M = asm.mass()
+    for k, (t, U) in enumerate(zip(S.times, S.U)):
+        asm.ctx.tindex = k
+        v = np.zeros(ncomp)
+        if len(dofs):
+            if asm.nonlinear:
+                asm.ctx.set_state(U, S.U[k - 1] if k else None, (t - S.times[k - 1]) if k else None)
+                r = asm.load(t)
+            else:
+                r = asm.stiffness(t) @ U + asm.load(t)
+                if M is not None and k > 0:
+                    r = r + M @ (U - S.U[k - 1]) / (t - S.times[k - 1])
+            for c in range(ncomp):
+                sel = dofs[comp_of[dofs] == c]
+                v[c] += -r[sel].sum() / sgn
+        for kk, (b, fb, g0, gC, s_) in enumerate(asm.flux):
+            ff = np.intersect1d(facets, b.facets)
+            if len(ff):
+                if asm.nonlinear:
+                    asm.ctx.set_state(U, None, None)
+                v += fem.bc_flux_on(asm, kk, U, t, ff) * _sgn_f(s_)
+        out.append(v)
+    return np.array(out)
+
+
+def _sgn_f(s) -> float:
+    return 1.0 if (isinstance(s, float) and s >= 0) else -1.0
 
 
 def _pde_balance_nl(info: dict) -> tuple[float, str, float]:
