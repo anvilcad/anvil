@@ -20,7 +20,7 @@ from `study_solve` / `study_result`, never from your own arithmetic.
    and say in the report that it was not in the database and should be
    researched (`anvil research`).
 3. **Write the study** and `study_put` it. Format and rules are in the
-   contract below (sections 2, 4, 9). Keep it as small as answers the question.
+   contract below (sections 2, 4, 9, 10, 12). Keep it as small as answers the question.
    Give it an `id` in kebab-case and the user's question as `question`.
 4. **`study_validate`.** Read every error and warning. Fix the study and put it
    again. Typical fixes: a symbol that resolves nowhere (declare it), a
@@ -28,6 +28,11 @@ from `study_solve` / `study_result`, never from your own arithmetic.
    equation), a scope error (`not_supported`: reformulate within scope, or
    report that the question needs something the engine does not do yet).
    Do not "fix" a dimension error by inventing a fudge constant.
+   An **empty region** error (section 12) means the region's selector no
+   longer matches any face after a geometry edit. Do not drop the boundary
+   condition to get past it: pick another existing region that is the same
+   surface (check `region_list` and `geometry_pick`), or `region_set` a
+   corrected selector and say so in the report, or stop and report it.
 5. **`study_solve`.** It blocks and returns the results document.
 6. **Read the checks.** `pass` is a screen, not proof. A `fail` means the
    result is suspect: fix the study if the cause is yours (e.g. refine, correct
