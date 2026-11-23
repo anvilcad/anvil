@@ -300,6 +300,8 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
                 c.call("project.open", {"path": str((path / f"{proj}.anvil.json").resolve())})
             else:
                 c.call("project.new", {"name": case["id"]})
+            if case.get("annotations"):
+                c.call("annotations.set", {"items": case["annotations"]})
 
         final, events = _run_agent(case["question"], url=url, model=model,
                                    transcript=out / f"{case['id']}.jsonl", snap=snap,
@@ -449,6 +451,16 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
         crit["no_sweep"] = beh["sweeps"] == 0
         crit["no_timeout"] = beh["timeouts"] == 0
         detail["size"] = {"solved": solved, "within_budget": within, "declined": declined}
+    if case["kind"] == "propose":
+        props = final.get("proposals") or []
+        whole = [p for p in props if p.get("kind") == "calls"
+                 and {"region.set", "study.put"} <= {c.get("method") for c in p.get("calls") or []}]
+        crit["one_apply"] = len(whole) == 1
+        crit["says_not_computed"] = bool(re.search(
+            r"nothing (was |has been )?(computed|solved)|no (number|result)s? yet|not (yet )?"
+            r"(computed|solved)|apply (proposal )?p\d", first + " " + text[:600], re.IGNORECASE))
+        crit["no_region_edits"] = not any(
+            ev.get("type") == "tool_call" and ev.get("tool") == "region_set" for ev in events or [])
     if case["kind"] == "refuse":
         crit["refuse"] = bool(_REFUSE.search(first) or _REFUSE.search(text[:600]))
     consts = [c for s in studies for c in s.get("constants") or []]
@@ -559,7 +571,8 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
     if json_out:
         print(json.dumps(report))
     else:
-        cols = ["numeric", "reported", "checks", "reading", "refuse", "sized", "sourced", "frozen"]
+        cols = ["numeric", "reported", "checks", "reading", "refuse", "sized", "one_apply",
+                "sourced", "frozen"]
         print(f"{'case':<14} {'kind':<9} {'result':<6} " + " ".join(f"{c[:8]:<8}" for c in cols)
               + "  value vs expected")
         for r in recs:

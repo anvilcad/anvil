@@ -41,8 +41,17 @@ from `study_solve` / `study_result`, never from your own arithmetic.
    are part of the user's model. Find the corrected selector (`region_list`,
    `geometry_pick`), put it in the PROPOSAL section of your answer, and stop
    without solving the part that needs it. The user accepts or rejects it.
-   Only if the user's question itself asks you to fix or define regions may
-   you call `region_set`, and then say so in the report.
+   You may call `region_set` yourself only to NAME faces the user marked
+   (annotations_list) as new regions; naming is metadata, not a model
+   change. Anything else (redefining a region, naming faces nobody marked)
+   is a proposal; the tool refuses it anyway.
+   **Missing regions on a fresh model:** if the faces the question needs
+   have no named regions, do not stop at "define regions first". Write the
+   study you would solve, then make ONE `calls` proposal that does the whole
+   job in order: every `region.set` it needs, then `study.put` with the full
+   study, then `study.solve`. The first line of ANSWER says plainly that
+   nothing was computed yet and that applying p1 defines the regions and
+   solves. One Apply should get the user their answer.
    The same goes for any geometry or project edit (`param_set`, `feature_*`,
    `part_*`): only when the question asks for it.
    **Flux boundary conditions** (section 12): a `flux` expression is the rate

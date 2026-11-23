@@ -138,3 +138,18 @@ def test_late_decline_fails_size() -> None:
                   seconds=200)["criteria"]["sized"]
     assert not _score(c, final(text), [], [], events=[], peak={"engine_mb": 500},
                       seconds=775)["criteria"]["sized"]
+
+def test_propose_case() -> None:
+    c = case("no-regions")
+    one = [{"kind": "calls", "calls": [{"method": "region.set"}, {"method": "region.set"},
+                                       {"method": "study.put"}, {"method": "study.solve"}]}]
+    ok = _score(c, final("ANSWER: Nothing was computed yet: apply p1 to define the regions "
+                         "and solve.", one), [], [], events=[])
+    assert ok["pass"], ok
+    two = [{"kind": "calls", "calls": [{"method": "region.set"}]},
+           {"kind": "calls", "calls": [{"method": "study.put"}]}]
+    assert not _score(c, final("ANSWER: Nothing computed yet.", two), [], [],
+                      events=[])["criteria"]["one_apply"]
+    edited = _score(c, final("ANSWER: Nothing computed yet.", one), [], [],
+                    events=[{"type": "tool_call", "tool": "region_set"}])
+    assert not edited["criteria"]["no_region_edits"]

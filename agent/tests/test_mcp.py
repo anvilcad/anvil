@@ -133,3 +133,27 @@ def test_source_audit_checks_urls_in_the_answer_text() -> None:
     ev = a.event("Read on [LII](https://www.law.cornell.edu/cfr/text/49/178.33a-8). "
                  "A paper says 12 bar (https://www.sciencedirect.com/science/article/abs/pii/X).")
     assert ev["text_unopened"] == ["https://www.sciencedirect.com/science/article/abs/pii/X"]
+
+
+def test_region_set_only_names_marked_faces(engine_url: str) -> None:
+    from anvil_agent.client import EngineClient
+
+    with EngineClient(engine_url) as c:
+        c.call("project.new", {"name": "rg"})
+        c.call("part.add", {"id": "plate", "material": "brass-c360"})
+        c.call("annotations.set", {"items": [{"id": "a", "kind": "circle",
+                                              "faces": [{"part": "plate", "ref": "e1.top"}]}]})
+    msgs = [{"jsonrpc": "2.0", "id": i, "method": "tools/call",
+             "params": {"name": "region_set", "arguments": a}} for i, a in (
+        (1, {"name": "plate.top", "part": "plate", "select": "faces_of:e1.top"}),
+        (2, {"name": "plate.bottom", "part": "plate", "select": "faces_of:e1.bottom"}),
+        (3, {"name": "plate.top", "part": "plate", "select": "faces_of:e1.top"}))]
+    p = subprocess.run([sys.executable, "-m", "anvil_agent", "--url", engine_url, "mcp"],
+                       input="".join(json.dumps(m) + "\n" for m in msgs),
+                       capture_output=True, text=True, timeout=60, check=False)
+    r = {x["id"]: x["result"] for x in map(json.loads, p.stdout.splitlines())}
+    assert not r[1]["isError"], r[1]                                   # marked: allowed
+    assert r[2]["isError"] and "marked" in r[2]["content"][0]["text"]  # unmarked: proposal
+    assert r[3]["isError"] and "already exists" in r[3]["content"][0]["text"]
+    with EngineClient(engine_url) as c:
+        c.call("annotations.clear")

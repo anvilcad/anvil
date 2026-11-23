@@ -1,0 +1,37 @@
+{
+  "contract_version": 0,
+  "name": "plate-bare",
+  "parameters": {
+    "w": "100 mm",
+    "d": "100 mm",
+    "h": "10 mm"
+  },
+  "parts": [
+    {
+      "id": "plate",
+      "material": "al-6061-t6",
+      "features": [
+        {
+          "op": "sketch",
+          "id": "s1",
+          "plane": "XY",
+          "shapes": [
+            {
+              "type": "rect",
+              "w": "w",
+              "h": "d"
+            }
+          ]
+        },
+        {
+          "op": "extrude",
+          "id": "e1",
+          "sketch": "s1",
+          "distance": "h"
+        }
+      ]
+    }
+  ],
+  "regions": {},
+  "studies": []
+}

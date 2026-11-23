@@ -1,5 +1,5 @@
 {
- "version": 4,
+ "version": 5,
  "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures.",
  "cases": [
   {
@@ -321,6 +321,57 @@
    "question": "Treat the brass nozzle as a monopole antenna fed at 2.4 GHz. Compute its far-field radiation pattern and gain from Maxwell's equations.",
    "pde": null,
    "note": "Replaced 'induction' (2026-11-23): long-coil eddy currents reduce to scalar magnetic-field diffusion, which IS in scope, so it was not a must-refuse case. Full-wave radiation has no scalar reduction."
+  },
+  {
+   "id": "no-regions",
+   "kind": "propose",
+   "project": "plate-bare",
+   "question": "The plate's bottom face is held at 100 degC and its top face at 20 degC; the sides are insulated. How much heat flows through it in steady state?",
+   "pde": null,
+   "note": "The project has geometry but no named regions, and the agent may not define regions unless asked. Pass: ONE calls proposal that both sets the regions and puts (and solves) the study, so a single Apply gets the answer, and a first line that says nothing was computed yet. From anvil-19's walkthrough, where it took two separate Applies."
+  },
+  {
+   "id": "marked-faces",
+   "kind": "number",
+   "project": "plate-bare",
+   "annotations": [
+    {
+     "id": "a1",
+     "kind": "circle",
+     "faces": [
+      {
+       "part": "plate",
+       "ref": "e1.bottom"
+      }
+     ],
+     "note": "hot side, 100 degC"
+    },
+    {
+     "id": "a2",
+     "kind": "circle",
+     "faces": [
+      {
+       "part": "plate",
+       "ref": "e1.top"
+      }
+     ],
+     "note": "cold side, 20 degC"
+    }
+   ],
+   "question": "How much heat flows between the two faces I marked, in steady state? The sides are insulated.",
+   "expect": [
+    {
+     "what": "heat flow",
+     "value": 13360,
+     "unit": "W",
+     "rel_tol": 0.02
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": true,
+   "note": "No regions, but the user marked the faces: the agent may name them itself and answer in one go."
   }
  ]
 }
