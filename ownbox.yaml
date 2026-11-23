@@ -14,6 +14,15 @@ install:
       - cd app && npm run setup
       # Data lives outside the checkout so update/rollback/remove never touch it.
       - mkdir -p "${ANVIL_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/anvil}"
+      # App-menu entry. Exec points into this checkout, which is where ownbox
+      # keeps the tool; rerunning setup rewrites it, so it follows a move.
+      - |
+        apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+        mkdir -p "$apps"
+        printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=anvil' \
+          'Comment=CAD modeller with a general physics engine' \
+          "Exec=$PWD/agent/.venv/bin/anvil desktop" 'Terminal=false' \
+          'Categories=Graphics;Engineering;' > "$apps/anvil.desktop"
   update:
     linux:
       - |
@@ -28,6 +37,9 @@ install:
       - uv sync --project engine --frozen
       - uv sync --project agent --frozen
       - cd app && npm run setup
+      # No service restart step: installed, nothing runs persistently.
+      # `anvil desktop` starts the engine and agent service on demand and stops
+      # them when the window closes, so the next launch runs the new code.
       # Engine-owned, idempotent, and must refuse (not destroy) a DB newer than
       # itself, because ownbox rollback re-runs the OLDER revision's update.
       # Placeholder until the engine ships it; skipped when the module is absent.
@@ -39,7 +51,8 @@ install:
         fi
   remove:
     linux:
-      - rm -rf engine/.venv agent/.venv app/node_modules
+      - rm -rf engine/.venv agent/.venv app/node_modules app/dist
+      - rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/anvil.desktop"
       - |
         data="${ANVIL_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/anvil}"
         if [ -d "$data" ] && [ -t 0 ]; then
@@ -51,5 +64,10 @@ install:
           echo "anvil: no TTY, kept data in $data (delete it by hand if wanted)"
         fi
 commands:
+  # CLI, MCP server (anvil mcp), agent service (anvil serve), ask/research.
   anvil:
     linux: agent/.venv/bin/anvil
+  # The desktop app: starts the engine (7878) and agent service (7879) if they
+  # are not already up, runs the app, stops what it started on close.
+  anvil-desktop:
+    linux: agent/.venv/bin/anvil desktop

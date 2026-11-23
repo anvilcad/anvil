@@ -151,6 +151,15 @@ def _build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--transcript")
     rp.add_argument("--study", help="study id to propose substitutes/model changes for")
 
+    dp = sub.add_parser("desktop", parents=leaf,
+                        help="start engine + agent service if needed, run the app, stop them after")
+    dp.add_argument("--vd", default=None, metavar="NAME",
+                    help="run the app in this use-computer virtual desktop (default: the current "
+                         "display, or the 'anvil' virtual desktop when there is none)")
+    dp.add_argument("--dry-run", action="store_true", help="print what would start, start nothing")
+    dp.add_argument("--engine-port", type=int, default=7878)
+    dp.add_argument("--agent-port", type=int, default=7879)
+
     sp = sub.add_parser("serve", help="run the agent service for the UI (agent.ask over WebSocket)", parents=leaf)
     sp.add_argument("--host", default="127.0.0.1")
     sp.add_argument("--port", type=int, default=7879)
@@ -234,6 +243,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_research(args.question, url=args.url, model=args.model,
                             max_turns=args.max_turns, transcript=args.transcript,
                             study=args.study, json_out=args.json, log=log)
+    if args.group == "desktop":
+        from .desktop import DesktopError, run as run_desktop
+
+        try:
+            return run_desktop(vd=args.vd, dry_run=args.dry_run, log=log,
+                               engine_port=args.engine_port, agent_port=args.agent_port)
+        except DesktopError as exc:
+            print(f"anvil: desktop: {exc}", file=sys.stderr)
+            return 1
     if args.group == "serve":
         from .service import serve
 

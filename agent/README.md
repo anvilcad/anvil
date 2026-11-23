@@ -66,7 +66,17 @@ anvil ask --project torch.anvil.json "How much heat at 0.05 g/s butane?"
 anvil research "thermal conductivity of C360 brass"
 anvil research "brass for the nozzle" --study torch-heat   # + substitute/model proposal
 anvil serve                       # for the UI
+anvil desktop                     # engine + agent service if not up, the app, cleanup on close
+anvil desktop --dry-run           # what it would start
 ```
+
+`anvil desktop` probes 7878 and 7879 with a real API call. It starts only
+what is missing and stops only what it started; a port held by something
+else is an error, never killed. The window comes from `app/bin/anvil-app`
+(app builder), which uses the current display, or a use-computer virtual
+desktop when there is none (this box boots headless) or with `--vd NAME`.
+Logs go to `$ANVIL_DATA` or `~/.local/state/anvil` (engine.log, agent.log,
+app.log).
 
 Global flags: `--url`, `--json`, `-v`, `-q` (before or after the subcommand).
 stdout is only the result; progress and errors go to stderr. Exit codes: 0 ok,
@@ -147,4 +157,7 @@ forbids that, because numbers come from the engine.
   which proposals were rejected.
 - `agent.cancel` kills the claude process; any `materials.put` it already made
   stays in the DB.
+- `anvil desktop` was exercised end to end on a use-computer virtual desktop
+  (spare ports, scratch data): start, connected window, close, clean stop.
+  Not yet on a real GNOME session.
 - Linux only, and only tested there.
