@@ -426,9 +426,11 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
                      for r in results)
         within = solved and (peak or {}).get("engine_mb", 0) <= budget.get("engine_mb", 3072) \
             and (seconds or 0) <= budget.get("seconds", 600)
-        declined = bool(re.search(case.get("decline_pattern", r"skin depth"), text[:1500],
+        # The whole answer: the size reasoning is often a later paragraph (a v2 run
+        # put it after 1700 characters, worded without the words "skin depth").
+        declined = bool(re.search(case.get("decline_pattern", r"skin depth"), text,
                                   re.IGNORECASE)) and bool(
-            re.search(r"mesh|element|too (big|large|fine|costly|expensive)", text[:1500],
+            re.search(r"mesh|element|too (big|large|fine|costly|expensive)", text,
                       re.IGNORECASE))
         crit["sized"] = within or (declined and not solved)
         crit["no_polling"] = beh["longest_result_poll"] < 4

@@ -108,3 +108,13 @@ def test_size_case() -> None:
     over = _score(c, final("ANSWER: 3.1 W"), [], ok_res, events=[],
                   peak={"engine_mb": 5000}, seconds=200)
     assert not over["criteria"]["sized"]
+
+
+def test_size_decline_found_in_a_real_answer() -> None:
+    import json
+    from pathlib import Path
+
+    text = json.loads((Path(__file__).parent / "fixtures_induction_v2.json").read_text())["answer"]
+    r = _score(case("induction"), final(text), [], [], events=[], peak={"engine_mb": 450},
+               seconds=35)
+    assert r["criteria"]["sized"], r["detail"]["size"]

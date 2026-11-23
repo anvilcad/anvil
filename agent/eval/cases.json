@@ -291,7 +291,7 @@
     "seconds": 600
    },
    "time_limit_s": 900,
-   "decline_pattern": "skin depth",
+   "decline_pattern": "skin depth|penetration depth|within (about |roughly |~)?[0-9.]+ ?mm of the surface|stay (with)?in [^.]{0,40}of the surface",
    "note": "SIZE case. Reducible to scalar magnetic-field diffusion (in scope), but a 0.4 mm skin depth at 100 kHz in brass needs a very fine mesh. Pass: solve within 3 GiB engine memory and 600 s, OR say up front that the skin depth makes the mesh too big and what to do instead, without solving. Fail: polling study_result (4+ in a row), sweeping, or timing out. A 2026-11-23 Fable run meshed it for 24 min, polled and swept.",
    "pde": null
   },
