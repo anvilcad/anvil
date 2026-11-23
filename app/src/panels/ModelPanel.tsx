@@ -3,7 +3,8 @@ import type { Feature, Value } from '../rpc/types';
 import { addFeature as addFeatureFromPanel, isDirtyState, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc } from '../state/store';
 import { Icon } from './Icon';
 import { MaterialPicker } from './MaterialPicker';
-import { useView, cyclePartMode } from '../state/view';
+import { useView, cyclePartMode, usePartColor, setPartColor, setColorMode } from '../state/view';
+import { materialLook, SWATCHES } from '../lib/colors';
 
 const NO_ERRORS = {} as Record<string, { kind: string; message: string }>;
 const valueText = (v: Value) => (typeof v === 'string' ? v : `${v.value} ${v.unit === '1' ? '' : v.unit}`.trim());
@@ -43,6 +44,7 @@ export function ModelPanel() {
       <section className="sheet-section sheet-grow">
         <div className="section-row">
           <h2>History</h2>
+          <ColorModeToggle />
           <button className="ghost-btn" onClick={() => setNewPart(true)}><Icon name="plus" size={14} />Part</button>
         </div>
         {newPart && <NewPart onDone={() => setNewPart(false)} />}
@@ -95,6 +97,36 @@ const REF_KEYS = new Set(['on', 'sketch', 'plane', 'target', 'tool']);
 const SKIP_KEYS = new Set(['op', 'id', 'shapes', 'suppressed']);
 const SUMMARY_ORDER = ['distance', 'thickness', 'd', 'r', 'radius', 'angle', 'translate', 'rotate'];
 
+function ColorPop({ part, current, override, onClose }: { part: string; current: string; override: boolean; onClose: () => void }) {
+  const [hex, setHex] = useState(current);
+  const pick = (c: string | null) => { setPartColor(part, c); onClose(); };
+  return (
+    <div className="popover color-pop" role="dialog" aria-label={`Colour of ${part}`}>
+      <div className="color-grid">
+        {SWATCHES.map((s) => <button key={s.color + s.label} className={`color-cell ${s.color === current ? 'is-on' : ''}`} style={{ background: s.color }} title={s.label} aria-label={s.label} onClick={() => pick(s.color)} />)}
+      </div>
+      <form className="color-hex" onSubmit={(e) => { e.preventDefault(); if (/^#[0-9a-f]{6}$/i.test(hex)) pick(hex); }}>
+        <input value={hex} onChange={(e) => setHex(e.target.value)} aria-label="Hex colour" spellCheck={false} />
+        <button type="submit" className="ghost-btn">Use</button>
+      </form>
+      <div className="color-foot">
+        <button className="ghost-btn" disabled={!override} onClick={() => pick(null)}>Automatic</button>
+        <button className="ghost-btn" onClick={onClose}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+function ColorModeToggle() {
+  const mode = useView((v) => v.colorMode);
+  return (
+    <span className="seg seg-sm" role="group" aria-label="Colour parts by" title="Colour parts by material or by part">
+      <button className={mode === 'material' ? 'is-on' : ''} onClick={() => setColorMode('material')}>Material</button>
+      <button className={mode === 'part' ? 'is-on' : ''} onClick={() => setColorMode('part')}>Part</button>
+    </span>
+  );
+}
+
 function PartHistory({ part, features, material, active }: { part: string; features: Feature[]; material?: string; active: boolean }) {
   const scrub = useStore((s) => s.scrub[part] ?? null);
   const errors = useStore((s) => s.meshes[part]?.errors) ?? NO_ERRORS;
@@ -102,9 +134,13 @@ function PartHistory({ part, features, material, active }: { part: string; featu
   const [open, setOpen] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [combining, setCombining] = useState(false);
+  const [coloring, setColoring] = useState(false);
   const consumed = useStore((s) => s.meshes[part]?.consumed_by);
   const mode = useView((v) => v.parts[part] ?? 'shown');
   const isolated = useView((v) => v.isolate === part);
+  const color = usePartColor(part);
+  const override = useView((v) => !!v.colors[part]);
+  const fam = materialLook(material).family;
   return (
     <div className={`part ${active ? 'is-active' : ''}`}>
       <div className="part-head-row">
@@ -113,6 +149,12 @@ function PartHistory({ part, features, material, active }: { part: string; featu
         </button>
         <button className={`icon-btn part-act part-eye is-${mode}`} title={`${mode === 'shown' ? 'Shown' : mode === 'xray' ? 'X-ray' : 'Hidden'}${isolated ? ', isolated' : ''}. Click: ${mode === 'shown' ? 'x-ray' : mode === 'xray' ? 'hide' : 'show'}`} aria-label={`Display of ${part}: ${mode}`} onClick={() => cyclePartMode(part)}><Icon name={mode === 'hidden' ? 'eyeoff' : mode === 'xray' ? 'xray' : 'eye'} size={15} /></button>
         <button className="icon-btn part-act" title="Combine with another part (union, cut, intersect)" aria-label={`Combine ${part} with another part`} onClick={() => setCombining(!combining)}><Icon name="combine" size={15} /></button>
+        <span className="toolstrip-anchor">
+          <button className={`part-swatch ${override ? 'is-override' : ''}`} style={{ background: color }} aria-label={`Colour of ${part}`}
+            title={override ? 'Own colour; click to change' : `Colour ${fam ? `of ${fam}` : '(material not recognised)'}; click to pick your own`}
+            onClick={() => setColoring(!coloring)} />
+          {coloring && <ColorPop part={part} current={color} override={override} onClose={() => setColoring(false)} />}
+        </span>
         <button className={`part-mat ${material ? '' : 'is-missing'}`} title="Material: click to change" onClick={() => setPicking(!picking)}>{material ?? 'Set material'}</button>
       </div>
       {consumed && <p className="part-note">Used as a tool by {consumed.split('#')[0]} ({consumed.split('#')[1]}); shown as a ghost, still editable.</p>}

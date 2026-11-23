@@ -416,3 +416,15 @@ kbd { margin-left: 8px; color: var(--muted); font: inherit; font-size: 12px; }
 .kbd.is-capturing { color: #9bbcff; border-color: var(--accent); cursor: default; }
 .kbd.is-empty { color: var(--faint); }
 .keysheet-reset { background: none; border: 0; color: var(--faint); font-size: 12px; cursor: pointer; text-decoration: underline; }
+.part-swatch { position: relative; width: 14px; height: 14px; border-radius: 4px; flex: none; cursor: pointer; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .35); }
+.part-swatch.is-override { box-shadow: inset 0 0 0 1px rgb(0 0 0 / .35), 0 0 0 2px var(--panel-solid), 0 0 0 3px var(--muted); }
+.part-swatch input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; border: 0; padding: 0; }
+.seg-sm button { padding: 2px 8px; font-size: 12px; }
+button.part-swatch { border: 0; padding: 0; }
+.color-pop { right: 0; left: auto; top: 22px; width: 216px; padding: 10px; z-index: 12; }
+.color-grid { display: grid; grid-template-columns: repeat(8, 20px); gap: 6px; }
+.color-cell { width: 20px; height: 20px; border-radius: 4px; border: 0; cursor: pointer; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .35); }
+.color-cell.is-on { box-shadow: 0 0 0 2px var(--panel-solid), 0 0 0 3px var(--accent); }
+.color-hex { display: flex; gap: 6px; margin-top: 10px; }
+.color-hex input { flex: 1; min-width: 0; background: transparent; border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--text); padding: 3px 6px; font: 12px var(--mono, ui-monospace, monospace); }
+.color-foot { display: flex; justify-content: space-between; margin-top: 8px; }

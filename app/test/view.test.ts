@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { lookOf, type ViewState } from '../src/state/view';
 
-const v = (p: Partial<ViewState>): ViewState => ({ parts: {}, xray: false, isolate: null, cut: null, ...p });
+const v = (p: Partial<ViewState>): ViewState => ({ parts: {}, xray: false, isolate: null, cut: null, colorMode: 'material', colors: {}, ...p });
 
 describe('lookOf', () => {
   it('defaults to solid', () => expect(lookOf(v({}), 'a')).toBe('solid'));

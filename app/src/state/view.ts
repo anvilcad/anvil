@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import * as THREE from 'three';
 import { useStore } from './store';
 import type { SectionState } from './store';
+import { materialLook, partColor } from '../lib/colors';
 
 /**
  * How parts are looked at while modelling: per-part display, global x-ray,
@@ -14,8 +15,33 @@ export interface ViewState {
   xray: boolean;
   isolate: string | null;
   cut: SectionState | null; // mm, same convention as the result section
+  colorMode: 'material' | 'part';
+  /** per-part colour overrides for the open project; kept in localStorage until the document can hold them */
+  colors: Record<string, string>;
 }
-export const useView = create<ViewState>(() => ({ parts: {}, xray: false, isolate: null, cut: null }));
+const PREFS = 'anvil.view.v1';
+function loadPrefs(): { colorMode?: 'material' | 'part'; colors?: Record<string, Record<string, string>> } {
+  try { return JSON.parse(globalThis.localStorage?.getItem(PREFS) ?? '{}'); } catch { return {}; }
+}
+function savePrefs(patch: { colorMode?: 'material' | 'part'; colors?: Record<string, Record<string, string>> }) {
+  try { globalThis.localStorage?.setItem(PREFS, JSON.stringify({ ...loadPrefs(), ...patch })); } catch { /* storage blocked: lasts this session */ }
+}
+export const useView = create<ViewState>(() => ({ parts: {}, xray: false, isolate: null, cut: null, colorMode: loadPrefs().colorMode ?? 'material', colors: {} }));
+
+function projectKey(): string {
+  const s = useStore.getState();
+  return s.projectPath ?? s.project?.name ?? 'untitled';
+}
+/** Called when a project is loaded: bring back its colour overrides. */
+export function loadProjectColors() { useView.setState({ colors: loadPrefs().colors?.[projectKey()] ?? {} }); }
+export function setPartColor(part: string, color: string | null) {
+  const colors = { ...useView.getState().colors };
+  if (color) colors[part] = color; else delete colors[part];
+  useView.setState({ colors });
+  const all = loadPrefs().colors ?? {};
+  savePrefs({ colors: { ...all, [projectKey()]: colors } });
+}
+export function setColorMode(m: 'material' | 'part') { useView.setState({ colorMode: m }); savePrefs({ colorMode: m }); }
 
 export type Look = 'solid' | 'xray' | 'ghost' | 'hidden';
 /** What one part looks like now. Ghost = drawn faintly and not pickable. */
@@ -71,3 +97,24 @@ export function setCut(p: Partial<SectionState>) {
   if (p.axis && p.axis !== c.axis) { const [lo, hi] = cutRange(p.axis); next.offset = Number(((lo + hi) / 2).toFixed(2)); }
   useView.setState({ cut: next });
 }
+
+/** The colour a part is drawn in: override, else by material or by part order. */
+export function colorOf(part: string): string {
+  const v = useView.getState();
+  if (v.colors[part]) return v.colors[part];
+  const parts = useStore.getState().project?.parts ?? [];
+  if (v.colorMode === 'part') return partColor(parts.findIndex((p) => p.id === part));
+  const p = parts.find((q) => q.id === part);
+  return materialLook(p?.material).color;
+}
+/** Subscribes to everything colorOf reads. */
+export function usePartColor(part: string): string {
+  useView((v) => v.colors[part] ?? v.colorMode);
+  useStore((s) => s.project?.parts.find((p) => p.id === part)?.material ?? '');
+  useStore((s) => s.project?.parts.length ?? 0);
+  return colorOf(part);
+}
+
+useStore.subscribe((s, prev) => {
+  if (s.projectPath !== prev.projectPath || s.project?.name !== prev.project?.name) loadProjectColors();
+});
