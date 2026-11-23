@@ -518,3 +518,14 @@ button.part-swatch { border: 0; padding: 0; }
 /* below the pull box, which sits beside the same face */
 .profile-ops-anchor { margin-top: 40px; }
 .sweep-err { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* mode shapes and complex fields (contract r32/r33) */
+.mode-picker { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.mode-picker .seg button { min-width: 26px; }
+.modes-table tr { cursor: pointer; }
+.modes-table tr.is-on td { color: #9bbcff; }
+.mass-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 16px; }
+.mass-bars i { width: 6px; background: var(--accent); border-radius: 1px; }
+.mass-bars i:nth-child(2) { background: #3fb950; }
+.mass-bars i:nth-child(3) { background: #e5484d; }
+.coupling svg { display: block; margin: 4px 0 8px; background: rgb(255 255 255 / .03); border-radius: 4px; }

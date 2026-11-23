@@ -1,14 +1,14 @@
 import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { Html } from '@react-three/drei';
-import type { ThreeEvent } from '@react-three/fiber';
+import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import { useStore, addProbe, removeProbe, type LoadedField, type Probe } from '../state/store';
 import { stepScalars, type FieldBlob } from '../lib/fieldBlob';
 import { viridis } from '../lib/colormap';
 import { fmtNum, fmtUnit } from '../lib/format';
 import { M2MM } from './meshes';
 import { useClipPlanes, isClipped } from './clip';
-import { lengthFactor, probeValue } from './resultMath';
+import { lengthFactor, probeValue, autoDeformScale } from './resultMath';
 export { probeValue, autoDeformScale, lengthFactor } from './resultMath';
 
 // Heatmap shader: viridis (same polynomial as lib/colormap.ts) with simple
@@ -29,7 +29,7 @@ const vert = /* glsl */ `
   }`;
 const frag = /* glsl */ `
   #include <clipping_planes_pars_fragment>
-  uniform float uMin, uMax, uFailed, uFlat;
+  uniform float uMin, uMax, uFailed, uFlat, uCyclic;
   varying float vValue;
   varying vec3 vNormal;
   vec3 viridis(float t) {
@@ -45,7 +45,8 @@ const frag = /* glsl */ `
   void main() {
     #include <clipping_planes_fragment>
     float t = clamp((vValue - uMin) / max(uMax - uMin, 1e-12), 0.0, 1.0);
-    vec3 col = viridis(t);
+    // phase wraps: a cyclic map (lib/colormap.ts cyclic) so -180 and +180 deg share a colour
+    vec3 col = uCyclic > 0.5 ? 0.55 + 0.35 * cos(6.2831853 * t - vec3(0.0, 2.094, -2.094)) : viridis(t);
     float l = uFlat > 0.5 ? 1.0 : 0.55 + 0.45 * abs(dot(normalize(vNormal), normalize(vec3(0.3, 0.5, 0.8))));
     col *= l;
     if (uFailed > 0.5) {
@@ -58,7 +59,7 @@ const frag = /* glsl */ `
 function heatMaterial(flat = false) {
   return new THREE.ShaderMaterial({
     vertexShader: vert, fragmentShader: frag, clipping: true, side: flat ? THREE.DoubleSide : THREE.FrontSide,
-    uniforms: { uMin: { value: 0 }, uMax: { value: 1 }, uFailed: { value: 0 }, uFlat: { value: flat ? 1 : 0 } },
+    uniforms: { uMin: { value: 0 }, uMax: { value: 1 }, uFailed: { value: 0 }, uFlat: { value: flat ? 1 : 0 }, uCyclic: { value: 0 } },
   });
 }
 
@@ -74,7 +75,7 @@ function positionsAt(blob: FieldBlob, step: number, deform: number): Float32Arra
   return pos;
 }
 
-function useHeatGeometry(blob: FieldBlob, step: number, deform: number) {
+function useHeatGeometry(blob: FieldBlob, step: number, deform: number, animating = false) {
   const geom = useMemo(() => {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(positionsAt(blob, 0, 0), 3));
@@ -94,7 +95,7 @@ function useHeatGeometry(blob: FieldBlob, step: number, deform: number) {
       geom.computeVertexNormals();
       geom.computeBoundingSphere();
     }
-  }, [geom, blob, step, deform]);
+  }, [geom, blob, step, deform, animating]); // animating: put the resting pose back when the animation stops
   return geom;
 }
 
@@ -122,13 +123,26 @@ export function ResultView({ field, failed }: { field: LoadedField; failed: bool
   const clip = useClipPlanes();
   const { blob, info } = field;
   const deform = vv.deform ? vv.scale * lengthFactor(info.unit) : 0;
-  const geom = useHeatGeometry(blob, timeIndex, deform);
+  const animating = !!vv.animate && info.axis === 'modes' && blob.components === 3;
+  const geom = useHeatGeometry(blob, timeIndex, deform, animating);
+  // a mode shape has no physical amplitude (mass-normalised, r32): oscillate it at a size that reads, 5% of the part unless the user set one
+  const amp = useMemo(() => (animating ? (vv.scale || autoDeformScale(blob, info.unit)) * lengthFactor(info.unit) : 0), [animating, vv.scale, blob, info.unit]);
+  useFrame(({ clock }) => {
+    if (!animating) return;
+    const p = geom.getAttribute('position') as THREE.BufferAttribute;
+    const arr = p.array as Float32Array;
+    const k = amp * Math.sin((clock.getElapsedTime() * 2 * Math.PI) / 1.6) * M2MM;
+    const base = Math.max(0, Math.min(blob.timeSteps - 1, timeIndex)) * blob.vertexCount * 3;
+    for (let i = 0; i < arr.length; i++) arr[i] = blob.positions[i] * M2MM + blob.values[base + i] * k;
+    p.needsUpdate = true;
+  });
   const mat = useMemo(() => heatMaterial(), []);
   const secMat = useMemo(() => heatMaterial(true), []);
   for (const m of [mat, secMat]) {
     m.uniforms.uMin.value = info.range[0];
     m.uniforms.uMax.value = info.range[1];
     m.uniforms.uFailed.value = failed ? 1 : 0;
+    m.uniforms.uCyclic.value = field.derived ? 1 : 0;
   }
   mat.clippingPlanes = clip;
   useEffect(() => { mat.needsUpdate = true; }, [clip.length, mat]);

@@ -2,12 +2,14 @@ import { useEffect, useRef, useState, lazy, Suspense } from 'react';
 import { useStore, selectStudy, solveStudy, deleteStudy, setSection, fetchSection, clearProbes, type SectionState } from '../state/store';
 import type { PlotSeries } from './Plot';
 import { ResourcesSection } from './Resources';
+import { FieldPicker, ModePicker, ModesSection, CouplingSection } from './ModalView';
+import { isModes, isComplexScalar, scalarText } from '../lib/results';
 const Plot = lazy(() => import('./Plot').then((m) => ({ default: m.Plot })));
 import { rangeText } from './sweepText';
 const Sensitivity = lazy(() => import('./Sensitivity').then((m) => ({ default: m.Sensitivity })));
 import { probeValue, autoDeformScale } from '../viewport/resultMath';
 import type { FieldBlob } from '../lib/fieldBlob';
-import { cssGradient, viridis } from '../lib/colormap';
+import { cssGradient, viridis, cyclic } from '../lib/colormap';
 import { fmtNum, fmtUnit } from '../lib/format';
 import { Icon } from './Icon';
 import type { Check } from '../rpc/types';
@@ -72,18 +74,14 @@ export function ResultsPanel() {
         {!result && !progress && <span className="results-hint">Not solved yet</span>}
         {field && !progress && (
           <>
-            {Object.keys(fields).length > 1 && (
-              <select aria-label="Field shown" value={activeField!} onChange={(e) => useStore.setState({ activeField: e.target.value })}>
-                {Object.keys(fields).map((f) => <option key={f}>{f}</option>)}
-              </select>
-            )}
-            <Legend name={field.name} unit={field.info.unit} range={field.info.range} flagged={flagged} components={field.blob.components} />
-            {field.info.times.length > 1 ? <Scrubber times={field.info.times} /> : <span className="results-fill" />}
+            <FieldPicker fields={fields} active={activeField!} />
+            <Legend name={field.name} unit={isModes(field.info) ? 'relative' : field.info.unit} range={field.info.range} flagged={flagged} components={field.blob.components} cyclic={!!field.derived} />
+            {isModes(field.info) ? <ModePicker field={field} /> : field.info.times.length > 1 ? <Scrubber times={field.info.times} /> : <span className="results-fill" />}
             <ReadingTools blob={field.blob} unit={field.info.unit} />
           </>
         )}
         {!field && scalars.length > 0 && !progress && (
-          <span className="results-hint">{scalars.slice(0, 3).map(([k, v]) => `${k} ${fmtNum(v.value)} ${fmtUnit(v.unit)}`).join('   ')}</span>
+          <span className="results-hint">{scalars.slice(0, 3).map(([k, v]) => `${k} ${scalarText(v)}`).join('   ')}</span>
         )}
         <div className="results-actions">
           {result && Object.keys(fields).length > 0 && (
@@ -111,12 +109,12 @@ function CheckBadge({ c }: { c: Check }) {
   );
 }
 
-function Legend({ name, unit, range, flagged, components }: { name: string; unit: string; range: [number, number]; flagged: boolean; components: number }) {
+function Legend({ name, unit, range, flagged, components, cyclic: isCyclic }: { name: string; unit: string; range: [number, number]; flagged: boolean; components: number; cyclic?: boolean }) {
   const ticks = [0, 0.5, 1];
   return (
     <figure className="legend">
       <figcaption><span className="legend-q">{components === 3 ? `|${name}|` : name}</span> <span className="legend-u">{fmtUnit(unit) || 'dimensionless'}</span></figcaption>
-      <div className={`legend-bar ${flagged ? 'is-flagged' : ''}`} style={{ background: cssGradient() }} />
+      <div className={`legend-bar ${flagged ? 'is-flagged' : ''}`} style={{ background: isCyclic ? cssGradient(24, cyclic) : cssGradient() }} />
       <div className="legend-ticks">
         {ticks.map((t) => <span key={t} style={{ left: `${t * 100}%` }}>{fmtNum(range[0] + t * (range[1] - range[0]), 3)}</span>)}
       </div>
@@ -303,17 +301,23 @@ export function ResultsDrawer() {
               {scalars.map(([k, v]) => (
                 <div key={k} className="value-row">
                   <dt>{k}</dt>
-                  <dd>{sweptRange(k) ?? <>{fmtNum(v.value)}<small>{fmtUnit(v.unit)}</small></>}</dd>
+                  <dd>{sweptRange(k) ?? (isComplexScalar(v)
+                    ? <span title={scalarText(v, false)}>{scalarText(v)}</span>
+                    : <>{fmtNum(v.value)}<small>{fmtUnit(v.unit)}</small>{v.modes && <small> (mode 1 of {v.modes.length})</small>}</>)}</dd>
                 </div>
               ))}
             </dl>
           </section>
         )}
+        <ModesSection result={result} field={field} />
         <Suspense fallback={null}><Sensitivity studyId={result.study} /></Suspense>
-        <section className="sheet-section flush">
-          <h2>Over time</h2>
-          <Plots fieldName={field?.name} />
-        </section>
+        {!(field && isModes(field.info)) && (
+          <section className="sheet-section flush">
+            <h2>Over time</h2>
+            <Plots fieldName={field?.name} />
+          </section>
+        )}
+        {result.coupling && <CouplingSection coupling={result.coupling} />}
         {result.resources && <ResourcesSection r={result.resources} />}
       </div>
     </aside>

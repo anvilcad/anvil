@@ -19,9 +19,18 @@ export function viridis(t: number): [number, number, number] {
   }
   return out;
 }
-export function cssGradient(n = 12): string {
+/**
+ * Cyclic map for phase: the same colour at both ends (-180 deg = +180 deg).
+ * A cosine palette, kept muted; mirrored in the heat shader.
+ */
+export function cyclic(t: number): [number, number, number] {
+  const a = 2 * Math.PI * t;
+  return [0.55 + 0.35 * Math.cos(a), 0.55 + 0.35 * Math.cos(a - 2.094), 0.55 + 0.35 * Math.cos(a + 2.094)];
+}
+
+export function cssGradient(n = 12, map: (t: number) => [number, number, number] = viridis): string {
   const stops = Array.from({ length: n + 1 }, (_, i) => {
-    const [r, g, b] = viridis(i / n);
+    const [r, g, b] = map(i / n);
     return `rgb(${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)}) ${(100 * i) / n}%`;
   });
   return `linear-gradient(90deg, ${stops.join(', ')})`;

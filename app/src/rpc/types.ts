@@ -35,16 +35,21 @@ export interface StudySummary { id: string; question?: string; has_result?: bool
 export interface Study { id: string; question?: string; outputs?: { quantity: string; viz?: string; display_unit?: string }[]; [k: string]: unknown }
 export type CheckStatus = 'pass' | 'fail' | string;
 export interface Check { name: string; status: CheckStatus; detail?: string }
-export interface FieldInfo { region: string; unit: string; mesh: string; times: number[]; range: [number, number] }
+/** Contract r32/r33: a field steps over times (transient) or over modes (eigen); participation is per mode for displacement fields. */
+export interface FieldInfo { region: string; unit: string; mesh: string; times: number[]; range: [number, number]; axis?: 'times' | 'modes'; modes?: number[]; participation?: { x: number; y: number; z: number }[] }
+/** A scalar: real (optionally one value per mode, r32) or complex {re, im, abs, phase in radians} (r33). */
+export type ScalarValue = { value: number; unit: string; modes?: number[] } | { re: number; im: number; abs: number; phase: number; unit: string; value?: undefined };
+export interface CouplingReport { loop: string[]; iterations: number; residuals: number[]; relax: number | string }
 export interface Result {
   study: string; status: 'ok' | 'failed_checks' | 'error' | string;
-  scalars: Record<string, { value: number; unit: string }>;
+  scalars: Record<string, ScalarValue>;
   fields: Record<string, FieldInfo>;
   checks: Check[];
   error?: string | { kind?: string; message?: string };
   warnings?: string[];
   stale?: boolean;
   resources?: Resources;
+  coupling?: CouplingReport[];
 }
 
 /** Contract 23.1: what a solve cost. Bytes and seconds. */

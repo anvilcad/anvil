@@ -60,6 +60,18 @@ function seedStudies() {
       ],
       checks: ['units', 'energy_balance', 'mesh_convergence'],
     },
+    'mock-modes': {
+      id: 'mock-modes', mock: 'modes',
+      question: 'MOCK study: eigen result shapes (contract r32/r33): mode shapes, per-mode scalars, participation. The numbers are fake.',
+      quantities: [{ name: 'u', kind: 'field', unit: 'm', region: 'body', components: 3 }],
+      equations: [], outputs: [{ quantity: 'u', viz: 'vector' }], checks: ['units'],
+    },
+    'mock-complex': {
+      id: 'mock-complex', mock: 'complex',
+      question: 'MOCK study: complex field and scalar shapes and a Picard report (contract r32/r33). The numbers are fake.',
+      quantities: [{ name: 'B', kind: 'field', unit: 'T', region: 'nozzle' }],
+      equations: [], outputs: [{ quantity: 'B', viz: 'heatmap' }], checks: ['units'],
+    },
     'mock-disp': {
       id: 'mock-disp',
       question: 'MOCK study: a fake vector field (components 3) for arrows and the deformed view. The numbers are fake.',
@@ -105,6 +117,39 @@ export function createEngine({ log = () => {} } = {}) {
   };
   const featureErrors = () => Object.fromEntries(project.parts.map((p) => [p.id, built(p).errors]));
   const field = (st, q) => st.quantities.find((x) => x.name === q);
+  // FAKE r32/r33 result shapes: invented numbers, only to draw the eigen and complex views
+  function mockShapes(st, res, id) {
+    const pid = st.quantities[0].region;
+    const tess = tessellate(pid, built(part(pid)), {});
+    const P = tess.positions, nv = P.length / 3;
+    let zmin = Infinity, zmax = -Infinity;
+    for (let i = 2; i < P.length; i += 3) { zmin = Math.min(zmin, P[i]); zmax = Math.max(zmax, P[i]); }
+    const L = zmax - zmin || 1;
+    if (st.mock === 'modes') {
+      const n = 4, values = new Float32Array(n * nv * 3);
+      let vmax = 0;
+      for (let k = 0; k < n; k++) for (let v = 0; v < nv; v++) {
+        const s_ = (P[v * 3 + 2] - zmin) / L, a = Math.sin(((2 * k + 1) * Math.PI * s_) / 2) * 0.004;
+        values[(k * nv + v) * 3 + (k % 2 ? 1 : 0)] = a; vmax = Math.max(vmax, Math.abs(a));
+      }
+      res.fields = { u: { region: pid, unit: 'm', mesh: 'fields/u.mesh.bin', axis: 'modes', modes: [1, 2, 3, 4], range: [0, vmax],
+        participation: [{ x: 0.61, y: 0, z: 0 }, { x: 0, y: 0.19, z: 0 }, { x: 0.07, y: 0, z: 0 }, { x: 0, y: 0.03, z: 0.4 }] } };
+      blobs[`${id}/u`] = encodeFieldBlob({ positions: P, indices: tess.indices, values, timeSteps: n, components: 3 }).toString('base64');
+      const f = [412, 1380, 2610, 3990];
+      res.scalars = { lam: { value: (2 * Math.PI * f[0]) ** 2, unit: '1/s**2', modes: f.map((x) => (2 * Math.PI * x) ** 2) }, f: { value: f[0], unit: 'Hz', modes: f } };
+    } else {
+      const re = new Float32Array(nv), im = new Float32Array(nv), ab = new Float32Array(nv);
+      for (let v = 0; v < nv; v++) { const s_ = (P[v * 3 + 2] - zmin) / L, m = 0.02 * (1 - 0.6 * s_), ph = s_ * 2.5 - 0.3; re[v] = m * Math.cos(ph); im[v] = m * Math.sin(ph); ab[v] = m; }
+      res.fields = {};
+      for (const [k, arr] of [['re', re], ['im', im], ['abs', ab]]) {
+        let lo = Infinity, hi = -Infinity; for (const x of arr) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
+        res.fields[`B.${k}`] = { region: pid, unit: 'T', mesh: `fields/B.${k}.mesh.bin`, axis: 'times', times: [0], range: [lo, hi] };
+        blobs[`${id}/B.${k}`] = encodeFieldBlob({ positions: P, indices: tess.indices, values: arr, timeSteps: 1, components: 1 }).toString('base64');
+      }
+      res.scalars = { Z: { re: 1.8, im: 2.4, abs: 3.0, phase: Math.atan2(2.4, 1.8), unit: 'ohm' } };
+      res.coupling = [{ loop: ['T', 'B'], iterations: 7, residuals: [1, 0.31, 0.083, 0.021, 0.0052, 0.0013, 3.1e-4], relax: 'aitken' }];
+    }
+  }
   async function solveInBackground(id) {
     const st = studies[id];
       const steps = Math.max(1, Math.min(60, Number(st.time?.steps) || 1));
@@ -127,6 +172,7 @@ export function createEngine({ log = () => {} } = {}) {
       blobs[`${id}/${q.name}`] = encodeFieldBlob({ positions: tess.positions, indices: tess.indices, values, timeSteps: times.length, components }).toString('base64');
       res.fields[q.name] = { region: pid, unit, mesh: `fields/${q.name}.mesh.bin`, times, range };
     }
+    if (st.mock === 'modes' || st.mock === 'complex') mockShapes(st, res, id);
     for (const c of st.checks || []) res.checks.push({ name: c, status: 'not_run', detail: 'mock engine runs no checks' });
     res.checks.unshift({ name: 'mock_not_physics', status: 'fail', detail: 'mock engine: fields and scalars are synthetic' });
     // contract 23.1 shape; the numbers are invented (the mock solves nothing) and say so in the method

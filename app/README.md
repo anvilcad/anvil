@@ -63,6 +63,17 @@ What each tool does:
   scrubber with play. Checks are badges. A result with any failing check (or
   status other than `ok`) is hatched red on the model, the legend and the
   cards, with the failing check named in a banner.
+- **Mode shapes** (contract r32/r33): a result whose field steps over modes
+  shows a mode picker instead of the time scrubber, with the mode's
+  frequency; play animates the shape (a sine at a size that reads, 5% of the
+  part, since mass-normalised shapes have no physical amplitude, and the
+  legend says "relative"). The details list every per-mode scalar and the
+  modal mass fraction per direction as bars.
+- **Complex results**: `X.re`, `X.im`, `X.abs` show as one field with an
+  |x| / re / im / phase toggle; phase is computed in the app from re and im
+  and drawn with a cyclic colour map, so -180 and +180 degrees look the same.
+  Complex scalars read as magnitude ∠ phase (hover for re + j im). Picard
+  coupling reports show iterations and the residual history.
 - **Reading results**: click the heatmap to drop a probe (value and unit at
   that point, interpolated from the blob; updates with the scrubber; click
   the label to remove it). The section button cuts the model with an X/Y/Z
@@ -293,3 +304,6 @@ Other limits:
   sketch extrude. The engine previews the would-be part. Sweep paths are whole sketches (their
   open strokes); edge-ref paths have no UI. Loft takes two profiles, each the
   first profile of its sketch.
+- Mode shapes, complex fields and coupling reports (r32/r33) have only been
+  seen on the mock engine's invented results (2026-11-23); the engine does
+  not produce them yet. Probes on a mode field read relative values.

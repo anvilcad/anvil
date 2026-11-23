@@ -2,6 +2,7 @@
 // engine last said plus purely visual state (selection, tool, camera wishes).
 import { create } from 'zustand';
 import { EngineClient, RpcError } from '../rpc/client';
+import { stepsOf, fieldGroups, phaseBlob } from '../lib/results';
 import type { EdgePick, Frame, Pick, Project, Result, Study, StudySummary, Tessellation, UiCommand, Vec3 } from '../rpc/types';
 import { base64ToArrayBuffer, parseFieldBlob, type FieldBlob } from '../lib/fieldBlob';
 
@@ -21,11 +22,11 @@ export type SketchShape =
 export interface SketchSession { part: string; plane: string; frame: Frame; shapes: SketchShape[] }
 export interface Highlight { faces: FaceRef[]; color: string; label?: string }
 export interface CameraWish { position?: Vec3; target?: Vec3; up?: Vec3; fitBox?: [Vec3, Vec3]; dir?: Vec3; seq: number }
-export interface LoadedField { name: string; blob: FieldBlob; info: Result['fields'][string] }
+export interface LoadedField { name: string; blob: FieldBlob; info: Result['fields'][string]; /** computed in the app, not sent by the engine (complex phase) */ derived?: boolean }
 /** A probe pin on a field: a point inside one triangle of the field mesh, with barycentric weights. */
 export interface Probe { id: number; field: string; source: 'surface' | 'section'; tri: [number, number, number]; w: [number, number, number]; pos: Vec3 }
 export interface SectionState { axis: 'x' | 'y' | 'z'; offset: number; flip: boolean }
-export interface VectorView { arrows: boolean; deform: boolean; scale: number }
+export interface VectorView { arrows: boolean; deform: boolean; scale: number; /** mode shapes: oscillate the deformation */ animate?: boolean }
 export interface SweepRun { study: string; params: string[]; total: number; points: import('../ask/transport').SweepPoint[]; final?: import('../ask/transport').SweepFinal; state: 'running' | 'done' | 'error' | 'unavailable'; error?: string; cancel?: () => void; stale?: boolean }
 export interface Toast { id: number; text: string; tone: 'info' | 'error' }
 export interface ProposalCard { p: import('../ask/transport').Proposal; state: 'open' | 'applying' | 'applied' | 'dismissed' | 'failed'; message?: string }
@@ -407,13 +408,24 @@ export async function loadResult(id: string, opts: { fit?: boolean } = {}) {
     const fields: Record<string, LoadedField> = {};
     await Promise.all(Object.entries(result.fields ?? {}).map(async ([name, info]) => {
       const { data_b64 } = await rpc<{ data_b64: string }>('study.field', { id, quantity: name });
-      fields[name] = { name, info, blob: parseFieldBlob(base64ToArrayBuffer(data_b64)) };
+      // a mode field steps over modes (r32); the scrubber, probes and plots index steps, so give them the mode numbers
+      const norm = info.axis === 'modes' ? { ...info, times: stepsOf(info) } : info;
+      fields[name] = { name, info: norm, blob: parseFieldBlob(base64ToArrayBuffer(data_b64)) };
     }));
-    const first = Object.keys(fields)[0] ?? null;
+    // complex fields come as X.re / X.im / X.abs; phase is derived here (degrees, wraps at ±180)
+    for (const g of fieldGroups(Object.keys(fields))) {
+      if (!g.members || g.members.phase) continue;
+      const re = fields[g.members.re], im = fields[g.members.im];
+      const blob = re && im ? phaseBlob(re.blob, im.blob) : null;
+      if (blob) fields[`${g.label}.phase`] = { name: `${g.label}.phase`, info: { ...re.info, unit: 'deg', range: [-180, 180] }, blob, derived: true };
+    }
+    const first = Object.keys(fields).find((n) => !/\.(re|im|phase)$/.test(n)) ?? Object.keys(fields)[0] ?? null;
     const keep = get().activeField && fields[get().activeField!] ? get().activeField : first;
     const steps = first ? fields[first].blob.timeSteps : 1;
     set({ probes: [], sectionBlob: null });
-    set({ activeStudy: id, result, fields, activeField: keep, timeIndex: Math.min(get().timeIndex, steps - 1) || steps - 1 });
+    // transients open on the last time; mode results open on mode 1 (the lowest frequency)
+    const modal = keep ? fields[keep].info.axis === 'modes' : false;
+    set({ activeStudy: id, result, fields, activeField: keep, timeIndex: modal ? 0 : Math.min(get().timeIndex, steps - 1) || steps - 1 });
     // the whole model stays in view when a result opens; the heatmap is on one part of it
     if (keep && opts.fit !== false) fitAll();
     if (!get().study || get().study?.id !== id) rpc<any>('study.get', { id }).then((r) => set({ study: (r?.study ?? r) as Study })).catch(() => {});
