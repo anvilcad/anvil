@@ -54,7 +54,9 @@ export function AskBox() {
   const openDrawer = () => useStore.setState({ askDrawer: true, resultsDrawer: false });
   return (
     <div className="ask">
-      {last && !drawerOpen && (
+      <form onSubmit={submit} className="ask-form">
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about this model, e.g. how hot does the nozzle tip get after a minute?" aria-label="Ask the agent" />
+        {last && !drawerOpen && (
         <div className="ask-line" role="status">
           {last.state === 'running' && <><span className="ask-spin" aria-hidden /><span>{last.kind === 'research' ? 'Researching' : 'Working'}{last.steps.length ? `, ${last.steps.length} ${last.steps.length === 1 ? 'step' : 'steps'}` : ''}</span>{lastNote && <span className="ask-note">{lastNote.slice(0, 120)}</span>}</>}
           {last.state === 'done' && <span>Answer ready{last.proposals.some((c) => c.state === 'open') ? `, ${last.proposals.filter((c) => c.state === 'open').length} proposed ${last.proposals.filter((c) => c.state === 'open').length === 1 ? 'change' : 'changes'}` : ''}</span>}
@@ -66,8 +68,6 @@ export function AskBox() {
           </span>
         </div>
       )}
-      <form onSubmit={submit} className="ask-form">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about this model, e.g. how hot does the nozzle tip get after a minute?" aria-label="Ask the agent" />
         <button type="submit" className="icon-btn" aria-label="Ask" disabled={!q.trim() || last?.state === 'running'}><Icon name="send" size={16} /></button>
       </form>
     </div>
