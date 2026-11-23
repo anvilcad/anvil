@@ -95,7 +95,7 @@ class Ctx:
     def lam(self, e):
         e = sp.sympify(e)
         if not e.free_symbols:
-            return float(e)
+            return complex(e) if e.has(sp.I) else float(e)
         return sp.lambdify(self.syms, e, "numpy")
 
     def extra(self, w, basis) -> list:
@@ -142,7 +142,7 @@ class _Memo:
         self.d: dict = {}
 
     def ev(self, c, w, t, n=None, ex=()):
-        if isinstance(c, float):
+        if isinstance(c, (float, complex)):
             return c
         k = id(c)
         v = self.d.get(k)
@@ -153,7 +153,7 @@ class _Memo:
 
 
 def _ev(c, w, t: float, n=None, ex=()):
-    if isinstance(c, float):
+    if isinstance(c, (float, complex)):
         return c
     x = w.x
     nn = (0.0, 0.0, 0.0) if n is None else (n[0], n[1], n[2])
@@ -170,7 +170,7 @@ def _sgn(s) -> float:
 
 
 def _nz(v) -> bool:
-    return not (isinstance(v, float) and v == 0.0)
+    return not (isinstance(v, (float, complex)) and v == 0)
 
 
 def _val(u, i, scalar):
@@ -185,6 +185,26 @@ def _atom(u, key, scalar):
     if key[0] in ("u", "dt"):
         return _val(u, key[1], scalar)
     return _grad(u, key[1], key[2], scalar)
+
+
+def _lf_exprs(lf) -> list:
+    out = list(lf.const.flat) + [v for c in lf.coef.values() for v in c.flat]
+    for item in getattr(lf, "divs", []):
+        out += [item[0]] + _lf_exprs(item[1])
+    return out
+
+
+def _has_imag(P) -> bool:
+    """A complex problem: any coefficient carries the imaginary unit j."""
+    ex = []
+    for s_ in P.subs:
+        ex += _lf_exprs(s_.comp.vol)
+    for b in P.bcs:
+        if b.g is not None:
+            ex += _lf_exprs(b.g)
+    for c in getattr(P, "contacts", []):
+        ex += _lf_exprs(c[1]) + _lf_exprs(c[2])
+    return any(sp.sympify(v).has(sp.I) for v in ex)
 
 
 def _as_nonlinear_bc(g: LF, ncomp: int) -> LF:
@@ -305,6 +325,7 @@ class Assembler:
         # exact at order 2 for p <= 2 with constant coefficients; the mass matrix
         # needs 2p. Fewer points is also far less memory per Basis.
         self.intorder = 2 * P.order if c.has_dt else max(2, 2 * P.order - 2)
+        self.dtype = np.complex128 if _has_imag(P) else np.float64
         self.basis = Basis(P.mesh, e, intorder=self.intorder)
         self.idx = list(np.ndindex(c.shape)) if c.shape else [()]
         self.nonlinear = any(s.comp.nonlinear for s in P.subs) or any(
@@ -372,7 +393,7 @@ class Assembler:
             memo = _Memo()
             ex_box: list = []
 
-            @BilinearForm
+            @BilinearForm(dtype=self.dtype)
             def a(u, v, w, sf=sf, memo=memo, ex_box=ex_box):
                 if not ex_box:
                     ex_box.append(ctx.extra(w, sf.basis))
@@ -400,7 +421,7 @@ class Assembler:
         for b, fb, g0, gC, s in self.flux:
             memo = _Memo()
 
-            @BilinearForm
+            @BilinearForm(dtype=self.dtype)
             def ab(u, v, w, gC=gC, s=s, fb=fb, memo=memo):
                 ex = ctx.extra(w, fb)
                 tot = 0.0
@@ -419,7 +440,7 @@ class Assembler:
                 if not C_side:
                     continue
 
-                @BilinearForm
+                @BilinearForm(dtype=self.dtype)
                 def ac(u, v, w, C_side=C_side, s=s, fb=fb):
                     ex = ctx.extra(w, fb)
                     tot = 0.0
@@ -444,7 +465,7 @@ class Assembler:
 
             memo = _Memo()
 
-            @BilinearForm
+            @BilinearForm(dtype=self.dtype)
             def m(u, v, w, sf=sf, memo=memo):
                 ex = ctx.extra(w, sf.basis)
                 tot = 0.0
@@ -463,11 +484,11 @@ class Assembler:
         """Linear problems: the residual at u = 0. Nonlinear: the residual at the
         state set in ctx. only='vol' or ('flux', k) restricts the terms."""
         sc, idx, ctx = self.scalar, self.idx, self.ctx
-        L = np.zeros(self.basis.N)
+        L = np.zeros(self.basis.N, dtype=self.dtype)
         for sf in (self.subs if only in (None, "vol") else []):
             memo = _Memo()
 
-            @LinearForm
+            @LinearForm(dtype=self.dtype)
             def l(v, w, sf=sf, memo=memo):
                 ex = ctx.extra(w, sf.basis)
                 E = memo.ev
@@ -489,7 +510,7 @@ class Assembler:
             if only is not None and only != ("flux", kf_):
                 continue
 
-            @LinearForm
+            @LinearForm(dtype=self.dtype)
             def lb(v, w, g0=g0, s=s, fb=fb):
                 ex = ctx.extra(w, fb)
                 tot = 0.0 * w.x[0]
@@ -501,7 +522,7 @@ class Assembler:
 
             L = L + lb.assemble(fb)
         for fb, fo, g0, gC, s, _w in (self.contact if only is None else []):
-            @LinearForm
+            @LinearForm(dtype=self.dtype)
             def lc(v, w, g0=g0, s=s, fb=fb):
                 ex = ctx.extra(w, fb)
                 tot = 0.0 * w.x[0]
@@ -526,18 +547,18 @@ class Assembler:
                 if g.free_symbols - set(BASE_ARGS):
                     raise NotSupported(f"a dirichlet value that depends on another field ({g})", where=b.where)
                 if not g.free_symbols:
-                    vals = np.full(len(d), float(g))
+                    vals = np.full(len(d), complex(g) if g.has(sp.I) else float(g), dtype=self.dtype)
                 else:
                     f = sp.lambdify(BASE_ARGS, g, "numpy")
                     x = locs[:, d]
-                    vals = np.broadcast_to(f(x[0], x[1], x[2], t, 0, 0, 0), (len(d),)).astype(float)
+                    vals = np.broadcast_to(f(x[0], x[1], x[2], t, 0, 0, 0), (len(d),)).astype(self.dtype)
                 D_all.append(d)
                 X_all.append(vals)
         if len(self.inactive):
             D_all.insert(0, self.inactive)
-            X_all.insert(0, np.zeros(len(self.inactive)))
+            X_all.insert(0, np.zeros(len(self.inactive), dtype=self.dtype))
         if not D_all:
-            return np.zeros(0, dtype=np.int64), np.zeros(0)
+            return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=self.dtype)
         D = np.concatenate(D_all)
         X = np.concatenate(X_all)
         # later conditions win on shared dofs (edges between two faces)
@@ -547,7 +568,7 @@ class Assembler:
 
     def initial_dofs(self, init: LF | None) -> np.ndarray:
         N = self.basis.N
-        out = np.zeros(N)
+        out = np.zeros(N, dtype=self.dtype)
         if init is None:
             return out
         locs = self.basis.doflocs
@@ -648,7 +669,7 @@ def _steady(asm: Assembler, t: float) -> np.ndarray:
         if not np.all(np.isfinite(U)):
             raise StudyError("rigid-body constrained solve failed (still singular)", kind="solver")
         return U
-    U = np.zeros(N)
+    U = np.zeros(N, dtype=asm.dtype)
     U[D] = xD
     I = np.setdiff1d(np.arange(N), D)
     U[I] = _solve(K[I][:, I], -L[I] - K[I][:, D] @ xD, asm, I)
@@ -705,6 +726,8 @@ def solve(P: Problem) -> Solution:
     asm = Assembler(P)
     N = asm.basis.N
     prog = P.progress or (lambda f, m: None)
+    if asm.dtype == np.complex128 and asm.nonlinear:
+        raise NotSupported("a nonlinear complex (time-harmonic) problem")
     if asm.nonlinear:
         asm.newton_log = []
         if not P.comp.has_dt:
@@ -752,7 +775,7 @@ def solve(P: Problem) -> Solution:
                 for k, t in enumerate(times):
                     asm.ctx.tindex = k
                     L = asm.load(t)
-                    U = np.zeros(N)
+                    U = np.zeros(N, dtype=asm.dtype)
                     U[D] = xD
                     U[I] = lu.solve(-L[I] - KID @ xD)
                     Us.append(U)
@@ -797,7 +820,7 @@ def solve(P: Problem) -> Solution:
             AII = A[I][:, I].tocsc()
             lu = _factor(asm, AII, I) if AII.shape[0] else None
             AID = A[I][:, D]
-        Un = np.zeros(N)
+        Un = np.zeros(N, dtype=asm.dtype)
         Un[D] = xD
         if lu is not None:
             Un[I] = lu.solve(rhs[I] - AID @ xD)
@@ -873,7 +896,7 @@ def flux_through(asm: Assembler, U: np.ndarray, facets: np.ndarray, t: float, k:
     uh = fb.interpolate(U)
     out = []
     for i in idx:
-        @Functional
+        @Functional(dtype=asm.dtype)
         def f(w, i=i):
             ex = asm.ctx.extra(w, fb)
             tot = 0.0 * w.x[0]
@@ -899,7 +922,7 @@ def bc_flux_one(asm: Assembler, k: int, U: np.ndarray, t: float) -> np.ndarray:
     uh = fb.interpolate(U)
     out = []
     for i in idx:
-        @Functional
+        @Functional(dtype=asm.dtype)
         def f(w, i=i):
             ex = asm.ctx.extra(w, fb)
             sv = _sgn(s)
@@ -920,7 +943,7 @@ def volume_terms(asm: Assembler, U: np.ndarray, t: float, which: str) -> np.ndar
     for sf in asm.subs:
         uh = sf.basis.interpolate(U)
         for ii, i in enumerate(idx):
-            @Functional
+            @Functional(dtype=asm.dtype)
             def f(w, i=i, sf=sf):
                 ex = asm.ctx.extra(w, sf.basis)
                 r = 0.0 * w.x[0]
@@ -947,7 +970,7 @@ def contact_flux(asm: Assembler, k: int, U: np.ndarray, t: float) -> np.ndarray:
     uh, oh = fb.interpolate(U), fo.interpolate(U)
     out = []
     for i in idx:
-        @Functional
+        @Functional(dtype=asm.dtype)
         def f(w, i=i):
             ex = asm.ctx.extra(w, fb)
             r = (_ev(g0[i], w, t, w.n, ex) if _nz(g0[i]) else 0.0) + 0.0 * w.x[0]
@@ -968,7 +991,7 @@ def bc_flux_on(asm: Assembler, k: int, U: np.ndarray, t: float, facets: np.ndarr
     uh = fb.interpolate(U)
     out = []
     for i in idx:
-        @Functional
+        @Functional(dtype=asm.dtype)
         def f(w, i=i):
             ex = asm.ctx.extra(w, fb)
             r = (_ev(g0[i], w, t, w.n, ex) if _nz(g0[i]) else 0.0) + 0.0 * w.x[0]

@@ -175,3 +175,32 @@ def test_transient_loop_is_refused_at_validate(tmp_path):
     v = StudyRun(p, s).validate()
     assert any(e["kind"] == "not_supported" and "loops through transient PDEs: not_supported in v0" in e["message"]
                for e in v["errors"]), v
+
+
+def test_skin_depth_complex(tmp_path):
+    """Time-harmonic diffusion into a copper bar driven at one end:
+    A(z) = A0 exp(-(1+j) z/delta), delta = sqrt(2/(omega mu0 sigma))."""
+    p = box_project(tmp_path, material="copper-c110")
+    s = {"id": "skin", "quantities": [{"name": "A", "kind": "field", "unit": "V*s/m", "region": "bar", "complex": True},
+                                      {"name": "A_tip", "kind": "scalar", "unit": "V*s/m"}],
+         "parameters": {"A0": "1 V*s/m", "omega": "314.159265358979 1/s"},
+         "constants": [{"name": "mu0", "value": "1.25663706212e-6 H/m", "source": "CODATA 2018"},
+                       {"name": "sig", "value": "5.8e7 S/m", "source": "test input (copper, order of magnitude)"}],
+         "equations": [{"id": "eddy", "kind": "pde", "region": "bar", "expr": "0 = div(grad(A))/mu0 - j*omega*sig*A"},
+                       {"id": "tip", "kind": "algebraic", "expr": "A_tip = mean(A, bar.top)"}],
+         "boundary_conditions": [{"equation": "eddy", "on": "bar.bottom", "type": "dirichlet", "expr": "A0"}],
+         "solver": {"mesh_size": "2 mm", "order": 2}}
+    r, res = run(p, s)
+    from helpers import pde
+    delta = math.sqrt(2 / (314.159265358979 * 1.25663706212e-6 * 5.8e7))
+    info = pde(r, "A")
+    zs = np.array([delta, 2 * delta])
+    got = info["sol"].asm.basis.probes(np.vstack([0 * zs, 0 * zs, zs])) @ info["sol"].U[0]
+    exact = np.exp(-(1 + 1j) * zs / delta)
+    record("skin_depth", delta_mm=delta * 1e3, abs_at_delta=float(abs(got[0])), exact_abs=float(abs(exact[0])),
+           phase_at_delta=float(np.angle(got[0])), exact_phase=-1.0,
+           max_abs_err=float(np.abs(got - exact).max()),
+           fields=json.dumps(sorted(res["fields"])), A_tip=json.dumps(res["scalars"]["A_tip"]))
+    assert set(res["fields"]) == {"A.re", "A.im", "A.abs"}
+    assert np.abs(got - exact).max() < 0.01
+    assert {"re", "im", "abs", "phase"} <= set(res["scalars"]["A_tip"])

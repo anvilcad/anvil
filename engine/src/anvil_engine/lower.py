@@ -221,7 +221,7 @@ class Lowerer:
             raise
 
     def _lower(self, e) -> LF:
-        if isinstance(e, sp.Number) or e in (sp.pi, sp.E):
+        if isinstance(e, sp.Number) or e in (sp.pi, sp.E) or e == sp.I or (e.is_number and not e.free_symbols):
             return LF.known(_arr(e))
         if e == IDENT:
             a = _zeros((3, 3))

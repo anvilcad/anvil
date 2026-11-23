@@ -130,7 +130,9 @@ def integrate(e, mesh, element, U, facets, env, field, t=0.0, intorder=2, elemen
         bb = _basis(mesh, el, facets, elements, intorder, like=b)
         extra[f"__m_{name}"] = bb.interpolate(Um)
 
-    @Functional
+    cplx = (U is not None and np.iscomplexobj(U)) or any(np.iscomplexobj(Um) for _n, _e, Um in (more or []))
+
+    @Functional(dtype=np.complex128 if cplx else np.float64)
     def f(w):
         nrm = w.n if facets is not None else None
         fm = {}
@@ -148,4 +150,5 @@ def integrate(e, mesh, element, U, facets, env, field, t=0.0, intorder=2, elemen
     kw = dict(extra)
     if uh is not None:
         kw["u"] = uh
-    return float(f.assemble(b, **kw))
+    v = f.assemble(b, **kw)
+    return complex(v) if np.iscomplexobj(v) and abs(np.imag(v)) > 0 else float(np.real(v))

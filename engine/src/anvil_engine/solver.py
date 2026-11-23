@@ -132,14 +132,19 @@ class Factor:
         avail = budget() - used()
         ed, ea = est_direct(n, nnz), est_amg(n, nnz)
         forced = os.environ.get("ANVIL_SOLVER", "").lower()  # direct | amg (tests, benchmarks)
+        cplx = np.iscomplexobj(A.data)
+        if cplx and ed <= avail:
+            # complex systems: direct only for now (pyamg's complex path is not validated here)
+            forced = "direct"
         if (ed <= min(avail, direct_max()) and forced != "amg") or forced == "direct":
             self.kind = "direct"
             log.method = log.method or "direct (SuperLU)"
             log.estimate = max(log.estimate, ed)
             self.lu = sla.splu(A.tocsc())
             return
-        if ea > avail:
-            raise StudyError(_budget_message(n, ed, ea, avail, mesh_h), "budget")
+        if ea > avail or cplx:
+            raise StudyError(_budget_message(n, ed, ea, avail, mesh_h) +
+                             ("; complex problems need the direct solver" if cplx else ""), "budget")
         import pyamg
 
         self.kind = "amg"

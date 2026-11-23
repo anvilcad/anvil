@@ -159,8 +159,11 @@ class StudyRun:
             self.base[n] = Sym(n, "field" if kind == "field" else "scalar", q.get("unit", ""), shape,
                                region=q.get("region"))
             self.quantities[n] = q
+        for n, v in list((st.get("parameters") or {}).items()) + [(c.get("name"), None) for c in st.get("constants", [])]:
+            if n == "j":
+                I.err(f"parameters.{n}", "'j' is reserved: it is the imaginary unit of complex fields")
         for n, v in (st.get("parameters") or {}).items():
-            if n in self.base:
+            if n in self.base or n == "j":
                 continue  # quantities first
             try:
                 val, u = _si_value(v, pp)
@@ -173,7 +176,7 @@ class StudyRun:
         for c in st.get("constants", []):
             n = c.get("name")
             where = f"constants.{n}"
-            if not n or n in self.base:
+            if not n or n in self.base or n == "j":
                 continue
             src = c.get("source")
             try:
@@ -1609,6 +1612,8 @@ class StudyRun:
                         sub[s] = sp.ImmutableMatrix([sp.Float(float(c)) for c in val])
                     elif np.ndim(val):
                         raise NotSupported(f"tensor {s.name!r} in an algebraic equation")
+                    elif np.iscomplexobj(val):
+                        sub[s] = sp.sympify(complex(val))
                     else:
                         sub[s] = sp.Float(float(val))
             return [_eval_ops(sp.sympify(r).xreplace(sub)) for r in residuals]
@@ -1618,8 +1623,9 @@ class StudyRun:
             try:
                 A, b = sp.linear_eq_to_matrix(rs, U)
                 if not A.free_symbols and not b.free_symbols:
-                    An = np.array(A, dtype=float)
-                    bn = np.array(b, dtype=float).ravel()
+                    cplx = A.has(sp.I) or b.has(sp.I)
+                    An = np.array(A, dtype=complex if cplx else float)
+                    bn = np.array(b, dtype=complex if cplx else float).ravel()
                     if np.linalg.matrix_rank(An) == len(U):
                         return np.linalg.solve(An, bn)
             except Exception:
@@ -1642,8 +1648,8 @@ class StudyRun:
         guess = np.array([_guess(self.quantities[n]) for n in unknowns])
         if nt is None:
             x = solve_once(subs_at(None), guess)
-            return {n: float(v) for n, v in zip(unknowns, x)}
-        out = np.zeros((nt, len(U)))
+            return {n: (complex(v) if np.iscomplexobj(v) and np.imag(v) != 0 else float(np.real(v))) for n, v in zip(unknowns, x)}
+        out = np.zeros((nt, len(U)), dtype=complex)
         for ti in range(nt):
             x = solve_once(subs_at(ti), guess)
             out[ti] = x
@@ -1652,6 +1658,8 @@ class StudyRun:
         for n in unknowns:
             self._series_times[n] = list(grid)
             self._series_axis[n] = axis
+        if not np.any(out.imag):
+            out = out.real
         return {n: out[:, j] for j, n in enumerate(unknowns)}
 
     def _solve_ode(self, comp: list[Eq], known: dict, fields: dict, tgrid) -> dict:
@@ -1814,6 +1822,9 @@ class StudyRun:
             allv = np.arange(b["vm"].mesh.nvertices)
             pairs = [(fem.vertex_values(a["sol"].asm, Ua, verts), Pr @ fem.vertex_values(b["sol"].asm, Ub, allv))
                      for Ua, Ub in zip(a["sol"].U, b["sol"].U)]
+            if np.iscomplexobj(pairs[0][0]):  # complex: real and imaginary parts as two components
+                pairs = [(np.hstack([va.real, va.imag]), np.hstack([vb.real, vb.imag])) for va, vb in pairs]
+                ncomp = 2 * ncomp
             # one scale for the whole run: early steps of a transient have a
             # tiny range, and judging them against it inflates the change
             if ncomp > 1:
@@ -1857,7 +1868,13 @@ class StudyRun:
             unit = (outs.get(shown, {}).get("display_unit") or q.get("unit")
                     or self.implicit_units.get(n, "") or "")
             conv = lambda a: from_si(a, unit) if unit else a
-            entry = {"value": float(conv(v[-1] if isinstance(v, np.ndarray) else v)), "unit": unit}
+            last = v[-1] if isinstance(v, np.ndarray) else v
+            if np.iscomplexobj(last):
+                z = complex(conv(last)) if unit else complex(last)
+                scalars[shown] = {"value": abs(z), "re": z.real, "im": z.imag, "abs": abs(z),
+                                  "phase": float(np.angle(z)), "unit": unit}
+                continue
+            entry = {"value": float(conv(last)), "unit": unit}
             if isinstance(v, np.ndarray):
                 tt = self._series_times.get(n)
                 if getattr(self, "_series_axis", {}).get(n) == "modes":
@@ -1870,10 +1887,13 @@ class StudyRun:
             scalars[shown] = entry
         fields, blobs, sections = {}, {}, {}
         for info in run["pde"]:
-            n = info["eq"].unknown
-            q = self.quantities[n]
-            unit = outs.get(n, {}).get("display_unit") or q.get("unit") or ""
-            blob, rng = field_blob(info, unit)
+          n0 = info["eq"].unknown
+          parts_ = ["re", "im", "abs"] if np.iscomplexobj(info["sol"].U[0]) else [None]
+          for cpart in parts_:
+            n = n0 if cpart is None else f"{n0}.{cpart}"
+            q = self.quantities[n0]
+            unit = outs.get(n, {}).get("display_unit") or outs.get(n0, {}).get("display_unit") or q.get("unit") or ""
+            blob, rng = field_blob(info, unit, cpart)
             ax = info.get("axis", "times")
             fields[n] = {"region": q.get("region"), "unit": unit, "axis": ax,
                          ("modes" if ax == "modes" else "times"): (list(range(1, len(info["sol"].U) + 1)) if ax == "modes"
@@ -1890,7 +1910,7 @@ class StudyRun:
             if n in outs and outs[n].get("viz"):
                 fields[n]["viz"] = outs[n]["viz"]
             blobs[n] = blob
-            sections[n] = section_data(info, unit)
+            sections[n] = section_data(info, unit, cpart)
         res = {"study": self.sid, "status": status, "scalars": scalars, "fields": fields, "checks": checks,
                "order": [e.id for comp in self.order for e in comp]}
         if getattr(self, "_coupling", None):
@@ -2156,12 +2176,18 @@ def _pde_balance(info: dict, project) -> tuple[float, str, float]:
     return worst, d, gap
 
 
-def section_data(info: dict, unit: str):
+def _cpart(a, cpart):
+    if cpart is None:
+        return a
+    return {"re": np.real, "im": np.imag, "abs": np.abs}[cpart](a)
+
+
+def section_data(info: dict, unit: str, cpart=None):
     """(p, t, values (steps, nvertices, ncomp) in display unit) for study.section."""
     mesh = info["vm"].mesh
     S = info["sol"]
     allv = np.arange(mesh.nvertices)
-    vals = np.array([fem.vertex_values(S.asm, U, allv) for U in S.U])
+    vals = np.array([_cpart(fem.vertex_values(S.asm, U, allv), cpart) for U in S.U])
     if unit:
         vals = np.asarray(from_si(vals, unit), dtype=float)
     return mesh.p.copy(), mesh.t.copy(), vals.astype(np.float32)
@@ -2376,7 +2402,7 @@ def _pde_balance_nl(info: dict) -> tuple[float, str, float]:
     return worst, d, gap
 
 
-def field_blob(info: dict, unit: str) -> tuple[bytes, list[float]]:
+def field_blob(info: dict, unit: str, cpart=None) -> tuple[bytes, list[float]]:
     """Contract section 9 blob: uint32 json_len, JSON padded to 4, float32
     positions, uint32 indices, float32 values [step][vertex][component]."""
     import json
@@ -2389,7 +2415,7 @@ def field_blob(info: dict, unit: str) -> tuple[bytes, list[float]]:
     ncomp = info["comp"].ncomp
     vals = []
     for U in S.U:
-        v = fem.vertex_values(S.asm, U, verts)
+        v = _cpart(fem.vertex_values(S.asm, U, verts), cpart)
         vals.append(v)
     arr = np.array(vals)  # (steps, nv, ncomp)
     if unit:

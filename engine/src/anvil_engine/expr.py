@@ -49,7 +49,7 @@ MATH = {
 COORDS = {"x": sp.Symbol("x"), "y": sp.Symbol("y"), "z": sp.Symbol("z"), "t": sp.Symbol("t")}
 NORMAL = sp.Symbol("n")  # outward unit normal, boundary expressions only
 REGION_PREFIX = "__region_"
-RESERVED = set(OPS) | set(MATH) | set(COORDS) | {"I", "n", "volume", "area", "length", "mean",
+RESERVED = set(OPS) | set(MATH) | set(COORDS) | {"I", "n", "j", "volume", "area", "length", "mean",
                                                  "equilibrium_T", "equilibrium_p", "equilibrium_X", "flux"}
 _PY_KEYWORDS = {"lambda", "in", "is", "as", "if", "or", "and", "not", "for", "def", "del", "from", "with", "pass"}
 
@@ -220,6 +220,8 @@ def parse(text: str, where: str = "") -> Parsed:
             local[n] = MATH[n]
         elif n == "I":
             local[n] = IDENT
+        elif n == "j":
+            local[n] = sp.I  # imaginary unit (complex fields, section 25); reserved
         else:
             local[n] = sp.Symbol(n)
     try:
@@ -227,7 +229,7 @@ def parse(text: str, where: str = "") -> Parsed:
                  for p in parts]
     except Exception as e:
         raise StudyError(f"cannot parse {text!r}: {e}", where=where) from e
-    names = {n for n in idents if n not in OPF and n not in MATH and n != "I" and not n.startswith(REGION_PREFIX)}
+    names = {n for n in idents if n not in OPF and n not in MATH and n not in ("I", "j") and not n.startswith(REGION_PREFIX)}
     names = {n for n in names if not n.startswith(CHEM_PREFIX) and not n.startswith(FLUX_PREFIX)}
     names |= {f for f, _r in fl.values()}  # the equation depends on the field's solve
     return Parsed(text, exprs[0], exprs[1] if len(exprs) == 2 else None, names, regions, geo, chem, fl)
@@ -271,7 +273,7 @@ def check(e: sp.Expr, symtab: dict[str, Sym], where: str, region_dims: dict[str,
     region_dims = region_dims or {}
 
     def rec(e) -> DS:
-        if isinstance(e, sp.Number) or e in (sp.pi, sp.E):
+        if isinstance(e, sp.Number) or e in (sp.pi, sp.E) or e == sp.I or (e.is_number and not e.free_symbols):
             return DS(DIMENSIONLESS, ())
         if e == IDENT:
             return DS(DIMENSIONLESS, (3, 3))
