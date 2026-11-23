@@ -756,6 +756,16 @@ Project-level `locks`: `[{target: "part:<id>" | "feature:<part>#<id>" | "param:<
 - The MCP server exposes them as `annotations_list` and `view_snapshot`
   (image content).
 
+**Snapshot transport (CR-15).**
+- `annotations.set {items, snapshot?: "<base64 PNG>"}` stores the marks and,
+  optionally, the viewport PNG rendered from the same canvas with the marks
+  drawn. The PNG is cropped to the uncovered viewport.
+- `annotations.list` → `{items, snapshot: {mime: "image/png", data_b64, width, height} | null}`.
+- A snapshot over 2 MB is refused with kind `validation`.
+- The MCP tool `view_snapshot` returns it as image content.
+- `agent.ask {snapshot: true}` means "use the stored snapshot". The agent
+  service does not render.
+
 ### 23.4 More extrusion and solid ops (engine + UI)
 
 - `extrude` gains:
@@ -816,3 +826,4 @@ records the model the `init` event reports. Earlier measurements used
 - v0 r25 (2026-11-23): section 22, "at" evaluation times (CR-13), partial-domain fields read zero with a validate warning.
 - v0 r26 (2026-11-23): section 23, from Bogdan: memory budget and iterative solvers, requirements and locks, annotations, extrude options plus sweep/loft, the agent model pinned to Opus 5.5.
 - v0 r27 (2026-11-23): 23.6 part display colours in the document (CR-14).
+- v0 r28 (2026-11-23): 23.3 snapshot transport via annotations.set/list (CR-15).
