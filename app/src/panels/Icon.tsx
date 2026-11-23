@@ -18,6 +18,8 @@ const paths: Record<string, string> = {
   send: 'M4 10h11M11 6l4 4-4 4',
   plus: 'M10 4v12M4 10h12',
   eye: 'M2.5 10s3-5.5 7.5-5.5S17.5 10 17.5 10 14.5 15.5 10 15.5 2.5 10 2.5 10zM10 8a2 2 0 1 0 0 4a2 2 0 1 0 0-4z',
+  chevronUp: 'M5 12.5l5-5 5 5',
+  chevronDown: 'M5 7.5l5 5 5-5',
   rollback: 'M3 10h14M7 6l-4 4 4 4',
 };
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {

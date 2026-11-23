@@ -21,34 +21,66 @@ export function ResultsPanel() {
   const showResult = useStore((s) => s.showResult);
   const stale = studies.find((s) => s.id === active)?.stale;
 
-  if (!studies.length) return null;
+  const sketching = useStore((s) => !!s.sketch);
+  const [expanded, setExpanded] = useState(false);
+  if (!studies.length || sketching) return null;
   const failing = result ? result.checks.filter((c) => c.status === 'fail') : [];
   const flagged = !!result && (result.status !== 'ok' || failing.length > 0);
   const field = activeField ? fields[activeField] : null;
 
+  const notRun = result ? result.checks.filter((c) => c.status === 'not_run').length : 0;
+  const status = !result ? null
+    : result.status === 'error' ? { tone: 'fail', text: `Solve failed${result.error ? `: ${result.error}` : ''}` }
+    : failing.length ? { tone: 'fail', text: `Failed: ${failing.map((c) => c.name).join(', ')}` }
+    : notRun ? { tone: 'warn', text: `${notRun} ${notRun === 1 ? 'check' : 'checks'} not run` }
+    : { tone: 'pass', text: 'All checks passed' };
+  const scalars = Object.entries(result?.scalars ?? {});
+
   return (
-    <section className={`results ${flagged ? 'is-flagged' : ''}`} aria-label="Results">
-      <div className="results-top">
+    <section className={`results ${flagged ? 'is-flagged' : ''} ${expanded ? 'is-expanded' : ''}`} aria-label="Results">
+      <div className="results-row">
         <label className="study-pick">
           <span className="sr-only">Study</span>
           <select value={active ?? ''} onChange={(e) => void selectStudy(e.target.value)}>
             {studies.map((s) => <option key={s.id} value={s.id}>{s.id}</option>)}
           </select>
         </label>
-        {study?.question && <p className="study-q" title={study.question}>{study.question}</p>}
+        {status && (
+          <button className={`status-pill tone-${status.tone}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+            title={flagged ? 'Treat these numbers as unverified. Click for details.' : 'Show checks and values'}>
+            {status.text}
+          </button>
+        )}
+        {progress && <div className="progress" role="progressbar" aria-valuenow={Math.round(progress.fraction * 100)}><span style={{ width: `${progress.fraction * 100}%` }} /></div>}
+        {!result && !progress && <span className="results-hint">Not solved yet</span>}
+        {field && !progress && (
+          <>
+            {Object.keys(fields).length > 1 && (
+              <select aria-label="Field shown" value={activeField!} onChange={(e) => useStore.setState({ activeField: e.target.value })}>
+                {Object.keys(fields).map((f) => <option key={f}>{f}</option>)}
+              </select>
+            )}
+            <Legend name={field.name} unit={field.info.unit} range={field.info.range} flagged={flagged} components={field.blob.components} />
+            {field.info.times.length > 1 && <Scrubber times={field.info.times} />}
+          </>
+        )}
+        {!field && scalars.length > 0 && !progress && (
+          <span className="results-hint">{scalars.slice(0, 3).map(([k, v]) => `${k} ${fmtNum(v.value)} ${fmtUnit(v.unit)}`).join('   ')}</span>
+        )}
         <div className="results-actions">
           {result && Object.keys(fields).length > 0 && (
-            <button className={`ghost-btn ${showResult ? 'is-on' : ''}`} aria-pressed={showResult} onClick={() => useStore.setState({ showResult: !showResult })}><Icon name="eye" size={14} />{showResult ? 'Hide result' : 'Show result'}</button>
+            <button className="icon-btn" aria-pressed={showResult} aria-label={showResult ? 'Hide result on model' : 'Show result on model'} title={showResult ? 'Hide result on model' : 'Show result on model'} onClick={() => useStore.setState({ showResult: !showResult })}><Icon name="eye" size={16} /></button>
           )}
+          {result && <button className="icon-btn" aria-label={expanded ? 'Collapse' : 'Details'} title={expanded ? 'Collapse' : 'Checks and values'} onClick={() => setExpanded(!expanded)}><Icon name={expanded ? 'chevronDown' : 'chevronUp'} size={16} /></button>}
           <button className="solid-btn" disabled={!!progress || !active} onClick={() => active && void solveStudy(active)}>
-            {progress ? `Solving ${Math.round(progress.fraction * 100)}%` : result ? 'Solve again' : 'Solve'}
+            {progress ? `${Math.round(progress.fraction * 100)}%` : result ? 'Solve again' : 'Solve'}
           </button>
         </div>
       </div>
-      {progress && <div className="progress" role="progressbar" aria-valuenow={Math.round(progress.fraction * 100)}><span style={{ width: `${progress.fraction * 100}%` }} /><em>{progress.message}</em></div>}
-
-      {result && (
-        <>
+      {stale && <p className="results-line stale">The model changed since this was solved. Solve again to update it.</p>}
+      {expanded && result && (
+        <div className="results-more">
+          {study?.question && <p className="study-q">{study.question}</p>}
           {flagged && (
             <div className="flag" role="alert">
               <strong>{result.status === 'error' ? 'Solve failed' : `${failing.length} ${failing.length === 1 ? 'check' : 'checks'} failed`}</strong>
@@ -56,34 +88,19 @@ export function ResultsPanel() {
               <span className="flag-note">Treat these numbers as unverified.</span>
             </div>
           )}
-          {stale && <div className="stale">The model changed since this was solved. Solve again to update it.</div>}
-          <div className="results-body">
-            <div className="checks" aria-label="Checks">
-              {result.checks.map((c) => <CheckBadge key={c.name} c={c} />)}
-            </div>
+          <div className="checks" aria-label="Checks">{result.checks.map((c) => <CheckBadge key={c.name} c={c} />)}</div>
+          {scalars.length > 0 && (
             <div className="scalars">
-              {Object.entries(result.scalars ?? {}).map(([k, v]) => (
+              {scalars.map(([k, v]) => (
                 <div key={k} className={`scalar ${flagged ? 'is-flagged' : ''}`}>
                   <span className="scalar-name">{k}</span>
                   <span className="scalar-val">{fmtNum(v.value)}<small>{fmtUnit(v.unit)}</small></span>
                 </div>
               ))}
             </div>
-            {field && (
-              <div className="fieldbox">
-                {Object.keys(fields).length > 1 && (
-                  <select aria-label="Field shown" value={activeField!} onChange={(e) => useStore.setState({ activeField: e.target.value })}>
-                    {Object.keys(fields).map((f) => <option key={f}>{f}</option>)}
-                  </select>
-                )}
-                <Legend name={field.name} unit={field.info.unit} range={field.info.range} flagged={flagged} components={field.blob.components} />
-                {field.info.times.length > 1 && <Scrubber times={field.info.times} />}
-              </div>
-            )}
-          </div>
-        </>
+          )}
+        </div>
       )}
-      {!result && !progress && <p className="empty">Not solved yet.</p>}
     </section>
   );
 }
@@ -99,7 +116,7 @@ function CheckBadge({ c }: { c: Check }) {
 }
 
 function Legend({ name, unit, range, flagged, components }: { name: string; unit: string; range: [number, number]; flagged: boolean; components: number }) {
-  const ticks = [0, 0.25, 0.5, 0.75, 1];
+  const ticks = [0, 0.5, 1];
   return (
     <figure className="legend">
       <figcaption><span className="legend-q">{components === 3 ? `|${name}|` : name}</span> <span className="legend-u">{fmtUnit(unit) || 'dimensionless'}</span></figcaption>

@@ -32,6 +32,7 @@ export function SketchLayer() {
 
   return (
     <group matrixAutoUpdate={false} matrix={m}>
+      <group position={[0, 0, 0.05]}>
       {/* drei Grid lies in its XZ plane; rotate it into the sketch's XY */}
       <Grid rotation={[Math.PI / 2, 0, 0]} args={[400, 400]} cellSize={1} sectionSize={10} cellColor={palette.grid} sectionColor={palette.accent} sectionThickness={0.6} cellThickness={0.4} fadeDistance={260} fadeStrength={1.5} infiniteGrid />
       <mesh
@@ -65,6 +66,7 @@ export function SketchLayer() {
       {draft && isReal(draft) && cur && <Html position={[cur[0], cur[1], 0]} className="vp-dim">{describe(draft)}</Html>}
       {tool === 'line' && start && cur && <Line points={[new THREE.Vector3(start[0], start[1], 0), new THREE.Vector3(cur[0], cur[1], 0)]} color={palette.sketchDraft} lineWidth={1.6} dashed dashSize={2} gapSize={1.2} />}
       {cur && <mesh position={[cur[0], cur[1], 0]} raycast={() => null}><circleGeometry args={[0.6, 16]} /><meshBasicMaterial color={palette.accent} /></mesh>}
+      </group>
     </group>
   );
 }

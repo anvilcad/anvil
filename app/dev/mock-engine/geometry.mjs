@@ -209,7 +209,7 @@ export function rebuild(part, params, upto) {
             if (!p) throw new GeomError(`extrude: sketch "${feat.sketch}" has no profile ${k}`);
             const frame = d >= 0 ? sk.frame : { origin: v.add(sk.frame.origin, v.mul(sk.frame.n, d)), x: sk.frame.x, n: sk.frame.n };
             prisms.push({ ref: j === 0 ? feat.id : `${feat.id}[${j}]`, frame, profile: p, h: Math.abs(d), feature: feat.id });
-            consumed.add(feat.sketch);
+            consumed.add(`${feat.sketch}:${k}`);
           });
         } else if (feat.on) {
           const fc = faceIndex().get(feat.on);
@@ -218,7 +218,7 @@ export function rebuild(part, params, upto) {
           if (fc.sketch) {
             const sk = sketches.get(fc.sketch);
             prisms.push({ ref: feat.id, frame: sk.frame, profile: fc.profile, h: Math.abs(d), feature: feat.id, ...(d < 0 ? { frame: { ...sk.frame, origin: v.add(sk.frame.origin, v.mul(sk.frame.n, d)) } } : {}) });
-            consumed.add(fc.sketch);
+            consumed.add(`${fc.sketch}:${fc.profileIndex}`);
           } else if (d >= 0) {
             let profile = fc.profile;
             if (profile.mirrored) {
@@ -246,9 +246,9 @@ export function rebuild(part, params, upto) {
   }
   const faces = [];
   for (const pr of prisms) faces.push(...prismFaces(pr));
-  for (const sk of sketches.values()) if (!consumed.has(sk.id)) faces.push(...sketchFaces(sk));
+  for (const sk of sketches.values()) faces.push(...sketchFaces(sk).filter((fc) => !consumed.has(`${sk.id}:${fc.profileIndex}`)));
   const wires = [];
-  for (const sk of sketches.values()) if (!consumed.has(sk.id)) for (const w of sk.wires) wires.push(w.map((q) => to3(sk.frame, q)));
+  for (const sk of sketches.values()) for (const w of sk.wires) wires.push(w.map((q) => to3(sk.frame, q)));
   return { faces, wires, errors, prisms };
 }
 

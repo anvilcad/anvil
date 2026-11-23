@@ -175,9 +175,15 @@ export async function addPart(id: string, material?: string) {
 }
 
 // ---------- sketch ----------
+let preSketchCamera: { position: Vec3; target: Vec3 } | null = null;
+function restoreCamera() {
+  if (preSketchCamera) wishCamera({ ...preSketchCamera, up: [0, 0, 1] });
+  preSketchCamera = null;
+}
 export function startSketch(plane: string, frameMetres: Frame) {
   const part = get().activePart ?? get().project?.parts[0]?.id;
   if (!part) { toast('Create a part first', 'error'); return; }
+  preSketchCamera = lastCamera;
   set({ sketch: { part, plane, frame: frameMetres, shapes: [] }, tool: 'rect', selection: null });
   const o = frameMetres.origin.map((x) => x * 1000) as Vec3, n = frameMetres.normal;
   const dist = 160;
@@ -187,7 +193,7 @@ export function startSketch(plane: string, frameMetres: Frame) {
 }
 export function addSketchShape(s: SketchShape) { set((st) => (st.sketch ? { sketch: { ...st.sketch, shapes: [...st.sketch.shapes, s] } } : {})); }
 export function undoSketchShape() { set((st) => (st.sketch ? { sketch: { ...st.sketch, shapes: st.sketch.shapes.slice(0, -1) } } : {})); }
-export function cancelSketch() { set({ sketch: null, tool: 'select' }); }
+export function cancelSketch() { set({ sketch: null, tool: 'select' }); restoreCamera(); }
 const mmStr = (x: number) => `${Number(x.toFixed(3))} mm`;
 export function shapeToContract(s: SketchShape) {
   if (s.type === 'rect') return { type: 'rect', c: s.c.map(mmStr), w: mmStr(s.w), h: mmStr(s.h) };
@@ -199,7 +205,7 @@ export async function finishSketch() {
   if (!sk) return;
   if (!sk.shapes.length) { cancelSketch(); return; }
   const id = await addFeature(sk.part, { op: 'sketch', plane: sk.plane, shapes: sk.shapes.map(shapeToContract) });
-  if (id) set({ sketch: null, tool: 'select' });
+  if (id) { set({ sketch: null, tool: 'select' }); restoreCamera(); }
 }
 
 // ---------- camera ----------

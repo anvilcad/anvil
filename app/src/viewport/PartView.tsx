@@ -17,7 +17,22 @@ export function PartView({ tess, ghost }: Props) {
   const sketching = useStore((s) => !!s.sketch);
   const highlights = useStore((s) => s.highlights);
   const part = tess.part;
-  const faceOf = (e: ThreeEvent<PointerEvent | MouseEvent>) => (e.faceIndex == null ? null : tess.face_ids[e.faceIndex] ?? null);
+  const areas = useMemo(() => faceAreas(tess), [tess]);
+  // Coplanar faces tie in the raycast (a sketch profile lying on the face it
+  // was drawn on). Prefer the smallest one, so the inner region wins.
+  const faceOf = (e: ThreeEvent<PointerEvent | MouseEvent>) => {
+    // r3f keeps one intersection per object, so re-cast against this mesh to see every coplanar hit
+    const hits = new THREE.Raycaster(e.ray.origin, e.ray.direction).intersectObject(e.object, false).filter((h) => h.faceIndex != null);
+    if (!hits.length) return e.faceIndex == null ? null : tess.face_ids[e.faceIndex] ?? null;
+    const d0 = hits[0].distance;
+    let best: number | null = null;
+    for (const h of hits) {
+      if (h.distance - d0 > 1e-3) break;
+      const f = tess.face_ids[h.faceIndex!];
+      if (f !== undefined && (best === null || areas[f] < areas[best])) best = f;
+    }
+    return best;
+  };
 
   const hoverFace = hover?.part === part ? hover.face_index : null;
   const selFace = selection?.part === part ? selection.face_index : null;
@@ -59,6 +74,20 @@ export function PartView({ tess, ghost }: Props) {
       {selFace !== null && selection?.pick?.frame && !sketching && !ghost && <PushPull tess={tess} face={selFace} />}
     </group>
   );
+}
+
+function faceAreas(t: Tessellation): number[] {
+  const out: number[] = [];
+  const p = t.positions;
+  for (let tri = 0; tri < t.face_ids.length; tri++) {
+    const [a, b, c] = [t.indices[tri * 3], t.indices[tri * 3 + 1], t.indices[tri * 3 + 2]];
+    const ux = p[b * 3] - p[a * 3], uy = p[b * 3 + 1] - p[a * 3 + 1], uz = p[b * 3 + 2] - p[a * 3 + 2];
+    const vx = p[c * 3] - p[a * 3], vy = p[c * 3 + 1] - p[a * 3 + 1], vz = p[c * 3 + 2] - p[a * 3 + 2];
+    const ar = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+    const f = t.face_ids[tri];
+    out[f] = (out[f] ?? 0) + ar;
+  }
+  return out;
 }
 
 function FaceOverlay({ tess, faces, color, opacity, label }: { tess: Tessellation; faces: number[]; color: string; opacity: number; label?: string }) {
