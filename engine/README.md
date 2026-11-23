@@ -303,6 +303,25 @@ Verified (tests/test_e4.py, numbers in tests/e4_results.json):
 Hill's plastic radius assumes an incompressible elastic zone; at nu = 0.3 the 1 % difference is within
 what that assumption explains, so it is not an error estimate of the engine.
 
+## Tables: interp() (contract section 34)
+
+`interp(x, xs, ys)` is clamped piecewise-linear interpolation, for any property that varies along a
+quantity: k(T), cp(T), sigma_y(T). The lists may be inline (`[300 K, 600 K]`, each entry a quantity,
+parameters allowed) or vector constants with a source. An inline table gets a missing-source warning.
+
+- In a PDE it lowers to a piecewise expression of x. If x is the unknown itself, the equation goes to
+  Newton, with the segment slope as the derivative.
+- The clamp is never silent. Every call site gets an `interp_range` check after the solve: the fraction
+  of evaluation points outside the table and the min/max x seen. It warns if that fraction is above 0
+  and never fails.
+  - Field x: values at the vertices of its parts, at every saved step.
+  - Scalar or parameter x: its values.
+  - A compound expression x: reported as not checked.
+
+Verified: interpolation and clamping exact (algebraic, including a degC table); k(T) conduction against
+the exact Kirchhoff solution: midpoint 423.6075 K vs 423.6068 K. With the hot end beyond the table,
+43.7 % of the points are reported outside and the solve continues with k clamped.
+
 ## Limitations
 
 What works today is listed above. What does not exist yet:

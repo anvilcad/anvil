@@ -468,7 +468,14 @@ class StudyRun:
         st = dict(self.base)
         from .expr import INSIDE_PREFIX, inside_part
 
+        from .expr import TABLE_PREFIX
+
         for n in names:
+            if n.startswith(TABLE_PREFIX):
+                ts = self._table_sym(n, where)
+                if ts is not None:
+                    st[n] = ts
+                continue
             if n.startswith(INSIDE_PREFIX):
                 pt = inside_part(n)
                 if not self.project.is_part(pt):
@@ -664,6 +671,95 @@ class StudyRun:
             self.issues = saved
         return pb["text"] if pb else str(doc.get("expr", ""))
 
+    # -------------------------------------------------------------- tables (contract section 34)
+    def _table_sym(self, n: str, where: str):
+        """A placeholder table as a symbol: values in SI, shape (n,). Validated once per table."""
+        cache = self.__dict__.setdefault("_table_syms", {})
+        if n in cache:
+            return cache[n]
+        info = getattr(self, "_table_raw", {}).get(n)
+        if info is None:
+            return None
+        raw = info["raw"].strip()
+        I = self.issues
+        sym = None
+        try:
+            if raw.startswith("["):
+                if not raw.endswith("]"):
+                    raise StudyError(f"interp() list {raw!r} is not closed")
+                from .expr import _split_top
+
+                qp = dict(self.project.param_quantities())
+                for k_, s_ in self.base.items():
+                    if s_.role in ("parameter", "constant") and np.ndim(s_.value) == 0 and s_.value is not None:
+                        qp.setdefault(k_, Q_(float(s_.value), s_.unit or ""))
+                qs = [quantity(el, qp) for el in _split_top(raw[1:-1])]
+                if not qs:
+                    raise StudyError("empty interp() list")
+                d0 = qs[0].dimensionality
+                if any(q.dimensionality != d0 for q in qs):
+                    raise StudyError(f"interp() list {raw!r} mixes dimensions")
+                bs = [q.to_base_units() for q in qs]
+                vals = np.array([float(b.magnitude) for b in bs])
+                sym = Sym(n, "table", str(bs[0].units), (len(vals),), vals, source=None)
+                if info["role"] == "x":  # one warning per call site, on its xs
+                    I.warn(where, f"interp() table {raw} (and its ys) is typed inline with no source; put it in a "
+                                  "vector constant with a source (contract section 34)")
+            else:
+                b = self.base.get(raw)
+                if b is None or np.ndim(b.value) != 1:
+                    raise StudyError(f"interp() list {raw!r} is neither an inline list nor a vector constant/parameter")
+                sym = Sym(n, "table", b.unit, (len(b.value),), np.asarray(b.value, dtype=float), source=b.source)
+            if len(sym.value) < 2:
+                raise StudyError(f"interp() needs at least 2 points, got {raw!r}")
+            if info["role"] == "x" and np.any(np.diff(sym.value) <= 0):
+                raise StudyError(f"interp() xs {raw!r} must be strictly increasing")
+        except StudyError as err:
+            I.add(err, where)
+            sym = None
+        except Exception as err:
+            I.err(where, f"interp() list {raw!r}: {err}")
+            sym = None
+        cache[n] = sym
+        return sym
+
+    def _interp_checks(self, run: dict) -> list[dict]:
+        """Contract section 34: never a silent clamp. Per call site: the fraction of evaluation points
+        outside [x1, xn] and the min/max x seen. Field x: vertex values on its parts at every saved
+        step; scalar x: its values; anything else is reported as not checked."""
+        out = []
+        syms = self.__dict__.get("_table_syms", {})
+        for (nx, ny), site in getattr(self, "_interp_sites", {}).items():
+            tx = syms.get(nx)
+            if tx is None:
+                continue
+            x = site["x"]
+            name = {"name": "interp_range", "where": site["where"]}
+            vals = None
+            if isinstance(x, sp.Symbol) and x.name in run["fields"]:
+                info = run["fields"][x.name]
+                S, vm = info["sol"], info["vm"]
+                verts = np.unique(vm.mesh.t[:, S.asm.active_tets])
+                vals = np.concatenate([fem.vertex_values(S.asm, U, verts).ravel() for U in S.U])
+            elif isinstance(x, sp.Symbol) and x.name in run["scalars"]:
+                vals = np.atleast_1d(np.asarray(run["scalars"][x.name], dtype=float))
+            elif isinstance(x, sp.Symbol) and x.name in self.base and np.ndim(self.base[x.name].value) == 0 \
+                    and self.base[x.name].value is not None:
+                vals = np.atleast_1d(float(self.base[x.name].value))
+            if vals is None:
+                out.append({**name, "status": "not_run",
+                            "detail": f"x = {x} is an expression; its range was not checked"})
+                continue
+            lo, hi = float(tx.value[0]), float(tx.value[-1])
+            frac = float(np.mean((vals < lo) | (vals > hi)))
+            unit = tx.unit or ""
+            det = (f"x = {x} spans {vals.min():.6g}..{vals.max():.6g} {unit} against the table "
+                   f"{lo:.6g}..{hi:.6g} {unit}; {100 * frac:.3g}% of the evaluation points are outside "
+                   f"(clamped to the end value)")
+            out.append({**name, "status": "warn" if frac > 0 else "pass", "detail": det,
+                        "value": frac, "x_min": float(vals.min()), "x_max": float(vals.max())})
+        return out
+
     # -------------------------------------------------------------- plasticity (contract section 32)
     def _plastic_block(self, e: dict, where: str) -> dict | None:
         """Validate the block; return it with `text`: the equation with the J2
@@ -830,6 +926,16 @@ class StudyRun:
 
     def _parse(self, text, where=""):
         p = parse(text, where)
+        if getattr(p, "tables", None):
+            if not hasattr(self, "_table_raw"):
+                self._table_raw, self._interp_sites = {}, {}
+            self._table_raw.update(p.tables)
+            for side in (p.lhs, p.rhs):
+                if side is None:
+                    continue
+                for node in find_ops(side, "interp"):
+                    key = (node.args[1].name, node.args[2].name)
+                    self._interp_sites.setdefault(key, {"where": where, "x": node.args[0]})
         defs = getattr(self, "defs", {})
         used = [n for n in p.names if n in defs]
         if used:
@@ -1270,7 +1376,7 @@ class StudyRun:
         sampler = _RssSampler()
         sampler.start()
         base = self.last_run = self._run(1.0, lambda f, m: prog(0.05 + 0.55 * f if "mesh_convergence" in checks_req else 0.05 + 0.85 * f, m))
-        checks = []
+        checks = list(self._interp_checks(base))
         fine = None
         for c in checks_req:
             if c == "units":
@@ -1837,7 +1943,7 @@ class StudyRun:
         env = {}
         grid0 = getattr(self, "_tgrid", None)
         for n, s in st.items():
-            if s.role in ("parameter", "constant", "material", "geometry", "chem"):
+            if s.role in ("parameter", "constant", "material", "geometry", "chem", "table"):
                 env[n] = s.value
             elif s.role == "scalar" and n in known:
                 v = known[n]
@@ -2642,6 +2748,13 @@ def _eval_ops(e):
         e = e.replace(lambda x: isinstance(x, sp.Function) and type(x).__name__ == "dot", lambda x: dot(*x.args))
         e = e.replace(lambda x: isinstance(x, sp.Function) and type(x).__name__ == "tr",
                       lambda x: sp.ImmutableMatrix(x.args[0]).trace())
+    def _interp(x, tx, ty):
+        if not (x.is_number and isinstance(tx, sp.MatrixBase) and isinstance(ty, sp.MatrixBase)):
+            return None
+        return sp.Float(float(np.interp(float(x), np.array(tx, dtype=float).ravel(), np.array(ty, dtype=float).ravel())))
+
+    e = e.replace(lambda x: isinstance(x, sp.Function) and type(x).__name__ == "interp" and _interp(*x.args) is not None,
+                  lambda x: _interp(*x.args))
     if isinstance(e, sp.MatrixBase):
         raise NotSupported(f"an algebraic equation that is a vector: {e}")
     return e

@@ -299,6 +299,20 @@ class Lowerer:
             if not (b.is_known and ex.is_known):
                 raise NotSupported(f"nonlinear in {self.unknown!r}: {e}")
             return LF.known(_arr(b.const[()] ** ex.const[()]))
+        if isinstance(e, sp.Piecewise):
+            pairs = []
+            for ex, cond in e.args:
+                le = self._lower(ex)
+                if not le.is_known:
+                    raise NotSupported(f"a piecewise expression of the unknown {self.unknown!r} (nonlinear): {e}")
+                if cond is sp.true or cond == True:  # noqa: E712
+                    pairs.append((le.const[()], True))
+                    continue
+                lhs, rhs = self._lower(cond.lhs), self._lower(cond.rhs)
+                if not (lhs.is_known and rhs.is_known):
+                    raise NotSupported(f"a condition on the unknown {self.unknown!r} (nonlinear): {e}")
+                pairs.append((le.const[()], cond.func(lhs.const[()], rhs.const[()])))
+            return LF.known(_arr(sp.Piecewise(*pairs)))
         if isinstance(e, (sp.Min, sp.Max)):
             # LatticeOps, not sp.Function: min/max of known expressions (e.g. a load path in t)
             args = [self._lower(a) for a in e.args]
@@ -400,6 +414,15 @@ class Lowerer:
             arr[i] = kappa
             coef[("c", i)] = arr
         return LF((3,), cst, coef)
+
+    def op_interp(self, e) -> LF:
+        """interp(x, xs, ys) as a piecewise-linear expression of x, clamped at both ends (the clamp is
+        reported after the solve by the interp_range check, never silently)."""
+        x = self._lower(e.args[0])
+        if not x.is_known:
+            raise NotSupported(f"interp() of the unknown {self.unknown!r} (nonlinear): {e}")
+        xs, ys = (np.asarray(self.symtab[a.name].value, dtype=float) for a in e.args[1:3])
+        return LF.known(_arr(piecewise_linear(x.const[()], xs, ys)))
 
     def op_cross(self, e) -> LF:
         a, b = self._lower(e.args[0]), self._lower(e.args[1])
@@ -528,6 +551,17 @@ def _jac(arr: np.ndarray, ss, shape) -> dict:
         if not all(q == 0 for q in c.flat):
             out[key] = c
     return out
+
+
+def piecewise_linear(x, xs, ys):
+    """Clamped piecewise-linear interpolation as a sympy expression of x; its derivative is the
+    segment slope (what Newton needs when x is the unknown itself)."""
+    pieces = [(sp.Float(float(ys[0])), x <= float(xs[0]))]
+    for k in range(1, len(xs)):
+        slope = (float(ys[k]) - float(ys[k - 1])) / (float(xs[k]) - float(xs[k - 1]))
+        pieces.append((sp.Float(float(ys[k - 1])) + sp.Float(slope) * (x - float(xs[k - 1])), x <= float(xs[k])))
+    pieces.append((sp.Float(float(ys[-1])), True))
+    return sp.Piecewise(*pieces)
 
 
 def compile_pde(residual, symtab: dict[str, Sym], unknown: str, where: str) -> Compiled:

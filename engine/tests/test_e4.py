@@ -362,3 +362,76 @@ def test_agent_written_plasticity_study_regression(tmp_path):
     assert pl["cutbacks"] == 0
     assert abs(F - 21.87) / 21.87 < 0.01
     assert abs(dl - 0.1866) / 0.1866 < 0.01
+
+
+def test_interp_algebraic_clamp_and_sources(tmp_path):
+    """Contract section 34: interpolation and clamping exact; the clamp is reported, never silent;
+    an inline table warns about its missing source, a sourced vector constant does not."""
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    from anvil_engine.study import StudyRun
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p._invalidate()
+    s = {"id": "i", "parameters": {"x1": "2 K", "x2": "400 K"},
+         "constants": [{"name": "tT", "value": {"value": [300, 500], "unit": "K"}, "source": "test table"},
+                       {"name": "tk", "value": {"value": [10, 30], "unit": "W/(m*K)"}, "source": "test table"}],
+         "quantities": [{"name": "ya", "kind": "scalar", "unit": "Pa"}, {"name": "za", "kind": "scalar", "unit": "Pa"},
+                        {"name": "k", "kind": "scalar", "unit": "W/(m*K)"}],
+         "equations": [{"id": "a", "kind": "algebraic", "expr": "ya = interp(x1, [1 K, 3 K], [10 Pa, 30 Pa])"},
+                       {"id": "b", "kind": "algebraic", "expr": "za = interp(x1, [-0.5 degC, 1 degC], [1 kPa, 2 kPa])"},
+                       {"id": "c", "kind": "algebraic", "expr": "k = interp(x2, tT, tk)"}]}
+    v = StudyRun(p, s).validate()
+    assert v["valid"], v["errors"]
+    inline_warns = [w for w in v["warnings"] if "typed inline with no source" in w["message"]]
+    assert {w["where"] for w in inline_warns} == {"equations.a", "equations.b"}
+    r, res = run(p, s)
+    sc = {n: x["value"] for n, x in res["scalars"].items()}
+    # x1 = 2 K: inside [1 K, 3 K] -> 20 Pa; the degC table is 272.65..274.15 K -> 2 K clamps to 1 kPa
+    assert abs(sc["ya"] - 20.0) < 1e-12 and abs(sc["za"] - 1000.0) < 1e-9 and abs(sc["k"] - 20.0) < 1e-12
+    rc = {c["where"]: c for c in res["checks"] if c["name"] == "interp_range"}
+    assert rc["equations.a"]["status"] == "pass" and rc["equations.c"]["status"] == "pass"
+    assert rc["equations.b"]["status"] == "warn" and rc["equations.b"]["value"] == 1.0
+    record("interp_algebraic", ya=sc["ya"], za=sc["za"], k=sc["k"], clamp_detail=rc["equations.b"]["detail"])
+
+
+def _kbar(tmp_path, T_hot):
+    from helpers import box_project
+    p = box_project(tmp_path)
+    s = {"id": "kt", "parameters": {"T_c": "300 K", "T_h": T_hot},
+         "constants": [{"name": "tT", "value": {"value": [300, 500], "unit": "K"}, "source": "test table"},
+                       {"name": "tk", "value": {"value": [10, 30], "unit": "W/(m*K)"}, "source": "test table"}],
+         "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar", "guess": "400 K"}],
+         "equations": [{"id": "h", "kind": "pde", "region": "bar", "expr": "0 = div(interp(T, tT, tk)*grad(T))"}],
+         "boundary_conditions": [{"equation": "h", "on": "bar.bottom", "type": "dirichlet", "expr": "T_c"},
+                                 {"equation": "h", "on": "bar.top", "type": "dirichlet", "expr": "T_h"}],
+         "solver": {"mesh_size": "4 mm", "order": 2}}
+    return p, s
+
+
+def test_interp_conductivity_kirchhoff(tmp_path):
+    """k(T) from a table in a nonlinear PDE (Newton through the segment slope). k = 10 + 0.1 (T - 300)
+    is linear on [300, 500] K, so the Kirchhoff transform U(T) = int k dT is linear along the bar:
+    T(L/2) solves U(T) = (U(Tc) + U(Th))/2 exactly. Then with Th = 600 K the table is exceeded: the
+    solve still runs (k clamped at 30) and interp_range warns with the fraction of points above 500 K."""
+    from helpers import pde
+    (tmp_path / "a").mkdir()
+    p, s = _kbar(tmp_path / "a", "500 K")
+    r, res = run(p, s)
+    S = pde(r, "T")["sol"]
+    Tm = (S.asm.basis.probes(np.array([[0.0], [0.0], [0.05]])) @ S.U[-1]).item()
+
+    def U(T):
+        return 10 * (T - 300) + 0.05 * (T - 300) ** 2
+    target = 0.5 * (U(300) + U(500))
+    Tm_exact = 300 + (-10 + math.sqrt(100 + 4 * 0.05 * target)) / (2 * 0.05)
+    rc = [c for c in res["checks"] if c["name"] == "interp_range"]
+    (tmp_path / "b").mkdir()
+    p2, s2 = _kbar(tmp_path / "b", "600 K")
+    r2, res2 = run(p2, s2)
+    rc2 = [c for c in res2["checks"] if c["name"] == "interp_range"]
+    record("interp_kirchhoff", T_mid=Tm, T_mid_exact=Tm_exact, abs_err=abs(Tm - Tm_exact),
+           range_500=rc[0]["status"], range_600=rc2[0]["status"], frac_outside_600=rc2[0]["value"],
+           x_max_600=rc2[0]["x_max"])
+    assert abs(Tm - Tm_exact) < 0.05
+    assert rc[0]["status"] == "pass"
+    assert rc2[0]["status"] == "warn" and 0.05 < rc2[0]["value"] < 0.5 and abs(rc2[0]["x_max"] - 600) < 1e-6

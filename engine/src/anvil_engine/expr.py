@@ -37,7 +37,7 @@ class NotSupported(StudyError):
         super().__init__(f"not supported in v0: {message}", "not_supported", where)
 
 
-OPS = ("dt", "grad", "div", "laplacian", "dot", "sym_grad", "tr", "integral", "vec", "curl", "cross")
+OPS = ("dt", "grad", "div", "laplacian", "dot", "sym_grad", "tr", "integral", "vec", "curl", "cross", "interp")
 OPF = {name: sp.Function(name) for name in OPS}
 IDENT = sp.Symbol("I")  # identity tensor; NOT the imaginary unit
 MATH = {
@@ -170,6 +170,52 @@ def _replace_chem(text: str, calls: dict) -> str:
     return _CHEM_DOT.sub(lambda mt: f"{mt.group(1)}__{mt.group(2)}", text)
 
 
+TABLE_PREFIX = "__tab_"
+_table_ids = __import__("itertools").count()
+
+
+def _split_top(text: str) -> list[str]:
+    out, depth, cur = [], 0, ""
+    for ch in text:
+        if ch == "," and depth == 0:
+            out.append(cur)
+            cur = ""
+            continue
+        depth += ch in "(["
+        depth -= ch in ")]"
+        cur += ch
+    out.append(cur)
+    return [a.strip() for a in out]
+
+
+def _replace_interp(text: str, tables: dict) -> str:
+    """interp(x, xs, ys) -> interp(x, __tab_N, __tab_M); the raw list texts (which may carry units,
+    "[300 K, 600 K]") or constant names are kept for the study to resolve (contract section 34).
+    Placeholder ids are global: a definition substituted into an equation must not collide."""
+    out, i = [], 0
+    while True:
+        m = re.search(r"\binterp\s*\(", text[i:])
+        if not m:
+            out.append(text[i:])
+            return "".join(out)
+        a = i + m.start()
+        j, depth = i + m.end(), 1
+        while j < len(text) and depth:
+            depth += text[j] in "(["
+            depth -= text[j] in ")]"
+            j += 1
+        if depth:
+            raise StudyError(f"unbalanced parentheses in interp(): {text!r}")
+        args = _split_top(text[i + m.end():j - 1])
+        if len(args) != 3:
+            raise StudyError(f"interp takes (x, xs, ys), got {len(args)} arguments: {text[a:j]!r}")
+        nx, ny = f"{TABLE_PREFIX}{next(_table_ids)}", f"{TABLE_PREFIX}{next(_table_ids)}"
+        tables[nx] = {"raw": args[1], "role": "x", "pair": ny}
+        tables[ny] = {"raw": args[2], "role": "y", "pair": nx}
+        out.append(text[i:a] + f"interp({_replace_interp(args[0], tables)}, {nx}, {ny})")
+        i = j
+
+
 INSIDE_PREFIX = "__in_"
 _INSIDE = re.compile(r"\binside\(\s*([A-Za-z_][\w\-]*)\s*\)")
 
@@ -217,7 +263,9 @@ def parse(text: str, where: str = "") -> Parsed:
     geo: dict[str, tuple[str, str]] = {}
     chem: dict = {}
     fl: dict = {}
-    t = _INSIDE.sub(lambda m: inside_symbol(m.group(1)), text)
+    tables: dict = {}
+    t = _replace_interp(text, tables)
+    t = _INSIDE.sub(lambda m: inside_symbol(m.group(1)), t)
     t = _replace_geo(_rewrite_mean(_replace_flux(_replace_chem(_replace_brackets(t), chem), fl)), geo)
     t = _replace_integral_regions(t, regions)
     t = t.replace("^", "**")
@@ -247,7 +295,9 @@ def parse(text: str, where: str = "") -> Parsed:
     names = {n for n in idents if n not in OPF and n not in MATH and n not in ("I", "j") and not n.startswith(REGION_PREFIX)}
     names = {n for n in names if not n.startswith(CHEM_PREFIX) and not n.startswith(FLUX_PREFIX)}
     names |= {f for f, _r in fl.values()}  # the equation depends on the field's solve
-    return Parsed(text, exprs[0], exprs[1] if len(exprs) == 2 else None, names, regions, geo, chem, fl)
+    pz = Parsed(text, exprs[0], exprs[1] if len(exprs) == 2 else None, names, regions, geo, chem, fl)
+    pz.tables = tables
+    return pz
 
 
 # ------------------------------------------------------------------ symbols
@@ -368,6 +418,17 @@ def check(e: sp.Expr, symtab: dict[str, Sym], where: str, region_dims: dict[str,
                 if not a.shape or not b.shape:
                     raise StudyError(f"dot of a scalar: {e}", where=where)
                 return DS(a.d * b.d, a.shape[:-1] + b.shape[1:])
+            if name == "interp":
+                if len(e.args) != 3:
+                    raise StudyError(f"interp takes (x, xs, ys): {e}", where=where)
+                x, tx, ty = rec(e.args[0]), rec(e.args[1]), rec(e.args[2])
+                if x.shape != ():
+                    raise StudyError(f"interp() needs a scalar x: {e}", where=where)
+                if len(tx.shape) != 1 or tx.shape != ty.shape:
+                    raise StudyError(f"interp() tables must be lists of equal length: {e}", where=where)
+                if x.d != tx.d:
+                    raise StudyError(f"interp(): x is [{fmt_dim(x.d)}] but the xs are [{fmt_dim(tx.d)}]", where=where)
+                return DS(ty.d, ())
             if name == "curl":
                 r = rec(e.args[0])
                 if r.shape != (3,):

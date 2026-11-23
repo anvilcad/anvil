@@ -60,6 +60,10 @@ def numeval(e, w, env: dict, field, fdat, normal=None, t: float = 0.0):
                 if not (a.free_symbols & {sp.Symbol(f) for f in fmap}):
                     return np.zeros(np.shape(rec(a))[:-len(qshape)] + (3,) + qshape) if a.free_symbols else np.zeros((3,) + qshape)
                 raise NotSupported(f"grad of a compound expression in post-processing: {e}")
+            if name == "interp":
+                xv = rec(e.args[0])
+                tx, ty = (np.asarray(env[a.name], dtype=float).ravel() for a in e.args[1:3])
+                return np.interp(xv, tx, ty)
             if name == "curl":
                 a = e.args[0]
                 if isinstance(a, sp.Symbol) and a.name in fmap and hasattr(fmap[a.name], "curl"):

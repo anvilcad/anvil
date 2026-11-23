@@ -17,6 +17,21 @@
     "semi_be_err40": 0.26234250653357094,
     "semi_be_ratio": 1.9890668901043629
   },
+  "interp_algebraic": {
+    "clamp_detail": "x = x1 spans 2..2 K against the table 272.65..274.15 K; 100% of the evaluation points are outside (clamped to the end value)",
+    "k": 20.0,
+    "ya": 20.0,
+    "za": 1000.0
+  },
+  "interp_kirchhoff": {
+    "T_mid": 423.60745568249223,
+    "T_mid_exact": 423.60679774997897,
+    "abs_err": 0.000657932513263404,
+    "frac_outside_600": 0.43699731903485256,
+    "range_500": "pass",
+    "range_600": "warn",
+    "x_max_600": 600.0
+  },
   "lumped_bdf2_default": {
     "T_end": 322.4370128658851,
     "err_K": 0.006657572169729065,
