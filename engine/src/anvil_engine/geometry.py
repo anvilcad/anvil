@@ -1,0 +1,752 @@
+"""Feature-history replay with build123d, stable face refs, tessellation.
+
+Geometry is built in SI metres so it shares a frame with the physics.
+
+Face refs ("e1.top", "e1.side.2", "h1.wall", "f3") name faces by the feature
+that created them and a role inside that feature. After every rebuild each face
+of the final solid is attributed to the *latest* feature whose candidate face
+geometrically contains it (sample point on the face lies on the candidate
+surface). Topological indices change on rebuild; this attribution does not, as
+long as the face still exists.
+"""
+
+from __future__ import annotations
+
+import copy
+import math
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+from build123d import (
+    Axis,
+    Circle,
+    Compound,
+    Face,
+    GeomType,
+    Location,
+    Plane,
+    Polygon,
+    Rectangle,
+    Solid,
+    Vector,
+    Wire,
+    Edge,
+    extrude as b_extrude,
+    revolve as b_revolve,
+    offset as b_offset,
+)
+
+from .units import UnitError, quantity, si
+
+TOL = 1e-7  # metres; OCC default precision
+
+
+class GeometryError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- helpers
+
+def _len(v, params) -> float:
+    try:
+        q = quantity(v, params)
+    except UnitError as e:
+        raise GeometryError(str(e)) from e
+    if q.dimensionless:
+        if float(q.magnitude) == 0.0:
+            return 0.0
+        raise GeometryError(f"length {v!r} has no unit")
+    try:
+        return float(q.to("m").magnitude)
+    except Exception as e:
+        raise GeometryError(f"{v!r} is not a length: {e}") from e
+
+
+def _angle(v, params, default=None) -> float:
+    if v is None:
+        if default is None:
+            raise GeometryError("missing angle")
+        return default
+    q = quantity(v, params)
+    if q.dimensionless:
+        return float(q.magnitude)  # bare number = degrees
+    return float(q.to("degree").magnitude)
+
+
+def _vec3(v, params) -> Vector:
+    return Vector(*[_len(c, params) for c in v])
+
+
+def _pt2(v, params) -> tuple[float, float]:
+    if v is None:
+        return (0.0, 0.0)
+    return (_len(v[0], params), _len(v[1], params))
+
+
+def triangulate(f: Face, deflection: float, angular: float = 0.35):
+    """Absolute-deflection triangulation of one face. build123d's own
+    tessellate() passes isRelative=True to BRepMesh, which makes small
+    tolerances explode (40k triangles on a 0.5 mm fillet), so we call it here."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.BRepTools import BRepTools
+    from OCP.TopAbs import TopAbs_Orientation
+    from OCP.TopLoc import TopLoc_Location
+
+    BRepTools.Clean_s(f.wrapped)
+    BRepMesh_IncrementalMesh(f.wrapped, deflection, False, angular, True)
+    loc = TopLoc_Location()
+    poly = BRep_Tool.Triangulation_s(f.wrapped, loc)
+    if poly is None:
+        return [], []
+    trsf = loc.Transformation()
+    rev = f.wrapped.Orientation() == TopAbs_Orientation.TopAbs_REVERSED
+    verts = [Vector(*(lambda q: (q.X(), q.Y(), q.Z()))(poly.Node(i).Transformed(trsf)))
+             for i in range(1, poly.NbNodes() + 1)]
+    tris = []
+    for t in poly.Triangles():
+        a, b, c = t.Value(1) - 1, t.Value(2) - 1, t.Value(3) - 1
+        tris.append((a, c, b) if rev else (a, b, c))
+    return verts, tris
+
+
+def face_sample_point(f: Face) -> Vector:
+    """A point guaranteed (to tessellation accuracy) to lie on the trimmed face."""
+    try:
+        bb = f.bounding_box()
+        verts, tris = triangulate(f, max((bb.max - bb.min).length, 1e-9) * 0.05, 0.5)
+    except Exception:
+        verts, tris = [], []
+    if tris:
+        best, area = None, -1.0
+        for t in tris:
+            a, b, c = (verts[i] for i in t)
+            ar = (b - a).cross(c - a).length
+            if ar > area:
+                best, area = (a + b + c) * (1.0 / 3.0), ar
+        # project the centroid back onto the surface
+        try:
+            return _project(f, best)
+        except Exception:
+            return best
+    return f.center()
+
+
+def _project(f: Face, p: Vector) -> Vector:
+    from OCP.BRep import BRep_Tool
+    from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
+    from OCP.gp import gp_Pnt
+
+    surf = BRep_Tool.Surface_s(f.wrapped)
+    pr = GeomAPI_ProjectPointOnSurf(gp_Pnt(p.X, p.Y, p.Z), surf)
+    if pr.NbPoints() == 0:
+        return p
+    q = pr.NearestPoint()
+    return Vector(q.X(), q.Y(), q.Z())
+
+
+def face_frame(f: Face) -> dict | None:
+    if f.geom_type != GeomType.PLANE:
+        return None
+    o = f.center()
+    n = f.normal_at(o).normalized()
+    x = Vector(1, 0, 0)
+    if abs(x.dot(n)) > 0.9:
+        x = Vector(0, 1, 0)
+    x = (x - n * x.dot(n)).normalized()
+    return {"origin": [o.X, o.Y, o.Z], "x_dir": [x.X, x.Y, x.Z], "normal": [n.X, n.Y, n.Z]}
+
+
+def surface_name(f: Face) -> str:
+    return {
+        GeomType.PLANE: "plane",
+        GeomType.CYLINDER: "cylinder",
+        GeomType.CONE: "cone",
+        GeomType.SPHERE: "sphere",
+        GeomType.TORUS: "torus",
+    }.get(f.geom_type, "other")
+
+
+def _faces(shape) -> list[Face]:
+    if shape is None:
+        return []
+    return list(shape.faces())
+
+
+def _single_solid(shape):
+    if shape is None:
+        return None
+    solids = shape.solids()
+    if len(solids) == 0:
+        raise GeometryError("feature produced no solid")
+    if len(solids) == 1:
+        return solids[0]
+    return Compound(children=list(solids))
+
+
+# ---------------------------------------------------------------- data
+
+@dataclass
+class Candidate:
+    feature: str
+    role: str  # "top", "side.2", "wall", "" (= generic new face)
+    face: Face
+    sample: Any = None
+
+
+@dataclass
+class Built:
+    part: str
+    shape: Any  # Solid | Compound | None
+    faces: list[Face] = field(default_factory=list)
+    refs: list[str] = field(default_factory=list)  # one per face index
+    errors: dict[str, dict] = field(default_factory=dict)
+    sketches: dict[str, list[Face]] = field(default_factory=dict)
+    feature_ids: list[str] = field(default_factory=list)
+
+
+# ---------------------------------------------------------------- builder
+
+class PartBuilder:
+    def __init__(self, part: dict, params: dict, other_shapes: dict[str, Any]):
+        self.part = part
+        self.params = params
+        self.other = other_shapes
+        self.body = None
+        self.sketches: dict[str, list[Face]] = {}
+        self.sketch_edges: dict[str, list[Edge]] = {}
+        self.candidates: list[Candidate] = []
+        self.feature_ids: list[str] = []
+        self.feature_names: set[str] = set()
+
+    # -- refs on the *current* body (needed while replaying)
+    def current_refs(self) -> tuple[list[Face], list[str]]:
+        faces = _faces(self.body)
+        return faces, attribute(faces, self.candidates)
+
+    def resolve_faces(self, ref: str) -> list[Face]:
+        faces, refs = self.current_refs()
+        sel = [f for f, r in zip(faces, refs) if ref_matches(r, ref)]
+        if not sel and ref.startswith("face:"):
+            i = int(ref.split(":", 1)[1])
+            if 0 <= i < len(faces):
+                sel = [faces[i]]
+        if not sel:
+            raise GeometryError(f"face ref {ref!r} matches no face of part {self.part['id']!r}")
+        return sel
+
+    def plane_for(self, spec) -> Plane:
+        if spec in (None, "XY"):
+            return Plane.XY
+        if spec == "YZ":
+            return Plane.YZ
+        if spec == "XZ":
+            return Plane.XZ
+        if isinstance(spec, dict):
+            return Plane(origin=tuple(spec["origin"]), x_dir=tuple(spec["x_dir"]), z_dir=tuple(spec["normal"]))
+        faces = self.resolve_faces(spec)
+        fr = face_frame(faces[0])
+        if fr is None:
+            raise GeometryError(f"{spec!r} is not a planar face")
+        return Plane(origin=tuple(fr["origin"]), x_dir=tuple(fr["x_dir"]), z_dir=tuple(fr["normal"]))
+
+    # -- ops
+    def run(self, feat: dict, fid: str):
+        op = feat.get("op")
+        fn = getattr(self, f"op_{op}", None)
+        if fn is None:
+            raise GeometryError(f"unknown feature op {op!r}")
+        before = self.body
+        fn(feat, fid)
+        if self.body is not None and self.body is not before:
+            self.body = _single_solid(self.body)
+            # generic fallback: faces new to this feature not claimed by a role
+            self._claim_new(before, fid)
+
+    def _claim_new(self, before, fid):
+        prev = _faces(before)
+        for f in _faces(self.body):
+            s = face_sample_point(f)
+            if any(c.feature == fid and _on(c, f, s) for c in self.candidates):
+                continue
+            if any(_on_face(p, f, s, _bbox(p)) for p in prev):
+                continue
+            self.candidates.append(Candidate(fid, "", f, None))
+
+    def op_sketch(self, feat, fid):
+        pl = self.plane_for(feat.get("plane", "XY"))
+        add: list[Face] = []
+        sub: list[Face] = []
+        edges: list[Edge] = []
+        loose: list[Edge] = []
+        for sh in feat.get("shapes", []):
+            t = sh.get("type")
+            cx, cy = _pt2(sh.get("c"), self.params)
+            loc = Location((cx, cy, 0))
+            if t == "circle":
+                face = Circle(_len(sh["r"], self.params)).located(loc).faces()[0]
+            elif t == "rect":
+                face = Rectangle(_len(sh["w"], self.params), _len(sh["h"], self.params)).located(loc).faces()[0]
+            elif t == "polygon":
+                pts = [_pt2(p, self.params) for p in sh["points"]]
+                face = Polygon(*pts, align=None).faces()[0]
+            elif t == "line":
+                a, b = _pt2(sh["a"], self.params), _pt2(sh["b"], self.params)
+                loose.append(Edge.make_line((a[0], a[1], 0), (b[0], b[1], 0)))
+                continue
+            elif t == "arc":
+                r = _len(sh["r"], self.params)
+                a0 = _angle(sh.get("start"), self.params, 0.0)
+                a1 = _angle(sh.get("end"), self.params, 360.0)
+                loose.append(Edge.make_circle(r, Plane.XY.move(loc), a0, a1))
+                continue
+            else:
+                raise GeometryError(f"unknown sketch shape {t!r}")
+            (sub if sh.get("subtract") else add).append(face)
+        if loose:
+            try:
+                w = Wire(loose) if len(loose) > 1 else Wire([loose[0]])
+                add.append(Face(w))
+            except Exception as e:
+                raise GeometryError(f"sketch {fid}: lines/arcs do not form a closed loop ({e})") from e
+        if not add:
+            raise GeometryError(f"sketch {fid} has no closed shapes")
+        region = add[0]
+        for f in add[1:]:
+            region = region.fuse(f)
+        for f in sub:
+            region = region.cut(f)
+        faces = [pl.from_local_coords(f) for f in region.faces()]
+        self.sketches[fid] = faces
+        # edge order defines side.N numbering: shape order, then edge order
+        self.sketch_edges[fid] = [e for f in faces for e in f.edges()]
+
+    def _combine(self, tool, mode, fid):
+        if mode == "new" or self.body is None:
+            if mode == "cut":
+                raise GeometryError(f"{fid}: nothing to cut from")
+            self.body = tool if self.body is None else self.body.fuse(tool)
+        elif mode in ("add", "union"):
+            self.body = self.body.fuse(tool).clean()
+        elif mode == "cut":
+            self.body = self.body.cut(tool).clean()
+        elif mode == "intersect":
+            self.body = self.body.intersect(tool).clean()
+        else:
+            raise GeometryError(f"{fid}: unknown mode {mode!r}")
+
+    def _prism_candidates(self, fid, base_faces, direction: Vector, dist: float, tool, base_edges):
+        """Classify faces of an extruded tool as bottom/top/side.N."""
+        d = direction.normalized()
+        for tf in tool.faces():
+            s = face_sample_point(tf)
+            role = None
+            if tf.geom_type == GeomType.PLANE:
+                n = tf.normal_at(s)
+                if abs(abs(n.dot(d)) - 1) < 1e-6:
+                    off = (s - base_faces[0].center()).dot(d)
+                    role = "bottom" if abs(off) < 1e-9 + 1e-6 * abs(dist) else "top"
+            if role is None:
+                idx = None
+                for i, e in enumerate(base_edges):
+                    mid = e.position_at(0.5)
+                    if tf.distance_to(mid) < 1e-6 * max(1.0, abs(dist)) + TOL:
+                        idx = i
+                        break
+                role = "side" if idx is None else f"side.{idx}"
+            self.candidates.append(Candidate(fid, role, tf, s))
+
+    def op_extrude(self, feat, fid):
+        dist = _len(feat["distance"], self.params)
+        if dist == 0:
+            raise GeometryError(f"{fid}: zero extrude distance")
+        if "sketch" in feat:
+            sk = feat["sketch"]
+            if sk not in self.sketches:
+                raise GeometryError(f"{fid}: unknown sketch {sk!r}")
+            base = self.sketches[sk]
+            edges = self.sketch_edges[sk]
+            normal = base[0].normal_at(base[0].center())
+            mode = feat.get("mode", "add" if dist > 0 else "cut")
+            if feat.get("both"):
+                tool = b_extrude(Compound(children=base), amount=abs(dist), both=True)
+            else:
+                tool = b_extrude(Compound(children=base), amount=dist)
+            direction = normal * (1 if dist > 0 else -1)
+        elif "on" in feat:
+            base = self.resolve_faces(feat["on"])
+            if len(base) != 1:
+                base = [base[0]] if all(b.geom_type == GeomType.PLANE for b in base) and len(base) == 1 else base
+            edges = [e for f in base for e in f.edges()]
+            normal = base[0].normal_at(face_sample_point(base[0]))
+            mode = feat.get("mode", "add" if dist > 0 else "cut")
+            tool = b_extrude(Compound(children=base), amount=dist)
+            direction = normal * (1 if dist > 0 else -1)
+        else:
+            raise GeometryError(f"{fid}: extrude needs 'sketch' or 'on'")
+        tool = _single_solid(tool)
+        self._prism_candidates(fid, base, direction, abs(dist), tool, edges)
+        self._combine(tool, mode, fid)
+
+    def op_revolve(self, feat, fid):
+        sk = feat["sketch"]
+        if sk not in self.sketches:
+            raise GeometryError(f"{fid}: unknown sketch {sk!r}")
+        ax = {"X": Axis.X, "Y": Axis.Y, "Z": Axis.Z}.get(feat.get("axis", "Z"))
+        if ax is None:
+            o = _vec3(feat["axis"]["origin"], self.params)
+            ax = Axis(o, Vector(*feat["axis"]["dir"]))
+        ang = _angle(feat.get("angle"), self.params, 360.0)
+        tool = _single_solid(b_revolve(Compound(children=self.sketches[sk]), axis=ax, revolution_arc=ang))
+        edges = self.sketch_edges[sk]
+        for tf in tool.faces():
+            s = face_sample_point(tf)
+            role = "side"
+            for i, e in enumerate(edges):
+                # a revolved face contains the sketch edge (at angle 0)
+                if tf.distance_to(e.position_at(0.5)) < 1e-6:
+                    role = f"side.{i}"
+                    break
+            else:
+                if tf.geom_type == GeomType.PLANE and ang < 360:
+                    role = "start" if any(tf.distance_to(f.center()) < 1e-6 for f in self.sketches[sk]) else "end"
+            self.candidates.append(Candidate(fid, role, tf, s))
+        self._combine(tool, feat.get("mode", "add"), fid)
+
+    def op_hole(self, feat, fid):
+        base = self.resolve_faces(feat["on"])
+        f0 = base[0]
+        fr = face_frame(f0)
+        if fr is None:
+            raise GeometryError(f"{fid}: hole must start on a planar face")
+        pl = Plane(origin=tuple(fr["origin"]), x_dir=tuple(fr["x_dir"]), z_dir=tuple(fr["normal"]))
+        cx, cy = _pt2(feat.get("c"), self.params)
+        d = _len(feat["d"], self.params)
+        bb = self.body.bounding_box()
+        diag = (bb.max - bb.min).length
+        if feat.get("through", False) or "depth" not in feat:
+            depth = 2 * diag + 1e-3
+            through = True
+        else:
+            depth = _len(feat["depth"], self.params)
+            through = False
+        disk = pl.from_local_coords(Circle(d / 2).located(Location((cx, cy, 0))).faces()[0])
+        # start a little outside the face so the cut is clean
+        lift = 1e-3 * diag if through else 0.0
+        tool = _single_solid(b_extrude(disk.moved(Location(pl.z_dir * lift)), amount=-(depth + lift)))
+        for tf in tool.faces():
+            s = face_sample_point(tf)
+            if tf.geom_type == GeomType.CYLINDER:
+                self.candidates.append(Candidate(fid, "wall", tf, s))
+            elif not through and (s - pl.origin).dot(pl.z_dir) < -0.5 * depth:
+                self.candidates.append(Candidate(fid, "floor", tf, s))
+        self._combine(tool, "cut", fid)
+
+    def _edges_for(self, sel, fid):
+        if sel in (None, "all"):
+            return list(self.body.edges())
+        sels = sel if isinstance(sel, list) else [sel]
+        out = []
+        for s in sels:
+            if s.startswith("edges_of:"):
+                for f in self.resolve_faces(s.split(":", 1)[1]):
+                    out.extend(f.edges())
+            elif s.startswith("edge:"):
+                out.append(self.body.edges()[int(s.split(":")[1])])
+            else:
+                for f in self.resolve_faces(s):
+                    out.extend(f.edges())
+        # dedupe by geometry
+        uniq = []
+        for e in out:
+            if not any(e.is_same(u) for u in uniq):
+                uniq.append(e)
+        if not uniq:
+            raise GeometryError(f"{fid}: edge selection {sel!r} is empty")
+        return uniq
+
+    def op_fillet(self, feat, fid):
+        r = _len(feat["r"], self.params)
+        edges = self._edges_for(feat.get("edges"), fid)
+        try:
+            self.body = self.body.fillet(r, edges)
+        except Exception as e:
+            raise GeometryError(f"{fid}: fillet failed ({e})") from e
+
+    def op_chamfer(self, feat, fid):
+        d = _len(feat["d"], self.params)
+        edges = self._edges_for(feat.get("edges"), fid)
+        try:
+            self.body = self.body.chamfer(d, None, edges)
+        except Exception as e:
+            raise GeometryError(f"{fid}: chamfer failed ({e})") from e
+
+    def op_shell(self, feat, fid):
+        t = _len(feat["thickness"], self.params)
+        open_faces = []
+        for ref in feat.get("open", []):
+            open_faces.extend(self.resolve_faces(ref))
+        try:
+            self.body = b_offset(self.body, amount=-abs(t), openings=open_faces, kind="intersection")
+        except Exception as e:
+            raise GeometryError(f"{fid}: shell failed ({e})") from e
+
+    def op_boolean(self, feat, fid):
+        tool_id = feat["tool"]
+        if tool_id not in self.other or self.other[tool_id] is None:
+            raise GeometryError(f"{fid}: boolean tool part {tool_id!r} not built (parts build in document order)")
+        tool = self.other[tool_id]
+        mode = feat.get("mode", "union")
+        self._combine(tool, {"union": "add"}.get(mode, mode), fid)
+
+    def op_transform(self, feat, fid):
+        if self.body is None:
+            raise GeometryError(f"{fid}: nothing to transform")
+        loc = Location()
+        if "rotate" in feat:
+            r = feat["rotate"]
+            ax = Vector(*r.get("axis", [0, 0, 1]))
+            o = _vec3(r.get("origin", ["0 m"] * 3), self.params)
+            ang = _angle(r.get("angle"), self.params)
+            self.body = self.body.rotate(Axis(o, ax), ang)
+            self.candidates = [Candidate(c.feature, c.role, c.face.rotate(Axis(o, ax), ang)) for c in self.candidates]
+        if "translate" in feat:
+            v = _vec3(feat["translate"], self.params)
+            self.body = self.body.moved(Location(v))
+            self.candidates = [Candidate(c.feature, c.role, c.face.moved(Location(v))) for c in self.candidates]
+        del loc
+
+
+def _bbox(f: Face):
+    bb = f.bounding_box()
+    return (bb.min.X, bb.min.Y, bb.min.Z, bb.max.X, bb.max.Y, bb.max.Z)
+
+
+def _in_bbox(bb, p: Vector, tol=1e-6) -> bool:
+    return (bb[0] - tol <= p.X <= bb[3] + tol and bb[1] - tol <= p.Y <= bb[4] + tol
+            and bb[2] - tol <= p.Z <= bb[5] + tol)
+
+
+def _on_face(cand: Face, f: Face, s: Vector, bb=None) -> bool:
+    if cand.geom_type != f.geom_type:
+        return False
+    if bb is not None and not _in_bbox(bb, s):
+        return False
+    try:
+        return cand.distance_to(s) < 1e-6
+    except Exception:
+        return False
+
+
+def _on(c: Candidate, f: Face, s: Vector) -> bool:
+    if c.sample is None or not isinstance(c.sample, tuple):
+        c.sample = _bbox(c.face)
+    return _on_face(c.face, f, s, c.sample)
+
+
+def face_samples(f: Face, n: int = 24) -> list[tuple[Vector, float]]:
+    """Up to n (point, weight) samples spread over the face, weights = area."""
+    try:
+        bb = f.bounding_box()
+        verts, tris = triangulate(f, max((bb.max - bb.min).length, 1e-9) * 0.05, 0.5)
+    except Exception:
+        tris = []
+    pts = []
+    for t in tris:
+        a, b, c = (verts[i] for i in t)
+        pts.append(((a + b + c) * (1 / 3), (b - a).cross(c - a).length / 2))
+    if not pts:
+        return [(f.center(), 1.0)]
+    pts.sort(key=lambda x: -x[1])
+    pts = pts[:n]
+    out = []
+    for p, w in pts:
+        try:
+            p = _project(f, p)
+        except Exception:
+            pass
+        out.append((p, w))
+    return out
+
+
+def attribute(faces: list[Face], candidates: list[Candidate]) -> list[str]:
+    """Each face gets the ref that claims most of its area, each sample point
+    voting for the latest feature whose candidate surface contains it. Area
+    voting keeps refs stable when coplanar faces from two features merge."""
+    refs = []
+    for i, f in enumerate(faces):
+        votes: dict[str, float] = {}
+        for p, w in face_samples(f):
+            for c in reversed(candidates):
+                if _on(c, f, p):
+                    r = c.feature + (f".{c.role}" if c.role else "")
+                    votes[r] = votes.get(r, 0.0) + w
+                    break
+        refs.append(max(votes.items(), key=lambda kv: kv[1])[0] if votes else f"face:{i}")
+    return refs
+
+
+def ref_matches(face_ref: str, selector: str) -> bool:
+    """'e1' matches 'e1.top'; 'e1.side' matches 'e1.side.3'; exact otherwise."""
+    return face_ref == selector or face_ref.startswith(selector + ".")
+
+
+# ---------------------------------------------------------------- project level
+
+def build_part(part: dict, params: dict, other: dict[str, Any], upto: str | None = None,
+               strict: str | None = None) -> Built:
+    """strict=<feature id>: raise if that feature fails (feature.add/update)."""
+    b = PartBuilder(part, params, other)
+    used = set()
+    errors: dict[str, dict] = {}
+    for n, feat in enumerate(part.get("features", [])):
+        fid = feat.get("id") or f"f{n}"
+        if fid in used:
+            raise GeometryError(f"duplicate feature id {fid!r} in part {part['id']!r}")
+        used.add(fid)
+        # CR-3: a feature that fails to rebuild is skipped and the rest builds.
+        snapshot = (b.body, list(b.candidates))
+        try:
+            b.run(feat, fid)
+        except Exception as e:
+            b.body, b.candidates = snapshot
+            msg = str(e) if isinstance(e, GeometryError) else f"{type(e).__name__}: {e}"
+            errors[fid] = {"kind": "geometry", "message": msg}
+            if strict == fid:
+                raise GeometryError(f"part {part['id']!r} feature {fid!r} ({feat.get('op')}): {msg}") from e
+        b.feature_ids.append(fid)
+        if upto is not None and fid == upto:
+            break
+    faces = _faces(b.body)
+    refs = attribute(faces, b.candidates) if faces else []
+    return Built(part["id"], b.body, faces, refs, errors=errors, sketches=b.sketches, feature_ids=b.feature_ids)
+
+
+def build_all(doc: dict, params: dict, strict: tuple[str, str] | None = None) -> dict[str, Built]:
+    out: dict[str, Built] = {}
+    shapes: dict[str, Any] = {}
+    for part in doc.get("parts", []):
+        bp = build_part(part, params, shapes, strict=strict[1] if strict and strict[0] == part["id"] else None)
+        out[part["id"]] = bp
+        shapes[part["id"]] = bp.shape
+    return out
+
+
+def select_faces(built: Built, select: str) -> list[int]:
+    """Region selector -> face indices. 'faces_of:<ref>', '<ref>', 'face:<i>', 'all'."""
+    sels = [s.strip() for s in select.split("|")]
+    idx: list[int] = []
+    for s in sels:
+        if s in ("all", "faces_of:all"):
+            idx.extend(range(len(built.faces)))
+            continue
+        if s.startswith("faces_of:"):
+            s = s.split(":", 1)[1]
+        if s.startswith("face:"):
+            idx.append(int(s.split(":", 1)[1]))
+            continue
+        idx.extend(i for i, r in enumerate(built.refs) if ref_matches(r, s))
+    return sorted(set(idx))
+
+
+def tessellate(built: Built, tol: float | None = None, ang: float = 0.35) -> dict:
+    pos: list[float] = []
+    nor: list[float] = []
+    ind: list[int] = []
+    fids: list[int] = []
+    edges: list[float] = []
+    if built.shape is None:
+        return {"part": built.part, "unit": "m", "positions": [], "normals": [], "indices": [],
+                "face_ids": [], "edges": [], "bbox": None, "errors": built.errors}
+    bb = built.shape.bounding_box()
+    size = max((bb.max - bb.min).length, 1e-9)
+    tol = tol if tol is not None else size * 1.5e-3
+    base = 0
+    for fi, f in enumerate(built.faces):
+        verts, tris = triangulate(f, tol, ang)
+        if not tris:
+            continue
+        for v in verts:
+            pos.extend((v.X, v.Y, v.Z))
+            try:
+                n = f.normal_at(v)
+            except Exception:
+                n = Vector(0, 0, 1)
+            nor.extend((n.X, n.Y, n.Z))
+        for t in tris:
+            a, b_, c = (verts[i] for i in t)
+            tn = (b_ - a).cross(c - a)
+            n = f.normal_at((a + b_ + c) * (1 / 3))
+            if tn.dot(n) < 0:
+                t = (t[0], t[2], t[1])
+            ind.extend((base + t[0], base + t[1], base + t[2]))
+            fids.append(fi)
+        base += len(verts)
+    for e in built.shape.edges():
+        try:
+            L = e.length
+            npts = max(2, min(64, int(math.ceil(L / (size / 60))) + 1)) if e.geom_type.name != "LINE" else 2
+            pts = [e.position_at(i / (npts - 1)) for i in range(npts)]
+        except Exception:
+            continue
+        for a, b_ in zip(pts[:-1], pts[1:]):
+            edges.extend((a.X, a.Y, a.Z, b_.X, b_.Y, b_.Z))
+    return {
+        "part": built.part,
+        "unit": "m",
+        "positions": pos,
+        "normals": nor,
+        "indices": ind,
+        "face_ids": fids,
+        "edges": edges,
+        "bbox": [[bb.min.X, bb.min.Y, bb.min.Z], [bb.max.X, bb.max.Y, bb.max.Z]],
+        "errors": built.errors,
+    }
+
+
+def pick(built: Built, face_index: int, regions: dict) -> dict:
+    if not (0 <= face_index < len(built.faces)):
+        raise GeometryError(f"part {built.part!r} has no face {face_index}")
+    f = built.faces[face_index]
+    ref = built.refs[face_index]
+    in_regions = [name for name, idx in regions.items() if face_index in idx]
+    out = {
+        "part": built.part,
+        "face_index": face_index,
+        "ref": ref,
+        "feature": ref.split(".")[0] if not ref.startswith("face:") else None,
+        "surface": surface_name(f),
+        "area": f"{f.area:.6g} m**2",
+        "regions": in_regions,
+    }
+    fr = face_frame(f)
+    if fr:
+        out["frame"] = fr
+    return out
+
+
+def measure(built: Built, rho: float | None, face_indices: list[int] | None = None) -> dict:
+    s = built.shape
+    out: dict[str, Any] = {"part": built.part}
+    if s is None:
+        return out
+    out["volume"] = f"{s.volume:.6g} m**3"
+    out["area"] = f"{sum(f.area for f in built.faces):.6g} m**2"
+    bb = s.bounding_box()
+    out["bbox"] = [[bb.min.X, bb.min.Y, bb.min.Z], [bb.max.X, bb.max.Y, bb.max.Z]]
+    out["size"] = [f"{(bb.max.X - bb.min.X):.6g} m", f"{(bb.max.Y - bb.min.Y):.6g} m", f"{(bb.max.Z - bb.min.Z):.6g} m"]
+    if rho is not None:
+        out["mass"] = f"{s.volume * rho:.6g} kg"
+    if face_indices:
+        out["faces_area"] = f"{sum(built.faces[i].area for i in face_indices):.6g} m**2"
+        if len(face_indices) == 2:
+            a, b_ = built.faces[face_indices[0]], built.faces[face_indices[1]]
+            out["distance"] = f"{a.distance_to(b_):.6g} m"
+    return out
+
+
+def export_brep(built: Built, path: str):
+    from build123d import export_brep as _exp
+
+    _exp(built.shape, path)

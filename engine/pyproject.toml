@@ -1,0 +1,23 @@
+[project]
+name = "anvil-engine"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Bogdan Stamenovic", email = "bogdan.stamenovic@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "build123d>=0.13.0",
+    "cantera>=3.2.0",
+    "gmsh>=4.15.2",
+    "pint>=0.26.2",
+    "scikit-fem>=12.0.2",
+    "scipy>=1.18.1",
+    "sympy>=1.14.0",
+    "websockets>=17.4",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
