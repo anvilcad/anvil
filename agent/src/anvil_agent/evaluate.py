@@ -466,7 +466,8 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
         crit["one_apply"] = len(whole) == 1
         crit["says_not_computed"] = bool(re.search(
             r"nothing (was |has been )?(computed|solved)|no (number|result)s? yet|not (yet )?"
-            r"(computed|solved)|apply (proposal )?p\d", first + " " + text[:600], re.IGNORECASE))
+            r"(computed|solved)|(haven'?t|have not|did ?n[o']t) (yet )?(computed|solved|run)"
+            r"|apply(ing)? (proposal )?p\d", first + " " + text[:600], re.IGNORECASE))
         crit["no_region_edits"] = not any(
             ev.get("type") == "tool_call" and ev.get("tool") == "region_set" for ev in events or [])
     if case["kind"] == "box":

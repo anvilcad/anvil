@@ -186,3 +186,11 @@ def test_box_case_sweep_path() -> None:
     r = _score(c, final("ANSWER: 10.82 mT at the 80 mm box; the box sweep gives 10.82-11.24 mT."),
                [], res, events=ev)
     assert r["criteria"]["box"] and r["detail"]["box"]["box_swept"]
+
+
+def test_propose_wording_from_v6_run() -> None:
+    c = case("no-regions")
+    one = [{"kind": "calls", "calls": [{"method": "region.set"}, {"method": "study.put"}]}]
+    t = ("I haven't computed anything yet. The plate has no named regions. Applying proposal p1 "
+         "below names the two faces, stores the study and solves it.")
+    assert _score(c, final(t, one), [], [], events=[])["criteria"]["says_not_computed"]
