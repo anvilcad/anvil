@@ -126,6 +126,10 @@ runs checks, and returns results the UI draws generically.
 - Expression grammar v0: sympy syntax plus the operators `dt(f)`, `grad(f)`,
   `div(F)`, `laplacian(f)`, `dot(a,b)`, `sym_grad(u)`, `tr(A)`, `I` (identity),
   and `integral(expr, region)` for coupling a field back to a scalar.
+  Geometry measures are expressions too: `volume(region)`, `area(region)`
+  (sugar for `integral(1, region)` over a volume or face region) and
+  `length(edge_region)`. **Studies must never hard-code a measured
+  dimension as a constant.** They must stay live when parameters change.
 - PDE scope v0: scalar second-order PDEs (diffusion/reaction/advection, steady
   or transient) and vector linear elasticity on a part. Anything outside the
   scope fails `validate` with a clear "not supported in v0: ..." message, never
@@ -413,3 +417,4 @@ only that profile.
 - v0 r9 (2026-11-23): flux sign/unit convention; engine restores state across restarts.
 - v0 r10 (2026-11-23): section 13, reply shapes pinned from the engine; persistence; sketch profile details.
 - v0 r11 (2026-11-23): section 14 check semantics.
+- v0 r12 (2026-11-23): volume/area/length measures in expressions; no hard-coded measurements.
