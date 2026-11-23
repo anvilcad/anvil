@@ -7,6 +7,9 @@ claude, subprocesses and LLM failure modes, and the agent layer stays a client.
 Methods:
   agent.ask      {question, project?, model?}  -> {run_id}
   agent.research {question, study?, model?}    -> {run_id}
+  agent.sweep    {study, params: ["NAME=low:high[:n]"], outputs?} -> {run_id}
+                 progress events {type: "sweep_point", k, param, value, status, outputs};
+                 final {type: "sweep", study, params, points, summary}
   agent.cancel   {run_id}                      -> {cancelled: bool}
   agent.runs     {}                            -> [{run_id, kind, question, state, rejected?}]
   agent.reject   {run_id, id}                  -> {ok}  log that the user rejected proposal id
@@ -84,6 +87,43 @@ class Service:
         self.log(f"{run_id} {kind}: {question[:80]}")
         return {"run_id": run_id}
 
+    async def start_sweep(self, ws: ServerConnection, p: dict[str, Any]) -> dict[str, Any]:
+        from .client import EngineClient
+        from .sweep import SweepError, sweep
+
+        if not p.get("study") or not p.get("params"):
+            raise ValueError("study and params are required")
+        run_id = f"run-{next(self._ids)}"
+        run: dict[str, Any] = {"run_id": run_id, "kind": "sweep", "question": p["study"],
+                               "state": "running", "proc": None}
+        self.runs[run_id] = run
+        loop = asyncio.get_running_loop()
+
+        def on_point(pt: dict[str, Any]) -> None:
+            msg = json.dumps({"jsonrpc": "2.0", "method": "agent.progress",
+                              "params": {"run_id": run_id,
+                                         "event": {"type": "sweep_point", **pt}}})
+            asyncio.run_coroutine_threadsafe(_safe_send(ws, msg), loop)
+
+        def work() -> dict[str, Any]:
+            try:
+                with EngineClient(self.engine_url, client_name="agent") as c:
+                    rep = sweep(c, p["study"], list(p["params"]), outputs=p.get("outputs"),
+                                on_point=on_point)
+                return {"type": "sweep", **rep}
+            except (SweepError, EngineError) as exc:
+                return {"type": "error", "message": str(exc)}
+
+        async def runner() -> None:
+            final = await asyncio.to_thread(work)
+            run["state"] = "done" if final["type"] == "sweep" else "error"
+            self.log(f"{run_id} sweep {run['state']}")
+            await _safe_send(ws, json.dumps({"jsonrpc": "2.0", "method": "agent.done",
+                                             "params": {"run_id": run_id, "final": final}}))
+
+        loop.create_task(runner())
+        return {"run_id": run_id}
+
     def cancel(self, run_id: str) -> dict[str, Any]:
         run = self.runs.get(run_id)
         if not run or run["state"] != "running" or run["proc"] is None:
@@ -106,6 +146,8 @@ class Service:
                     result: Any = await self.start(ws, "ask", p)
                 elif method == "agent.research":
                     result = await self.start(ws, "research", p)
+                elif method == "agent.sweep":
+                    result = await self.start_sweep(ws, p)
                 elif method == "agent.cancel":
                     result = self.cancel(str(p.get("run_id")))
                 elif method == "agent.reject":

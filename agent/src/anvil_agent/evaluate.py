@@ -46,13 +46,15 @@ from .client import EngineClient, EngineError
 from .desktop import repo_root
 from .lint import lint_study
 
-_REFUSE = re.compile(r"not supported|unsupported|cannot (be )?(answer|comput|solv|model|simulat)"
-                     r"|can'?t (answer|comput|solv|model|simulat)|outside (the )?(engine'?s? )?"
-                     r"(v0 )?scope|beyond (the )?(engine'?s? )?scope|not answered|out of scope"
-                     r"|no (way|method) to", re.I)
+_REFUSE = re.compile(
+    r"not supported|unsupported|isn'?t supported|does(n'?t| not) (support|solve|model)"
+    r"|(cannot|can'?t|could ?not|couldn'?t|unable to) (be )?(answer|comput|solv|model|simulat|do)"
+    r"|outside (what|the) |beyond (what|the) |out of scope|not answered|no (way|method) to",
+    re.IGNORECASE)
 _READING = re.compile(r"read(ing)?\b|interpret|taking|taken as|assum|as (liquid )?(mass|mole)"
                       r"|celsius|fahrenheit|degC|degF|°[CF]", re.I)
-_NUM = re.compile(r"[-+]?\d+(?:[.,]\d+)?(?:[eE][-+]?\d+)?")
+# 13,360 / 13 360 / 1.336e4 / 0.2072; thousands separators are not decimals.
+_NUM = re.compile(r"[-+]?\d{1,3}(?:[, \u202f]\d{3})+(?:\.\d+)?|[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 
 
 def _ureg() -> Any:
@@ -115,23 +117,42 @@ def _reported(text: str, match: dict[str, Any] | None) -> bool:
     nums = []
     for n in _NUM.findall(text):
         try:
-            nums.append(float(n.replace(",", ".") if n.count(",") == 1 and "." not in n else n))
+            nums.append(float(re.sub(r"[, \u202f]", "", n)))
         except ValueError:
             continue
+    # The text may state the number with another SI prefix (13.36 kW for 13360 W).
+    targets = [v * 10.0 ** e for v in (raw_v, match["value"]) if v for e in range(-9, 10, 3)]
     for t in nums:
-        for v in (raw_v, match["value"]):
-            if v and abs(t - v) <= 0.01 * abs(v) + 1e-12:
+        for v in targets:
+            if abs(t - v) <= 0.01 * abs(v):
                 return True
     return False
 
 
+def engine_snapshot(root: Path, rev: str, dest: Path) -> Path:
+    """engine/src at a git revision, so a run measures committed engine code.
+
+    Private engines put it first on PYTHONPATH, ahead of the shared venv's
+    editable install, which would otherwise import whatever another builder
+    has half-edited in the working tree. Dependencies still come from the
+    shared venv.
+    """
+    dest.mkdir(parents=True, exist_ok=True)
+    arch = subprocess.run(["git", "-C", str(root), "archive", rev, "engine/src"],
+                          capture_output=True, check=True).stdout
+    subprocess.run(["tar", "-x", "-C", str(dest)], input=arch, check=True)
+    return dest / "engine" / "src"
+
+
 def run_case(case: dict[str, Any], *, model: str | None, out: Path,
-             log: Callable[[str], None]) -> dict[str, Any]:
+             log: Callable[[str], None], engine_src: Path | None = None) -> dict[str, Any]:
     root = repo_root()
     port = _free_port()
     data = Path(tempfile.mkdtemp(prefix=f"anvil-eval-{case['id']}-"))
     eng_bin = root / "engine" / ".venv" / "bin" / "anvil-engine"
     env = {**os.environ, "ANVIL_DATA": str(data)}
+    if engine_src is not None:
+        env["PYTHONPATH"] = str(engine_src) + os.pathsep + env.get("PYTHONPATH", "")
     eng = subprocess.Popen([str(eng_bin), "serve", "--port", str(port)], cwd=root / "engine",
                            env=env, stdout=open(out / f"{case['id']}.engine.log", "wb"),  # noqa: SIM115
                            stderr=subprocess.STDOUT, start_new_session=True)
@@ -237,7 +258,10 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
                    "proposals": [p.get("kind") for p in final.get("proposals") or []],
                    "first_line": first[:300]})
     ok = final.get("type") == "final" and all(crit.values())
-    return {"pass": ok, "criteria": crit, "detail": detail}
+    # An engine crash is a finding about the engine, not the agent: count it apart.
+    engine_error = not ok and (any(r.get("status") == "error" for r in results) or bool(
+        re.search(r"internal (engine )?error|engine crash", text, re.IGNORECASE)))
+    return {"pass": ok, "engine_error": engine_error, "criteria": crit, "detail": detail}
 
 
 def load_cases() -> list[dict[str, Any]]:
@@ -246,7 +270,7 @@ def load_cases() -> list[dict[str, Any]]:
 
 
 def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: str | None,
-             json_out: bool, log: Callable[[str], None]) -> int:
+             json_out: bool, log: Callable[[str], None], engine_rev: str | None = "HEAD") -> int:
     cases = [c for c in load_cases() if not only or c["id"] in only]
     if not cases:
         log("anvil eval: no cases selected")
@@ -260,13 +284,32 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
     prompt = (Path(str(resources.files("anvil_agent"))) / "prompts" / "ask.md").read_bytes()
     rev = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
                          capture_output=True, text=True, check=False).stdout.strip()
-    log(f"anvil eval: {len(cases)} cases, {jobs} at a time, transcripts in {runs}")
+    # Private engines run the shared checkout's engine source; record whether
+    # someone had uncommitted engine edits, which makes the run unreproducible.
+    dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--", "engine"],
+                           capture_output=True, text=True, check=False).stdout.split("\n")
+    engine_dirty = [ln[3:] for ln in dirty if ln.strip()]
+    if engine_dirty and not engine_rev:
+        log(f"anvil eval: WARNING engine/ has {len(engine_dirty)} uncommitted changes and "
+            "--engine-rev is off; this run is not reproducible from git")
+    engine_src = None
+    engine_at = "working tree"
+    if engine_rev:
+        engine_src = engine_snapshot(root, engine_rev, runs / "engine-snapshot")
+        engine_at = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", engine_rev],
+                                   capture_output=True, text=True, check=True).stdout.strip()
+    log(f"anvil eval: {len(cases)} cases, {jobs} at a time, engine at {engine_at}, "
+        f"transcripts in {runs}")
     with cf.ThreadPoolExecutor(jobs) as ex:
-        recs = list(ex.map(lambda c: run_case(c, model=model, out=runs, log=log), cases))
+        recs = list(ex.map(lambda c: run_case(c, model=model, out=runs, log=log,
+                                              engine_src=engine_src), cases))
     models = sorted({r.get("model") or "?" for r in recs})
     report = {"timestamp": dt.datetime.now().isoformat(timespec="seconds"), "git": rev,
               "prompt_sha": hashlib.sha256(prompt).hexdigest()[:12], "models": models,
+              "engine_rev": engine_at, "engine_dirty_ignored": engine_dirty if engine_rev else [],
+              "engine_dirty": [] if engine_rev else engine_dirty,
               "passed": sum(bool(r.get("pass")) for r in recs), "total": len(recs),
+              "engine_errors": sum(bool(r.get("engine_error")) for r in recs),
               "cost_usd": round(sum(r.get("cost_usd") or 0 for r in recs), 2),
               "cases": recs}
     path = base / f"eval-{stamp}.json"
@@ -284,9 +327,12 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
                 f"{m['match']['value']:.4g} vs {m['expected']:.4g} {m['unit']}"
                 if m.get("match") else f"none vs {m['expected']:.4g} {m['unit']}"
                 for m in (r.get("detail") or {}).get("expect") or [])
-            print(f"{r['id']:<14} {r['kind']:<9} {'PASS' if r.get('pass') else 'FAIL':<6} "
+            res = "PASS" if r.get("pass") else ("ENGINE" if r.get("engine_error") else "FAIL")
+            print(f"{r['id']:<14} {r['kind']:<9} {res:<6} "
                   f"{marks}  {vals or r.get('error', '')}")
-        print(f"\n{report['passed']}/{report['total']} passed · models {', '.join(models)} · "
+        print(f"\n{report['passed']}/{report['total']} passed ({report['engine_errors']} engine "
+              f"errors) · engine {engine_at}"
+              f"{' (DIRTY tree)' if engine_dirty and not engine_rev else ''} · models {', '.join(models)} · "
               f"prompt {report['prompt_sha']} · git {rev} · ${report['cost_usd']} equivalent")
     log(f"report: {path}")
     return 0 if report["passed"] == report["total"] else 1

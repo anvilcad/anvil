@@ -1,0 +1,46 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from anvil_agent.cli import main
+from anvil_agent.sweep import SweepError, values_for
+
+STUDY = {
+    "id": "sw", "question": "heat",
+    "parameters": {"mdot": "0.1 g/s"},
+    "constants": [{"name": "LHV", "value": "45.7 MJ/kg", "source": "test"}],
+    "quantities": [{"name": "Q", "kind": "scalar", "unit": "W"}],
+    "equations": [{"id": "e", "kind": "algebraic", "expr": "Q = mdot * LHV"}],
+    "outputs": [{"quantity": "Q", "viz": "value"}],
+}
+
+
+def test_values_for_keeps_units() -> None:
+    assert values_for("35:150", "100 W/(m**2*K)") == ["35 W/(m**2*K)", "150 W/(m**2*K)"]
+    assert values_for("1 K:3 K:3", "2 K") == ["1 K", "2 K", "3 K"]
+    assert values_for("0.1:0.5", {"value": 0.3, "unit": "1"})[1] == {"value": 0.5, "unit": "1"}
+    with pytest.raises(SweepError):
+        values_for("1:2:1", "1 K")
+
+
+def test_sweep_end_to_end(capsys: pytest.CaptureFixture[str], engine_url: str,
+                          tmp_path: Path) -> None:
+    (tmp_path / "s.json").write_text(json.dumps(STUDY))
+    assert main(["--url", engine_url, "-q", "study", "put", str(tmp_path / "s.json")]) == 0
+    capsys.readouterr()
+    code = main(["--url", engine_url, "--json", "-q", "sweep", "sw",
+                 "--param", "mdot=0.05:0.2", "--param", "LHV=40:50"])
+    rep = json.loads(capsys.readouterr().out)
+    assert code == 0 and len(rep["points"]) == 5
+    row = rep["summary"][0]
+    # Q = mdot*LHV: baseline 4570 W; mdot 0.05..0.2 g/s -> 2285..9140 W; LHV 40..50 -> 4000..5000
+    assert row["min"] == pytest.approx(2285) and row["max"] == pytest.approx(9140)
+    assert row["dominant"] == "mdot"
+    assert main(["--url", engine_url, "--json", "study", "list"]) == 0
+    ids = [s["id"] for s in json.loads(capsys.readouterr().out)["studies"]]
+    assert "sw" in ids and not [i for i in ids if "~sweep" in i]  # copies cleaned up
+    assert main(["--url", engine_url, "--json", "study", "get", "sw"]) == 0
+    assert json.loads(capsys.readouterr().out)["study"] == STUDY  # original untouched

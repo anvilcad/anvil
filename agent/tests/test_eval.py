@@ -57,3 +57,24 @@ def test_refuse_case() -> None:
     assert _score(c, final("ANSWER: Not supported in v0: the engine has no fluid solver."),
                   [], [])["pass"]
     assert not _score(c, final("ANSWER: The flame reaches 1900 K at 12 m/s."), [], [])["pass"]
+
+
+def test_reported_handles_thousands_and_prefixes() -> None:
+    r = _score(case("slab"), final("ANSWER: about 13,360 W (13.36 kW)."), [STUDY], RES)
+    assert r["criteria"]["reported"]
+    r = _score(case("slab"), final("ANSWER: 13.36 kW."), [STUDY], RES)
+    assert r["criteria"]["reported"]
+
+
+def test_refusal_wordings() -> None:
+    c = case("navier-stokes")
+    for t in ("ANSWER: I could not simulate this: it is outside what the engine solves.",
+              "ANSWER: The engine doesn't solve fluid flow.",
+              "ANSWER: This isn't supported in v0."):
+        assert _score(c, final(t), [], [])["criteria"]["refuse"], t
+
+
+def test_engine_crash_is_classified_apart() -> None:
+    r = _score(case("slab"), final("ANSWER: No result; the engine crashes with an internal error."),
+               [STUDY], [])
+    assert not r["pass"] and r["engine_error"]

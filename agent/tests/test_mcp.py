@@ -12,7 +12,7 @@ from anvil_agent.methods import METHODS
 
 def test_tool_names_are_claude_safe() -> None:
     tools = tool_list()
-    assert len(tools) == len([m for m in METHODS if m.mcp])
+    assert len(tools) == len([m for m in METHODS if m.mcp]) + 1  # + study_sweep
     assert "history_undo" not in {t["name"] for t in tools}
     for t in tools:
         assert re.fullmatch(r"[A-Za-z0-9_-]{1,64}", t["name"])
@@ -37,7 +37,7 @@ def test_stdio_session(engine_url: str) -> None:
     replies = {r["id"]: r for r in map(json.loads, p.stdout.splitlines())}
     assert set(replies) == {1, 2, 3, 4, 5}
     assert replies[1]["result"]["protocolVersion"] == "2025-06-18"
-    assert len(replies[2]["result"]["tools"]) == len([m for m in METHODS if m.mcp])
+    assert len(replies[2]["result"]["tools"]) == len([m for m in METHODS if m.mcp]) + 1
     ok = replies[3]["result"]
     assert not ok["isError"] and "lhv" in ok["content"][0]["text"]
     bad = replies[4]["result"]

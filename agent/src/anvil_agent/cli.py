@@ -155,12 +155,24 @@ def _build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--transcript")
     rp.add_argument("--study", help="study id to propose substitutes/model changes for")
 
+    swp = sub.add_parser("sweep", parents=leaf,
+                         help="one-at-a-time sensitivity sweep of a study (scratch copies, cleaned up)")
+    swp.add_argument("study")
+    swp.add_argument("--param", action="append", required=True, metavar="NAME=low:high[:n]",
+                     help="study parameter or constant to vary; repeatable")
+    swp.add_argument("--output", action="append", metavar="NAME",
+                     help="output to report (scalar name, or max(FIELD)); default all")
+    swp.add_argument("--keep", action="store_true", help="keep the scratch studies")
+
     ep = sub.add_parser("eval", parents=leaf,
                         help="run the ask eval suite blind against private engines and score it")
     ep.add_argument("--only", nargs="*", metavar="ID", help="run only these case ids")
     ep.add_argument("--jobs", type=int, default=3, help="cases in parallel (one engine each)")
     ep.add_argument("--model", default=None)
     ep.add_argument("--out", help="report directory (default agent/eval/reports)")
+    ep.add_argument("--engine-rev", default="HEAD",
+                    help="run private engines on engine/src at this git revision (default HEAD); "
+                         "'' for the working tree as is")
 
     dp = sub.add_parser("desktop", parents=leaf,
                         help="start engine + agent service if needed, run the app, stop them after")
@@ -254,11 +266,38 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_research(args.question, url=args.url, model=args.model,
                             max_turns=args.max_turns, transcript=args.transcript,
                             study=args.study, json_out=args.json, log=log)
+    if args.group == "sweep":
+        from .sweep import SweepError, sweep
+
+        def point(p: dict[str, Any]) -> None:
+            outs = ", ".join(f"{k}={v['value']:.4g}" for k, v in (p.get("outputs") or {}).items())
+            what = "baseline" if p["param"] is None else f"{p['param']}={p['value']}"
+            log(f"[{p['k']}] {what}: {p.get('status')} {outs}")
+
+        try:
+            with EngineClient(args.url, on_notify=None) as client:
+                rep = sweep(client, args.study, args.param, outputs=args.output, keep=args.keep,
+                            on_point=point)
+        except (SweepError, EngineError) as exc:
+            print(f"anvil: sweep: {exc}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(rep))
+        else:
+            for row in rep["summary"]:
+                print(row["text"])
+                for prm, sw in sorted(row["swing_by_param"].items(), key=lambda x: -x[1]):
+                    print(f"    {prm:<16} swing {sw:.4g} {row['unit']}")
+        bad = [p for p in rep["points"] if p.get("status") not in ("ok",)]
+        if bad:
+            log(f"anvil: sweep: {len(bad)} of {len(rep['points'])} variants not ok: "
+                + ", ".join(f"[{p['k']}] {p.get('status')}" for p in bad))
+        return 0
     if args.group == "eval":
         from .evaluate import run_eval
 
         return run_eval(only=args.only, jobs=args.jobs, model=args.model, out_dir=args.out,
-                        json_out=args.json, log=log)
+                        json_out=args.json, log=log, engine_rev=args.engine_rev or None)
     if args.group == "desktop":
         from .desktop import DesktopError, run as run_desktop
 

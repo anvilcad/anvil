@@ -44,6 +44,21 @@ def tool_list() -> list[dict[str, Any]]:
             schema = {**schema, "properties": props}
             desc += " Returns a summary unless full=true."
         tools.append({"name": m.tool_name, "description": desc, "inputSchema": schema})
+    tools.append({
+        "name": "study_sweep",
+        "description": "Agent-layer tool (not an engine method): one-at-a-time sensitivity sweep. "
+                       "Copies the study into scratch ids, solves the baseline plus each listed "
+                       "parameter/constant at each value, deletes the copies, and returns per-output "
+                       "min/max and which input dominates. Use it when an assumed value dominates "
+                       "a headline number, to report a range instead of a point.",
+        "inputSchema": {"type": "object", "required": ["id", "params"], "properties": {
+            "id": {"type": "string"},
+            "params": {"type": "array", "items": {"type": "string"},
+                       "description": "NAME=low:high[:n], e.g. 'h_flame=35:150' (unit of the "
+                                      "current value) or 'T_flame=1700 K:2250 K:3'"},
+            "outputs": {"type": "array", "items": {"type": "string"},
+                        "description": "scalar names or max(FIELD); default all"}},
+            "additionalProperties": False}})
     return tools
 
 
@@ -74,6 +89,8 @@ class Server:
         return got.get("study", got) if isinstance(got, dict) else None
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if name == "study_sweep":
+            return self._sweep(arguments or {})
         m: Method | None = BY_TOOL.get(name)
         if m is None or not m.mcp:
             return _text({"error": f"unknown tool {name}"}, error=True)
@@ -103,6 +120,22 @@ class Server:
         except KeyError as exc:
             return _text({"error": f"missing argument {exc}"}, error=True)
         return _text(self._filter(m.name, out) if self.hidden else out)
+
+    def _sweep(self, args: dict[str, Any]) -> dict[str, Any]:
+        from .sweep import SweepError, sweep
+
+        if self.hidden and args.get("id") in self.hidden:
+            return _text({"error": {"kind": "validation", "message":
+                                    "that study id is not available in this session"}}, error=True)
+        try:
+            rep = sweep(self.client, str(args.get("id")), list(args.get("params") or []),
+                        outputs=args.get("outputs") or None)
+        except (SweepError, EngineError) as exc:
+            return _text({"error": str(exc)}, error=True)
+        return _text({"summary": rep["summary"],
+                      "points": [{k: p.get(k) for k in ("param", "value", "status",
+                                                        "failed_checks", "outputs")}
+                                 for p in rep["points"]]})
 
     def _unfetched_source(self, args: dict[str, Any]) -> str | None:
         from .sources import first_url, ledger_has
