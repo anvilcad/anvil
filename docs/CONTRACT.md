@@ -993,6 +993,15 @@ study as if those project parameters had those values.
   studies: `sqrt`, `exp`, `log`, `sin`, `cos`, `tan`, `atan2`, `pi`,
   `min`, `max`, `abs`.
 
+## 31. Mechanism names (2026-11-23)
+
+A user mechanism may not take a bundled mechanism's name (`gri30`,
+`h2o2`, ...). Names resolve user files first, so a user file named `gri30`
+would silently change every existing gri30 study. `mechanisms.put` refuses
+it and gives that reason. A mechanism's `added_by` comes from the
+connection (`research-agent` for agent clients, otherwise `user`), never
+from the caller.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -1037,3 +1046,4 @@ study as if those project parameters had those values.
 - v0 r39 (2026-11-23): section 29, the overridden_locks key.
 - v0 r40 (2026-11-23): section 30, equilibrium transport functions (CR-20) and math functions in geometry expressions (CR-21).
 - v0 r41 (2026-11-23): section 29, what-if results never satisfy performance requirements; late results are discarded.
+- v0 r42 (2026-11-23): section 31, user mechanisms cannot shadow bundled names; added_by comes from the connection.
