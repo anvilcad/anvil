@@ -1088,6 +1088,29 @@ hardening.
 - Applies to linear and nonlinear transient equations and to transient
   Picard loops.
 
+## 34. Tables: interp() (CR-23, accepted 2026-11-23)
+
+`interp(x, xs, ys)`: piecewise-linear interpolation, for any property that
+varies along a quantity: σy(T), k(T), cp(T), h(T).
+- `xs` and `ys` are lists (`[300 K, 600 K, 900 K]`) or vector constants or
+  parameters. `xs` must be strictly increasing and the same length as
+  `ys`, with at least 2 points.
+- Units: `xs` carry the dimension of `x`, `ys` the dimension of the result.
+  Mixed units within a list are converted. Dimensions are checked like any
+  expression.
+- `x` may be a solved field; it is evaluated pointwise at quadrature points.
+  In a nonlinear PDE for `x` itself, the derivative is the segment slope.
+- **Clamped, never silently.**
+  - Outside `[x1, xn]` the end value is used.
+  - After the solve, a check `interp_range` per `interp()` call site
+    reports the fraction of evaluation points where `x` fell outside the
+    table, and the min/max `x` seen.
+  - It warns when that fraction is above 0 and never fails.
+- **Sources.**
+  - Tables carry a source like constants do. An `interp()` whose lists are
+    typed inline gets the missing-source validate warning.
+  - Lists taken from a sourced vector constant do not get the warning.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -1136,3 +1159,4 @@ hardening.
 - v0 r43 (2026-11-23): section 25: transient Picard loops (within-step iteration) and their coupling keys; replaces r34.
 - v0 r44 (2026-11-23): section 32: elastoplasticity (J2, isotropic hardening) as a constitutive block, with cutback, limit-load report and history in the memory estimate (CR-22).
 - v0 r45 (2026-11-23): section 32: t-dependent load path, no cutback on a time grid, limit-load message on ramps, history 10 doubles; section 33: bdf2 is the default time scheme.
+- v0 r46 (2026-11-23): section 34: interp() tables with clamp reporting (interp_range check) and sources (CR-23).
