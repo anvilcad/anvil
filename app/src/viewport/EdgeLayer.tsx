@@ -124,7 +124,7 @@ function EdgeOpWidget() {
   const go = () => { const v = parseFloat(val); if (Number.isFinite(v) && v > 0) void applyEdgeOp(kind, v); };
   return (
     <Html position={anchor} zIndexRange={[3, 0]} className="vp-edgeop">
-      <form onSubmit={(e) => { e.preventDefault(); go(); }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+      <form onSubmit={(e) => { e.preventDefault(); go(); }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()}>
         <span className="seg">
           <button type="button" className={kind === 'fillet' ? 'is-on' : ''} onClick={() => setKind('fillet')}>Fillet</button>
           <button type="button" className={kind === 'chamfer' ? 'is-on' : ''} onClick={() => setKind('chamfer')}>Chamfer</button>

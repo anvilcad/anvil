@@ -10,10 +10,12 @@ export type Tool = 'select' | 'rect' | 'circle' | 'line' | 'move';
 export interface TransformPreview { part: string; translate: Vec3; rotate?: { axis: Vec3; origin: Vec3; angle: number } }
 export interface FaceRef { part: string; face_index: number }
 /** Sketch shapes in the plane's 2D frame, in millimetres (UI units). */
+/** A dimension bound to a parameter or expression keeps that text; the number is its current value. */
+export type DimExpr = { w?: string; h?: string; r?: string; len?: string };
 export type SketchShape =
-  | { type: 'rect'; c: [number, number]; w: number; h: number }
-  | { type: 'circle'; c: [number, number]; r: number }
-  | { type: 'line'; a: [number, number]; b: [number, number] };
+  | { type: 'rect'; c: [number, number]; w: number; h: number; expr?: DimExpr }
+  | { type: 'circle'; c: [number, number]; r: number; expr?: DimExpr }
+  | { type: 'line'; a: [number, number]; b: [number, number]; expr?: DimExpr };
 export interface SketchSession { part: string; plane: string; frame: Frame; shapes: SketchShape[] }
 export interface Highlight { faces: FaceRef[]; color: string; label?: string }
 export interface CameraWish { position?: Vec3; target?: Vec3; up?: Vec3; fitBox?: [Vec3, Vec3]; seq: number }
@@ -240,12 +242,20 @@ export function startSketch(plane: string, frameMetres: Frame) {
   wishCamera({ target: o, position: [o[0] + n[0] * dist, o[1] + n[1] * dist, o[2] + n[2] * dist], up });
 }
 export function addSketchShape(s: SketchShape) { set((st) => (st.sketch ? { sketch: { ...st.sketch, shapes: [...st.sketch.shapes, s] } } : {})); }
+export function updateSketchShape(i: number, s: SketchShape) { set((st) => (st.sketch ? { sketch: { ...st.sketch, shapes: st.sketch.shapes.map((x, j) => (j === i ? s : x)) } } : {})); }
 export function undoSketchShape() { set((st) => (st.sketch ? { sketch: { ...st.sketch, shapes: st.sketch.shapes.slice(0, -1) } } : {})); }
 export function cancelSketch() { set({ sketch: null, tool: 'select' }); restoreCamera(); }
 const mmStr = (x: number) => `${Number(x.toFixed(3))} mm`;
 export function shapeToContract(s: SketchShape) {
-  if (s.type === 'rect') return { type: 'rect', c: s.c.map(mmStr), w: mmStr(s.w), h: mmStr(s.h) };
-  if (s.type === 'circle') return { type: 'circle', c: s.c.map(mmStr), r: mmStr(s.r) };
+  const e = s.expr ?? {};
+  if (s.type === 'rect') return { type: 'rect', c: s.c.map(mmStr), w: e.w ?? mmStr(s.w), h: e.h ?? mmStr(s.h) };
+  if (s.type === 'circle') return { type: 'circle', c: s.c.map(mmStr), r: e.r ?? mmStr(s.r) };
+  if (e.len) {
+    // a bound line length keeps its direction: b = a + unit * (len)
+    const L = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]) || 1;
+    const u = [(s.b[0] - s.a[0]) / L, (s.b[1] - s.a[1]) / L];
+    return { type: 'line', a: s.a.map(mmStr), b: [0, 1].map((k) => `${mmStr(s.a[k])} + ${Number(u[k].toFixed(6))}*(${e.len})`) };
+  }
   return { type: 'line', a: s.a.map(mmStr), b: s.b.map(mmStr) };
 }
 export async function finishSketch() {
