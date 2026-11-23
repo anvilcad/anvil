@@ -124,7 +124,7 @@ kbd { margin-left: 8px; color: var(--muted); font: inherit; font-size: 12px; }
 .results-hint { color: var(--muted); font-size: 14px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .results-actions { display: flex; gap: 4px; align-items: center; margin-left: auto; flex: none; }
 .results-line { margin: 4px 6px 2px; font-size: 13px; }
-.stale { color: var(--warn); }
+.stale, .warn-line { color: var(--warn); }
 .progress { flex: 1; position: relative; height: 4px; background: var(--raise); border-radius: 2px; }
 .progress span { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 2px; transition: width .2s; }
 .results-more { padding: 8px 6px 6px; display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line-soft); margin-top: 6px; }

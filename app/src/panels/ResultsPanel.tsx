@@ -29,9 +29,10 @@ export function ResultsPanel() {
   const flagged = !!result && (result.status !== 'ok' || failing.length > 0);
   const field = activeField ? fields[activeField] : null;
 
+  const errText = result?.error ? (typeof result.error === 'string' ? result.error : `${result.error.message ?? 'unknown error'}${result.error.kind ? ` (${result.error.kind})` : ''}`) : '';
   const notRun = result ? result.checks.filter((c) => c.status === 'not_run').length : 0;
   const status = !result ? null
-    : result.status === 'error' ? { tone: 'fail', text: `Solve failed${result.error ? `: ${result.error}` : ''}` }
+    : result.status === 'error' ? { tone: 'fail', text: `Solve failed${errText ? `: ${errText}` : ''}` }
     : failing.length ? { tone: 'fail', text: `Failed: ${failing.map((c) => c.name).join(', ')}` }
     : notRun ? { tone: 'warn', text: `${notRun} ${notRun === 1 ? 'check' : 'checks'} not run` }
     : { tone: 'pass', text: 'All checks passed' };
@@ -88,10 +89,11 @@ export function ResultsPanel() {
           {flagged && (
             <div className="flag" role="alert">
               <strong>{result.status === 'error' ? 'Solve failed' : `${failing.length} ${failing.length === 1 ? 'check' : 'checks'} failed`}</strong>
-              <span>{result.status === 'error' ? (result.error ?? 'see engine log') : failing.map((c) => `${c.name}${c.detail ? `: ${c.detail}` : ''}`).join(' · ')}</span>
+              <span>{result.status === 'error' ? (errText || 'no error detail from the engine') : failing.map((c) => `${c.name}${c.detail ? `: ${c.detail}` : ''}`).join(' · ')}</span>
               <span className="flag-note">Treat these numbers as unverified.</span>
             </div>
           )}
+          {(result.warnings ?? []).map((w, i) => <p key={i} className="results-line warn-line">{w}</p>)}
           <div className="checks" aria-label="Checks">{result.checks.map((c) => <CheckBadge key={c.name} c={c} />)}</div>
           {scalars.length > 0 && (
             <div className="scalars">

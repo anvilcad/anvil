@@ -20,12 +20,13 @@ export interface Tessellation {
   positions: number[]; normals: number[]; indices: number[];
   face_ids: number[]; edges: number[]; bbox: [Vec3, Vec3];
   regions?: Record<string, number[]>;
+  sketch_faces?: number[];
   errors?: Record<string, FeatureError>;
 }
 export interface Frame { origin: Vec3; x_dir: Vec3; normal: Vec3 }
 export interface Pick {
   part: string; face_index: number; ref: string; feature: string;
-  surface: string; area: string; regions: string[]; frame?: Frame;
+  surface: string; area: string; regions: string[]; frame?: Frame; sketch?: boolean;
 }
 
 export interface StudySummary { id: string; question?: string; has_result?: boolean; stale?: boolean }
@@ -38,7 +39,9 @@ export interface Result {
   scalars: Record<string, { value: number; unit: string }>;
   fields: Record<string, FieldInfo>;
   checks: Check[];
-  error?: string;
+  error?: string | { kind?: string; message?: string };
+  warnings?: string[];
+  stale?: boolean;
 }
 
 export type UiCommand =

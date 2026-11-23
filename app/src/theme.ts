@@ -12,4 +12,5 @@ export const palette = {
   gridMajor: '#38404b',
   sketch: '#e8edf3',
   sketchDraft: '#3c7bff',
+  sketchFill: '#6f9bff',
 };

@@ -10,7 +10,18 @@ import { palette } from '../theme';
 interface Props { tess: Tessellation; ghost?: boolean }
 
 export function PartView({ tess, ghost }: Props) {
-  const geom = useMemo(() => partGeometry(tess), [tess]);
+  const geom = useMemo(() => {
+    const g = partGeometry(tess);
+    // Contract r8/r10: sketch profiles come after the solid's faces, so they form
+    // one contiguous index range drawn with the flat translucent material.
+    const sk = new Set(tess.sketch_faces ?? []);
+    const first = sk.size ? tess.face_ids.findIndex((f) => sk.has(f)) : -1;
+    const n = tess.face_ids.length;
+    g.clearGroups();
+    if (first < 0) g.addGroup(0, n * 3, 0);
+    else { if (first > 0) g.addGroup(0, first * 3, 0); g.addGroup(first * 3, (n - first) * 3, 1); }
+    return g;
+  }, [tess]);
   const edges = useMemo(() => edgeGeometry(tess), [tess]);
   const hover = useStore((s) => s.hover);
   const selection = useStore((s) => s.selection);
@@ -57,10 +68,12 @@ export function PartView({ tess, ghost }: Props) {
         }}
       >
         <meshStandardMaterial
+          attach="material-0"
           color={palette.clay} roughness={0.62} metalness={0.08}
           transparent={ghost} opacity={ghost ? 0.12 : 1} depthWrite={!ghost}
           polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1}
         />
+        <meshBasicMaterial attach="material-1" color={palette.sketchFill} transparent opacity={ghost ? 0.05 : 0.28} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
       </mesh>
       <lineSegments geometry={edges}>
         <lineBasicMaterial color={palette.edge} transparent opacity={ghost ? 0.25 : 0.9} />

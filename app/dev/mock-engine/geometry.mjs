@@ -280,7 +280,8 @@ export function tessellate(partId, built, regions) {
     reg[name] = built.faces.map((fc, i) => (selectorMatches(r.select, fc.ref) ? i : -1)).filter((i) => i >= 0);
   }
   if (!positions.length) { min.fill(0); max.fill(0); }
-  return { part: partId, unit: 'm', positions, normals, indices, face_ids, edges, bbox: [min, max], regions: reg, errors: built.errors };
+  return { part: partId, unit: 'm', positions, normals, indices, face_ids, edges, bbox: [min, max], regions: reg, errors: built.errors,
+    sketch_faces: built.faces.map((fc, i) => (fc.sketch ? i : -1)).filter((i) => i >= 0) };
 }
 
 export function volume(built) {

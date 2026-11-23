@@ -300,7 +300,7 @@ export async function refreshStudies() {
 }
 export async function selectStudy(id: string) {
   set({ activeStudy: id, result: null, fields: {}, activeField: null, timeIndex: 0, study: null });
-  try { set({ study: await rpc<Study>('study.get', { id }) }); } catch { /* optional */ }
+  try { const r = await rpc<any>('study.get', { id }); set({ study: (r?.study ?? r) as Study }); } catch { /* optional */ }
   const s = get().studies.find((x) => x.id === id);
   if (s?.has_result) await loadResult(id);
 }
@@ -346,7 +346,7 @@ export async function loadResult(id: string) {
       const part = get().meshes[f.info.region] ? f.info.region : get().project?.regions[f.info.region]?.part;
       if (part) { const box = boxOfFaces(part, null); if (box) wishCamera({ fitBox: box }); }
     }
-    if (!get().study || get().study?.id !== id) rpc<Study>('study.get', { id }).then((study) => set({ study })).catch(() => {});
+    if (!get().study || get().study?.id !== id) rpc<any>('study.get', { id }).then((r) => set({ study: (r?.study ?? r) as Study })).catch(() => {});
   } catch (e) { fail(e, `loading result ${id}`); }
 }
 

@@ -1,0 +1,22 @@
+{
+  "id": "app-viz-check",
+  "question": "UI drawing check: nozzle conduction with the tip held at 800 K. Exercises heatmap, scrubber and checks; the numbers are unverified.",
+  "quantities": [
+    {"name": "T", "kind": "field", "unit": "K", "region": "nozzle", "initial": "293 K"}
+  ],
+  "constants": [
+    {"name": "h_air", "value": "10 W/(m**2*K)", "source": "natural convection in air, typical textbook range 2-25 W/(m^2 K)"},
+    {"name": "T_air", "value": "293 K", "source": "assumed room temperature"},
+    {"name": "T_tip", "value": "800 K", "source": "assumed for the drawing check"}
+  ],
+  "equations": [
+    {"id": "heat", "kind": "pde", "region": "nozzle", "expr": "rho*cp*dt(T) = div(k*grad(T))"}
+  ],
+  "boundary_conditions": [
+    {"equation": "heat", "on": "nozzle.tip", "type": "dirichlet", "expr": "T_tip"},
+    {"equation": "heat", "on": "nozzle.outer", "type": "flux", "expr": "h_air*(T_air - T)"}
+  ],
+  "time": {"end": "60 s", "steps": 30},
+  "outputs": [{"quantity": "T", "viz": "heatmap", "display_unit": "degC"}],
+  "checks": ["units", "energy_balance", "mesh_convergence"]
+}
