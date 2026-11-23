@@ -167,7 +167,8 @@ def _build_parser() -> argparse.ArgumentParser:
     ep = sub.add_parser("eval", parents=leaf,
                         help="run the ask eval suite blind against private engines and score it")
     ep.add_argument("--only", nargs="*", metavar="ID", help="run only these case ids")
-    ep.add_argument("--jobs", type=int, default=3, help="cases in parallel (one engine each)")
+    ep.add_argument("--jobs", type=int, default=1,
+                    help="cases in parallel, one engine each (default 1: team memory rule)")
     ep.add_argument("--model", default=None)
     ep.add_argument("--out", help="report directory (default agent/eval/reports)")
     ep.add_argument("--engine-rev", default="HEAD",

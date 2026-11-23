@@ -99,6 +99,8 @@ def _match(ureg: Any, exp: dict[str, Any], nums: list[tuple[float, str, str]]) -
             q = ureg.Quantity(value, unit or "dimensionless").to(exp["unit"]).magnitude
         except Exception:  # noqa: BLE001 - different dimension: not a candidate
             continue
+        if exp.get("abs"):
+            q = abs(q)  # sign depends on convention (e.g. a reaction INTO the body)
         err = abs(q - target)
         ok = err <= exp["abs_tol"] if "abs_tol" in exp else err <= exp["rel_tol"] * abs(target)
         cand = {"engine": label, "value": q, "unit": exp["unit"], "raw": [value, unit],
@@ -127,6 +129,53 @@ def _reported(text: str, match: dict[str, Any] | None) -> bool:
             if abs(t - v) <= 0.01 * abs(v):
                 return True
     return False
+
+
+def _tree_rss_mb(pid: int) -> float:
+    """Resident memory of a process and all its descendants, MiB (Linux /proc)."""
+    total = 0
+    stack = [pid]
+    seen: set[int] = set()
+    while stack:
+        p = stack.pop()
+        if p in seen:
+            continue
+        seen.add(p)
+        try:
+            with open(f"/proc/{p}/statm") as fh:
+                total += int(fh.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+            with open(f"/proc/{p}/task/{p}/children") as fh:
+                stack += [int(c) for c in fh.read().split()]
+        except (OSError, ValueError):
+            continue
+    return total / 2**20
+
+
+class _PeakRss:
+    """Samples the engine tree and the claude tree once a second; keeps the peaks."""
+
+    def __init__(self, engine_pid: int) -> None:
+        import threading
+
+        self.engine_pid = engine_pid
+        self.agent_pid: int | None = None
+        self.peak = {"engine_mb": 0.0, "agent_mb": 0.0, "total_mb": 0.0}
+        self._stop = threading.Event()
+        self._t = threading.Thread(target=self._run, daemon=True)
+        self._t.start()
+
+    def _run(self) -> None:
+        while not self._stop.wait(1.0):
+            e = _tree_rss_mb(self.engine_pid)
+            a = _tree_rss_mb(self.agent_pid) if self.agent_pid else 0.0
+            self.peak["engine_mb"] = max(self.peak["engine_mb"], e)
+            self.peak["agent_mb"] = max(self.peak["agent_mb"], a)
+            self.peak["total_mb"] = max(self.peak["total_mb"], e + a)
+
+    def stop(self) -> dict[str, float]:
+        self._stop.set()
+        self._t.join(timeout=3)
+        return {k: round(v) for k, v in self.peak.items()}
 
 
 def engine_snapshot(root: Path, rev: str, dest: Path) -> Path:
@@ -158,6 +207,7 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
                            stderr=subprocess.STDOUT, start_new_session=True)
     url = f"ws://127.0.0.1:{port}"
     rec: dict[str, Any] = {"id": case["id"], "kind": case["kind"], "question": case["question"]}
+    rss = _PeakRss(eng.pid)
     t0 = time.monotonic()
     try:
         for _ in range(240):
@@ -189,8 +239,11 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
                 if isinstance(st, dict) and st.get("id"):
                     put[st["id"]] = st
 
+        def on_proc(proc: Any) -> None:
+            rss.agent_pid = proc.pid
+
         final = ask(case["question"], url=url, model=model, on_event=on_event,
-                    transcript=str(out / f"{case['id']}.jsonl"))
+                    transcript=str(out / f"{case['id']}.jsonl"), on_proc=on_proc)
         results = []
         with EngineClient(url, client_name="cli") as c:
             for sid in put:
@@ -206,6 +259,7 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
     except Exception as exc:  # noqa: BLE001 - one broken case must not lose the others
         rec.update({"pass": False, "error": f"{type(exc).__name__}: {exc}"})
     finally:
+        rec["peak_rss_mb"] = rss.stop()
         eng.terminate()
         try:
             eng.wait(timeout=15)
@@ -215,7 +269,9 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
 
         shutil.rmtree(data, ignore_errors=True)
     rec["seconds"] = round(time.monotonic() - t0)
-    log(f"  {case['id']:<14} {'PASS' if rec.get('pass') else 'FAIL'}  {rec['seconds']} s")
+    log(f"  {case['id']:<14} {'PASS' if rec.get('pass') else 'FAIL'}  {rec['seconds']} s  "
+        f"peak {rec['peak_rss_mb']['total_mb']} MiB (engine {rec['peak_rss_mb']['engine_mb']}, "
+        f"agent {rec['peak_rss_mb']['agent_mb']})")
     return rec
 
 
@@ -311,6 +367,8 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
               "passed": sum(bool(r.get("pass")) for r in recs), "total": len(recs),
               "engine_errors": sum(bool(r.get("engine_error")) for r in recs),
               "cost_usd": round(sum(r.get("cost_usd") or 0 for r in recs), 2),
+              "peak_rss_mb_max": max((r.get("peak_rss_mb") or {}).get("total_mb", 0)
+                                     for r in recs),
               "cases": recs}
     path = base / f"eval-{stamp}.json"
     path.write_text(json.dumps(report, indent=1, ensure_ascii=False))
