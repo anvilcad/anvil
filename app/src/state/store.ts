@@ -151,7 +151,12 @@ async function onProjectChanged(p: { parts?: string[]; reason?: string; revision
   try {
     const project = await getProject();
     set({ project });
-    const parts = p.parts?.length ? p.parts : project.parts.map((q) => q.id);
+    const parts = p.parts?.length ? [...p.parts] : project.parts.map((q) => q.id);
+    // a boolean on one part changes another part's consumed_by: refresh those too
+    for (const q of project.parts as any[]) {
+      const had = get().meshes[q.id]?.consumed_by ?? null;
+      if ((q.consumed_by ?? null) !== had && !parts.includes(q.id)) parts.push(q.id);
+    }
     await Promise.all(parts.filter((id) => project.parts.some((q) => q.id === id)).map(tessellatePart));
     set((s) => { const m = { ...s.meshes }; for (const id of Object.keys(m)) if (!project.parts.some((q) => q.id === id)) delete m[id]; return { meshes: m }; });
     // face indices may have shifted: re-pick the selection rather than trust it

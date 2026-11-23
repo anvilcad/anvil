@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Feature, Value } from '../rpc/types';
-import { isDirtyState, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc } from '../state/store';
+import { addFeature as addFeatureFromPanel, isDirtyState, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc } from '../state/store';
 import { Icon } from './Icon';
 import { MaterialPicker } from './MaterialPicker';
 
@@ -98,14 +98,19 @@ function PartHistory({ part, features, material, active }: { part: string; featu
   const scrubIndex = scrub ? features.findIndex((f) => f.id === scrub) : features.length - 1;
   const [open, setOpen] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  const [combining, setCombining] = useState(false);
+  const consumed = useStore((s) => s.meshes[part]?.consumed_by);
   return (
     <div className={`part ${active ? 'is-active' : ''}`}>
       <div className="part-head-row">
         <button className="part-head" onClick={() => useStore.setState({ activePart: part })}>
           <Icon name="part" size={16} /><span className="part-id">{part}</span>
         </button>
+        <button className="icon-btn part-act" title="Combine with another part (union, cut, intersect)" aria-label={`Combine ${part} with another part`} onClick={() => setCombining(!combining)}><Icon name="combine" size={15} /></button>
         <button className={`part-mat ${material ? '' : 'is-missing'}`} title="Material: click to change" onClick={() => setPicking(!picking)}>{material ?? 'Set material'}</button>
       </div>
+      {consumed && <p className="part-note">Used as a tool by {consumed.split('#')[0]} ({consumed.split('#')[1]}); shown as a ghost, still editable.</p>}
+      {combining && <CombineMenu part={part} onClose={() => setCombining(false)} />}
       {picking && <MaterialPicker part={part} current={material} onClose={() => setPicking(false)} />}
       <ol className="history" aria-label={`History of ${part}`}>
         {features.map((f, i) => {
@@ -132,6 +137,36 @@ function PartHistory({ part, features, material, active }: { part: string; featu
         })}
       </ol>
       {scrub && <button className="ghost-btn scrub-reset" onClick={() => void setScrub(part, null)}><Icon name="rollback" size={14} />Show the latest step</button>}
+    </div>
+  );
+}
+
+/**
+ * Boolean with another part: adds {op:"boolean", tool, mode} to THIS part.
+ * The engine builds parts in document order, so only parts listed before this
+ * one can be the tool; the others are shown disabled with the reason.
+ */
+function CombineMenu({ part, onClose }: { part: string; onClose: () => void }) {
+  const parts = useStore((s) => s.project?.parts ?? []);
+  const me = parts.findIndex((p) => p.id === part);
+  const run = async (tool: string, mode: 'union' | 'cut' | 'intersect') => {
+    const id = await addFeatureFromPanel(part, { op: 'boolean', tool, mode });
+    if (id) onClose();
+  };
+  return (
+    <div className="combine">
+      <p className="popover-note">Combine {part} with:</p>
+      {parts.filter((p) => p.id !== part).map((p) => {
+        const before = parts.findIndex((q) => q.id === p.id) < me;
+        return (
+          <div key={p.id} className={`combine-row ${before ? '' : 'is-off'}`}>
+            <span className="combine-name">{p.id}</span>
+            {before ? (['union', 'cut', 'intersect'] as const).map((m) => <button key={m} className="ghost-btn" onClick={() => void run(p.id, m)}>{m === 'union' ? 'Union' : m === 'cut' ? 'Cut away' : 'Intersect'}</button>)
+              : <span className="combine-why">comes after {part}; combine from {p.id} instead</span>}
+          </div>
+        );
+      })}
+      <button className="ghost-btn" onClick={onClose}>Cancel</button>
     </div>
   );
 }
@@ -212,6 +247,8 @@ function opLabel(f: Feature) {
 }
 function summary(f: Feature): string {
   if (f.op === 'sketch') { const s = (f.shapes as any[]) ?? []; return `${s.length} ${s.length === 1 ? 'shape' : 'shapes'} on ${f.plane}`; }
+  if (f.op === 'boolean' && typeof f.tool === 'string') return `${f.mode ?? 'union'} with ${f.tool}`;
+  if (Array.isArray(f.edges)) return `${f.r ?? f.d ?? ''} on ${f.edges.length} ${f.edges.length === 1 ? 'edge' : 'edges'}`.trim();
   const k = SUMMARY_ORDER.find((x) => f[x] !== undefined);
   if (!k) return '';
   const v = f[k] as any;
