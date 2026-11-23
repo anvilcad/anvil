@@ -343,6 +343,14 @@ a study; `anvil study patch ID FILE` applies one after the user accepts.
   → dirichlet, `neumann`/`traction`/`robin` → flux, `insulated` → natural.
   Boundary expressions may use `n` (outward unit normal). Dirichlet BCs may
   constrain only some components: `"components": ["x", "z"]`.
+- **Flux sign and units.** A `flux` condition gives n·(|a| F) for the
+  equation's single `a*div(F)` term, i.e. the rate INTO the body per unit
+  area. `rho*cp*dt(T) = div(k*grad(T))` and `rho*cp*dt(T) = k*laplacian(T)`
+  take the same flux `h*(T_inf - T)` in W/m². Which side of `=` the div term
+  sits on does not change the sign.
+- **Engine restarts restore state.** The engine autosaves the open project
+  (document + studies + results) and reopens it on start, so a restart
+  never drops a user's unsaved model.
 - Scalar results may carry `"series": {times, values}` (times in seconds).
 - **Region refs name the feature that made the face.** A region whose
   selector resolves to no faces after a rebuild (e.g. `faces_of:e1.top`
@@ -362,3 +370,4 @@ a study; `anvil study patch ID FILE` applies one after the user accepts.
 - v0 r6 (2026-11-23): section 12, engine extensions adopted; empty regions fail validation.
 - v0 r7 (2026-11-23): study.delete (CR-ba-1).
 - v0 r8 (2026-11-23): unconsumed sketch profiles tessellated and pullable (CR-7).
+- v0 r9 (2026-11-23): flux sign/unit convention; engine restores state across restarts.
