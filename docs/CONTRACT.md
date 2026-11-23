@@ -771,6 +771,14 @@ Project-level `locks`: `[{target: "part:<id>" | "feature:<part>#<id>" | "param:<
 - Each is previewable (section 20), and its faces get stable refs in the
   section 3 / 18 style.
 
+### 23.6 Display colours (CR-14)
+
+- `part.set_color {id, color: "#rrggbb" | null}` sets or clears a part's
+  display colour. It is undoable, like `part.set_material`.
+- `project.get` parts carry `color` when it is set. Solving ignores it.
+- Colours live in the document, so they travel with the project. They are
+  not per-machine.
+
 ### 23.5 Agent model
 
 `claude -p` runs with an explicit model. The default is `claude-opus-5-5`,
@@ -807,3 +815,4 @@ records the model the `init` event reports. Earlier measurements used
 - v0 r24 (2026-11-23): section 21, declared ranges on estimates (CR-ba-4).
 - v0 r25 (2026-11-23): section 22, "at" evaluation times (CR-13), partial-domain fields read zero with a validate warning.
 - v0 r26 (2026-11-23): section 23, from Bogdan: memory budget and iterative solvers, requirements and locks, annotations, extrude options plus sweep/loft, the agent model pinned to Opus 5.5.
+- v0 r27 (2026-11-23): 23.6 part display colours in the document (CR-14).
