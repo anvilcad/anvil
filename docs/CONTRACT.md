@@ -668,6 +668,19 @@ it is computed as if that feature's fields were replaced by `feature`.
   returns a `busy` error the client can retry. Clients keep at most one
   preview in flight and debounce (~120 ms).
 
+## 21. Declared ranges on estimates (CR-ba-4, 2026-11-23)
+
+Study constants and study parameters may carry `"range": [low, high]`,
+given as unit strings with the value's dimension. A value with a range is a
+**labelled estimate**.
+- `validate` checks that both bounds parse with the value's dimension,
+  and warns if the value lies outside them. Solving ignores the range.
+- `agent.sweep` accepts a bare `NAME` and uses its declared range. A name
+  with no range is refused; the agent never invents one.
+- The app offers a one-click sweep over exactly the declared estimates.
+- The ask agent puts a range on every assumed constant. Research proposals
+  may tighten ranges, citing sources.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -694,3 +707,4 @@ it is computed as if that feature's fields were replaced by `feature`.
 - v0 r21 (2026-11-23): parts build in dependency order; project.changed names tool parts too.
 - v0 r22 (2026-11-23): section 11: agent.sweep, one-at-a-time sensitivity sweeps on scratch copies; summaries say they are not joint ranges (CR-ba-3).
 - v0 r23 (2026-11-23): section 20, feature.preview (CR-12, app builder).
+- v0 r24 (2026-11-23): section 21, declared ranges on estimates (CR-ba-4).
