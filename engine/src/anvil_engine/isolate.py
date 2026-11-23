@@ -16,9 +16,36 @@ from __future__ import annotations
 import multiprocessing as mp
 import os
 import resource
+import threading
 import traceback
 
 from .expr import StudyError
+
+_THREAD_VARS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
+_env_lock = threading.Lock()
+
+
+def solve_threads() -> int:
+    """BLAS/OpenMP threads for one solve child. Unpinned children on a shared
+    box oversubscribe: a 22.7k-dof SuperLU factor took 7 s alone but >300 s with
+    two 12-thread solves at once. Measured (README, Threads): 2 threads is best
+    or within 6% of best alone, 2 or 3 parallel and under load; 4 only wins
+    alone. Default max(1, cpu_count // 6), 2 on a 12-thread box."""
+    v = os.environ.get("ANVIL_SOLVE_THREADS")
+    if v:
+        return max(1, int(v))
+    return max(1, (os.cpu_count() or 1) // 6)
+
+
+def _blas_threads() -> int | None:
+    """What the loaded BLAS actually uses (threadpoolctl), not what was asked for."""
+    try:
+        from threadpoolctl import threadpool_info
+
+        n = [i["num_threads"] for i in threadpool_info() if i.get("user_api") == "blas"]
+        return max(n) if n else None
+    except Exception:
+        return None
 
 
 def _vmsize() -> int:
@@ -62,6 +89,7 @@ def _child(conn, payload, study, budget):
 
         run = StudyRun(project, study)
         res = run.solve(lambda f, m: conn.send(("progress", f, m)))
+        res.setdefault("resources", {})["solve_threads"] = _blas_threads()
         conn.send(("ok", res, run.blobs, run.sections))
     except StudyError as e:
         conn.send(("err", e.to_dict()))
@@ -95,7 +123,20 @@ def solve_in_child(project, study: dict, progress, lock=None):
         payload = {"doc": copy.deepcopy(project.doc), "studies": copy.deepcopy(project.studies),
                    "path": project.path, "db_path": str(project.db.path)}
     proc = ctx.Process(target=_child, args=(tx, payload, study, LS.budget()), daemon=True)
-    proc.start()
+    # the spawned child reads these when its BLAS loads; the parent's BLAS is
+    # already loaded, so the temporary change does not pin the parent
+    n = str(solve_threads())
+    with _env_lock:
+        old = {k: os.environ.get(k) for k in _THREAD_VARS}
+        os.environ.update({k: n for k in _THREAD_VARS})
+        try:
+            proc.start()
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
     tx.close()
     try:
         while True:

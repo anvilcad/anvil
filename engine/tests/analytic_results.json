@@ -1,8 +1,8 @@
 {
   "slab_steady_dirichlet": {
-    "Q": 1.2959999999999545,
+    "Q": 1.2959999999999516,
     "Q_exact": 1.2959999999999998,
-    "rel_err_Q": 3.495146559005123e-14,
+    "rel_err_Q": 3.7178764867848614e-14,
     "T_mid": 333.00000000000193,
     "T_mid_exact": 333.0,
     "elements": 433
@@ -22,7 +22,7 @@
     "backward_euler_exact_K": 322.5037782809848,
     "err_vs_BE_K": 0.0063535955146676315,
     "balance": 2.5385889170865087e-12,
-    "E_th_end": 101.21670783756888
+    "E_th_end": 101.2167078375688
   },
   "semi_infinite": {
     "alpha": 4.245283018867924e-06,
@@ -36,29 +36,29 @@
     "flux_gap": 0.012467093489738108
   },
   "cantilever_P1": {
-    "delta": 0.0001116195317797837,
+    "delta": 0.00011161953177978349,
     "euler_bernoulli": 0.00020725388601036272,
     "timoshenko": 0.00020885803108808293,
-    "rel_err_vs_timoshenko": -0.4655722301015576,
-    "rel_err_vs_EB": -0.4614357591625437,
+    "rel_err_vs_timoshenko": -0.4655722301015587,
+    "rel_err_vs_EB": -0.46143575916254476,
     "elements": 433,
     "dofs": 570,
     "checks": "{\"units\": \"pass\", \"force_balance\": \"warn\", \"mesh_convergence\": \"fail\"}",
-    "convergence": 0.3290475592877084,
+    "convergence": 0.32904756974259314,
     "balance": 1.2065015653206502e-12,
     "flux_gap": 5.079225209608856
   },
   "cantilever_P2": {
-    "delta": 0.00020701941935350712,
+    "delta": 0.0002070194193584217,
     "euler_bernoulli": 0.00020725388601036272,
     "timoshenko": 0.00020885803108808293,
-    "rel_err_vs_timoshenko": -0.00880316512128946,
-    "rel_err_vs_EB": -0.001131301619328262,
+    "rel_err_vs_timoshenko": -0.008803165097758739,
+    "rel_err_vs_EB": -0.0011313015956154132,
     "elements": 433,
     "dofs": 2994,
     "checks": "{\"units\": \"pass\", \"force_balance\": \"pass\", \"mesh_convergence\": \"pass\"}",
-    "convergence": 0.0013764897458398155,
-    "balance": 4.612701332007408e-12,
-    "flux_gap": 0.03304603730698283
+    "convergence": 0.0013765049702645028,
+    "balance": 2.340385662991844e-11,
+    "flux_gap": 0.03304603730717242
   }
 }

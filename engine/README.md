@@ -154,6 +154,38 @@ A large solve once took a 16 GB laptop from 2 GB to 16 GB plus swap. The engine 
 
 **The bug that caused the 16 GB.** The convergence check compared fields with skfem's `basis.probes()`. Its element finder allocates about points × elements, which is over 2.5 GB at 334k elements. It now interpolates by barycentric weights instead. Bogdan's carbide-torch study (85k → 334k elements) peaks at 1.51 GB in 51 s, and every check passes.
 
+## Threads in the solve child
+
+Each solve runs in a spawned child (see Memory). The child's BLAS/OpenMP
+threads are capped by `ANVIL_SOLVE_THREADS`, default `max(1, cpu_count // 6)`:
+2 on this 12-thread box. The server process itself is not pinned. The
+result's `resources.solve_threads` is what the child's BLAS actually used
+(read back with threadpoolctl).
+
+Why: several engines share the machine (the app, the agent's eval with
+`--jobs 2`). They are capped in memory but were not capped in threads, and
+an oversubscribed OpenBLAS spins instead of working. During an eval, a
+4.6k-dof factor that takes 1.2 s on a quiet box took 171 s.
+
+Measured on the 22.7k-dof complex H(curl) matrix from the eddy-current
+test (SuperLU factor, wall seconds per solve, Ryzen 5 5600, 6c/12t):
+
+| threads per solve | alone, quiet | 2 in parallel | 3 in parallel | 2x 12-thread BLAS + 6 busy processes |
+|---|---|---|---|---|
+| 1 | 7.2 | 7.5 | 8.2 | 15.4 |
+| 2 | 5.8 | **6.3** | 8.3 | 16.3 |
+| 4 | **5.1** | 6.4-7.0 | 10.5 | 22-25 |
+| 12 (unpinned) | 8.5-13 | >300 (killed) | >240 (killed) | not run |
+
+4.6k-dof matrix: alone 0.18 / 0.15 / 0.23-0.64 s at 1 / 4 / 12 threads;
+under the synthetic load 0.42-0.69 s (1), 0.46-8.3 s (2), 0.79-3.6 s (4), >200 s (12).
+
+Two threads is best or within 6% of best in every loaded column, and
+costs 12% against four on a quiet box. Four wins only when nothing else
+runs, so it is not the default. The one 8.3 s outlier at 2 threads on the
+small matrix did not repeat. Set `ANVIL_SOLVE_THREADS=4` on a machine that
+runs one engine at a time.
+
 ## E2 verification (tests/test_e2.py, numbers in tests/e2_results.json)
 
 | Case | Result |
