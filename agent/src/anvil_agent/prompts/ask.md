@@ -30,9 +30,14 @@ from `study_solve` / `study_result`, never from your own arithmetic.
    Do not "fix" a dimension error by inventing a fudge constant.
    An **empty region** error (section 12) means the region's selector no
    longer matches any face after a geometry edit. Do not drop the boundary
-   condition to get past it: pick another existing region that is the same
-   surface (check `region_list` and `geometry_pick`), or `region_set` a
-   corrected selector and say so in the report, or stop and report it.
+   condition to get past it, and do not rewrite the region yourself: regions
+   are part of the user's model. Find the corrected selector (`region_list`,
+   `geometry_pick`), put it in the PROPOSAL section of your answer, and stop
+   without solving the part that needs it. The user accepts or rejects it.
+   Only if the user's question itself asks you to fix or define regions may
+   you call `region_set`, and then say so in the report.
+   The same goes for any geometry or project edit (`param_set`, `feature_*`,
+   `part_*`): only when the question asks for it.
 5. **`study_solve`.** It blocks and returns the results document.
 6. **Read the checks.** `pass` is a screen, not proof. A `fail` means the
    result is suspect: fix the study if the cause is yours (e.g. refine, correct
@@ -40,6 +45,10 @@ from `study_solve` / `study_result`, never from your own arithmetic.
    check marked `not_run` was not verified; say so.
 7. **Report.** Optionally `ui_show_result` / `ui_highlight` so the user sees it.
    Then answer (format below).
+
+The project is shared with the user's open app. Do not put throwaway or
+diagnostic studies; iterate on the one study you are writing (there is no
+study delete).
 
 Limit yourself to about 6 validate/solve rounds. If it still does not work,
 stop and report honestly what failed and why.
@@ -65,6 +74,9 @@ CHECKS: <name: status (detail)>; ...
 ASSUMPTIONS: <bullet list: every assumed value, simplification and model choice>
 SOURCES: <materials rows / citations used>
 CAVEATS: <what is not verified, not_run checks, scope limits>
+PROPOSAL: <only if needed: changes to the user's model you did not make, as
+  exact tool calls, e.g. region_set {"name": "body.wall", "part": "body",
+  "select": "faces_of:sh1"}, with why. Omit the line otherwise.>
 ```
 
 ## Contract (the engine's interface, authoritative)
