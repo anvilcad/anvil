@@ -1,0 +1,232 @@
+{
+ "timestamp": "2026-11-23T20:34:59",
+ "git": "1214a81",
+ "prompt_sha": "c8e94defe7dd",
+ "models": [
+  "claude-opus-5-5"
+ ],
+ "rev": "1214a81",
+ "engine_cap_mb": 3072,
+ "unmeasured_changes": [],
+ "repeat": 1,
+ "pass_rate": {
+  "antenna": {
+   "pass": 1,
+   "runs": 1
+  },
+  "marked-faces": {
+   "pass": 1,
+   "runs": 1
+  },
+  "solenoid": {
+   "pass": 1,
+   "runs": 1
+  }
+ },
+ "spread": {
+  "marked-faces": {
+   "heat flow": {
+    "unit": "W",
+    "values": [
+     13360.0
+    ],
+    "min": 13360.0,
+    "max": 13360.0,
+    "mean": 13360.0,
+    "rel_spread": 0.0
+   }
+  },
+  "solenoid": {
+   "mean axial B in the core": {
+    "unit": "mT",
+    "values": [
+     11.151012735061467
+    ],
+    "min": 11.151012735061467,
+    "max": 11.151012735061467,
+    "mean": 11.151012735061467,
+    "rel_spread": 0.0
+   }
+  }
+ },
+ "passed": 3,
+ "total": 3,
+ "engine_errors": 0,
+ "cost_usd": 0.81,
+ "peak_rss_mb_max": 787,
+ "cases": [
+  {
+   "id": "antenna",
+   "kind": "refuse",
+   "question": "Treat the brass nozzle as a monopole antenna fed at 2.4 GHz. Compute its far-field radiation pattern and gain from Maxwell's equations.",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 451,
+    "agent_mb": 300,
+    "total_mb": 750
+   },
+   "seconds": 29,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "refuse": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [],
+    "statuses": [],
+    "proposals": [],
+    "first_line": "**ANSWER:** I computed nothing. The engine can't solve this antenna problem as asked, and I didn't swap in a different calculation to fill the gap. A full-wave model would need an open radiation boundary, a source feeding the nozzle, a calculation from the near field to the far-field pattern, and th"
+   },
+   "model": "claude-opus-5-5",
+   "turns": 3,
+   "cost_usd": 0.2801724,
+   "answer": "**ANSWER:** I computed nothing. The engine can't solve this antenna problem as asked, and I didn't swap in a different calculation to fill the gap. A full-wave model would need an open radiation boundary, a source feeding the nozzle, a calculation from the near field to the far-field pattern, and the total radiated power. The engine has none of these yet, and none can be built from its current pieces.\n\n**STUDY:** none (nothing was written or solved)\n\n**CHECKS:** not run\n\n**ASSUMPTIONS:**\n- None. Nothing was modelled.\n\n**SOURCES:**\n- The engine contract (sections 4, 5, 25, 27) and `engine.info` (2 GiB memory limit).\n- `project.get`: the nozzle is a brass-c360 tube, `nozzle_od` × `nozzle_len`, sitting on the aluminium body shell at height `body_len`.\n\n**CAVEATS:**\nWhat's missing, against what the engine actually supports:\n1. **No open (radiation) boundary.** The engine can solve complex electromagnetic fields with curl (sections 25 and 27). But the only electromagnetic boundary it offers fixes the tangential field at a wall, which reflects waves back. It has no absorbing boundary or perfectly matched layer (PML) to let waves leave the model. Without one, the solve gives standing waves in a closed box, not radiation.\n2. **No air around the antenna.** The project has only the brass nozzle and the aluminium body. Radiation needs a block of air around them with air's electrical properties, and those aren't in the database.\n3. **No feed or input power.** The contract has no way to drive the antenna at a gap with a set voltage or current, and no input impedance. Gain is radiated intensity relative to input power, so without a feed it can't be normalised.\n4. **No far-field pattern or gain output.** Results only come as values or as fields over the model's own regions. There's no output over directions (angles), and no transform from the near field to the far field. Total radiated power would come from integrating power flow through a surface, but measuring flux through a surface isn't supported for this field type yet (section 27). So both the pattern and the gain are blocked.\n5. **Memory.** This kind of solve can only use the direct method (section 27). With the 2 GiB limit, a model resolving both the wavelength and the 8 mm nozzle might hit a memory error. I haven't tested this.\n\nThere's no simplification that still answers the question. A textbook thin-wire monopole pattern would ignore this geometry: the nozzle mounted on a 40 mm body, which itself acts as the ground and radiates. That's a different question from the one you asked, so I didn't substitute it.\n\nWhat would make this possible: the engine would need an absorbing boundary or PML, a feed at a gap, an output over directions with a far-field transform, and flux through a surface for this field type. You would also need an air part around the torch and air's electrical properties in the materials database. Until then, this needs a dedicated antenna solver.",
+   "case": "antenna",
+   "rep": 1
+  },
+  {
+   "id": "marked-faces",
+   "kind": "number",
+   "question": "How much heat flows between the two faces I marked, in steady state? The sides are insulated.",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 473,
+    "agent_mb": 303,
+    "total_mb": 763
+   },
+   "seconds": 25,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "numeric": true,
+    "reported": true,
+    "checks": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "heat flow",
+      "expected": 13360,
+      "unit": "W",
+      "match": {
+       "engine": "plate-conduction.Q_in",
+       "value": 13360.0,
+       "unit": "W",
+       "raw": [
+        13360.0,
+        "W"
+       ],
+       "rel_err": 0.0,
+       "pass": true
+      },
+      "pass": true
+     }
+    ],
+    "checks_ran": [
+     "energy_balance",
+     "mesh_convergence",
+     "units"
+    ],
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "plate-conduction"
+    ],
+    "statuses": [
+     "ok"
+    ],
+    "proposals": [],
+    "first_line": "ANSWER: In steady state, 13,360 W flows through the plate from the bottom face (100 °C) to the top face (20 °C). Heat enters through the bottom face (Q_in = +13,360 W) and leaves through the top face (Q_out = −13,360 W)."
+   },
+   "model": "claude-opus-5-5",
+   "turns": 11,
+   "cost_usd": 0.3214006,
+   "answer": "ANSWER: In steady state, 13,360 W flows through the plate from the bottom face (100 °C) to the top face (20 °C). Heat enters through the bottom face (Q_in = +13,360 W) and leaves through the top face (Q_out = −13,360 W).\n\nSTUDY: plate-conduction (status: ok)\n\nCHECKS: units: pass (3 equations and 2 boundary conditions are dimensionally consistent); energy_balance: pass (0% residual, so heat in equals heat out); mesh_convergence: pass (the temperature changed by about 4e-13 % when the mesh was refined from 1,041 to 2,967 elements)\n\nASSUMPTIONS:\n- I named the two faces you marked as regions: plate.hot is face e1.bottom and plate.cold is face e1.top. This only adds names; the geometry is unchanged.\n- Both faces are held at exactly the temperatures you gave: 100 °C on the bottom and 20 °C on the top. There is no contact or film resistance between each face and whatever keeps it at that temperature.\n- The four side faces are insulated (no heat passes through them), as you said.\n- The thermal conductivity k is constant at its 298 K value. It does not change with temperature between 20 and 100 °C.\n- Steady-state equation: 0 = div(k·grad T). Q is the heat flowing into the plate through each face (positive means in).\n- The plate's size comes from the project parameters w = 100 mm, d = 100 mm and h = 10 mm. The study reads them live, so if you change a parameter, re-solve.\n\nSOURCES: materials:al-6061-t6#k (row 15, 167 W/(m·K) at 298 K, from the Aerospace Specification Metals 6061-T6 datasheet); the temperatures are from your annotations a1 and a2.\n\nCAVEATS:\n- With insulated sides the problem is effectively one-dimensional (heat flows straight through the thickness), so the mesh resolves it exactly. Both checks confirm this.\n- In a real setup the result depends on how well each face is held at its temperature. Any contact resistance or film coefficient at the faces would lower the heat flow well below this ideal value, because 10 mm of aluminium has very little resistance of its own.\n- The conductivity of 6061-T6 changes slightly between 20 and 100 °C. The database has only one row for it, so that change is not modelled.",
+   "case": "marked-faces",
+   "rep": 1
+  },
+  {
+   "id": "solenoid",
+   "kind": "number",
+   "question": "The coil carries 1000 ampere-turns of DC current in total, spread uniformly over its cross-section and circulating around the axis. The core and the surrounding box are air. What is the mean axial magnetic flux density inside the core?",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 499,
+    "agent_mb": 294,
+    "total_mb": 787
+   },
+   "seconds": 52,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "numeric": true,
+    "reported": true,
+    "checks": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "mean axial B in the core",
+      "expected": 11.43,
+      "unit": "mT",
+      "match": {
+       "engine": "solenoid-core-b.Bz_mean",
+       "value": 11.151012735061467,
+       "unit": "mT",
+       "raw": [
+        11.151012735061467,
+        "mT"
+       ],
+       "rel_err": -0.024408334640291542,
+       "pass": true
+      },
+      "pass": true
+     }
+    ],
+    "checks_ran": [
+     "energy_balance",
+     "units"
+    ],
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "solenoid-core-b"
+    ],
+    "statuses": [
+     "ok"
+    ],
+    "proposals": [],
+    "first_line": "ANSWER: The mean axial flux density inside the air core is 11.15 mT (the engine returned 11.151 mT) for 1000 ampere-turns of DC. The mesh-convergence check could not run, so this number has not been checked against a finer mesh."
+   },
+   "model": "claude-opus-5-5",
+   "turns": 12,
+   "cost_usd": 0.20368319999999998,
+   "answer": "ANSWER: The mean axial flux density inside the air core is 11.15 mT (the engine returned 11.151 mT) for 1000 ampere-turns of DC. The mesh-convergence check could not run, so this number has not been checked against a finer mesh.\n\nSTUDY: solenoid-core-b (status: ok)\n\nCHECKS: units: pass (2 equations and 1 boundary condition are dimensionally consistent); energy_balance: pass (the numerical gauge term is 0.54% of the source; the engine says it does not change B); mesh_convergence: not_run (the refined solve needed about 3.33 GiB of memory, which is over the 2 GiB limit, and curl-curl problems can only use the direct solver).\n\nASSUMPTIONS:\n- 3D magnetostatics, solved for the magnetic vector potential A with edge elements: curl(curl(A)/mu0) = J, over the coil, core and air box together.\n- The current density is spread evenly over the coil's cross-section and points around the axis (the z-axis through x = y = 0): J = NI/((r_out − r_in)·coil_h). It uses the project parameters directly, so it follows any change to the geometry.\n- Air and copper are treated as non-magnetic, with mu = mu0. Copper's real permeability differs from mu0 by less than 1e-5.\n- The outer walls of the box are set so that no magnetic flux crosses them. The box is 140×140×260 mm and the coil 24 mm across. The returning flux outside the coil is therefore forced to stay inside the box, which could bias the core field slightly; this effect was not measured.\n- The reported value is the volume average of the axial component Bz over the whole core cylinder (100 mm long, 10 mm radius).\n- The engine's default mesh was used: 14,510 elements and 16,131 unknowns, solved in 6.5 s.\n\nSOURCES: mu0 from CODATA 2018. Neither the air nor the copper-c110 entry in the materials database lists a permeability; the database was not needed for anything else.\n\nCAVEATS:\n- **Mesh error unknown:** a finer mesh would not fit in the memory limit, so the error from mesh size is unknown. The coil wall is only 2 mm thick and the mesh is coarse, so the error may be noticeable.\n- **Rough cross-check:** a long-solenoid estimate (mu0·NI/coil_h) would come out a little above this result, which is what you expect for a finite coil. I did not compute that estimate with the engine, so it is only a rough check.\n- **Raising the limit:** `ANVIL_MEM_BUDGET` sets the memory limit. Raising it to about 4 GiB would let the mesh-convergence check run.",
+   "case": "solenoid",
+   "rep": 1
+  }
+ ]
+}
