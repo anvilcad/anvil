@@ -699,6 +699,85 @@ reads as zero there, e.g. the die's electric potential feeding heat over
 die + pad + heatsink. Because that zero is silent physics, `validate`
 **warns** and names the parts where the field is taken as zero.
 
+## 23. Bogdan's modelling and memory requests (2026-11-23)
+
+Source: his message of 2026-11-23 18:08. Each item is his ask, turned into a
+contract.
+
+### 23.1 Memory budget (engine; top priority)
+
+On a large solve his RAM went from 2 GB in use to 16 GB plus swap. The cause
+is direct sparse factorisation (`spsolve`/`splu`) on 3D meshes. Rules:
+- **Budget.** The engine has a memory budget: `ANVIL_MEM_BUDGET`, defaulting
+  to 40% of physical RAM. `engine.info` reports it.
+- **Estimate before solving.** Before each linear solve the engine
+  estimates peak memory from dofs and method. If the estimate is over
+  budget, it switches to an iterative method (CG/GMRES with algebraic
+  multigrid, pyamg). If that is still over budget, it fails with kind
+  `budget`, naming the estimate, the budget, and the mesh size that would
+  fit. It never just runs.
+- **Hard cap.** Solves run in a child process with `RLIMIT_AS` set to the
+  budget, so a runaway is killed, not the box. A killed solve is an error
+  of kind `budget`.
+- **Reported.** Results carry `resources: {peak_rss, method, dofs, elements, wall_s}`.
+- The iterative tolerance is reported. `mesh_convergence` and the balance
+  checks still apply.
+
+### 23.2 Requirements and locks (agent constraints)
+
+Project-level `requirements`:
+`[{id, text, expr?, kind: "geometry" | "performance", hard: true | false}]`.
+- `expr` is a comparison in study grammar, e.g. `mass(body) <= 100 g`,
+  `max(T, nozzle) <= 200 degC`, `length(nozzle.bore) >= 25 mm`.
+- **Geometry** requirements are evaluated on every rebuild.
+  **Performance** requirements are evaluated after every solve of a study
+  whose quantities they use.
+- Results appear as checks named `req:<id>`. A hard failure makes the
+  result status `failed_checks`.
+- A requirement with no `expr` is guidance only: shown to the agent, never
+  checked.
+- New methods: `requirements.list/put/delete`; `requirements.eval` returns
+  the current status of every requirement.
+
+Project-level `locks`: `[{target: "part:<id>" | "feature:<part>#<id>" | "param:<name>", by: "user"}]`.
+- A mutating call from a connection whose `engine.hello` client is `agent`
+  that would change a locked target fails with kind `locked`.
+- The agent layer also refuses, in its own validation, any proposal that
+  would change a locked target or break a hard requirement.
+
+### 23.3 Annotations (draw to show the agent)
+
+`ui.annotations` (UI → engine, stored in the session, not the document):
+`[{id, kind: "circle" | "arrow" | "stroke" | "pin", points: [[x,y,z]...] (metres, on surfaces), faces: [{part, ref}], note?}]`.
+- Methods: `annotations.set {items}`, `annotations.list`, `annotations.clear`.
+- `agent.ask` includes the current annotations, and `agent.ask {…, snapshot: true}`
+  attaches a PNG of the viewport with the annotations drawn. The UI renders
+  it and the engine stores it.
+- The MCP server exposes them as `annotations_list` and `view_snapshot`
+  (image content).
+
+### 23.4 More extrusion and solid ops (engine + UI)
+
+- `extrude` gains:
+  - `direction: "one" | "both" | "symmetric"`, with `distance2` for `both`
+  - `until: <face ref>` (up to a face)
+  - `through_all: true`
+  - `draft: "<angle>"`
+  - `mode: "add" | "cut" | "new_part"`
+- New ops:
+  - `sweep {profile, path}`: profile is a sketch profile ref, path a sketch
+    wire or edge refs
+  - `loft {profiles: [refs], ruled?}`
+- Each is previewable (section 20), and its faces get stable refs in the
+  section 3 / 18 style.
+
+### 23.5 Agent model
+
+`claude -p` runs with an explicit model. The default is `claude-opus-5-5`,
+overridable by `ANVIL_CLAUDE_MODEL` or `--model`. Every run and eval report
+records the model the `init` event reports. Earlier measurements used
+`claude-fable-5-2`, the unpinned default, and must be re-baselined.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -727,3 +806,4 @@ die + pad + heatsink. Because that zero is silent physics, `validate`
 - v0 r23 (2026-11-23): section 20, feature.preview (CR-12, app builder).
 - v0 r24 (2026-11-23): section 21, declared ranges on estimates (CR-ba-4).
 - v0 r25 (2026-11-23): section 22, "at" evaluation times (CR-13), partial-domain fields read zero with a validate warning.
+- v0 r26 (2026-11-23): section 23, from Bogdan: memory budget and iterative solvers, requirements and locks, annotations, extrude options plus sweep/loft, the agent model pinned to Opus 5.5.
