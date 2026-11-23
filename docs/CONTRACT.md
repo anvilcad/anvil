@@ -1011,6 +1011,63 @@ it and gives that reason. A mechanism's `added_by` comes from the
 connection (`research-agent` for agent clients, otherwise `user`), never
 from the caller.
 
+## 32. Elastoplasticity (CR-22, accepted 2026-11-23)
+
+A constitutive option on any vector elasticity equation, like a material
+property: small-strain von Mises (J2) plasticity with linear isotropic
+hardening.
+
+```json
+{"id": "stress", "kind": "pde", "region": "nozzle", "expr": "0 = div(sig_p)",
+ "plasticity": {"stress": "sig_p", "E": "E", "nu": "nu", "yield": "sigma_y",
+                "hardening": "H", "eigenstrain": "alpha*(T - T0)*I",
+                "increments": 10,
+                "outputs": {"plastic_strain": "ep", "von_mises": "svm"}}}
+```
+
+- **`stress`** names the J2 stress. It may appear only as the whole argument
+  of `div()`; validate says so otherwise. The rest of `expr` (body forces)
+  and all boundary conditions go through the generic compiler.
+- **`E`, `nu`** are expressions.
+- **`yield`** is an expression that may read known fields (e.g. σy(T)),
+  evaluated at quadrature points.
+- **`hardening`** is the linear isotropic modulus H; default 0, which is
+  perfectly plastic.
+- **`eigenstrain`** is an optional tensor, e.g. the thermal strain.
+- **`outputs`** declares scalar field quantities: equivalent plastic strain
+  and von Mises stress. They work in `mean()`, `max()`, requirements and the
+  viewer like any field.
+- **Load path, steady:** all loads (boundary values, body forces,
+  eigenstrain) ramp proportionally in `increments` equal steps (default 10).
+  The result is the final state. The series over increments is kept
+  (`"axis": "increments"`), so a load–displacement curve can be plotted.
+- **Load path, fed by a transient field:** solved at every step of the
+  driver's time grid, carrying history; `at` only selects which steps are
+  output. Unloading is elastic, so cooling after heating leaves residual
+  stress.
+- **Method:** radial return at quadrature points, consistent tangent, a
+  global Newton iteration per increment, P2 tetrahedra.
+- **Cutback:** when an increment's Newton fails, that increment is halved,
+  up to 5 times, before giving up.
+- **Limit load:** if the cutbacks bottom out while the plastic volume
+  fraction rises and the stiffness collapses, the error (kind `solver`)
+  says "load limit reached at about X% of the applied load (collapse
+  mechanism)" instead of a generic non-convergence.
+- **Results** gain `"plasticity": {increments, newton_iterations (per
+  increment), cutbacks, plastic_volume_fraction, limit_load_fraction
+  (when reached)}`.
+- **Memory:** the 23.1 estimate includes the history at quadrature points:
+  plastic strain tensor plus equivalent plastic strain, 7 doubles per
+  point. It counts the committed state and one trial copy; history is
+  overwritten each step, not kept per step.
+- **Limitations (not in v0):**
+  - kinematic hardening: no Bauschinger effect, so cyclic loading is
+    approximate;
+  - large strain;
+  - rate dependence and creep (relevant for hot copper);
+  - temperature-dependent E (yield may depend on T, E may not);
+  - contact.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -1057,3 +1114,4 @@ from the caller.
 - v0 r41 (2026-11-23): section 29, what-if results never satisfy performance requirements; late results are discarded.
 - v0 r42 (2026-11-23): section 31, user mechanisms cannot shadow bundled names; added_by comes from the connection.
 - v0 r43 (2026-11-23): section 25: transient Picard loops (within-step iteration) and their coupling keys; replaces r34.
+- v0 r44 (2026-11-23): section 32: elastoplasticity (J2, isotropic hardening) as a constitutive block, with cutback, limit-load report and history in the memory estimate (CR-22).
