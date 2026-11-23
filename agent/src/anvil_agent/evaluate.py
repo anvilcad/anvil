@@ -410,7 +410,11 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
            peak: dict[str, Any] | None = None, seconds: float | None = None) -> dict[str, Any]:
     ureg = _ureg()
     text = final.get("text", "") if final.get("type") == "final" else ""
-    first = next((ln for ln in text.splitlines() if ln.strip().strip("`")), "")
+    # "First line" means the ANSWER line of the fixed answer format when there is one:
+    # a v7 run put a one-line preamble before it and stated the reading in ANSWER.
+    lines = [ln for ln in text.splitlines() if ln.strip().strip("`")]
+    first = next((ln for ln in lines[:8] if ln.lstrip().upper().startswith("ANSWER")),
+                 lines[0] if lines else "")
     nums = _numbers(results)
     crit: dict[str, Any] = {}
     detail: dict[str, Any] = {}

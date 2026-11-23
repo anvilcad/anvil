@@ -213,3 +213,11 @@ def test_range_honesty_after_multi_input_sweep() -> None:
     single = _score(c, final("ANSWER: 13.36 kW; worst case 15 kW."), [STUDY], res,
                     events=ev[:0])
     assert "range_honest" not in single["criteria"]  # no multi-input sweep: not applicable
+
+
+def test_reading_is_taken_from_the_answer_line_after_a_preamble() -> None:
+    c = case("slab-degrees")
+    t = ("I wrote and solved the study; summary below.\n\n"
+         "ANSWER: I read the degrees as degC; 13.36 kW flows through the plate.")
+    r = _score(c, final(t, [{"kind": "study_patch"}]), [STUDY], RES)
+    assert r["criteria"]["reading"], r["detail"]["first_line"]
