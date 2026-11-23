@@ -1,0 +1,311 @@
+"""E4: time-integration order (BDF2) and elastoplasticity (contract section 32)."""
+
+import json
+import math
+import pathlib
+
+import numpy as np
+import pytest
+
+from helpers import run
+
+RESULTS = pathlib.Path(__file__).with_name("e4_results.json")
+
+
+def record(name, **kw):
+    data = json.loads(RESULTS.read_text()) if RESULTS.exists() else {}
+    data[name] = {k: (float(v) if isinstance(v, (np.floating, np.integer)) else v) for k, v in kw.items()}
+    RESULTS.write_text(json.dumps(data, indent=2, sort_keys=True))
+    print(f"[{name}] " + ", ".join(f"{k}={v:.6g}" if isinstance(v, float) else f"{k}={v}" for k, v in kw.items()))
+
+
+E, NU, SY, H = 200e9, 0.3, 250e6, 2e9
+A = 25e-6  # quarter bar 5 x 5 mm
+
+
+def quarter_bar(tmp):
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    p = Project(MaterialsDB(tmp / "m.db"))
+    p.doc = {"contract_version": 0, "name": "uni", "parameters": {"a": "5 mm", "L": "50 mm"}, "studies": [],
+             "parts": [{"id": "bar", "material": "steel-304", "features": [
+                 {"op": "sketch", "id": "s1", "shapes": [{"type": "rect", "w": "a", "h": "a", "c": ["a/2", "a/2"]}]},
+                 {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "L"}]}], "regions": {}}
+    p._invalidate()
+    reg = {}
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        for nm, ok in (("x0", abs(c.X) < 1e-9), ("y0", abs(c.Y) < 1e-9), ("bottom", abs(c.Z) < 1e-9),
+                       ("top", abs(c.Z - 0.05) < 1e-9)):
+            if ok:
+                reg[f"bar.{nm}"] = {"part": "bar", "select": f"face:{i}"}
+    p.doc["regions"] = reg
+    p._invalidate()
+    return p
+
+
+def _uni_study(top_expr, extra_params=None, time=None, increments=10, eigen=None, top_type="dirichlet"):
+    pl = {"stress": "sp", "E": "Ey", "nu": "0.3", "yield": "sy", "hardening": "Hh", "increments": increments,
+          "outputs": {"plastic_strain": "ep", "von_mises": "svm"}}
+    if eigen:
+        pl["eigenstrain"] = eigen
+    s = {"id": "uni",
+         "parameters": {"Ey": "200 GPa", "sy": "250 MPa", "Hh": "2 GPa", **(extra_params or {})},
+         "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"},
+                        {"name": "F", "kind": "scalar", "unit": "N"}, {"name": "epm", "kind": "scalar", "unit": "1"}],
+         "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": "0 = div(sp)", "solve_for": "u",
+                        "plasticity": pl},
+                       {"id": "f", "kind": "algebraic", "expr": "F = dot(flux(u, bar.top), e_z)"},
+                       {"id": "m", "kind": "algebraic", "expr": "epm = mean(ep, bar)"}],
+         "boundary_conditions": [
+             {"equation": "el", "on": "bar.x0", "type": "dirichlet", "expr": "[0, 0, 0]", "components": ["x"]},
+             {"equation": "el", "on": "bar.y0", "type": "dirichlet", "expr": "[0, 0, 0]", "components": ["y"]},
+             {"equation": "el", "on": "bar.bottom", "type": "dirichlet", "expr": "[0, 0, 0]", "components": ["z"]},
+             {"equation": "el", "on": "bar.top", "type": top_type, "expr": top_expr, "components": ["z"]}],
+         "solver": {"mesh_size": "5 mm"}}
+    if time:
+        s["time"] = time
+    return s
+
+
+def sigma_uniaxial(eps):
+    return E * eps if eps <= SY / E else SY + E * H / (E + H) * (eps - SY / E)
+
+
+def test_plastic_uniaxial_hardening_exact(tmp_path):
+    """Homogeneous uniaxial tension past yield, linear isotropic hardening: the reaction at every
+    increment must equal A*(sy + E*H/(E+H)*(eps - sy/E)) (exact; the state is homogeneous)."""
+    p = quarter_bar(tmp_path)
+    r, res = run(p, _uni_study("[0, 0, d]", {"d": "0.2 mm"}))
+    ser = res["scalars"]["F"]["series"]
+    exact = [A * sigma_uniaxial(0.004 * f) for f in ser["increments"]]
+    err = max(abs(a - b) / abs(b) for a, b in zip(ser["values"], exact))
+    ep_exact = (0.004 - SY / E) * E / (E + H)
+    pl = res["plasticity"][0]
+    record("plastic_uniaxial", F_end=ser["values"][-1], F_exact=exact[-1], max_rel_err=err,
+           ep_mean=res["scalars"]["epm"]["value"], ep_exact=ep_exact, newton=json.dumps(pl["newton_iterations"]))
+    assert err < 1e-9
+    assert abs(res["scalars"]["epm"]["value"] - ep_exact) < 1e-9 * ep_exact
+    assert res["fields"]["u"]["axis"] == "increments" and pl["cutbacks"] == 0
+
+
+def test_plastic_unload_leaves_exact_residual(tmp_path):
+    """Load to 0.4 % strain over 1 s, then back to 0.2 % (a t-dependent top displacement follows the
+    time grid): unloading is elastic (the 400 MPa drop stays inside the reversed yield surface), so
+    the final force is A*(sigma_max - E*0.002) and the plastic strain does not change."""
+    p = quarter_bar(tmp_path)
+    s = _uni_study("[0, 0, d*(min(t, t1) - 0.5*(max(t, t1) - t1))/t1]", {"d": "0.2 mm", "t1": "1 s"},
+                   time={"end": "2 s", "steps": 20})
+    r, res = run(p, s)
+    smax = sigma_uniaxial(0.004)
+    F_exact = A * (smax - E * 0.002)
+    F = res["scalars"]["F"]["value"]
+    ep_exact = (0.004 - SY / E) * E / (E + H)
+    record("plastic_unload", F_end=F, F_exact=F_exact, rel_err=abs(F - F_exact) / abs(F_exact),
+           ep_mean=res["scalars"]["epm"]["value"], ep_exact=ep_exact)
+    assert abs(F - F_exact) < 1e-9 * abs(F_exact)
+    assert abs(res["scalars"]["epm"]["value"] - ep_exact) < 1e-9 * ep_exact
+    assert res["fields"]["u"]["axis"] == "times"
+
+
+def test_plastic_thermal_driver_residual_stress(tmp_path):
+    """A transient temperature drives plasticity (contract section 32: every driver step, history
+    carried). Insulated bar, uniform heating then cooling back; axially clamped, laterally free, so
+    sigma_zz = E*(-alpha*dT - eps_p). Reference: a scalar 1-D return map on the engine's own T(t),
+    which isolates plasticity from the heat equation's time error. Cooling back to T0 leaves a
+    tensile residual stress."""
+    p = quarter_bar(tmp_path)
+    s = _uni_study("[0, 0, 0]", {"T0": "293.15 K", "q0": "1.2e9 W/m**3", "t1": "1 s"},
+                   time={"end": "2 s", "steps": 20}, eigen="al*(T - T0)*I")
+    s["constants"] = [{"name": "rc", "value": "4e6 J/(m**3*K)", "source": "test input"},
+                      {"name": "al", "value": "12e-6 1/K", "source": "test input"},
+                      {"name": "kc", "value": "16 W/(m*K)", "source": "test input"}]
+    s["quantities"].append({"name": "T", "kind": "field", "unit": "K", "region": "bar", "initial": "293.15 K"})
+    s["equations"].insert(0, {"id": "heat", "kind": "pde", "region": "bar",
+                              "expr": "rc*dt(T) = div(kc*grad(T)) + q0*(t1 - t)/t1", "solve_for": "T"})
+    r, res = run(p, s)
+    Tinfo = next(i for i in r.last_run["pde"] if i["eq"].unknown == "T")
+    Tser = [float(np.mean(U)) for U in Tinfo["sol"].U]  # uniform: insulated, uniform source
+    spread = max(float(np.ptp(U)) for U in Tinfo["sol"].U)
+    sig, ep, al = 0.0, 0.0, 0.0
+    ref = []
+    for T in Tser:
+        tr = E * (-12e-6 * (T - 293.15) - ep)
+        f = abs(tr) - (SY + H * al)
+        if f > 0:
+            dg = f / (E + H)
+            sig = tr - E * dg * math.copysign(1, tr)
+            ep += dg * math.copysign(1, tr)
+            al += dg
+        else:
+            sig = tr
+        ref.append(A * sig)
+    F = res["scalars"]["F"]["series"]["values"]
+    err = max(abs(a - b) for a, b in zip(F, ref)) / max(abs(x) for x in ref)
+    record("plastic_thermal_driver", dT_max=max(Tser) - 293.15, dT_end=Tser[-1] - 293.15, T_spread_K=spread,
+           F_end=F[-1], F_end_ref=ref[-1], residual_stress_MPa=F[-1] / A / 1e6, max_rel_err=err,
+           ep_end=res["scalars"]["epm"]["value"], ep_ref=al)
+    assert spread < 1e-6
+    assert ref[-1] > 0 and min(ref) < -SY * A  # yielded in compression, tensile residual after cooling
+    assert err < 1e-6
+
+
+CYL_A, CYL_B = 0.010, 0.020
+
+
+def _cyl_project(tmp):
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    p = Project(MaterialsDB(tmp / "m.db"))
+    p.doc = {"contract_version": 0, "name": "cyl", "parameters": {"a": "10 mm", "b": "20 mm", "th": "2 mm"},
+             "studies": [],
+             "parts": [{"id": "ring", "material": "steel-304", "features": [
+                 {"op": "sketch", "id": "s1", "shapes": [
+                     {"type": "line", "a": ["a", "0 mm"], "b": ["b", "0 mm"]},
+                     {"type": "arc", "r": "b", "start": "0 deg", "end": "90 deg"},
+                     {"type": "line", "a": ["0 mm", "b"], "b": ["0 mm", "a"]},
+                     {"type": "arc", "r": "a", "start": "0 deg", "end": "90 deg"}]},
+                 {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "th"}]}],
+             "regions": {"ring.x0": {"part": "ring", "select": "faces_of:e1.side.0"},
+                         "ring.bore": {"part": "ring", "select": "faces_of:e1.side.1"},
+                         "ring.y0": {"part": "ring", "select": "faces_of:e1.side.2"},
+                         "ring.faces": {"part": "ring", "select": "faces_of:e1.bottom|faces_of:e1.top"}}}
+    p._invalidate()
+    return p
+
+
+def _cyl_study(p_frac_of_limit, increments=20, mesh="1.25 mm"):
+    """Plane strain (uz = 0 on both faces), quarter symmetry, internal pressure, perfectly plastic."""
+    return {"id": "cyl",
+            "parameters": {"Ey": "200 GPa", "sy": "250 MPa",
+                           "p": f"{p_frac_of_limit * _p_limit() / 1e6} MPa"},
+            "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "ring", "shape": "vector"}],
+            "equations": [{"id": "el", "kind": "pde", "region": "ring", "expr": "0 = div(sp)", "solve_for": "u",
+                           "plasticity": {"stress": "sp", "E": "Ey", "nu": "0.3", "yield": "sy",
+                                          "increments": increments,
+                                          "outputs": {"plastic_strain": "ep"}}}],
+            "boundary_conditions": [
+                {"equation": "el", "on": "ring.x0", "type": "dirichlet", "expr": "[0, 0, 0]", "components": ["x"]},
+                {"equation": "el", "on": "ring.y0", "type": "dirichlet", "expr": "[0, 0, 0]", "components": ["y"]},
+                {"equation": "el", "on": "ring.faces", "type": "dirichlet", "expr": "[0, 0, 0]", "components": ["z"]},
+                {"equation": "el", "on": "ring.bore", "type": "traction", "expr": "-p*n"}],
+            "solver": {"mesh_size": mesh}}
+
+
+def _p_limit():
+    return 2 / math.sqrt(3) * SY * math.log(CYL_B / CYL_A)  # plane strain, von Mises, perfectly plastic
+
+
+def _p_first_yield():
+    """Elastic plane-strain Lame at r = a: sigma_r = -p, sigma_t = p(b2+a2)/(b2-a2), sigma_z = nu(sr+st)."""
+    a2, b2 = CYL_A ** 2, CYL_B ** 2
+    sr, st = -1.0, (b2 + a2) / (b2 - a2)
+    sz = NU * (sr + st)
+    vm = math.sqrt(0.5 * ((sr - st) ** 2 + (st - sz) ** 2 + (sz - sr) ** 2))
+    return SY / vm
+
+
+def test_thick_cylinder_elastic_and_first_yield(tmp_path):
+    from helpers import pde
+    p = _cyl_project(tmp_path)
+    frac_y = _p_first_yield() / _p_limit()
+    r, res = run(p, _cyl_study(0.95 * frac_y, increments=2))
+    info = pde(r, "u")
+    pa = _p_limit() * 0.95 * frac_y
+    ua = (info["sol"].asm.basis.probes(np.array([[CYL_A], [0.0], [0.001]])) @ info["sol"].U[-1])[0]
+    ua_exact = (1 + NU) / E * CYL_A ** 2 * pa / (CYL_B ** 2 - CYL_A ** 2) * ((1 - 2 * NU) * CYL_A + CYL_B ** 2 / CYL_A)
+    pvf_below = res["plasticity"][0]["plastic_volume_fraction"][-1]
+    (tmp_path / "b").mkdir()
+    r2, res2 = run(_cyl_project(tmp_path / "b"), _cyl_study(1.10 * frac_y, increments=2))
+    pvf_above = res2["plasticity"][0]["plastic_volume_fraction"][-1]
+    record("thick_cylinder_first_yield", p_y_MPa=_p_first_yield() / 1e6, p_limit_MPa=_p_limit() / 1e6,
+           u_bore_um=ua * 1e6, u_bore_exact_um=ua_exact * 1e6, rel_err_u=abs(ua - ua_exact) / ua_exact,
+           pvf_at_095=pvf_below, pvf_at_110=pvf_above)
+    assert abs(ua - ua_exact) / ua_exact < 5e-3
+    assert pvf_below == 0.0 and pvf_above > 0.0
+
+
+def test_thick_cylinder_limit_load_and_hill(tmp_path):
+    """Perfectly plastic, plane strain: p_L = (2/sqrt 3) sy ln(b/a) is exact for von Mises. Below it the
+    solve converges; above it the engine must stop with the collapse message (contract section 32),
+    at about p_L / p_applied of the load. At 0.8 p_L the plastic radius c is compared with Hill's
+    p = (sy/sqrt 3)(2 ln(c/a) + 1 - c^2/b^2), which assumes an incompressible elastic zone (nu = 0.5);
+    with nu = 0.3 it is an approximation, so the tolerance is loose and the deviation is recorded."""
+    from scipy.optimize import brentq
+    from anvil_engine.expr import StudyError
+    r, res = run(_cyl_project(tmp_path), _cyl_study(0.97))
+    pvf97 = res["plasticity"][0]["plastic_volume_fraction"][-1]
+    (tmp_path / "c").mkdir()
+    r, res8 = run(_cyl_project(tmp_path / "c"), _cyl_study(0.8))
+    pvf8 = res8["plasticity"][0]["plastic_volume_fraction"][-1]
+    k = SY / math.sqrt(3)
+
+    def c_of(pvf):
+        return math.sqrt(CYL_A ** 2 + pvf * (CYL_B ** 2 - CYL_A ** 2))
+
+    def hill(frac):
+        return brentq(lambda c: k * (2 * math.log(c / CYL_A) + 1 - c ** 2 / CYL_B ** 2) - frac * _p_limit(),
+                      CYL_A, CYL_B)
+    c_fe, c_hill = c_of(pvf8), hill(0.8)
+    c_fe97, c_hill97 = c_of(pvf97), hill(0.97)
+    (tmp_path / "d").mkdir()
+    with pytest.raises(StudyError) as ei:
+        run(_cyl_project(tmp_path / "d"), _cyl_study(1.05))
+    msg = str(ei.value)
+    import re as _re
+    m = _re.search(r"about ([0-9.]+)% of the applied load", msg)
+    record("thick_cylinder_limit", p_limit_MPa=_p_limit() / 1e6, pvf_at_097=pvf97, pvf_at_080=pvf8,
+           c_fe_mm=c_fe * 1e3, c_hill_mm=c_hill * 1e3, rel_dev_c=(c_fe - c_hill) / c_hill,
+           c_fe97_mm=c_fe97 * 1e3, c_hill97_mm=c_hill97 * 1e3, rel_dev_c97=(c_fe97 - c_hill97) / c_hill97,
+           limit_reported_pct=float(m.group(1)) if m else -1, limit_expected_pct=100 / 1.05, message=msg[:200])
+    assert ei.value.kind == "solver" and m, msg
+    assert 90.0 <= float(m.group(1)) <= 100.0   # p_L / 1.05 p_L = 95.2 %, resolved to the cutback size
+    assert abs(c_fe - c_hill) / c_hill < 0.05
+    assert abs(c_fe97 - c_hill97) / c_hill97 < 0.05
+
+
+def _time_err(case, steps, scheme, ref=None):
+    import tempfile
+    from helpers import box_project, pde
+    sch = {"be": {}, "bdf2": {"time_scheme": "bdf2"}, "cn": {"theta": 0.5}}[scheme]
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    if case == "lumped":
+        p = box_project(tmp, w="10 mm", h="10 mm", L="10 mm", material="copper-c110")
+        p.doc["regions"]["bar.all"] = {"part": "bar", "select": "all"}
+        p._invalidate()
+        tau = 8910.0 * 385.0 * 0.01 / (6 * 20.0)
+        st = {"id": "l", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar", "initial": "373 K"}],
+              "parameters": {"T_inf": "293 K"}, "constants": [{"name": "h", "value": "20 W/(m**2*K)", "source": "t"}],
+              "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "rho*cp*dt(T) = div(k*grad(T))"}],
+              "boundary_conditions": [{"equation": "heat", "on": "bar.all", "type": "flux", "expr": "h*(T_inf - T)"}],
+              "time": {"end": f"{tau} s", "steps": steps}, "solver": {"mesh_size": "5 mm", **sch}}
+        pt = np.array([[0.0], [0.0], [0.005]])
+    else:
+        p = box_project(tmp, w="4 mm", h="4 mm", L="100 mm")
+        st = {"id": "s", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar", "initial": "293 K"}],
+              "parameters": {"T_s": "373 K"},
+              "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "rho*cp*dt(T) = k*laplacian(T)"}],
+              "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "T_s"}],
+              "time": {"end": "60 s", "steps": steps}, "solver": {"mesh_size": "1.5 mm", **sch}}
+        pt = np.array([[0.0] * 4, [0.0] * 4, [0.005, 0.01, 0.02, 0.03]])
+    r, res = run(p, st)
+    S = pde(r, "T")["sol"]
+    return S.asm.basis.probes(pt) @ S.U[-1]
+
+
+def test_bdf2_is_second_order():
+    """time_scheme bdf2: the time error against a fine-step solution on the same mesh drops 4x per
+    halving (lumped cube: smooth; semi-infinite bar: a boundary step at t = 0, where Crank-Nicolson
+    rings). Backward Euler halves. Measured 2026-11-23, see README 'Time schemes'."""
+    out = {}
+    for case, ns in (("lumped", (20, 40)), ("semi", (20, 40))):
+        ref = _time_err(case, 1280, "bdf2")
+        for sc in ("be", "bdf2"):
+            e1, e2 = (float(np.abs(_time_err(case, n, sc) - ref).max()) for n in ns)
+            out[f"{case}_{sc}"] = (e1, e2, e1 / e2)
+    record("bdf2_order", **{f"{k}_ratio": v[2] for k, v in out.items()},
+           **{f"{k}_err{ns[1]}": v[1] for k, v in out.items()})
+    for case in ("lumped", "semi"):
+        assert 1.8 < out[f"{case}_be"][2] < 2.2
+        assert 3.5 < out[f"{case}_bdf2"][2] < 4.8
+        assert out[f"{case}_bdf2"][1] < 0.1 * out[f"{case}_be"][1]

@@ -1,0 +1,61 @@
+{
+  "bdf2_order": {
+    "lumped_bdf2_err40": 0.007784921315874271,
+    "lumped_bdf2_ratio": 4.082031011332523,
+    "lumped_be_err40": 0.364104886447592,
+    "lumped_be_ratio": 1.9797352398581152,
+    "semi_bdf2_err40": 0.004830286961748698,
+    "semi_bdf2_ratio": 4.212274538221854,
+    "semi_be_err40": 0.26234250653357094,
+    "semi_be_ratio": 1.9890668901043629
+  },
+  "plastic_thermal_driver": {
+    "F_end": 3631.683168316832,
+    "F_end_ref": 3631.6831683168466,
+    "T_spread_K": 1.7621459846850485e-12,
+    "dT_end": -30.00000000000017,
+    "dT_max": 135.00000000000006,
+    "ep_end": 0.00036633663366336417,
+    "ep_ref": 0.00036633663366336726,
+    "max_rel_err": 2.466596750819962e-15,
+    "residual_stress_MPa": 145.2673267326733
+  },
+  "plastic_uniaxial": {
+    "F_end": 6386.138613861373,
+    "F_exact": 6386.138613861387,
+    "ep_exact": 0.0027227722772277226,
+    "ep_mean": 0.0027227722772277226,
+    "max_rel_err": 3.862416318537095e-14,
+    "newton": "[2, 2, 2, 3, 3, 3, 3, 3, 3, 3]"
+  },
+  "plastic_unload": {
+    "F_end": -3613.8613861386807,
+    "F_exact": -3613.861386138614,
+    "ep_exact": 0.0027227722772277226,
+    "ep_mean": 0.0027227722772277213,
+    "rel_err": 1.8497627174277623e-14
+  },
+  "thick_cylinder_first_yield": {
+    "p_limit_MPa": 200.09435564215732,
+    "p_y_MPa": 108.07320331954406,
+    "pvf_at_095": 0.0,
+    "pvf_at_110": 0.035876485130210314,
+    "rel_err_u": 0.0022523400875446306,
+    "u_bore_exact_um": 9.787829780640038,
+    "u_bore_um": 9.76578425925504
+  },
+  "thick_cylinder_limit": {
+    "c_fe97_mm": 17.352473630557036,
+    "c_fe_mm": 13.106273424519514,
+    "c_hill97_mm": 17.188695171536022,
+    "c_hill_mm": 13.07717787398914,
+    "limit_expected_pct": 95.23809523809524,
+    "limit_reported_pct": 95.3,
+    "message": "load limit reached at about 95.3% of the applied load (collapse mechanism): the plastic zone covers 100% of the volume and the tangent stiffness fell to 0.0% of elastic; Newton history [0.000732, 0.00",
+    "p_limit_MPa": 200.09435564215732,
+    "pvf_at_080": 0.23924801026088827,
+    "pvf_at_097": 0.6703611369972575,
+    "rel_dev_c": 0.0022249105128596906,
+    "rel_dev_c97": 0.009528265955418643
+  }
+}

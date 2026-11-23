@@ -247,6 +247,62 @@ with the flange clamped.
   value.
 - The 2.5 mm heat + stress run: 139k dofs, 44 s, 1.97 GiB peak.
 
+## Time schemes (solver.time_scheme)
+
+`"be"` (backward Euler, the default) or `"bdf2"`. `"theta": 0.5` (Crank–Nicolson) remains for linear
+equations. BDF2 takes its first step with backward Euler; that step's O(dt^2) local error keeps the
+method second order. Nonlinear equations and transient Picard loops use the same stepper, so BDF2
+applies to them too.
+
+Time error (against a fine-step run on the same mesh; space error excluded), measured 2026-11-23:
+
+| case | steps | BE | BDF2 | CN (theta 0.5) |
+|---|---|---|---|---|
+| lumped copper cube, tau | 10 / 20 / 40 / 80 | 1.41 / 0.721 / 0.364 / 0.183 K | 0.134 / 0.0318 / 0.0078 / 0.0019 K | 0.035 / 0.015 / 0.0077 / 0.0011 K |
+| semi-infinite bar, step at t = 0, 60 s | 10 / 20 / 40 / 80 | 1.03 / 0.522 / 0.262 / 0.132 K | 0.095 / 0.0204 / 0.0048 / 0.0012 K | **1.25** / 0.433 / 0.026 / 0.0005 K |
+| Joule loop (nonlinear, transient Picard), 600 s | 10 / 20 / 40 | 2.27 / 1.14 / 0.568 K | 0.095 / 0.023 / 0.0051 K | not available (nonlinear) |
+
+- Error ratio per halving: BE 1.97–2.00, BDF2 4.0–4.5, as first and second order should be.
+- Crank–Nicolson rings on the boundary step (at 10 steps it is worse than BE) and converges
+  irregularly on the lumped case. Its amplification factor is about −1 for stiff modes, so incompatible
+  initial or boundary data is not damped. BDF2 damps it.
+- Cost: the same per step for all three (one factorisation; BDF2 only changes the matrix and the
+  right-hand side). In the Joule loop BDF2 at 10 steps is 6x more accurate than BE at 40 steps, at
+  about a third of the time.
+- The Joule loop's fine-step solution agrees with the independent 1D method-of-lines reference to
+  0.0002 K. That number is a check of the whole transient Picard path, not of BDF2.
+
+## Plasticity (contract section 32)
+
+Small-strain von Mises plasticity with linear isotropic hardening, as a block on an elasticity
+equation. Radial return at quadrature points, consistent tangent, Newton per increment.
+
+How it is built: the equation is compiled with the elastic stress in place of the J2 stress, so loads,
+tractions, Dirichlet values, dimension checks and planning are the generic ones. The solve then adds
+c*(f_int(U) - K_el U), which replaces the elastic term with the J2 internal force. With no plastic
+strain and no eigenstrain the correction is exactly zero (checked to 3e-16).
+
+Load path:
+- With a transient field in the block (e.g. temperature in the eigenstrain), the plastic equation is
+  solved at every step of that field's time grid, carrying history; `at` only picks the output steps.
+- With loads that depend on t, it follows the study's time grid (load, then unload).
+- Otherwise it ramps all loads proportionally in `increments` steps, and fields get `"axis": "increments"`.
+
+Verified (tests/test_e4.py, numbers in tests/e4_results.json):
+
+| case | engine | reference | error |
+|---|---|---|---|
+| uniaxial tension past yield, every increment | reaction force | A(sy + EH/(E+H)(eps - sy/E)) | 4e-14 |
+| unload 0.4 % -> 0.2 % (t-dependent BC) | -3613.86 N | elastic unload, exact | 2e-14 |
+| thermal driver: heat, yield in compression, cool | residual +145.3 MPa | 1-D return map on the same T(t) | 2.5e-15 |
+| thick cylinder, plane strain: bore displacement (elastic) | 9.766 um | Lame 9.788 um | 0.23 % |
+| thick cylinder: first yield | none at 0.95 p_y, 3.6 % of volume at 1.10 p_y | p_y = 108.1 MPa | bracketed |
+| thick cylinder: plastic radius at 0.8 / 0.97 p_L | 13.106 / 17.353 mm | Hill 13.077 / 17.189 mm | 0.2 / 1.0 % |
+| thick cylinder: collapse at 1.05 p_L | "load limit reached at about 95.3 %" | p_L/1.05 p_L = 95.24 % | 0.06 points |
+
+Hill's plastic radius assumes an incompressible elastic zone; at nu = 0.3 the 1 % difference is within
+what that assumption explains, so it is not an error estimate of the engine.
+
 ## Limitations
 
 What works today is listed above. What does not exist yet:
@@ -268,6 +324,16 @@ What works today is listed above. What does not exist yet:
   next change to the project, and are never autosaved. A what-if result
   that arrives after the project changed is discarded. Performance
   requirements never read what-if results.
+- **Plasticity.**
+  - One part per plastic equation (one material).
+  - Isotropic hardening only: no Bauschinger effect, so cyclic loading is approximate.
+  - Small strain; no creep or rate dependence; E may not depend on temperature (yield may).
+  - No contact, no `rigid` boundaries.
+  - On a driver time grid an increment cannot be cut back (the driving field exists only at its own
+    steps); a failure there is reported with its time.
+  - The memory estimate holds the committed state plus one trial copy of the history (10 doubles per
+    quadrature point each) and the stress temporaries.
+- **BDF2 and theta** are separate schemes: setting both is a validation error.
 - **Advection.** Standard Galerkin, no stabilisation. At high Péclet numbers it oscillates, and only mesh_convergence will hint at it.
 - **Time stepping.** Backward Euler is first order: 0.08 K lag on the lumped case with 200 steps. Set `solver.theta = 0.5` for Crank–Nicolson.
 - **Solver.**

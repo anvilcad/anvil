@@ -168,6 +168,23 @@ class StudyRun:
             self.base[n] = Sym(n, "field" if kind == "field" else "scalar", q.get("unit", ""), shape,
                                region=q.get("region"), space=space)
             self.quantities[n] = q
+        # plasticity outputs (contract section 32) are field quantities the equation determines
+        for e in st.get("equations", []):
+            blk = e.get("plasticity") if isinstance(e, dict) else None
+            if not isinstance(blk, dict):
+                continue
+            for key, n in (blk.get("outputs") or {}).items():
+                where = f"equations.{e.get('id')}.plasticity.outputs.{key}"
+                if key not in ("plastic_strain", "von_mises"):
+                    I.err(where, "plasticity outputs are plastic_strain and von_mises")
+                    continue
+                if not isinstance(n, str) or not n or n in RESERVED or n in self.base:
+                    I.err(where, f"bad, reserved or already declared name {n!r}")
+                    continue
+                unit = "1" if key == "plastic_strain" else "Pa"
+                q = {"name": n, "kind": "field", "unit": unit, "region": e.get("region"), "derived": key}
+                self.base[n] = Sym(n, "field", unit, (), region=e.get("region"))
+                self.quantities[n] = q
         for n, v in list((st.get("parameters") or {}).items()) + [(c.get("name"), None) for c in st.get("constants", [])]:
             if n == "j":
                 I.err(f"parameters.{n}", "'j' is reserved: it is the imaginary unit of complex fields")
@@ -293,8 +310,8 @@ class StudyRun:
         cand = [e for e in pdes if e.get("solve_for") == fld]
         if not cand:
             fields = {n for n, s_ in self.base.items() if s_.role == "field"}
-            mention = [e for e in pdes if re.search(rf"\b{re.escape(fld)}\b", e.get("expr", ""))]
-            sole = [e for e in mention if {n for n in fields if re.search(rf"\b{re.escape(n)}\b", e.get("expr", ""))} == {fld}]
+            mention = [e for e in pdes if re.search(rf"\b{re.escape(fld)}\b", self._expr_text(e))]
+            sole = [e for e in mention if {n for n in fields if re.search(rf"\b{re.escape(n)}\b", self._expr_text(e))} == {fld}]
             cand = sole or mention
         return cand[0] if len(cand) == 1 else None
 
@@ -316,7 +333,7 @@ class StudyRun:
                 self.issues.err(where, f"flux({fld}, ...): cannot tell which pde solves {fld!r}; add solve_for")
                 continue
             try:
-                pp = self._parse(doc["expr"], where)
+                pp = self._parse(self._expr_text(doc), where)
                 part = self.project.region_part(region)
                 stp = self._material_overlay(pp.names, part, where)
                 D = check(pp.lhs if pp.lhs != 0 else pp.rhs, stp, where)
@@ -543,14 +560,31 @@ class StudyRun:
             if kind not in ("algebraic", "ode", "pde"):
                 I.err(where, f"equation kind must be algebraic, ode, pde or reactor, not {kind!r}")
                 continue
+            plast = None
+            text = e.get("expr", "")
+            if e.get("plasticity") is not None:
+                plast = self._plastic_block(e, where)
+                if plast is None:
+                    continue
+                text = plast["text"]
             try:
-                p = self._parse(e.get("expr", ""), where)
+                p = self._parse(text, where)
             except StudyError as err:
                 I.add(err, where)
                 continue
             if p.rhs is None:
                 I.err(where, "equation needs '='")
                 continue
+            if plast is not None:
+                # the block's expressions (E(T), sigma_y(T), the thermal eigenstrain) are part of the
+                # equation: planning order, symbol tables and known fields must see their names
+                try:
+                    for k in ("E", "nu", "yield", "hardening", "eigenstrain"):
+                        if plast["block"].get(k) not in (None, ""):
+                            p.names |= self._parse(str(plast["block"][k]), f"{where}.plasticity.{k}").names
+                except StudyError as err:
+                    I.add(err, where)
+                    continue
             region = e.get("region")
             parts: list[str] = []
             if isinstance(region, list):
@@ -605,7 +639,95 @@ class StudyRun:
             first = symtabs[parts[0] if parts else None]
             eq_ = Eq(eid, kind, p, region, part, first, doc=e, parts=parts, symtabs=symtabs)
             eq_.eigen = eigen if kind == "pde" else None
+            eq_.plast = plast
+            if plast is not None:
+                if kind != "pde" or eigen is not None:
+                    I.err(where, "plasticity is a constitutive option of a (non-eigen) pde")
+                    continue
+                if len(parts) != 1:
+                    I.err(where, "plasticity on an equation spanning several parts: not_supported in v0 (one part, "
+                                 "one material)", kind="not_supported")
+                    continue
+                if not self._plastic_dims(plast, symtabs[parts[0]], where):
+                    continue
             self.eqs.append(eq_)
+
+    def _expr_text(self, doc: dict) -> str:
+        """A pde's expression as compiled: with a plasticity block, the J2 stress
+        is replaced by the elastic stress (errors are reported by _equations)."""
+        if doc.get("plasticity") is None:
+            return str(doc.get("expr", ""))
+        saved, self.issues = self.issues, Issues()
+        try:
+            pb = self._plastic_block(doc, "")
+        finally:
+            self.issues = saved
+        return pb["text"] if pb else str(doc.get("expr", ""))
+
+    # -------------------------------------------------------------- plasticity (contract section 32)
+    def _plastic_block(self, e: dict, where: str) -> dict | None:
+        """Validate the block; return it with `text`: the equation with the J2
+        stress replaced by the elastic stress, so every generic piece (dimension
+        checks, BCs and their signs, loads, planning) works unchanged. The solve
+        swaps the elastic term for the J2 internal force."""
+        I = self.issues
+        blk = e["plasticity"]
+        w = f"{where}.plasticity"
+        if not isinstance(blk, dict):
+            I.err(w, "plasticity is an object {stress, E, nu, yield, hardening?, eigenstrain?, increments?, outputs?}")
+            return None
+        name = blk.get("stress")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_]\w*", name or "") or name in RESERVED:
+            I.err(w, f"stress must name the J2 stress, got {name!r}")
+            return None
+        if name in self.base or name in (self.study.get("parameters") or {}):
+            I.err(w, f"stress name {name!r} is already a quantity or parameter")
+            return None
+        for k in ("E", "nu", "yield"):
+            if blk.get(k) in (None, ""):
+                I.err(w, f"plasticity needs {k!r}")
+                return None
+        expr = e.get("expr", "")
+        uses = len(re.findall(rf"\b{name}\b", expr))
+        as_div = len(re.findall(rf"\bdiv\(\s*{name}\s*\)", expr))
+        if uses == 0 or uses != as_div:
+            I.err(w, f"the J2 stress {name!r} may appear only as the whole argument of div(), "
+                     f"as in '0 = div({name}) + f'")
+            return None
+        inc = blk.get("increments", 10)
+        if not isinstance(inc, int) or not 1 <= inc <= 1000:
+            I.err(w, "increments must be an integer from 1 to 1000")
+            return None
+        vec = [n for n, s_ in self.base.items() if s_.role == "field" and s_.shape == (3,)
+               and getattr(s_, "space", "h1") == "h1" and not self.quantities.get(n, {}).get("derived")]
+        u = e.get("solve_for") or (vec[0] if len(vec) == 1 else None)
+        if u not in vec:
+            I.err(w, f"name the displacement with solve_for (vector fields: {vec})")
+            return None
+        Ee, nue = f"({blk['E']})", f"({blk['nu']})"
+        el = (f"({Ee}*{nue}/((1 + {nue})*(1 - 2*{nue}))*tr(sym_grad({u}))*I + {Ee}/(1 + {nue})*sym_grad({u}))")
+        text = re.sub(rf"\b{name}\b", el, expr)
+        return {"name": name, "u": u, "block": blk, "text": text, "increments": inc,
+                "outputs": dict(blk.get("outputs") or {})}
+
+    def _plastic_dims(self, plast, st, where) -> bool:
+        blk, ok = plast["block"], True
+        want = {"E": ("Pa", ()), "nu": ("1", ()), "yield": ("Pa", ()), "hardening": ("Pa", ()),
+                "eigenstrain": ("1", (3, 3))}
+        for k, (unit, shape) in want.items():
+            if blk.get(k) in (None, ""):
+                continue
+            try:
+                pk = self._parse(str(blk[k]), f"{where}.plasticity.{k}")
+                d = check(pk.lhs, st, f"{where}.plasticity.{k}")
+                if d.shape != shape:
+                    raise StudyError(f"{k} must be {'a 3x3 tensor' if shape else 'a scalar'}, got shape {d.shape}")
+                if d.d != Q_(1, unit).dimensionality:
+                    raise StudyError(f"{k} has dimension [{fmt_dim(d.d)}], expected [{fmt_dim(Q_(1, unit).dimensionality)}]")
+            except StudyError as err:
+                self.issues.add(err, f"{where}.plasticity.{k}")
+                ok = False
+        return ok
 
     def _boundaries(self):
         I = self.issues
@@ -856,6 +978,9 @@ class StudyRun:
             if e.kind == "pde":
                 if getattr(e, "eigen", None) and e.unknown:
                     assigned[e.eigen[0]] = e  # the eigenproblem determines its eigenvalues too
+                for n in (getattr(e, "plast", None) or {}).get("outputs", {}).values():
+                    if n in self.base:
+                        assigned[n] = e  # plasticity outputs come with the displacement
                 continue
             if e.kind == "reactor":
                 e.unknown = e.outputs[0]
@@ -1009,6 +1134,12 @@ class StudyRun:
                             why = f"'at' on {e.id!r} inside a transient loop (it is solved at every step)"
                         if why:
                             I.err(f"equations.{e.id}", f"{why}: not_supported in v0", kind="not_supported")
+        sc = self.study.get("solver", {}) or {}
+        ts = sc.get("time_scheme", "be")
+        if ts not in ("be", "bdf2"):
+            I.err("solver.time_scheme", f"time_scheme must be be or bdf2, not {ts!r}")
+        elif ts == "bdf2" and float(sc.get("theta", 1.0)) != 1.0:
+            I.err("solver.time_scheme", "time_scheme bdf2 and theta are different schemes; set one")
         self._mesh_groups()
 
     def _mesh_groups(self):
@@ -1232,6 +1363,7 @@ class StudyRun:
         known: dict[str, Any] = {}  # scalar name -> float or np.ndarray over tgrid
         fields: dict[str, dict] = {}
         pde_info: list[dict] = []
+        derived: list[dict] = []  # fields computed alongside a pde (plasticity outputs)
         n_blocks = max(1, len(self.order))
         for bi, comp in enumerate(self.order):
             kinds = {e.kind for e in comp}
@@ -1263,6 +1395,9 @@ class StudyRun:
                                        lambda f, m: prog(frac + f / n_blocks, f"pde {e.id}: {m}"), fields)
                 fields[e.unknown] = info
                 pde_info.append(info)
+                for d in info.pop("derived_infos", []):
+                    fields[d["eq"].unknown] = d
+                    derived.append(d)
                 if info.get("eigen") is not None:
                     lamn = e.eigen[0]
                     known[lamn] = np.asarray(info["eigen"], dtype=float)
@@ -1274,7 +1409,7 @@ class StudyRun:
             else:
                 prog(frac, "algebraic " + ",".join(e.id for e in comp))
                 known.update(self._solve_alg(comp, known, fields, tgrid))
-        return {"scalars": known, "fields": fields, "pde": pde_info, "tgrid": tgrid}
+        return {"scalars": known, "fields": fields, "pde": pde_info, "tgrid": tgrid, "derived": derived}
 
     # -------------------------------------------------------------- pde
     def _symtab_with(self, st: dict, known: dict) -> dict:
@@ -1314,7 +1449,10 @@ class StudyRun:
         comp = comps[e.parts[0]]
         # already-solved fields feeding this equation (same mesh: same parts)
         known_fields = []
-        for n in sorted(set().union(*[set(c.vol_fields) for c in comps.values()]) if comps else []):
+        used_f = set().union(*[set(c.vol_fields) for c in comps.values()]) if comps else set()
+        if getattr(e, "plast", None):
+            used_f |= {n for n in e.parsed.names if n in fields and n != e.unknown}
+        for n in sorted(used_f):
             info = fields.get(n)
             if info is None:
                 raise StudyError(f"field {n!r} is needed by {e.id!r} but was not solved first", "solver")
@@ -1325,7 +1463,8 @@ class StudyRun:
 
             vs, gs = field_symbols(n, nc)
             times_k, U_k = list(info["sol"].times), info["sol"].U
-            if len(times_k) > 1 and not comp.has_dt:
+            if len(times_k) > 1 and not comp.has_dt and not getattr(e, "plast", None):
+                # plasticity walks every driver step (history); its "at" only selects outputs
                 times_k, U_k = _at_times(e, times_k, U_k)
             act = None
             if len(info["sol"].asm.active_tets) < vm.mesh.nelements:
@@ -1379,9 +1518,12 @@ class StudyRun:
             return self._solve_eigen(e, subs, vm, bcs, order, known_fields, prog)
         P = fem.Problem(subs, vm.mesh, bcs, order, init, t_end, steps, float(sol_cfg.get("theta", 1.0)), prog,
                         known_fields, rigid, contacts, float(nw.get("tol", 1e-8)), int(nw.get("max_iter", 30)), guess,
-                        mesh_h=vm.size, space=getattr(self.base[e.unknown], "space", "h1"))
+                        mesh_h=vm.size, space=getattr(self.base[e.unknown], "space", "h1"),
+                        time_scheme=str(sol_cfg.get("time_scheme", "be")))
         if build_only:
             return P, {"eq": e, "comp": comp, "vm": vm, "bcs": bcs}
+        if getattr(e, "plast", None):
+            return self._solve_plastic(e, P, comp, vm, bcs, prog)
         try:
             S = fem.solve(P)
         except StudyError:
@@ -1391,6 +1533,68 @@ class StudyRun:
         return {"eq": e, "comp": comp, "vm": vm, "sol": S, "bcs": bcs,
                 "ndofs": S.asm.basis.N, "nelem": vm.mesh.nelements,
                 "newton": getattr(S.asm, "newton_log", None)}
+
+    def _solve_plastic(self, e: Eq, P, comp, vm, bcs, prog) -> dict:
+        from types import SimpleNamespace
+
+        from skfem import Basis, ElementTetP1, LinearForm
+
+        from .lower import Lowerer
+
+        pl = e.plast
+        blk = pl["block"]
+        st = self._symtab_with(e.symtabs[e.parts[0]], {})
+        lw = Lowerer(st, e.unknown, f"equations.{e.id}.plasticity")
+
+        def low(k, default=None):
+            txt = blk.get(k, default)
+            if txt in (None, ""):
+                return None
+            lf = lw.lower(self._parse(str(txt), f"equations.{e.id}.plasticity.{k}").lhs)
+            if not lf.is_known:
+                raise NotSupported(f"plasticity {k} depends on the displacement", where=f"equations.{e.id}")
+            return lf.const[()] if lf.const.shape == () else lf.const
+
+        spec = fem.PlasticSpec(low("E"), low("nu"), low("yield"), low("hardening", "0") if blk.get("hardening")
+                               not in (None, "") else 0, low("eigenstrain"), pl["increments"])
+        try:
+            S, rep, q = fem.solve_plastic(P, spec, prog)
+        except StudyError:
+            raise
+        except Exception as err:
+            raise StudyError(f"plasticity solve failed on {e.id!r}: {type(err).__name__}: {err}", "solver") from err
+        axis = "times" if rep["path"] == "driver" else "increments"
+        keep = list(range(len(S.times)))
+        if e.doc.get("at") not in (None, "all") and axis == "times":
+            req = [si(a, expect="s") for a in (e.doc["at"] if isinstance(e.doc["at"], list) else [e.doc["at"]])]
+            tarr = np.asarray(S.times)
+            keep = sorted({int(np.argmin(np.abs(tarr - t))) for t in req})
+            res_all = S.residuals
+            S = fem.Solution(S.asm, [S.times[k] for k in keep], [S.U[k] for k in keep])
+            S.residuals = [res_all[k] for k in keep]
+            for key in ("plastic_strain", "von_mises"):
+                q[key] = [q[key][k] for k in keep]
+        info = {"eq": e, "comp": comp, "vm": vm, "sol": S, "bcs": bcs, "ndofs": S.asm.basis.N,
+                "nelem": vm.mesh.nelements, "axis": axis, "plastic": rep}
+        # quadrature values -> P1 nodal values by lumped L2 projection on the same quadrature
+        b1 = Basis(vm.mesh, ElementTetP1(), elements=q["tets"], intorder=S.asm.intorder)
+        den = LinearForm(lambda v, w: v).assemble(b1)
+        has = den > 0
+        derived = []
+        for key, n in pl["outputs"].items():
+            Us = []
+            for vals in q[key]:
+                num = LinearForm(lambda v, w: np.asarray(w["f"].value) * v).assemble(b1, f=vals)
+                U = np.zeros(vm.mesh.nvertices)
+                U[has] = num[has] / den[has]
+                Us.append(U)
+            a1 = SimpleNamespace(elem=ElementTetP1(), basis=b1, active_tets=q["tets"], slog=S.asm.slog)
+            derived.append({"eq": SimpleNamespace(id=e.id, unknown=n, parts=e.parts), "vm": vm,
+                            "sol": fem.Solution(a1, list(S.times), Us), "comp": SimpleNamespace(ncomp=1),
+                            "ndofs": int(vm.mesh.nvertices), "nelem": vm.mesh.nelements, "axis": axis,
+                            "derived": key})
+        info["derived_infos"] = derived
+        return info
 
     def _guess_info(self, e: Eq, refine: float) -> dict:
         """A loop field before its first solve: its guess/initial value, frozen."""
@@ -1657,6 +1861,9 @@ class StudyRun:
             faces = self.project.region_faces(region, part)
             v = consistent_flux(info, info["vm"].facets(part, faces, True))
             vals[key] = (v[:, 0] if v.shape[1] == 1 else v) if v.shape[0] > 1 else (v[0, 0] if v.shape[1] == 1 else v[0])
+            if v.shape[0] > 1:
+                self._series_times[key] = list(info["sol"].times)
+                self._series_axis[key] = info.get("axis", "times")
         for k, node in enumerate(find_ops(e.parsed.residual, "integral")):
             inner, rkey = node.args
             rname = e.parsed.regions[rkey.name]
@@ -1706,6 +1913,7 @@ class StudyRun:
             vals[sym.name] = np.array(out) if len(out) > 1 else out[0]
             if len(times) > 1:
                 self._series_times[sym.name] = times
+                self._series_axis[sym.name] = grid_info.get("axis", "times")
         return e.parsed.residual.xreplace(repl), vals
 
     def _solve_alg(self, comp: list[Eq], known: dict, fields: dict, tgrid) -> dict:
@@ -1799,7 +2007,8 @@ class StudyRun:
             x = solve_once(subs_at(ti), guess)
             out[ti] = x
             guess = np.where(x != 0, x, guess)
-        axis = "modes" if any(self._series_axis.get(n) == "modes" for n in used_series) else "times"
+        axs = {self._series_axis.get(n, "times") for n in used_series}
+        axis = "modes" if "modes" in axs else "increments" if "increments" in axs else "times"
         for n in unknowns:
             self._series_times[n] = list(grid)
             self._series_axis[n] = axis
@@ -1895,6 +2104,12 @@ class StudyRun:
             return {"name": name, "status": "not_run", "detail": "an eigenproblem has no source/flux balance"}
         for info in run["pde"]:
             if info.get("axis") == "modes":
+                continue
+            if info.get("plastic"):
+                rp = info["plastic"]
+                details.append(f"{info['eq'].id}: plastic equilibrium solved by Newton to the residual tolerance in "
+                               f"{rp['increments']} increments (max {max(rp['newton_iterations'])} iterations, "
+                               f"{rp['cutbacks']} cutbacks); the elastic source/flux balance does not apply")
                 continue
             try:
                 r, d, g = _pde_balance(info, self.project)
@@ -2045,11 +2260,12 @@ class StudyRun:
                     entry["value"] = float(vv[0])  # the lowest mode
                     entry["modes"] = vv.tolist()
                 else:
-                    entry["series"] = {"times": [float(x) for x in (tt if tt is not None else run["tgrid"])],
+                    key = "increments" if getattr(self, "_series_axis", {}).get(n) == "increments" else "times"
+                    entry["series"] = {key: [float(x) for x in (tt if tt is not None else run["tgrid"])],
                                        "values": np.asarray(conv(v), dtype=float).tolist()}
             scalars[shown] = entry
         fields, blobs, sections = {}, {}, {}
-        for info in run["pde"]:
+        for info in run["pde"] + run.get("derived", []):
           n0 = info["eq"].unknown
           parts_ = ["re", "im", "abs"] if np.iscomplexobj(info["sol"].U[0]) else [None]
           for cpart in parts_:
@@ -2059,8 +2275,9 @@ class StudyRun:
             blob, rng = field_blob(info, unit, cpart)
             ax = info.get("axis", "times")
             fields[n] = {"region": q.get("region"), "unit": unit, "axis": ax,
-                         ("modes" if ax == "modes" else "times"): (list(range(1, len(info["sol"].U) + 1)) if ax == "modes"
-                                                                   else list(map(float, info["sol"].times))),
+                         (ax if ax in ("modes", "increments") else "times"):
+                             (list(range(1, len(info["sol"].U) + 1)) if ax == "modes"
+                              else list(map(float, info["sol"].times))),
                          "range": rng, "components": info["comp"].ncomp,
                          "mesh": f"study.field:{self.sid}/{n}",
                          "elements": int(info["nelem"]), "dofs": int(info["ndofs"])}
@@ -2078,6 +2295,9 @@ class StudyRun:
                "order": [e.id for comp in self.order for e in comp]}
         if getattr(self, "_coupling", None):
             res["coupling"] = self._coupling
+        pls = [{"equation": i["eq"].id, **i["plastic"]} for i in run["pde"] if i.get("plastic")]
+        if pls:
+            res["plasticity"] = pls
         if self.mixtures:
             from . import chem
 
@@ -2484,7 +2704,9 @@ def consistent_flux(info: dict, facets: np.ndarray) -> np.ndarray:
         asm.ctx.tindex = k
         v = np.zeros(ncomp)
         if len(dofs):
-            if asm.nonlinear:
+            if getattr(S, "residuals", None) is not None:
+                r = S.residuals[k]  # plasticity: the J2 internal force, not the elastic operator
+            elif asm.nonlinear:
                 asm.ctx.set_state(U, S.U[k - 1] if k else None, (t - S.times[k - 1]) if k else None)
                 r = asm.load(t)
             else:

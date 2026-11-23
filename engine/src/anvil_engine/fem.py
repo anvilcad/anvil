@@ -76,8 +76,8 @@ class Ctx:
             Us, Gs, Ds = state_symbols(state_ncomp)
             self.syms += Us + [g for row in Gs for g in row] + Ds
 
-    def set_state(self, U, U_old=None, dt=None):
-        self.U, self.U_old, self.dt = U, U_old, dt
+    def set_state(self, U, U_old=None, dt=None, U_old2=None):
+        self.U, self.U_old, self.dt, self.U_old2 = U, U_old, dt, U_old2
 
     def _state_vals(self, basis) -> list:
         nc = self.state_ncomp
@@ -87,7 +87,13 @@ class Ctx:
         if self.U_old is not None and self.dt:
             do = basis.interpolate(self.U_old)
             ov = [do.value] if nc == 1 else [do.value[i] for i in range(nc)]
-            dts = [(a - b) / self.dt for a, b in zip(val, ov)]
+            if getattr(self, "U_old2", None) is not None:
+                # BDF2: (3 U_n - 4 U_{n-1} + U_{n-2}) / (2 dt)
+                do2 = basis.interpolate(self.U_old2)
+                o2 = [do2.value] if nc == 1 else [do2.value[i] for i in range(nc)]
+                dts = [(1.5 * a - 2.0 * b + 0.5 * c) / self.dt for a, b, c in zip(val, ov, o2)]
+            else:
+                dts = [(a - b) / self.dt for a, b in zip(val, ov)]
         else:
             dts = [0.0 * v for v in val]
         return val + grd + dts
@@ -270,6 +276,7 @@ class Problem:
     guess: LF | None = None  # starting iterate of a steady nonlinear solve
     mesh_h: float | None = None  # for the "mesh size that would fit" in budget errors
     space: str = "h1"  # h1 | hcurl
+    time_scheme: str = "be"  # be (theta scheme, theta=1 by default) | bdf2
 
     @property
     def comp(self) -> Compiled:
@@ -757,7 +764,8 @@ def _steady(asm: Assembler, t: float) -> np.ndarray:
     return U
 
 
-def _newton(asm: Assembler, U: np.ndarray, t: float, U_old=None, dt=None, M=None) -> tuple[np.ndarray, list]:
+def _newton(asm: Assembler, U: np.ndarray, t: float, U_old=None, dt=None, M=None,
+            U_old2=None) -> tuple[np.ndarray, list]:
     """Newton with backtracking on ||R||. Raises with the residual history."""
     P = asm.P
     N = asm.basis.N
@@ -768,7 +776,7 @@ def _newton(asm: Assembler, U: np.ndarray, t: float, U_old=None, dt=None, M=None
     hist = []
 
     def resid(Uc):
-        asm.ctx.set_state(Uc, U_old, dt)
+        asm.ctx.set_state(Uc, U_old, dt, U_old2)
         return asm.load(t)
 
     R = resid(U)
@@ -776,7 +784,7 @@ def _newton(asm: Assembler, U: np.ndarray, t: float, U_old=None, dt=None, M=None
     for it in range(P.newton_max_iter):
         J = asm.stiffness(t)
         if M is not None and dt:
-            J = J + M / dt
+            J = J + (1.5 if U_old2 is not None else 1.0) * M / dt
         rn = float(np.linalg.norm(R[I]))
         r0 = rn if r0 is None else r0
         dU = _solve(J[I][:, I], -R[I], asm, I)
@@ -897,6 +905,10 @@ class Stepper:
         self.Us[:] = [U.copy()]
         self.solution = Solution(asm, self.times, self.Us)
         self._lu = self._I = None
+        self._A_kind = None
+        self.bdf2 = self.transient and P.time_scheme == "bdf2"
+        if self.bdf2 and P.theta != 1.0:
+            raise StudyError("time_scheme bdf2 and theta are different schemes; set one", kind="validation")
         if self.transient and not asm.nonlinear:
             self.M = asm.mass()
             self.th = P.theta
@@ -933,7 +945,9 @@ class Stepper:
             asm.ctx.set_state(prev, prev, self.dt)
             if self.M is None:
                 self.M = asm.mass()
-            U, hist = _newton(asm, self.Us[n] if len(self.Us) > n else prev, t, U_old=prev, dt=self.dt, M=self.M)
+            prev2 = self.Us[n - 2] if self.bdf2 and n >= 2 else None
+            U, hist = _newton(asm, self.Us[n] if len(self.Us) > n else prev, t, U_old=prev, dt=self.dt, M=self.M,
+                              U_old2=prev2)
             if len(asm.newton_log) >= n:  # a recomputed step replaces its Newton history
                 asm.newton_log[n - 1] = hist
             else:
@@ -944,11 +958,20 @@ class Stepper:
             else:
                 K_new, L_new = self.K, self.L_old
             th, dt = self.th, self.dt
-            A = self.M / dt + th * K_new
-            rhs = (self.M / dt - (1 - th) * self.K) @ prev - th * L_new - (1 - th) * self.L_old
+            if self.bdf2 and n >= 2:
+                # BDF2 (the first step is backward Euler: its O(dt^2) local error keeps second order)
+                kind = "bdf2"
+                A = 1.5 * self.M / dt + K_new
+                rhs = self.M @ (2.0 * prev - 0.5 * self.Us[n - 2]) / dt - L_new
+            else:
+                kind = "theta"
+                A = self.M / dt + th * K_new
+                rhs = (self.M / dt - (1 - th) * self.K) @ prev - th * L_new - (1 - th) * self.L_old
             D, xD = asm.dirichlet(t)
             Inew = np.setdiff1d(np.arange(self.N), D)
-            if self._lu is None or self.redo or self._I is None or len(Inew) != len(self._I) or np.any(Inew != self._I):
+            if (self._lu is None or self.redo or kind != self._A_kind or self._I is None or len(Inew) != len(self._I)
+                    or np.any(Inew != self._I)):
+                self._A_kind = kind
                 self._I = Inew
                 AII = A[Inew][:, Inew].tocsc()
                 self._lu = _factor(asm, AII, Inew) if AII.shape[0] else None
@@ -1229,3 +1252,240 @@ def solve_eigen(PK: Problem, PM: Problem, nmodes: int, shift: float | None = Non
         x[I] = v / (nrm if nrm > 0 else 1.0)  # mass-normalised
         out.append(x)
     return vals, out, method, ak
+
+
+# ---------------------------------------------------------------- elastoplasticity (contract section 32)
+
+@dataclass
+class PlasticSpec:
+    """Lowered material expressions (sympy, in BASE_ARGS + known-field symbols)."""
+    E: Any
+    nu: Any
+    sy: Any
+    H: Any
+    eigen: Any | None  # (3, 3) object array or None
+    increments: int = 10
+
+
+class _QP:
+    """Stands in for skfem's w where _ev only needs w.x."""
+
+    def __init__(self, x):
+        self.x = x
+
+
+def _sym(g):
+    """(3, 3, nel, nq) displacement gradient -> (nel, nq, 3, 3) small strain."""
+    g = np.moveaxis(g, (0, 1), (-2, -1))
+    return 0.5 * (g + np.swapaxes(g, -1, -2))
+
+
+def _T(a):
+    return np.moveaxis(a, (-2, -1), (0, 1))
+
+
+def solve_plastic(P: Problem, spec: PlasticSpec, prog=None) -> tuple[Solution, dict, dict]:
+    """J2 plasticity on the equation's parts. P is the equation compiled with the
+    ELASTIC stress in place of the J2 stress, so loads, tractions, Dirichlet
+    values and every other term come from the generic assembler unchanged.
+    The plastic correction c*(f_int(U) - K_el U) replaces the elastic stress
+    term: with no plastic strain and no eigenstrain it is exactly zero.
+
+    Returns (Solution over the load path, report, qp outputs per step)."""
+    from . import plasticity as PL
+
+    prog = prog or (lambda f, m: None)
+    asm = Assembler(P)
+    if asm.nonlinear or asm.dtype != np.float64 or asm.scalar:
+        raise NotSupported("plasticity on a nonlinear, complex or scalar equation")
+    if P.rigid or P.contacts:
+        raise NotSupported("plasticity with 'rigid' boundaries or contact interfaces")
+    mesh, N = P.mesh, asm.basis.N
+    tets = np.unique(np.concatenate([np.asarray(s.elements) for s in P.subs]))
+    pb = Basis(mesh, asm.elem, elements=tets, intorder=asm.intorder)
+    nel, nq = len(tets), pb.X.shape[-1]  # Basis.X: reference quadrature points (3, nq)
+    # memory (23.1): committed + trial history (9 + 1 doubles each) and ~4 tensor temporaries per point
+    hist_bytes = nel * nq * 8 * (2 * 10 + 4 * 9 + 4)
+    from . import solver as LS
+    avail = LS.budget() - LS.used()
+    if hist_bytes > avail:
+        raise StudyError(f"plastic history needs about {hist_bytes / 2**30:.2f} GiB at {nel * nq} quadrature points, "
+                         f"over the {avail / 2**30:.2f} GiB left in the memory budget; use a coarser mesh_size", "budget")
+    asm.slog.estimate = max(asm.slog.estimate, hist_bytes)
+    xq = pb.global_coordinates().value  # (3, nel, nq)
+    wq = np.asarray(pb.dx)  # quadrature weights x |J|: volume per point
+    vol = float(wq.sum())
+
+    def pvf_of(al_):
+        return float((wq * (al_ > 0)).sum()) / vol
+    W = _QP(xq)
+    ctx = asm.ctx
+
+    def qp(expr, t):
+        e = sp.sympify(expr)
+        if not e.free_symbols:
+            return np.full((nel, nq), float(e))
+        return np.broadcast_to(_ev(ctx.lam(e), W, t, None, ctx._known_vals(pb)), (nel, nq)).astype(float)
+
+    def params(t, tindex, lam_f):
+        ctx.tindex = tindex
+        E_, nu_ = qp(spec.E, t), qp(spec.nu, t)
+        lam_ = E_ * nu_ / ((1 + nu_) * (1 - 2 * nu_))
+        mu_ = E_ / (2 * (1 + nu_))
+        sy_, H_ = qp(spec.sy, t), qp(spec.H, t)
+        es = None
+        if spec.eigen is not None:
+            es = np.zeros((nel, nq, 3, 3))
+            for i in range(3):
+                for j in range(3):
+                    if sp.sympify(spec.eigen[i, j]) != 0:
+                        es[..., i, j] = qp(spec.eigen[i, j], t)
+            es = es * lam_f
+        return lam_, mu_, sy_, H_, es
+
+    def f_int(U, prm, ep, al):
+        lam_, mu_, sy_, H_, es = prm
+        eps = _sym(pb.interpolate(U).grad)
+        sig, ep_n, al_n, dg, n, q = PL.return_map(eps, ep, al, lam_, mu_, sy_, H_, es)
+        R = LinearForm(lambda v, w: np.einsum("ij...,ij...->...", np.asarray(w["s"].value), _T(_sym(v.grad)))
+                       ).assemble(pb, s=_T(sig))
+        return R, (sig, ep_n, al_n, dg, n, q)
+
+    def k_tan(prm, st):
+        lam_, mu_, sy_, H_, _ = prm
+        dg, n, q = st[3], st[4], st[5]
+
+        @BilinearForm
+        def kt(u, v, w):
+            de = _sym(u.grad)
+            return np.einsum("ij...,ij...->...",
+                             _T(PL.tangent_apply(de, lam_, mu_, H_, np.asarray(w["dg"].value),
+                                                 np.moveaxis(np.asarray(w["n"].value), (0, 1), (-2, -1)),
+                                                 np.asarray(w["q"].value))), _T(_sym(v.grad)))
+        return kt.assemble(pb, dg=dg, n=_T(n), q=q)
+
+    def k_el(prm):
+        lam_, mu_, _, _, _ = prm
+        z = np.zeros((nel, nq))
+        return k_tan(prm, (None, None, None, z, np.zeros((nel, nq, 3, 3)), np.ones((nel, nq))))
+
+    # load path: a transient driver's time grid, else a proportional ramp
+    drivers = [kf for kf in P.known if len(kf.times) > 1]
+    if drivers:
+        path = [(float(t), k, 1.0) for k, t in enumerate(drivers[0].times)]
+    elif asm.time_dep and P.t_end and P.steps:
+        # loads that depend on t (e.g. load then unload) follow the study's time grid
+        drivers = [True]
+        path = [(k * P.t_end / P.steps, k, 1.0) for k in range(P.steps + 1)]
+    else:
+        n_inc = max(1, int(spec.increments))
+        path = [(0.0, 0, (k + 1) / n_inc) for k in range(n_inc)]
+    ep = np.zeros((nel, nq, 3, 3))
+    al = np.zeros((nel, nq))
+    U = np.zeros(N)
+    times, Us, outs = [], [], {"plastic_strain": [], "von_mises": []}
+    residuals = []  # converged total residual per recorded state: reactions for flux()
+    report = {"increments": 0, "newton_iterations": [], "cutbacks": 0, "plastic_volume_fraction": [],
+              "path": "driver" if drivers else "ramp"}
+    c = None
+    tol = P.newton_tol
+    state_prev = (0.0, 0, 0.0)  # (t, tindex, load factor) of the last converged state
+
+    def newton(U0, t, k, lam_f, ep_, al_):
+        nonlocal c
+        prm = params(t, k, lam_f)  # also sets ctx.tindex for the generic stiffness/load below
+        Kel = k_el(prm)
+        Kg = asm.stiffness(t)
+        if c is None:
+            # the generic operator holds the elastic stress term as c*K_el (c = +-1 by how the equation
+            # was written); the swap is R_gen + c*(f_int - K_el U)
+            r = np.random.default_rng(0).standard_normal(N)
+            c = 1.0 if float(r @ (Kg @ r)) * float(r @ (Kel @ r)) > 0 else -1.0
+        L = lam_f * asm.load(t)
+        D, xD = asm.dirichlet(t)
+        xD = lam_f * xD
+        I = np.setdiff1d(np.arange(N), D)
+        U = U0.copy()
+        hist = []
+        for it in range(P.newton_max_iter):
+            Fi, st = f_int(U, prm, ep_, al_)
+            R = Kg @ U + L + c * (Fi - Kel @ U)
+            rn = float(np.linalg.norm(R[I]))
+            # scale: the whole internal force (reactions included) or the load; at equilibrium the
+            # free-dof part of f_int cancels to roundoff and cannot serve as the reference
+            ref = max(float(np.linalg.norm(Fi)), float(np.linalg.norm(L)), 1e-300)
+            done = np.allclose(U[D], xD, rtol=0, atol=1e-14 * max(1.0, float(np.abs(xD).max()) if len(xD) else 1.0))
+            hist.append(rn / ref)
+            if done and rn <= max(tol, 1e-10) * ref and it > 0:
+                st = st + (R,)
+                return U, st, hist, True
+            J = Kg + c * (k_tan(prm, st) - Kel)
+            dU = np.zeros(N)
+            dU[D] = xD - U[D]
+            rhs = -R[I] - J[I][:, D] @ dU[D]
+            try:
+                dU[I] = _solve(J[I][:, I].tocsr(), rhs, asm, I)
+            except StudyError:
+                raise
+            except Exception:
+                return U, st, hist, False
+            if not np.all(np.isfinite(dU)):
+                return U, st, hist, False
+            U = U + dU
+            if len(hist) > 3 and hist[-1] > 1e3 * min(hist):
+                return U, st, hist, False
+        return U, st, hist, False
+
+    def rayleigh(U_a, U_b, prm, st):
+        d = U_b - U_a
+        ke = float(d @ (k_el(prm) @ d))
+        return float(d @ (k_tan(prm, st) @ d)) / ke if ke > 0 else 1.0
+
+    total = len(path)
+    for kk, (t, k, lam_f) in enumerate(path):
+        t0, k0, f0 = state_prev
+        sub = [(t, k, lam_f)]
+        halvings = 0
+        while sub:
+            tt, kt_, ff = sub[0]
+            Un, st, hist, ok = newton(U, tt, kt_, ff, ep, al)
+            if ok:
+                ratio = rayleigh(U, Un, params(tt, kt_, ff), st) if report["increments"] else 1.0
+                U, ep, al = Un, st[1], st[2]
+                report["newton_iterations"].append(len(hist))
+                report["increments"] += 1
+                state_prev = (tt, kt_, ff)
+                t0, k0, f0 = state_prev
+                sub.pop(0)
+                report["_last_ratio"] = ratio
+                continue
+            if halvings >= 5 or drivers:
+                # a driver step cannot be split (its known field exists only at grid times)
+                pvf = pvf_of(al)
+                rat = report.get("_last_ratio", 1.0)
+                if not drivers and pvf > 0.3 and rat < 0.05:
+                    raise StudyError(f"load limit reached at about {100 * f0:.1f}% of the applied load (collapse "
+                                     f"mechanism): the plastic zone covers {100 * pvf:.0f}% of the volume and the "
+                                     f"tangent stiffness fell to {100 * rat:.1f}% of elastic; Newton history "
+                                     f"{[round(h, 6) for h in hist]}", "solver")
+                raise StudyError(f"plasticity: Newton did not converge at {'t = %.4g s' % tt if drivers else 'load %.1f%%' % (100 * ff)}"
+                                 f" after {halvings} cutbacks; history {[round(h, 6) for h in hist]}", "solver")
+            halvings += 1
+            report["cutbacks"] += 1
+            mid = 0.5 * (f0 + ff)
+            sub.insert(0, (tt, kt_, mid))
+        # converged at this path point: record
+        times.append(t if drivers else lam_f)
+        Us.append(U.copy())
+        residuals.append(st[6])
+        sig = st[0]
+        outs["plastic_strain"].append(al.copy())
+        outs["von_mises"].append(PL.von_mises(sig))
+        report["plastic_volume_fraction"].append(pvf_of(al))
+        prog(0.1 + 0.8 * (kk + 1) / total, f"plasticity {'step' if drivers else 'increment'} {kk + 1}/{total}: "
+                                           f"{report['newton_iterations'][-1]} Newton iterations")
+    report.pop("_last_ratio", None)
+    report["sign"] = c
+    S = Solution(asm, times, Us)
+    S.residuals = residuals
+    return S, report, {"basis": pb, "tets": tets, **outs}

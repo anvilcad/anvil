@@ -299,6 +299,12 @@ class Lowerer:
             if not (b.is_known and ex.is_known):
                 raise NotSupported(f"nonlinear in {self.unknown!r}: {e}")
             return LF.known(_arr(b.const[()] ** ex.const[()]))
+        if isinstance(e, (sp.Min, sp.Max)):
+            # LatticeOps, not sp.Function: min/max of known expressions (e.g. a load path in t)
+            args = [self._lower(a) for a in e.args]
+            if not all(a.is_known for a in args):
+                raise NotSupported(f"{type(e).__name__.lower()}() of the unknown {self.unknown!r} (nonlinear): {e}")
+            return LF.known(_arr(e.func(*[a.const[()] for a in args])))
         if isinstance(e, sp.Function):
             name = type(e).__name__
             m = getattr(self, f"op_{name}", None)
