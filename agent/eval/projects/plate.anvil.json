@@ -1,0 +1,50 @@
+{
+  "contract_version": 0,
+  "name": "plate",
+  "parameters": {
+    "w": "100 mm",
+    "d": "100 mm",
+    "h": "10 mm"
+  },
+  "parts": [
+    {
+      "id": "plate",
+      "material": "al-6061-t6",
+      "features": [
+        {
+          "op": "sketch",
+          "id": "s1",
+          "plane": "XY",
+          "shapes": [
+            {
+              "type": "rect",
+              "w": "w",
+              "h": "d"
+            }
+          ]
+        },
+        {
+          "op": "extrude",
+          "id": "e1",
+          "sketch": "s1",
+          "distance": "h"
+        }
+      ]
+    }
+  ],
+  "regions": {
+    "plate.bottom": {
+      "part": "plate",
+      "select": "faces_of:e1.bottom"
+    },
+    "plate.top": {
+      "part": "plate",
+      "select": "faces_of:e1.top"
+    },
+    "plate.sides": {
+      "part": "plate",
+      "select": "faces_of:e1.side"
+    }
+  },
+  "studies": []
+}

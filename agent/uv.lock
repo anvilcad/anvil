@@ -12,6 +12,7 @@ name = "anvil-agent"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "pint" },
     { name = "websockets" },
 ]
 
@@ -28,6 +29,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11,<3" },
+    { name = "pint", specifier = ">=0.24" },
     { name = "pint", marker = "extra == 'dev'", specifier = ">=0.24" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0,<10" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0,<8" },

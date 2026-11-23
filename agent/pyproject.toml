@@ -12,6 +12,8 @@ license = { text = "MIT" }
 authors = [{ name = "Bogdan Stamenovic" }]
 dependencies = [
   "websockets>=14",
+  # Unit conversion for `anvil eval` scoring; pure Python.
+  "pint>=0.24",
 ]
 
 [project.optional-dependencies]

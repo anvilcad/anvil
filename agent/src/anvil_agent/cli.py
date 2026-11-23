@@ -155,6 +155,13 @@ def _build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--transcript")
     rp.add_argument("--study", help="study id to propose substitutes/model changes for")
 
+    ep = sub.add_parser("eval", parents=leaf,
+                        help="run the ask eval suite blind against private engines and score it")
+    ep.add_argument("--only", nargs="*", metavar="ID", help="run only these case ids")
+    ep.add_argument("--jobs", type=int, default=3, help="cases in parallel (one engine each)")
+    ep.add_argument("--model", default=None)
+    ep.add_argument("--out", help="report directory (default agent/eval/reports)")
+
     dp = sub.add_parser("desktop", parents=leaf,
                         help="start engine + agent service if needed, run the app, stop them after")
     dp.add_argument("--vd", default=None, metavar="NAME",
@@ -247,6 +254,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_research(args.question, url=args.url, model=args.model,
                             max_turns=args.max_turns, transcript=args.transcript,
                             study=args.study, json_out=args.json, log=log)
+    if args.group == "eval":
+        from .evaluate import run_eval
+
+        return run_eval(only=args.only, jobs=args.jobs, model=args.model, out_dir=args.out,
+                        json_out=args.json, log=log)
     if args.group == "desktop":
         from .desktop import DesktopError, run as run_desktop
 

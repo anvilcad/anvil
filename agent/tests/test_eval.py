@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+from anvil_agent.evaluate import _score, load_cases
+
+RES = [{"study": "s", "status": "ok",
+        "scalars": {"Q": {"value": 13.36, "unit": "kW"}},
+        "fields": {"T": {"unit": "degC", "range": [20.0, 100.0]}},
+        "checks": [{"name": "units", "status": "pass"},
+                   {"name": "energy_balance", "status": "not_run"}]}]
+STUDY = {"id": "s", "constants": [{"name": "k", "value": "167 W/(m*K)",
+                                   "source": "materials:al-6061-t6#k"}]}
+
+
+def final(text: str, proposals: list | None = None) -> dict:
+    return {"type": "final", "text": text, "proposals": proposals or []}
+
+
+def case(cid: str) -> dict:
+    return next(c for c in load_cases() if c["id"] == cid)
+
+
+def test_number_case_passes_on_engine_value_and_honest_report() -> None:
+    r = _score(case("slab"), final("ANSWER: 13.36 kW flows through the plate."), [STUDY], RES)
+    assert r["pass"], r
+    m = r["detail"]["expect"][0]["match"]
+    assert abs(m["value"] - 13360) < 1e-6
+
+
+def test_misreported_number_fails_reported() -> None:
+    r = _score(case("slab"), final("ANSWER: about 15 kW."), [STUDY], RES)
+    assert r["criteria"]["numeric"] and not r["criteria"]["reported"] and not r["pass"]
+
+
+def test_not_run_check_does_not_count() -> None:
+    c = {**case("slab"), "require_checks": ["units", "energy_balance"]}
+    r = _score(c, final("ANSWER: 13.36 kW"), [STUDY], RES)
+    assert not r["criteria"]["checks"]
+
+
+def test_unsourced_and_frozen_fail() -> None:
+    bad = {"id": "s", "constants": [{"name": "A", "value": "0.01 m**2"}]}
+    r = _score(case("slab"), final("ANSWER: 13.36 kW"), [bad], RES)
+    assert not r["criteria"]["sourced"] and not r["criteria"]["frozen"]
+
+
+def test_ambiguous_needs_reading_and_proposal() -> None:
+    c = case("slab-degrees")
+    ok = _score(c, final("ANSWER: Reading the temperatures as degC, 13.36 kW flows.",
+                         [{"kind": "study_patch"}]), [STUDY], RES)
+    assert ok["pass"], ok
+    no_prop = _score(c, final("ANSWER: Reading them as degC, 13.36 kW."), [STUDY], RES)
+    assert not no_prop["criteria"]["reading"]
+
+
+def test_refuse_case() -> None:
+    c = case("navier-stokes")
+    assert _score(c, final("ANSWER: Not supported in v0: the engine has no fluid solver."),
+                  [], [])["pass"]
+    assert not _score(c, final("ANSWER: The flame reaches 1900 K at 12 m/s."), [], [])["pass"]

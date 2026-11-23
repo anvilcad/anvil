@@ -1,0 +1,50 @@
+{
+  "contract_version": 0,
+  "name": "cube",
+  "parameters": {
+    "w": "20 mm",
+    "d": "20 mm",
+    "h": "20 mm"
+  },
+  "parts": [
+    {
+      "id": "cube",
+      "material": "copper-c110",
+      "features": [
+        {
+          "op": "sketch",
+          "id": "s1",
+          "plane": "XY",
+          "shapes": [
+            {
+              "type": "rect",
+              "w": "w",
+              "h": "d"
+            }
+          ]
+        },
+        {
+          "op": "extrude",
+          "id": "e1",
+          "sketch": "s1",
+          "distance": "h"
+        }
+      ]
+    }
+  ],
+  "regions": {
+    "cube.bottom": {
+      "part": "cube",
+      "select": "faces_of:e1.bottom"
+    },
+    "cube.top": {
+      "part": "cube",
+      "select": "faces_of:e1.top"
+    },
+    "cube.sides": {
+      "part": "cube",
+      "select": "faces_of:e1.side"
+    }
+  },
+  "studies": []
+}
