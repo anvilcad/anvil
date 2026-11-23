@@ -562,6 +562,36 @@ surface finish, k by temperature).
   (researched or user-entered), otherwise the newest `seed` row. The
   resolved symbol's source records `@row_id`.
 
+## 18. Edges, revolve axes, boolean tools, cross-part measure (CR-10, 2026-11-23)
+
+**Edges.**
+- `geometry.tessellate` adds `edge_ids: [one int per edge segment]`, which
+  indexes into the part's edge list in the order the segments are emitted.
+- `geometry.pick_edge {part, edge_index}` →
+  `{part, edge_index, ref, curve: "line|circle|other", length, faces: [faceRefA, faceRefB], line?: {origin, dir}, circle?: {center, normal, radius}}`.
+- **Stable edge ref**: `edge:<faceRefA>&<faceRefB>`, with the two refs sorted.
+  - If the two faces share more than one edge, append `[k]` in a
+    deterministic order: by edge midpoint, x then y then z.
+  - A seam edge, with only one face, is `edge:<faceRef>#seam`.
+  - An edge ref survives a rebuild exactly as long as both faces do, the
+    same rule as face refs.
+  - Edge refs are accepted in `fillet`/`chamfer` `edges: [...]`.
+
+**Revolve axis.** It may also be `"<sketch id>.line[k]"`, a line shape of
+that sketch, which then becomes construction geometry and leaves the
+profile. It may also be an edge ref. Both keep the axis parametric.
+
+**Boolean tools.** A part used as a boolean tool reports
+`consumed_by: "<part>#<feature id>"` in `geometry.tessellate` and in
+`project.get` per part. The UI ghosts or hides it. The tool part keeps its
+own history and stays editable; editing it rebuilds the target.
+
+**Cross-part measure.**
+`geometry.measure {a: {part, face?|edge?}, b: {part, face?|edge?}}` →
+`{distance, points: [pa, pb], angle?}`. `distance` is the minimum distance
+and `points` are the two closest points. `angle` is between plane normals or
+line directions, when defined. Single-part measures are unchanged.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -583,3 +613,4 @@ surface finish, k by temperature).
 - v0 r16 (2026-11-23): part.set_material listed (already implemented).
 - v0 r17 (2026-11-23): section 17, condition-dependent material rows: all_rows, no silent choice, explicit @row_id.
 - v0 r18 (2026-11-23): section 17 default-row fallback aligned with the engine (newest non-seed, then newest seed), condition match first.
+- v0 r19 (2026-11-23): section 18, edges with stable refs, revolve about sketch lines/edges, boolean consumed_by, cross-part measure (CR-10, app builder).
