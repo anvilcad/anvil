@@ -359,6 +359,31 @@ a study; `anvil study patch ID FILE` applies one after the user accepts.
   or boundary condition uses an empty region **fails `study.validate`** with
   the region named. A boundary condition must never silently vanish.
 
+## 13. Reply shapes (pinned from the engine, 2026-11-23)
+
+| Method | Reply |
+|---|---|
+| `project.get` / `project.new` / `project.open` | `{document, path: str\|null, stale_studies: [id], revision: int}`; `document.studies` is a list of ids |
+| `project.save {path?}` | `{path}` |
+| `param.set` | `{ok: true, stale_studies}` |
+| `feature.add/update/delete`, `part.add/delete` | `{id}` |
+| `region.list` | `{regions: [{name, part, select, faces: [int], error?}]}` |
+| `region.set` | `{name, faces}` |
+| `study.list` | `{studies: [{id, question, stale, has_result, status}]}` |
+| `study.get {id}` | `{study}` |
+| `study.result {id}` | section 5 document plus `stale`, `warnings`, `solve_seconds`; `fields[q]` also has `components, elements, dofs, viz` |
+| `study.delete` | `{id, deleted: true}`; refused while that study is solving |
+| `materials.search` | `{results: [{id, kind, name, properties\|source}]}` |
+
+**Persistence.** Every mutating call autosaves document, studies, results and
+field blobs to `$ANVIL_DATA/session/session.json`; the engine restores it on
+start unless `--project` is given. The user's own `*.anvil.json` is written
+only by `project.save`.
+
+**Sketch profiles in tessellate** come after the solid's faces;
+`geometry.pick` on one returns `sketch: true`. Pulling one profile consumes
+only that profile.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -371,3 +396,4 @@ a study; `anvil study patch ID FILE` applies one after the user accepts.
 - v0 r7 (2026-11-23): study.delete (CR-ba-1).
 - v0 r8 (2026-11-23): unconsumed sketch profiles tessellated and pullable (CR-7).
 - v0 r9 (2026-11-23): flux sign/unit convention; engine restores state across restarts.
+- v0 r10 (2026-11-23): section 13, reply shapes pinned from the engine; persistence; sketch profile details.
