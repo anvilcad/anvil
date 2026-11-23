@@ -178,6 +178,7 @@ runs checks, and returns results the UI draws generically.
 | `geometry.pick {part, face_index}` | what the user clicked, plus region names it belongs to |
 | `geometry.measure {...}` | distances, areas, volumes, mass |
 | `study.put {study}` / `study.list` / `study.get {id}` | study documents |
+| `study.delete {id}` | remove a study and its results from the project |
 | `study.validate {id}` | units, symbol resolution, scope; no solving |
 | `study.solve {id}` | solve; streams `study.progress` notifications |
 | `study.result {id}` | results document |
@@ -350,3 +351,4 @@ a study; `anvil study patch ID FILE` applies one after the user accepts.
 - v0 r4 (2026-11-23): section 10 pinned semantics (solve replies at start, validate shape, project params in resolution, region on any equation, check words, materials.put id); section 11 agent service on 7879.
 - v0 r5 (2026-11-23): result field times are seconds.
 - v0 r6 (2026-11-23): section 12, engine extensions adopted; empty regions fail validation.
+- v0 r7 (2026-11-23): study.delete (CR-ba-1).
