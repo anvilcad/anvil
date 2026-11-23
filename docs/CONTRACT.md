@@ -1045,21 +1045,29 @@ hardening.
   driver's time grid, carrying history; `at` only selects which steps are
   output. Unloading is elastic, so cooling after heating leaves residual
   stress.
+- **Load path, loads that depend on `t`:** with no transient field, loads
+  or boundary values that depend on `t` follow the study's time grid. This
+  is how loading then unloading is expressed.
+- **Cutback on a time grid:** a step on a driver's or the study's time grid
+  cannot be cut back (the driving field exists only at its own steps). A
+  failure there is kind `solver` and names the time.
 - **Method:** radial return at quadrature points, consistent tangent, a
   global Newton iteration per increment, P2 tetrahedra.
 - **Cutback:** when an increment's Newton fails, that increment is halved,
   up to 5 times, before giving up.
-- **Limit load:** if the cutbacks bottom out while the plastic volume
-  fraction rises and the stiffness collapses, the error (kind `solver`)
-  says "load limit reached at about X% of the applied load (collapse
-  mechanism)" instead of a generic non-convergence.
+- **Limit load:** on a proportional ramp, if the cutbacks bottom out while
+  the plastic volume fraction rises and the stiffness collapses, the error
+  (kind `solver`) says "load limit reached at about X% of the applied load
+  (collapse mechanism)" instead of a generic non-convergence.
 - **Results** gain `"plasticity": {increments, newton_iterations (per
   increment), cutbacks, plastic_volume_fraction, limit_load_fraction
   (when reached)}`.
 - **Memory:** the 23.1 estimate includes the history at quadrature points:
-  plastic strain tensor plus equivalent plastic strain, 7 doubles per
-  point. It counts the committed state and one trial copy; history is
-  overwritten each step, not kept per step.
+  the full 3x3 plastic strain tensor plus the equivalent plastic strain,
+  10 doubles per point per copy, and the stress temporaries. It counts the
+  committed state and one trial copy; history is overwritten each step,
+  not kept per step. (Storing the symmetric 6 components is a later
+  optimisation.)
 - **Limitations (not in v0):**
   - kinematic hardening: no Bauschinger effect, so cyclic loading is
     approximate;
@@ -1067,6 +1075,18 @@ hardening.
   - rate dependence and creep (relevant for hot copper);
   - temperature-dependent E (yield may depend on T, E may not);
   - contact.
+
+## 33. Time schemes (2026-11-23)
+
+`"solver": {"time_scheme": "bdf2" | "be"}`.
+- **Default `bdf2`:** second order; the first step is backward Euler.
+  Measured on three references: the error drops 4.0–4.5x per halving of
+  dt, against 2x for `be`, at the same cost per step.
+- A study that sets only `"theta"` asks for the theta scheme (`be` family;
+  `theta: 0.5` is Crank–Nicolson). Setting `time_scheme: "bdf2"` together
+  with `theta != 1` is a validation error.
+- Applies to linear and nonlinear transient equations and to transient
+  Picard loops.
 
 ## Change log
 
@@ -1115,3 +1135,4 @@ hardening.
 - v0 r42 (2026-11-23): section 31, user mechanisms cannot shadow bundled names; added_by comes from the connection.
 - v0 r43 (2026-11-23): section 25: transient Picard loops (within-step iteration) and their coupling keys; replaces r34.
 - v0 r44 (2026-11-23): section 32: elastoplasticity (J2, isotropic hardening) as a constitutive block, with cutback, limit-load report and history in the memory estimate (CR-22).
+- v0 r45 (2026-11-23): section 32: t-dependent load path, no cutback on a time grid, limit-load message on ramps, history 10 doubles; section 33: bdf2 is the default time scheme.
