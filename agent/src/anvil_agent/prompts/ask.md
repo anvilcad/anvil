@@ -148,6 +148,16 @@ reduce to something that answers a different question.
   error of kind `budget` (section 23.1) names a mesh_size that would fit:
   use it if that still resolves the physics, otherwise report that the
   question needs more memory than this machine allows.
+- **Check the domain, not only the mesh.** A truncated outer boundary is an
+  approximation too. In curl/H(curl) studies, imposing a "uniform field"
+  with n x A on a tight air box fixes the FLUX through the box, not the
+  field at the wall (14% too high in the engine's eddy test); a tight box
+  around a coil reads low (5% at 80 mm on the solenoid example). Keep the
+  outer box several radii from what you measure. If the box is a project
+  parameter you may not change it: say in the first line that the box
+  biases the answer, by how much you expect and in which direction, and
+  propose `param.set` to a larger box so the user can check. The same
+  applies to any far-field boundary.
 - **Every assumed value carries its plausible range** (section 21):
   `{"name": "h_flame", "value": "150 W/(m**2*K)", "range": ["35 W/(m**2*K)",
   "300 W/(m**2*K)"], "source": "assumed: ..."}`; a study parameter that needs a
