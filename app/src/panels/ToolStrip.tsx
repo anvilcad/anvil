@@ -31,6 +31,7 @@ export function ToolStrip() {
   return (
     <nav className="toolstrip" aria-label="Tools">
       <ToolButton icon="select" label="Select and push/pull" hint="drag a flat face" active={tool === 'select'} onClick={() => setTool('select')} />
+      <ToolButton icon="move" label="Move or rotate the active part" hint="M" active={tool === 'move'} onClick={() => setTool(tool === 'move' ? 'select' : 'move')} />
       <div className="toolstrip-anchor">
         <ToolButton icon="sketch" label={facePlane ? `Sketch on ${facePlane.ref}` : 'Sketch on a plane'} hint="S" onClick={onSketch} />
         {planeMenu && (

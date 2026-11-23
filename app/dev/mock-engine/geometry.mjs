@@ -4,7 +4,14 @@
 // Overlapping prisms are drawn overlapping (no booleans). The real kernel is
 // build123d/OCP in engine/.
 
-import { length, ExprError } from './units.mjs';
+import { length, evaluate, ExprError } from './units.mjs';
+
+function angleOf(expr, params) {
+  const r = evaluate(expr, params);
+  if (r.L !== 0) throw new ExprError(`"${expr}" is not an angle`);
+  // bare numbers are degrees (engine default); deg/rad units already converted to radians
+  return /deg|rad/.test(String(expr)) ? r.v : (r.v * Math.PI) / 180;
+}
 
 const CIRCLE_SEGS = 48;
 export class GeomError extends Error { constructor(msg, kind = 'geometry') { super(msg); this.kind = kind; } }
@@ -235,6 +242,22 @@ export function rebuild(part, params, upto) {
             pr.h += d;
           }
         } else throw new GeomError('extrude needs `sketch` or `on`', 'validation');
+      } else if (feat.op === 'transform') {
+        // rotate first, then translate (same order as the engine's op_transform)
+        const move = (fr) => {
+          let { origin, x, n } = fr;
+          if (feat.rotate) {
+            const ax = v.norm((feat.rotate.axis ?? [0, 0, 1]).map(Number));
+            const o = (feat.rotate.origin ?? ['0 m', '0 m', '0 m']).map((q) => length(q, params));
+            const a = angleOf(feat.rotate.angle, params);
+            const rot = (p) => { const c = Math.cos(a), sn = Math.sin(a); return v.add(v.add(v.mul(p, c), v.mul(v.cross(ax, p), sn)), v.mul(ax, v.dot(ax, p) * (1 - c))); };
+            origin = v.add(rot(v.sub(origin, o)), o); x = rot(x); n = rot(n);
+          }
+          if (feat.translate) origin = v.add(origin, feat.translate.map((q) => length(q, params)));
+          return { origin, x, n };
+        };
+        for (const pr of prisms) pr.frame = move(pr.frame);
+        for (const sk of sketches.values()) sk.frame = move(sk.frame);
       } else {
         throw new GeomError(`mock: feature op "${feat.op}" not supported`, 'not_supported');
       }

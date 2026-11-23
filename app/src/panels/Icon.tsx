@@ -25,6 +25,7 @@ const paths: Record<string, string> = {
   deform: 'M3 14c3-6 5-6 7-2s4 4 7-2M3 7h14',
   details: 'M4 5h12M4 10h12M4 15h7',
   redo: 'M13 6l3 3-3 3M16 9H8a4 4 0 0 0 0 8h3',
+  move: 'M10 2v16M2 10h16M10 2l-2.5 2.5M10 2l2.5 2.5M10 18l-2.5-2.5M10 18l2.5-2.5M2 10l2.5-2.5M2 10l2.5 2.5M18 10l-2.5-2.5M18 10l-2.5 2.5',
   rollback: 'M3 10h14M7 6l-4 4 4 4',
 };
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {

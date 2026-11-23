@@ -5,7 +5,9 @@ import { EngineClient, RpcError } from '../rpc/client';
 import type { Frame, Pick, Project, Result, Study, StudySummary, Tessellation, UiCommand, Vec3 } from '../rpc/types';
 import { base64ToArrayBuffer, parseFieldBlob, type FieldBlob } from '../lib/fieldBlob';
 
-export type Tool = 'select' | 'rect' | 'circle' | 'line';
+export type Tool = 'select' | 'rect' | 'circle' | 'line' | 'move';
+/** Live preview of a transform being dragged (mm / degrees), applied to one part's display. */
+export interface TransformPreview { part: string; translate: Vec3; rotate?: { axis: Vec3; origin: Vec3; angle: number } }
 export interface FaceRef { part: string; face_index: number }
 /** Sketch shapes in the plane's 2D frame, in millimetres (UI units). */
 export type SketchShape =
@@ -54,6 +56,7 @@ interface State {
   timeIndex: number;
   probes: Probe[];
   resultsDrawer: boolean;
+  transformPreview: TransformPreview | null;
   history: { entries: { revision: number; label: string; source?: string }[]; cursor: number } | null;
   revision: number | null;
   savedRevision: number | null;
@@ -73,7 +76,7 @@ const initial: State = {
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, activeStudy: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, toasts: [], ask: [],
-  probes: [], resultsDrawer: false, askDrawer: false, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
+  probes: [], resultsDrawer: false, askDrawer: false, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
 export const useStore = create<State>(() => initial);
@@ -523,4 +526,30 @@ export async function saveProject(as = false): Promise<boolean> {
     toast(`Saved ${String(r?.path ?? path).split('/').pop()}`);
     return true;
   } catch (e) { fail(e, 'save'); return false; }
+}
+
+// ---------- transform (move/rotate gizmo) ----------
+const fmtMm = (x: number) => `${Number(x.toFixed(3))} mm`;
+/**
+ * Commit a gizmo drag as a transform feature. A plain move right after a plain
+ * move on the same part folds into that feature instead of adding a new one.
+ */
+export async function commitTransform(part: string, t: { translate?: Vec3; rotate?: { axis: Vec3; origin: Vec3; angle: number } }) {
+  const p = get().project?.parts.find((q) => q.id === part);
+  const last = p?.features[p.features.length - 1];
+  const scrubbed = !!get().scrub[part];
+  try {
+    if (t.translate && !t.rotate && !scrubbed && last?.op === 'transform' && !last.rotate && Array.isArray(last.translate)) {
+      const prev = (last.translate as string[]).map((v) => Number(String(v).replace(/\s*mm$/, '')));
+      if (prev.every(Number.isFinite) && (last.translate as string[]).every((v) => /^-?[\d.e+-]+\s*mm$/.test(String(v)))) {
+        await rpc('feature.update', { part, id: last.id, patch: { translate: prev.map((x, i) => fmtMm(x + t.translate![i])) } });
+        return;
+      }
+    }
+    const feature: Record<string, unknown> = { op: 'transform' };
+    if (t.rotate) feature.rotate = { axis: t.rotate.axis, origin: t.rotate.origin.map(fmtMm), angle: `${Number(t.rotate.angle.toFixed(4))} deg` };
+    if (t.translate) feature.translate = t.translate.map(fmtMm);
+    await addFeature(part, feature);
+  } catch (e) { fail(e, 'transform'); }
+  finally { set({ transformPreview: null }); }
 }

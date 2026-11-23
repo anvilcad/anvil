@@ -15,6 +15,8 @@ export function App() {
   const sketch = useStore((s) => s.sketch);
   const selection = useStore((s) => s.selection);
   const toasts = useStore((s) => s.toasts);
+  const tool = useStore((s) => s.tool);
+  const activePart = useStore((s) => s.activePart);
   const drawer = useStore((s) => s.resultsDrawer && !!s.result);
   const askDrawer = useStore((s) => s.askDrawer && s.ask.length > 0);
   return (
@@ -28,8 +30,9 @@ export function App() {
       <div className={`conn conn-${status}`} title={client?.url}>
         <span className="conn-dot" />{status === 'open' ? 'Engine connected' : status === 'connecting' ? 'Connecting to engine…' : `Engine offline · retrying ${client?.url ?? ''}`}
       </div>
+      {!sketch && tool === 'move' && <div className="mode-pill">Moving {activePart ?? 'nothing'}<span>Drag an arrow to move, a ring to rotate. Shift: fine steps, Alt: no snapping. Double-click an arrow or ring to type a value.</span></div>}
       {sketch && <div className="mode-pill">Sketching on {sketch.plane}<span>Enter to finish, Esc to cancel</span></div>}
-      {!sketch && selection?.pick && (
+      {!sketch && tool !== 'move' && selection?.pick && (
         <div className="pick-info">
           <span className="pick-ref">{selection.pick.ref}</span>
           <span>{selection.pick.surface}</span>
@@ -81,6 +84,7 @@ function useKeys() {
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); void (e.shiftKey ? redo() : undo()); return; }
       if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); void redo(); return; }
+      if (e.key === 'm') useStore.setState({ tool: s.tool === 'move' ? 'select' : 'move' });
       if (e.key === 'f') fitAll();
       else if (e.key === 'Escape') useStore.setState({ selection: null, highlights: [] });
       else if (e.key === 's') {

@@ -7,6 +7,7 @@ import type { Vec3 } from '../rpc/types';
 import { PartView } from './PartView';
 import { SketchLayer } from './SketchLayer';
 import { ResultView } from './ResultView';
+import { TransformGizmo } from './TransformGizmo';
 import { palette } from '../theme';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1); // CAD convention: Z up
@@ -38,6 +39,8 @@ function Scene() {
   const fields = useStore((s) => s.fields);
   const activeField = useStore((s) => s.activeField);
   const showResult = useStore((s) => s.showResult);
+  const tool = useStore((s) => s.tool);
+  const activePart = useStore((s) => s.activePart);
   const field = showResult && activeField ? fields[activeField] : null;
   // the field's region is a part id or a region name; that part is drawn as the heatmap instead
   const fieldPart = field ? (project?.parts.some((p) => p.id === field.info.region) ? field.info.region : project?.regions[field.info.region]?.part) : null;
@@ -52,6 +55,7 @@ function Scene() {
       {Object.values(meshes).map((t) => <PartView key={t.part} tess={t} ghost={!!field && t.part === fieldPart} />)}
       {field && <ResultView field={field} failed={failed} />}
       <SketchLayer />
+      {tool === 'move' && activePart && meshes[activePart] && !field && <TransformGizmo part={activePart} />}
     </>
   );
 }

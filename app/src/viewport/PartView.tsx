@@ -30,10 +30,22 @@ export function PartView({ tess, ghost }: Props) {
   const highlights = useStore((s) => s.highlights);
   const part = tess.part;
   const clip = useClipPlanes();
+  const tp = useStore((s) => (s.transformPreview?.part === tess.part ? s.transformPreview : null));
+  const previewMatrix = useMemo(() => {
+    if (!tp) return null;
+    const m = new THREE.Matrix4();
+    if (tp.rotate) {
+      const o = new THREE.Vector3(...tp.rotate.origin);
+      m.makeTranslation(o.x, o.y, o.z).multiply(new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(...tp.rotate.axis).normalize(), THREE.MathUtils.degToRad(tp.rotate.angle))).multiply(new THREE.Matrix4().makeTranslation(-o.x, -o.y, -o.z));
+    }
+    return new THREE.Matrix4().makeTranslation(...tp.translate).multiply(m);
+  }, [tp]);
   const areas = useMemo(() => faceAreas(tess), [tess]);
   // Coplanar faces tie in the raycast (a sketch profile lying on the face it
   // was drawn on). Prefer the smallest one, so the inner region wins.
   const faceOf = (e: ThreeEvent<PointerEvent | MouseEvent>) => {
+    // the move gizmo sits inside the part; when the ray also hits a handle, the handle wins
+    if (e.intersections.some((h) => h.object.userData?.gizmo)) return null;
     // r3f keeps one intersection per object, so re-cast against this mesh to see every coplanar hit
     const hits = new THREE.Raycaster(e.ray.origin, e.ray.direction).intersectObject(e.object, false).filter((h) => h.faceIndex != null && !isClipped(clip, h.point));
     if (!hits.length) return e.faceIndex == null ? null : tess.face_ids[e.faceIndex] ?? null;
@@ -51,7 +63,7 @@ export function PartView({ tess, ghost }: Props) {
   const selFace = selection?.part === part ? selection.face_index : null;
 
   return (
-    <group>
+    <group matrixAutoUpdate={!previewMatrix} matrix={previewMatrix ?? undefined} key={previewMatrix ? 'preview' : 'live'}>
       <mesh
         geometry={geom}
         onPointerMove={(e) => {

@@ -214,8 +214,14 @@ function summary(f: Feature): string {
   if (f.op === 'sketch') { const s = (f.shapes as any[]) ?? []; return `${s.length} ${s.length === 1 ? 'shape' : 'shapes'} on ${f.plane}`; }
   const k = SUMMARY_ORDER.find((x) => f[x] !== undefined);
   if (!k) return '';
-  const v = f[k];
-  return Array.isArray(v) ? `${k} ${v.join(', ')}` : f.op === 'extrude' ? String(v) : `${k} ${v}`;
+  const v = f[k] as any;
+  if (Array.isArray(v)) return `${k} ${v.join(', ')}`;
+  if (v && typeof v === 'object') {
+    // rotate {axis, origin, angle}: name the axis when it is a principal one
+    const ax = Array.isArray(v.axis) ? (['x', 'y', 'z'][v.axis.findIndex((c: number) => Math.abs(c) === 1)] ?? v.axis.join(',')) : '';
+    return `${k} ${v.angle ?? ''}${ax ? ` about ${ax}` : ''}`.trim();
+  }
+  return f.op === 'extrude' ? String(v) : `${k} ${v}`;
 }
 
 export function InlineEdit({ value, onCommit, ariaLabel }: { value: string; onCommit: (v: string) => Promise<boolean> | void; ariaLabel: string }) {
