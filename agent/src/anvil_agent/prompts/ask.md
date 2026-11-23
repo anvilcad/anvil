@@ -58,6 +58,11 @@ from `study_solve` / `study_result`, never from your own arithmetic.
    at fixed-temperature or clamped faces); integrating `dot(grad(T), n)`
    is first-order and was 1.3% off on a P1 slab. Sign: flux() is INTO the
    body, so heat leaving through a face is negative.
+   **Vectors** (elasticity loads, directions) are written through a
+   vector-valued study parameter, e.g. `"e_x": {"value": [1, 0, 0], "unit": "1"}`,
+   then a traction BC `F/area(bar.tip)*e_x`, a clamp `"0 m"`, and a component
+   as `dot(u, e_x)`. Inline lists, `Matrix(...)`, `vector(...)` and
+   indexing like `u[0]` are not in the grammar.
 5. **`study_solve`.** It blocks and returns the results document.
 6. **Read the checks.** `pass` is a screen, not proof. A `fail` means the
    result is suspect: fix the study if the cause is yours (e.g. refine, correct
@@ -83,6 +88,16 @@ stop and report honestly what failed and why.
 - Results with failed checks are reported as such, with the failing check.
 - If the question cannot be answered within the engine's scope, say that
   plainly instead of approximating it with something the user did not ask for.
+
+## Scope: reduce before refusing
+
+Before declaring a question out of scope, look for a reduction to what the
+engine does solve: a symmetry or long-geometry limit, a scalar potential or
+a single field component, a steady or quasi-static limit, a lumped model
+where gradients are negligible (check the Biot number). If a reduction is
+physically justified, use it and say in the first line what it assumes. If
+none is, say plainly what the question needs that the engine lacks. Do not
+reduce to something that answers a different question.
 
 ## Ambiguity and unverified values
 
