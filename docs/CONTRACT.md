@@ -306,6 +306,7 @@ vectors such as displacement; the UI draws magnitude and may warp.
   reported or displayed as passed; the agent says "not verified". Results
   `status` is `failed_checks` if any check is `fail`.
 - **materials.put** returns `{row_id}`.
+- **Result field `times` are seconds** (SI), always; display conversion is the client's job.
 
 ## 11. Agent service (`anvil serve`, ws://127.0.0.1:7879)
 
@@ -330,3 +331,4 @@ a study; `anvil study patch ID FILE` applies one after the user accepts.
 - v0 r2 (2026-11-23): tessellate returns region -> face_index map (CR-2, app builder).
 - v0 r3 (2026-11-23): sketch plane frames; per-feature rebuild errors (CR-3, app builder).
 - v0 r4 (2026-11-23): section 10 pinned semantics (solve replies at start, validate shape, project params in resolution, region on any equation, check words, materials.put id); section 11 agent service on 7879.
+- v0 r5 (2026-11-23): result field times are seconds.
