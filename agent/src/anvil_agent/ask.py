@@ -213,11 +213,14 @@ def _preflight(url: str | None, project: str | None) -> dict[str, Any]:
         doc = (c.call("project.get") or {}).get("document") or {}
         ann = _optional(c, "annotations.list") or {}
         reqs = _optional(c, "requirements.list")
+        locks = _optional(c, "locks.list")
     if isinstance(reqs, dict):
-        reqs = reqs.get("requirements") or reqs.get("items") or []
+        reqs = reqs.get("requirements") or []
+    if isinstance(locks, dict):
+        locks = locks.get("locks") or []
     return {"annotations": ann.get("items") or [], "has_snapshot": bool(ann.get("snapshot")),
             "requirements": reqs or doc.get("requirements") or [],
-            "locks": doc.get("locks") or []}
+            "locks": locks or doc.get("locks") or []}
 
 
 def _context(ctx: dict[str, Any], snapshot: bool) -> str:

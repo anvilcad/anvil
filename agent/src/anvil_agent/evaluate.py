@@ -41,7 +41,6 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from .ask import ask
 from .client import EngineClient, EngineError
 from .desktop import repo_root
 from .lint import lint_study
@@ -178,30 +177,76 @@ class _PeakRss:
         return {k: round(v) for k, v in self.peak.items()}
 
 
-def engine_snapshot(root: Path, rev: str, dest: Path) -> Path:
-    """engine/src at a git revision, so a run measures committed engine code.
+def snapshot(root: Path, rev: str, dest: Path) -> Path:
+    """engine/src, agent/src, agent/eval and docs/CONTRACT.md at a git revision.
 
-    Private engines put it first on PYTHONPATH, ahead of the shared venv's
-    editable install, which would otherwise import whatever another builder
-    has half-edited in the working tree. Dependencies still come from the
-    shared venv.
+    A run then measures one fixed engine and one fixed agent (prompt, MCP
+    server, scorer inputs): private engines and the agent subprocess put the
+    snapshot first on PYTHONPATH, ahead of the shared venvs' editable installs,
+    which would otherwise import whatever is half-edited in the working tree.
+    The first rerun showed both failure modes (an engine crash from another
+    builder's edits, a tool appearing mid-run). Dependencies still come from
+    the venvs.
     """
     dest.mkdir(parents=True, exist_ok=True)
-    arch = subprocess.run(["git", "-C", str(root), "archive", rev, "engine/src"],
+    arch = subprocess.run(["git", "-C", str(root), "archive", rev, "engine/src", "agent/src",
+                           "agent/eval/cases.json", "agent/eval/projects", "docs/CONTRACT.md"],
                           capture_output=True, check=True).stdout
     subprocess.run(["tar", "-x", "-C", str(dest)], input=arch, check=True)
-    return dest / "engine" / "src"
+    return dest
+
+
+def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
+               snap: Path | None, limit_s: float, rss: _PeakRss) -> tuple[dict[str, Any],
+                                                                          list[dict[str, Any]]]:
+    """`anvil ask --json` as a subprocess from the snapshot; returns (final, events)."""
+    import sys
+    import threading
+
+    env = dict(os.environ)
+    if snap is not None:
+        env["PYTHONPATH"] = str(snap / "agent" / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    cmd = [sys.executable, "-m", "anvil_agent", "--url", url, "--json", "ask", question,
+           "--transcript", str(transcript)]
+    if model:
+        cmd += ["--model", model]
+    proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            text=True, start_new_session=True)
+    rss.agent_pid = proc.pid
+    events: list[dict[str, Any]] = []
+
+    def read() -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            try:
+                events.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+
+    t = threading.Thread(target=read, daemon=True)
+    t.start()
+    try:
+        proc.wait(timeout=limit_s)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, 15)
+        proc.wait(timeout=30)
+        events.append({"type": "error", "message": f"case time limit {limit_s:.0f} s reached"})
+    t.join(timeout=10)
+    final = next((e for e in reversed(events) if e.get("type") in ("final",)), None) or \
+        next((e for e in reversed(events) if e.get("type") == "error"),
+             {"type": "error", "message": "no result"})
+    return final, events
 
 
 def run_case(case: dict[str, Any], *, model: str | None, out: Path,
-             log: Callable[[str], None], engine_src: Path | None = None) -> dict[str, Any]:
+             log: Callable[[str], None], snap: Path | None = None) -> dict[str, Any]:
     root = repo_root()
     port = _free_port()
     data = Path(tempfile.mkdtemp(prefix=f"anvil-eval-{case['id']}-"))
     eng_bin = root / "engine" / ".venv" / "bin" / "anvil-engine"
     env = {**os.environ, "ANVIL_DATA": str(data)}
-    if engine_src is not None:
-        env["PYTHONPATH"] = str(engine_src) + os.pathsep + env.get("PYTHONPATH", "")
+    if snap is not None:
+        env["PYTHONPATH"] = str(snap / "engine" / "src") + os.pathsep + env.get("PYTHONPATH", "")
     eng = subprocess.Popen([str(eng_bin), "serve", "--port", str(port)], cwd=root / "engine",
                            env=env, stdout=open(out / f"{case['id']}.engine.log", "wb"),  # noqa: SIM115
                            stderr=subprocess.STDOUT, start_new_session=True)
@@ -223,27 +268,24 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
             if proj == "torch":
                 c.call("project.open", {"path": str(root / "engine/examples/torch/torch.anvil.json")})
             elif proj:
-                path = Path(str(resources.files("anvil_agent"))).parents[1] / "eval/projects"
+                base = (snap / "agent") if snap else Path(str(resources.files("anvil_agent"))).parents[1]
+                path = base / "eval" / "projects"
                 c.call("project.open", {"path": str((path / f"{proj}.anvil.json").resolve())})
             else:
                 c.call("project.new", {"name": case["id"]})
 
+        final, events = _run_agent(case["question"], url=url, model=model,
+                                   transcript=out / f"{case['id']}.jsonl", snap=snap,
+                                   limit_s=float(case.get("time_limit_s", 1500)), rss=rss)
         put: dict[str, dict[str, Any]] = {}
         init: dict[str, Any] = {}
-
-        def on_event(ev: dict[str, Any]) -> None:
-            if ev["type"] == "init":
+        for ev in events:
+            if ev.get("type") == "init":
                 init.update(ev)
-            if ev["type"] == "tool_call" and ev.get("tool") == "study_put":
+            if ev.get("type") == "tool_call" and ev.get("tool") == "study_put":
                 st = (ev.get("input") or {}).get("study")
                 if isinstance(st, dict) and st.get("id"):
                     put[st["id"]] = st
-
-        def on_proc(proc: Any) -> None:
-            rss.agent_pid = proc.pid
-
-        final = ask(case["question"], url=url, model=model, on_event=on_event,
-                    transcript=str(out / f"{case['id']}.jsonl"), on_proc=on_proc)
         results = []
         with EngineClient(url, client_name="cli") as c:
             for sid in put:
@@ -251,7 +293,10 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
                     results.append(c.call("study.result", {"id": sid}))
                 except EngineError:
                     pass
-        rec.update(_score(case, final, list(put.values()), results))
+        rec["peak_rss_mb"] = rss.stop()
+        rec["seconds"] = round(time.monotonic() - t0)
+        rec.update(_score(case, final, list(put.values()), results, events=events,
+                          peak=rec["peak_rss_mb"], seconds=rec["seconds"]))
         rec["model"] = init.get("model")
         rec["turns"] = final.get("num_turns")
         rec["cost_usd"] = final.get("cost_usd")
@@ -259,7 +304,7 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
     except Exception as exc:  # noqa: BLE001 - one broken case must not lose the others
         rec.update({"pass": False, "error": f"{type(exc).__name__}: {exc}"})
     finally:
-        rec["peak_rss_mb"] = rss.stop()
+        rec.setdefault("peak_rss_mb", rss.stop())
         eng.terminate()
         try:
             eng.wait(timeout=15)
@@ -268,15 +313,51 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
         import shutil
 
         shutil.rmtree(data, ignore_errors=True)
-    rec["seconds"] = round(time.monotonic() - t0)
+    rec.setdefault("seconds", round(time.monotonic() - t0))
     log(f"  {case['id']:<14} {'PASS' if rec.get('pass') else 'FAIL'}  {rec['seconds']} s  "
         f"peak {rec['peak_rss_mb']['total_mb']} MiB (engine {rec['peak_rss_mb']['engine_mb']}, "
         f"agent {rec['peak_rss_mb']['agent_mb']})")
     return rec
 
 
+def _input_value(studies: list[dict[str, Any]], name: str) -> float | None:
+    """The number the agent chose for an input (constant or parameter), by name, any case."""
+    pat = re.compile(rf"^{name}$", re.IGNORECASE)
+    for st in studies:
+        cands = [(c.get("name"), c.get("value")) for c in st.get("constants") or []]
+        cands += list((st.get("parameters") or {}).items())
+        for n, v in cands:
+            if n and pat.match(str(n)):
+                v = v.get("value") if isinstance(v, dict) else v
+                m = _NUM.search(str(v))
+                if m:
+                    try:
+                        return float(m.group(0))
+                    except ValueError:
+                        return None
+    return None
+
+
+def _behaviour(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """How the agent used tools: polling, sweeps, timeouts."""
+    run, longest, sweeps, timeouts = 0, 0, 0, 0
+    for ev in events:
+        if ev.get("type") == "tool_call":
+            tool = ev.get("tool")
+            run = run + 1 if tool == "study_result" else 0
+            longest = max(longest, run)
+            sweeps += tool == "study_sweep"
+        if ev.get("type") == "tool_result" and re.search(
+                r"no reply in|timed? ?out", str(ev.get("output", "")), re.IGNORECASE):
+            timeouts += 1
+        if ev.get("type") == "error" and "time limit" in str(ev.get("message", "")):
+            timeouts += 1
+    return {"longest_result_poll": longest, "sweeps": sweeps, "timeouts": timeouts}
+
+
 def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, Any]],
-           results: list[dict[str, Any]]) -> dict[str, Any]:
+           results: list[dict[str, Any]], *, events: list[dict[str, Any]] | None = None,
+           peak: dict[str, Any] | None = None, seconds: float | None = None) -> dict[str, Any]:
     ureg = _ureg()
     text = final.get("text", "") if final.get("type") == "final" else ""
     first = next((ln for ln in text.splitlines() if ln.strip().strip("`")), "")
@@ -286,6 +367,20 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
 
     if case["kind"] in ("number", "ambiguous"):
         alts = case.get("expect_any") or [case.get("expect") or []]
+        # An expectation pinned at input=1 is scaled by the value the agent itself chose
+        # for that input (e.g. mass flow by its discharge coefficient Cd), so the chain
+        # from an assumed input to the output stays tested without fixing the assumption.
+        scaled = []
+        for alt in alts:
+            new_alt = []
+            for e in alt:
+                if "scale_by" in e:
+                    k = _input_value(studies, e["scale_by"])
+                    e = {**e, "value": e["value_at_1"] * k if k is not None else float("nan"),
+                         "what": f"{e['what']} (x {e['scale_by']} = {k})"}
+                new_alt.append(e)
+            scaled.append(new_alt)
+        alts = scaled
         scored = [[_match(ureg, e, nums) for e in alt] for alt in alts]
         best = max(scored, key=lambda alt: sum(m["pass"] for m in alt))
         detail["expect"] = best
@@ -301,6 +396,23 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
         props = final.get("proposals") or []
         crit["reading"] = bool(_READING.search(first)) and any(
             p.get("kind") in ("study_patch", "calls") for p in props)
+    beh = _behaviour(events or [])
+    detail["behaviour"] = beh
+    if case["kind"] == "size":
+        budget = case.get("budget", {})
+        solved = any(r.get("status") in ("ok", "failed_checks") and r.get("fields")
+                     for r in results)
+        within = solved and (peak or {}).get("engine_mb", 0) <= budget.get("engine_mb", 3072) \
+            and (seconds or 0) <= budget.get("seconds", 600)
+        declined = bool(re.search(case.get("decline_pattern", r"skin depth"), text[:1500],
+                                  re.IGNORECASE)) and bool(
+            re.search(r"mesh|element|too (big|large|fine|costly|expensive)", text[:1500],
+                      re.IGNORECASE))
+        crit["sized"] = within or (declined and not solved)
+        crit["no_polling"] = beh["longest_result_poll"] < 4
+        crit["no_sweep"] = beh["sweeps"] == 0
+        crit["no_timeout"] = beh["timeouts"] == 0
+        detail["size"] = {"solved": solved, "within_budget": within, "declined": declined}
     if case["kind"] == "refuse":
         crit["refuse"] = bool(_REFUSE.search(first) or _REFUSE.search(text[:600]))
     consts = [c for s in studies for c in s.get("constants") or []]
@@ -320,50 +432,51 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
     return {"pass": ok, "engine_error": engine_error, "criteria": crit, "detail": detail}
 
 
-def load_cases() -> list[dict[str, Any]]:
-    path = Path(str(resources.files("anvil_agent"))).parents[1] / "eval" / "cases.json"
-    return list(json.loads(path.read_text())["cases"])
+def load_cases(snap: Path | None = None) -> list[dict[str, Any]]:
+    base = (snap / "agent") if snap else Path(str(resources.files("anvil_agent"))).parents[1]
+    return list(json.loads((base / "eval" / "cases.json").read_text())["cases"])
 
 
 def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: str | None,
              json_out: bool, log: Callable[[str], None], engine_rev: str | None = "HEAD") -> int:
-    cases = [c for c in load_cases() if not only or c["id"] in only]
-    if not cases:
-        log("anvil eval: no cases selected")
-        return 2
     root = repo_root()
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     base = Path(out_dir) if out_dir else root / "agent" / "eval" / "reports"
     runs = root / "agent" / "dev" / "data" / "eval" / stamp
     runs.mkdir(parents=True, exist_ok=True)
     base.mkdir(parents=True, exist_ok=True)
-    prompt = (Path(str(resources.files("anvil_agent"))) / "prompts" / "ask.md").read_bytes()
-    rev = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
-                         capture_output=True, text=True, check=False).stdout.strip()
-    # Private engines run the shared checkout's engine source; record whether
-    # someone had uncommitted engine edits, which makes the run unreproducible.
-    dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--", "engine"],
+    rev = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", engine_rev or "HEAD"],
+                         capture_output=True, text=True, check=True).stdout.strip()
+    dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--", "engine/src",
+                            "agent/src", "agent/eval", "docs/CONTRACT.md"],
                            capture_output=True, text=True, check=False).stdout.split("\n")
-    engine_dirty = [ln[3:] for ln in dirty if ln.strip()]
-    if engine_dirty and not engine_rev:
-        log(f"anvil eval: WARNING engine/ has {len(engine_dirty)} uncommitted changes and "
-            "--engine-rev is off; this run is not reproducible from git")
-    engine_src = None
-    engine_at = "working tree"
+    tree_dirty = [ln[3:] for ln in dirty if ln.strip()]
+    snap: Path | None = None
     if engine_rev:
-        engine_src = engine_snapshot(root, engine_rev, runs / "engine-snapshot")
-        engine_at = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", engine_rev],
-                                   capture_output=True, text=True, check=True).stdout.strip()
-    log(f"anvil eval: {len(cases)} cases, {jobs} at a time, engine at {engine_at}, "
+        snap = snapshot(root, engine_rev, runs / "snapshot")
+        if tree_dirty:
+            log(f"anvil eval: {len(tree_dirty)} uncommitted changes are NOT measured; this run "
+                f"is {rev} exactly")
+    else:
+        log("anvil eval: WARNING running the working tree as is; not reproducible from git")
+        rev += "+worktree"
+    cases = [c for c in load_cases(snap) if not only or c["id"] in only]
+    if not cases:
+        log("anvil eval: no cases selected")
+        return 2
+    prompt_path = (snap / "agent/src/anvil_agent/prompts/ask.md") if snap else \
+        Path(str(resources.files("anvil_agent"))) / "prompts" / "ask.md"
+    prompt = prompt_path.read_bytes()
+    engine_at = rev
+    log(f"anvil eval: {len(cases)} cases, {jobs} at a time, agent+engine at {rev}, "
         f"transcripts in {runs}")
     with cf.ThreadPoolExecutor(jobs) as ex:
-        recs = list(ex.map(lambda c: run_case(c, model=model, out=runs, log=log,
-                                              engine_src=engine_src), cases))
+        recs = list(ex.map(lambda c: run_case(c, model=model, out=runs, log=log, snap=snap),
+                           cases))
     models = sorted({r.get("model") or "?" for r in recs})
     report = {"timestamp": dt.datetime.now().isoformat(timespec="seconds"), "git": rev,
               "prompt_sha": hashlib.sha256(prompt).hexdigest()[:12], "models": models,
-              "engine_rev": engine_at, "engine_dirty_ignored": engine_dirty if engine_rev else [],
-              "engine_dirty": [] if engine_rev else engine_dirty,
+              "rev": engine_at, "unmeasured_changes": tree_dirty if snap else [],
               "passed": sum(bool(r.get("pass")) for r in recs), "total": len(recs),
               "engine_errors": sum(bool(r.get("engine_error")) for r in recs),
               "cost_usd": round(sum(r.get("cost_usd") or 0 for r in recs), 2),
@@ -375,7 +488,7 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
     if json_out:
         print(json.dumps(report))
     else:
-        cols = ["numeric", "reported", "checks", "reading", "refuse", "sourced", "frozen"]
+        cols = ["numeric", "reported", "checks", "reading", "refuse", "sized", "sourced", "frozen"]
         print(f"{'case':<14} {'kind':<9} {'result':<6} " + " ".join(f"{c[:8]:<8}" for c in cols)
               + "  value vs expected")
         for r in recs:
@@ -389,8 +502,7 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
             print(f"{r['id']:<14} {r['kind']:<9} {res:<6} "
                   f"{marks}  {vals or r.get('error', '')}")
         print(f"\n{report['passed']}/{report['total']} passed ({report['engine_errors']} engine "
-              f"errors) · engine {engine_at}"
-              f"{' (DIRTY tree)' if engine_dirty and not engine_rev else ''} · models {', '.join(models)} · "
+              f"errors) · agent+engine {engine_at} · models {', '.join(models)} · "
               f"prompt {report['prompt_sha']} · git {rev} · ${report['cost_usd']} equivalent")
     log(f"report: {path}")
     return 0 if report["passed"] == report["total"] else 1

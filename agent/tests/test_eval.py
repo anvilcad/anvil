@@ -78,3 +78,33 @@ def test_engine_crash_is_classified_apart() -> None:
     r = _score(case("slab"), final("ANSWER: No result; the engine crashes with an internal error."),
                [STUDY], [])
     assert not r["pass"] and r["engine_error"]
+
+
+def test_scale_by_uses_the_agents_own_input() -> None:
+    c = {"id": "x", "kind": "number", "expect": [
+        {"what": "flow", "value_at_1": 10.0, "unit": "mg/s", "rel_tol": 0.01, "scale_by": "c_?d"}]}
+    st = {"id": "s", "constants": [{"name": "Cd", "value": "0.8", "source": "assumed"}]}
+    res = [{"study": "s", "scalars": {"m": {"value": 8.0, "unit": "mg/s"}}, "checks": []}]
+    r = _score(c, final("ANSWER: 8.0 mg/s"), [st], res)
+    assert r["criteria"]["numeric"], r["detail"]
+    st["constants"][0]["value"] = "1.0"
+    assert not _score(c, final("ANSWER: 8.0 mg/s"), [st], res)["criteria"]["numeric"]
+
+
+def test_size_case() -> None:
+    c = case("induction")
+    poll = [{"type": "tool_call", "tool": "study_result"}] * 5
+    bad = _score(c, final("ANSWER: here is the field"), [], [], events=poll,
+                 peak={"engine_mb": 2600}, seconds=1400)
+    assert not bad["pass"] and not bad["criteria"]["no_polling"]
+    decl = _score(c, final("ANSWER: At 100 kHz the skin depth is 0.4 mm; resolving it needs about "
+                           "2 million elements, too big for this machine. Instead: ..."),
+                  [], [], events=[], peak={"engine_mb": 300}, seconds=60)
+    assert decl["pass"], decl
+    ok_res = [{"study": "s", "status": "ok", "fields": {"H": {}}, "checks": []}]
+    solved = _score(c, final("ANSWER: 3.1 W"), [], ok_res, events=[],
+                    peak={"engine_mb": 900}, seconds=200)
+    assert solved["criteria"]["sized"]
+    over = _score(c, final("ANSWER: 3.1 W"), [], ok_res, events=[],
+                  peak={"engine_mb": 5000}, seconds=200)
+    assert not over["criteria"]["sized"]

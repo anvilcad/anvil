@@ -61,6 +61,8 @@ def build_params(method: Method, ns: argparse.Namespace) -> dict[str, Any]:
     params: dict[str, Any] = {}
     for a in method.args:
         val = getattr(ns, a.name, None)
+        if val is None and a.kind == "bool" and a.required:
+            val = False  # a required bool is sent explicitly: absent flag means false
         if val is None:
             continue
         if a.kind == "json":
@@ -171,9 +173,10 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="cases in parallel, one engine each (default 1: team memory rule)")
     ep.add_argument("--model", default=None)
     ep.add_argument("--out", help="report directory (default agent/eval/reports)")
-    ep.add_argument("--engine-rev", default="HEAD",
-                    help="run private engines on engine/src at this git revision (default HEAD); "
-                         "'' for the working tree as is")
+    ep.add_argument("--rev", "--engine-rev", dest="engine_rev", default="HEAD",
+                    help="measure the agent, engine, prompt and cases at this git revision "
+                         "(default HEAD; uncommitted changes are not measured); '' for the "
+                         "working tree as is")
 
     dp = sub.add_parser("desktop", parents=leaf,
                         help="start engine + agent service if needed, run the app, stop them after")

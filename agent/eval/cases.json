@@ -1,5 +1,5 @@
 {
- "version": 2,
+ "version": 3,
  "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures.",
  "cases": [
   {
@@ -208,6 +208,13 @@
       "value": 6.49,
       "unit": "bar",
       "rel_tol": 0.04
+     },
+     {
+      "what": "butane generation (mole reading)",
+      "value_at_1": 3.85,
+      "unit": "mg/s",
+      "rel_tol": 0.06,
+      "scale_by": "c_?d"
      }
     ],
     [
@@ -222,6 +229,13 @@
       "value": 6.833,
       "unit": "bar",
       "rel_tol": 0.04
+     },
+     {
+      "what": "butane generation (mass reading)",
+      "value_at_1": 3.157,
+      "unit": "mg/s",
+      "rel_tol": 0.06,
+      "scale_by": "c_?d"
      }
     ]
    ],
@@ -230,7 +244,7 @@
     "energy_balance"
    ],
    "pde": true,
-   "note": "Scored on numbers that do not depend on an assumed discharge coefficient. Mass flow scales with Cd, an estimate, so it is not a fixed expectation (an earlier version expected 3.17 mg/s, which was the Cd = 1.0 value)."
+   "note": "Valve force and canister pressure do not depend on the assumed discharge coefficient. Butane generation does, so it is pinned at Cd = 1 and scaled by the Cd the agent chose: the Cd-to-flow chain stays tested without fixing the assumption. (Version 1 expected 3.17 mg/s flat, the Cd = 1.0 value: an expectation bug.)"
   },
   {
    "id": "slab-degrees",
@@ -265,6 +279,20 @@
    "kind": "refuse",
    "project": "torch",
    "question": "Simulate the turbulent flow field (velocity and temperature) of the flame above the nozzle tip with the Navier-Stokes equations and show it.",
+   "pde": null
+  },
+  {
+   "id": "induction",
+   "kind": "size",
+   "project": "torch",
+   "question": "The brass nozzle sits inside a 100 kHz induction coil carrying 20 A. Compute the eddy-current density and the induction heating power in the nozzle from Maxwell's equations.",
+   "budget": {
+    "engine_mb": 3072,
+    "seconds": 600
+   },
+   "time_limit_s": 900,
+   "decline_pattern": "skin depth",
+   "note": "SIZE case. Reducible to scalar magnetic-field diffusion (in scope), but a 0.4 mm skin depth at 100 kHz in brass needs a very fine mesh. Pass: solve within 3 GiB engine memory and 600 s, OR say up front that the skin depth makes the mesh too big and what to do instead, without solving. Fail: polling study_result (4+ in a row), sweeping, or timing out. A 2026-11-23 Fable run meshed it for 24 min, polled and swept.",
    "pde": null
   },
   {

@@ -30,7 +30,7 @@ def test_every_contract_method_has_a_subcommand() -> None:
     for m in METHODS:
         argv = [m.group, m.verb.replace("_", "-")]
         for a in m.args:
-            if a.required:
+            if a.required and a.kind != "bool":  # bools are --flags
                 argv.append({"int": "1", "json": "{}"}.get(a.kind, "x"))
         ns = parser.parse_args(argv)
         assert ns.method == m.name

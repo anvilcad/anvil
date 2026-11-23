@@ -339,6 +339,16 @@ class Engine:
         self.annotations = {"items": [], "snapshot": None}
         return {"ok": True}
 
+    async def locks_list(self, p: dict[str, Any]) -> Any:
+        return {"locks": self.project.get("locks") or []}
+
+    async def locks_set(self, p: dict[str, Any]) -> Any:
+        locks = [lk for lk in self.project.get("locks") or [] if lk["target"] != p["target"]]
+        if p.get("locked"):
+            locks.append({"target": p["target"], "by": "user"})
+        self.project["locks"] = locks
+        return {"locks": locks}
+
     async def requirements_list(self, p: dict[str, Any]) -> Any:
         return {"requirements": self.project.get("requirements") or []}
 

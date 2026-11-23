@@ -51,3 +51,16 @@ def test_context_states_drawing_requirements_and_locks() -> None:
     assert "view_snapshot" not in _context(ctx, snapshot=False)
     assert _context({"annotations": [], "has_snapshot": False, "requirements": [],
                      "locks": []}, snapshot=True) == ""
+
+
+def test_preflight_reads_locks_and_requirements(engine_url: str, torch_project) -> None:  # type: ignore[no-untyped-def]
+    from anvil_agent.ask import _preflight
+    from anvil_agent.client import EngineClient
+
+    with EngineClient(engine_url) as c:
+        c.call("project.open", {"path": str(torch_project.resolve())})
+        c.call("locks.set", {"target": "param:nozzle_d", "locked": True})
+    ctx = _preflight(engine_url, None)
+    assert ctx["locks"] == [{"target": "param:nozzle_d", "by": "user"}]
+    with EngineClient(engine_url) as c:
+        c.call("locks.set", {"target": "param:nozzle_d", "locked": False})
