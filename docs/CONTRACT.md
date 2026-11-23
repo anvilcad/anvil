@@ -558,8 +558,9 @@ surface finish, k by temperature).
 - A study selects a row explicitly with a constant sourced as
   `materials:<id>#<prop>@<row_id>`.
 - The default row is the one whose conditions best match the study's
-  stated conditions, if it has any; otherwise the oldest `seed` row,
-  otherwise the oldest row.
+  stated conditions, if it has any; otherwise the newest non-`seed` row
+  (researched or user-entered), otherwise the newest `seed` row. The
+  resolved symbol's source records `@row_id`.
 
 ## Change log
 
@@ -581,3 +582,4 @@ surface finish, k by temperature).
 - v0 r15 (2026-11-23): section 16: multi-part domains and interfaces, sequential coupling, Newton for nonlinear terms, definitions, rigid, mean(), mixture/reactor chemistry (CR-9).
 - v0 r16 (2026-11-23): part.set_material listed (already implemented).
 - v0 r17 (2026-11-23): section 17, condition-dependent material rows: all_rows, no silent choice, explicit @row_id.
+- v0 r18 (2026-11-23): section 17 default-row fallback aligned with the engine (newest non-seed, then newest seed), condition match first.
