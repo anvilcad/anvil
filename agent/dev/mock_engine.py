@@ -61,7 +61,7 @@ SEED = [
 ]
 
 
-def open_db(path: Path) -> sqlite3.Connection:
+def open_db(path: Path, seed: bool = True) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
@@ -69,7 +69,7 @@ def open_db(path: Path) -> sqlite3.Connection:
         id integer primary key, material_id text not null, kind text, property text not null,
         value real not null, unit text not null, conditions text default '{}',
         source text not null, added_by text not null, added_at real)""")
-    if db.execute("select count(*) from properties").fetchone()[0] == 0:
+    if seed and db.execute("select count(*) from properties").fetchone()[0] == 0:
         for mid, kind, prop, val, unit, cond in SEED:
             db.execute("insert into properties(material_id,kind,property,value,unit,conditions,"
                        "source,added_by,added_at) values(?,?,?,?,?,?,?,?,?)",
@@ -147,8 +147,8 @@ def dims_of(e: sympy.Expr, table: dict[str, pint.Quantity]) -> pint.Quantity:
 # ---------------------------------------------------------------- engine
 
 class Engine:
-    def __init__(self, data_dir: Path) -> None:
-        self.db = open_db(data_dir / "materials.db")
+    def __init__(self, data_dir: Path, seed: bool = True) -> None:
+        self.db = open_db(data_dir / "materials.db", seed)
         self.project: dict[str, Any] = {"contract_version": 0, "name": "untitled",
                                         "parameters": {}, "parts": [], "regions": {},
                                         "studies": []}
@@ -282,7 +282,7 @@ class Engine:
             raise RpcError(f"record missing {missing}", "validation")
         try:
             unit_q(r["unit"])
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise RpcError(f"unit {r['unit']!r} does not parse: {exc}", "validation") from exc
         cur = self.db.execute(
             "insert into properties(material_id,kind,property,value,unit,conditions,source,"
@@ -607,8 +607,8 @@ async def handler(engine: Engine, ws: ServerConnection) -> None:
         engine.clients.discard(ws)
 
 
-async def amain(port: int, data: Path) -> None:
-    engine = Engine(data)
+async def amain(port: int, data: Path, seed: bool = True) -> None:
+    engine = Engine(data, seed)
     async with serve(lambda ws: handler(engine, ws), "127.0.0.1", port, max_size=None):
         print(f"mock engine on ws://127.0.0.1:{port} (data {data})", flush=True)
         await asyncio.Future()
@@ -619,5 +619,6 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=7878)
     ap.add_argument("--data", default=os.environ.get("ANVIL_DATA",
                                                      str(Path(__file__).parent / "data")))
+    ap.add_argument("--no-seed", action="store_true", help="start with an empty materials DB")
     a = ap.parse_args()
-    asyncio.run(amain(a.port, Path(a.data)))
+    asyncio.run(amain(a.port, Path(a.data), not a.no_seed))

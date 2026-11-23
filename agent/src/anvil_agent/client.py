@@ -57,7 +57,8 @@ class EngineClient:
             return
         try:
             # Field blobs come back base64 in one message; the default 1 MiB cap is too small.
-            self._ws = connect(self.url, max_size=512 * 1024 * 1024, open_timeout=5)
+            # websockets >= 17 wants connect() entered as a context manager.
+            self._ws = connect(self.url, max_size=512 * 1024 * 1024, open_timeout=5).__enter__()
         except (OSError, WebSocketException, TimeoutError) as exc:
             raise EngineError(
                 f"cannot reach the engine at {self.url}: {exc}", kind="transport"
@@ -65,7 +66,7 @@ class EngineClient:
 
     def close(self) -> None:
         if self._ws is not None:
-            self._ws.close()
+            self._ws.__exit__(None, None, None)
             self._ws = None
 
     def _recv(self, timeout: float | None) -> dict[str, Any]:

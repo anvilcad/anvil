@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+
+from anvil_agent.ask import SourceAudit
+from anvil_agent.mcp_server import tool_list
+from anvil_agent.methods import METHODS
+
+
+def test_tool_names_are_claude_safe() -> None:
+    tools = tool_list()
+    assert len(tools) == len(METHODS)
+    for t in tools:
+        assert re.fullmatch(r"[A-Za-z0-9_-]{1,64}", t["name"])
+        assert t["inputSchema"]["type"] == "object"
+
+
+def test_stdio_session(engine_url: str) -> None:
+    msgs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+         "params": {"protocolVersion": "2025-06-18"}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+         "params": {"name": "materials_get", "arguments": {"id": "butane"}}},
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+         "params": {"name": "study_validate", "arguments": {"id": "missing"}}},
+        {"jsonrpc": "2.0", "id": 5, "method": "nope"},
+    ]
+    p = subprocess.run([sys.executable, "-m", "anvil_agent", "--url", engine_url, "mcp"],
+                       input="".join(json.dumps(m) + "\n" for m in msgs),
+                       capture_output=True, text=True, timeout=60, check=False)
+    replies = {r["id"]: r for r in map(json.loads, p.stdout.splitlines())}
+    assert set(replies) == {1, 2, 3, 4, 5}
+    assert replies[1]["result"]["protocolVersion"] == "2025-06-18"
+    assert len(replies[2]["result"]["tools"]) == len(METHODS)
+    ok = replies[3]["result"]
+    assert not ok["isError"] and "lhv" in ok["content"][0]["text"]
+    bad = replies[4]["result"]
+    assert bad["isError"] and "validation" in bad["content"][0]["text"]
+    assert replies[5]["error"]["code"] == -32601
+
+
+def test_source_audit_flags_unfetched_citation() -> None:
+    a = SourceAudit()
+    a.see({"type": "tool_call", "id": "f", "tool": "WebFetch",
+           "input": {"url": "https://www.example.org/table"}})
+    for i, url in (("1", "https://example.org/table/"), ("2", "https://never-opened.org/x")):
+        a.see({"type": "tool_call", "id": i, "tool": "materials_put",
+               "input": {"record": {"material_id": "m", "property": "k",
+                                    "source": f"{url} (row 3)"}}})
+    a.see({"type": "tool_result", "id": "2", "tool": "materials_put", "is_error": False})
+    a.see({"type": "tool_result", "id": "1", "tool": "materials_put", "is_error": False})
+    ev = a.event()
+    assert [r["fetched"] for r in ev["rows"]] == [False, True]
+    assert ev["unverified"][0]["source_url"] == "https://never-opened.org/x"

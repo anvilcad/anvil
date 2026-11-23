@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from anvil_agent.cli import _build_parser, main
+from anvil_agent.methods import METHODS
+
+FUEL = {
+    "id": "fuel", "question": "heat at 0.1 g/s",
+    "parameters": {"mdot": "0.1 g/s"},
+    "constants": [{"name": "LHV", "source": "materials:butane#lhv"}],
+    "quantities": [{"name": "Q", "kind": "scalar", "unit": "W"}],
+    "equations": [{"id": "fuel", "kind": "algebraic", "expr": "Q = mdot * LHV"}],
+    "outputs": [{"quantity": "Q", "viz": "value", "display_unit": "kW"}],
+    "checks": ["units"],
+}
+
+
+def run(capsys: pytest.CaptureFixture[str], url: str, *argv: str) -> tuple[int, str, str]:
+    code = main(["--url", url, *argv])
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def test_every_contract_method_has_a_subcommand() -> None:
+    parser = _build_parser()
+    for m in METHODS:
+        argv = [m.group, m.verb.replace("_", "-")]
+        for a in m.args:
+            if a.required:
+                argv.append({"int": "1", "json": "{}"}.get(a.kind, "x"))
+        ns = parser.parse_args(argv)
+        assert ns.method == m.name
+
+
+def test_usage_error_exit_2() -> None:
+    assert main(["study", "validate"]) == 2
+
+
+def test_unreachable_engine_exit_1(capsys: pytest.CaptureFixture[str]) -> None:
+    code, _, err = run(capsys, "ws://127.0.0.1:1", "project", "get")
+    assert code == 1 and "transport" in err
+
+
+def test_round_trip(capsys: pytest.CaptureFixture[str], engine_url: str, torch_project: Path,
+                    tmp_path: Path) -> None:
+    code, out, _ = run(capsys, engine_url, "--json", "project", "open", str(torch_project))
+    assert code == 0 and json.loads(out)["parts"] == ["nozzle"]
+    study = tmp_path / "fuel.json"
+    study.write_text(json.dumps(FUEL))
+    assert run(capsys, engine_url, "study", "put", str(study))[0] == 0
+    _, out, _ = run(capsys, engine_url, "study", "validate", "fuel", "--json")
+    assert json.loads(out)["valid"] is True
+    code, out, err = run(capsys, engine_url, "study", "solve", "fuel", "--json")
+    res = json.loads(out)
+    assert code == 0 and res["status"] == "ok"
+    # 1e-4 kg/s * 45.7 MJ/kg (mock seed) = 4.57 kW
+    assert res["scalars"]["Q"] == {"value": pytest.approx(4.57), "unit": "kW"}
+    assert "[done ]" in err
+
+
+def test_dimension_error_is_reported(capsys: pytest.CaptureFixture[str], engine_url: str,
+                                     tmp_path: Path) -> None:
+    bad = {**FUEL, "id": "bad",
+           "equations": [{"id": "fuel", "kind": "algebraic", "expr": "Q = mdot + LHV"}]}
+    (tmp_path / "bad.json").write_text(json.dumps(bad))
+    run(capsys, engine_url, "study", "put", str(tmp_path / "bad.json"))
+    _, out, _ = run(capsys, engine_url, "--json", "study", "validate", "bad")
+    v = json.loads(out)
+    assert v["valid"] is False and v["errors"][0]["kind"] == "units"
+    code, _, err = run(capsys, engine_url, "study", "solve", "bad")
+    assert code == 1 and "validation" in err
+
+
+def test_call_and_open_params(capsys: pytest.CaptureFixture[str], engine_url: str) -> None:
+    code, out, _ = run(capsys, engine_url, "--json", "call", "materials.search", '{"q":"brass"}')
+    assert code == 0 and len(json.loads(out)["rows"]) == 3
+    code, _, _ = run(capsys, engine_url, "ui", "highlight", '{"regions":["nozzle.bore"]}')
+    assert code == 0
+
+
+def test_study_patch(capsys: pytest.CaptureFixture[str], engine_url: str, tmp_path: Path) -> None:
+    (tmp_path / "s.json").write_text(json.dumps({**FUEL, "id": "patchme"}))
+    run(capsys, engine_url, "study", "put", str(tmp_path / "s.json"))
+    proposal = {"rows": [], "proposal": {"study_id": "patchme", "patch": [
+        {"op": "replace", "path": "/parameters/mdot", "value": "0.2 g/s"},
+        {"op": "add", "path": "/checks/-", "value": "energy_balance"}]}}
+    (tmp_path / "p.json").write_text(json.dumps(proposal))
+    code, out, _ = run(capsys, engine_url, "--json", "study", "patch", "patchme",
+                       str(tmp_path / "p.json"))
+    assert code == 0 and json.loads(out)["parameters"]["mdot"] == "0.2 g/s"
+    _, out, _ = run(capsys, engine_url, "--json", "study", "get", "patchme")
+    assert json.loads(out)["checks"] == ["units", "energy_balance"]
+    bad = [{"op": "remove", "path": "/nope"}]
+    code, _, err = run(capsys, engine_url, "study", "patch", "patchme", json.dumps(bad))
+    assert code == 1 and "unchanged" in err

@@ -120,6 +120,14 @@ def _build_parser() -> argparse.ArgumentParser:
             vp.add_argument("--no-wait", action="store_true",
                             help="return the study.solve reply instead of waiting for the result")
 
+    pp = groups["study"].add_parser(
+        "patch", parents=leaf,
+        help="apply an RFC 6902 patch (e.g. a research proposal) to a study and put it back")
+    pp.add_argument("id")
+    pp.add_argument("patch", help="patch JSON: ops list, or an object with a 'patch' key")
+    pp.add_argument("--dry-run", action="store_true", help="print the patched study, do not put")
+    pp.set_defaults(method="study.patch")
+
     cp = sub.add_parser("call", help="call any method by name with JSON params", parents=leaf)
     cp.add_argument("method_name", metavar="METHOD")
     cp.add_argument("params", nargs="?", help="params as JSON, @file, or - for stdin")
@@ -151,6 +159,38 @@ def _emit(result: Any, method: str, raw: bool) -> None:
         print(json.dumps(result, separators=(",", ":")))
     else:
         print(json.dumps(summarize(method, result), indent=2, ensure_ascii=False))
+
+
+def _study_patch(args: argparse.Namespace) -> int:
+    from .jsonpatch import PatchError, apply_patch
+
+    try:
+        patch = _parse_json_arg(args.patch, "patch")
+    except (_UsageError, OSError) as exc:
+        print(f"anvil: error: {exc}", file=sys.stderr)
+        return 2
+    if isinstance(patch, dict):
+        patch = (patch.get("proposal") or patch).get("patch")
+    if not isinstance(patch, list):
+        print("anvil: error: no patch ops found", file=sys.stderr)
+        return 2
+    try:
+        with EngineClient(args.url) as client:
+            study = client.call("study.get", {"id": args.id})
+            new = apply_patch(study, patch)
+            if new.get("id") != args.id:
+                print("anvil: error: the patch changes the study id", file=sys.stderr)
+                return 1
+            if not args.dry_run:
+                client.call("study.put", {"study": new})
+    except PatchError as exc:
+        print(f"anvil: study patch: {exc} (study unchanged)", file=sys.stderr)
+        return 1
+    except EngineError as exc:
+        print(f"anvil: study patch: {exc.kind} error: {exc}", file=sys.stderr)
+        return 1
+    _emit(new, "study.get", args.json)
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -193,6 +233,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .service import serve
 
         return serve(args.host, args.port, engine_url=args.url, log=log)
+
+    if getattr(args, "method", None) == "study.patch":
+        return _study_patch(args)
 
     try:
         if args.group == "call":

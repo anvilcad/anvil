@@ -67,7 +67,8 @@ def _short(obj: Any, n: int = 300) -> str:
 
 def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: str,
                model: str | None, max_turns: int, on_event: OnEvent,
-               transcript: str | None = None) -> Event:
+               transcript: str | None = None,
+               on_proc: Callable[[subprocess.Popen[str]], None] | None = None) -> Event:
     claude = shutil.which("claude")
     if claude is None:
         raise AskError("claude CLI not found on PATH")
@@ -90,6 +91,8 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
         proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, bufsize=1)
         assert proc.stdout is not None
+        if on_proc:
+            on_proc(proc)
         names: dict[str, str] = {}
         for line in proc.stdout:
             if tlog:
@@ -113,7 +116,7 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
                         on_event({"type": "text", "text": block["text"]})
                     elif block.get("type") == "tool_use":
                         names[block.get("id", "")] = block.get("name", "")
-                        on_event({"type": "tool_call",
+                        on_event({"type": "tool_call", "id": block.get("id", ""),
                                   "tool": block.get("name", "").removeprefix("mcp__anvil__"),
                                   "input": block.get("input")})
             elif et == "user":
@@ -124,7 +127,7 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
                     body = block.get("content")
                     if isinstance(body, list):
                         body = "".join(b.get("text", "") for b in body if isinstance(b, dict))
-                    on_event({"type": "tool_result",
+                    on_event({"type": "tool_result", "id": block.get("tool_use_id", ""),
                               "tool": names.get(block.get("tool_use_id", ""), "")
                               .removeprefix("mcp__anvil__"),
                               "is_error": bool(block.get("is_error")),
@@ -163,6 +166,10 @@ def _console(json_out: bool, log: Callable[[str], None]) -> OnEvent:
             log(f"  {mark} {_short(ev.get('output') or '', 300)}")
         elif t == "error":
             log(f"! {ev['message']}")
+        elif t == "source_audit":
+            for r in ev["rows"]:
+                mark = "ok  " if r["fetched"] else "UNVERIFIED"
+                log(f"source {mark} {r['material_id']}#{r['property']}: {r['source_url']}")
     return on_event
 
 
@@ -177,29 +184,79 @@ def _preflight(url: str | None, project: str | None) -> None:
 
 def ask(question: str, *, url: str | None = None, project: str | None = None,
         model: str | None = None, max_turns: int = 60, transcript: str | None = None,
-        on_event: OnEvent) -> Event:
+        on_event: OnEvent, on_proc: Callable[[Any], None] | None = None) -> Event:
     _preflight(url, project)
     system = prompt("ask.md").replace("{contract}", contract_text())
     return run_claude(question, system, url=url, tools="", model=model, max_turns=max_turns,
-                      on_event=on_event, transcript=transcript)
+                      on_event=on_event, transcript=transcript, on_proc=on_proc)
 
 
 def research(question: str, *, url: str | None = None, model: str | None = None,
              max_turns: int = 60, transcript: str | None = None, study: str | None = None,
-             on_event: OnEvent) -> Event:
+             on_event: OnEvent, on_proc: Callable[[Any], None] | None = None) -> Event:
     with EngineClient(url) as c:
         c.call("materials.search", {"q": ""})
     q = question
     if study:
         q += (f"\n\nAlso propose substitute materials and/or a changed physical model for study "
               f"`{study}` (read it with study_get) as a proposal; do not modify it.")
-    return run_claude(q, prompt("research.md"), url=url, tools="WebSearch,WebFetch",
-                      model=model, max_turns=max_turns, on_event=on_event,
-                      transcript=transcript)
+    audit = SourceAudit()
+
+    def tee(ev: Event) -> None:
+        audit.see(ev)
+        if ev["type"] == "final":
+            on_event(audit.event())
+        on_event(ev)
+
+    final = run_claude(q, prompt("research.md"), url=url, tools="WebSearch,WebFetch",
+                       model=model, max_turns=max_turns, on_event=tee,
+                       transcript=transcript, on_proc=on_proc)
+    final["source_audit"] = audit.event()["rows"]
+    return final
+
+
+class SourceAudit:
+    """Did the agent actually open the page it cites? Checked from its own tool calls.
+
+    A row whose source URL was never fetched in the session (only seen in a search
+    snippet, or remembered) is flagged. This is a screen for fabricated citations,
+    not proof the value is on the page.
+    """
+
+    def __init__(self) -> None:
+        self.fetched: set[str] = set()
+        self.rows: list[dict[str, Any]] = []
+        self._calls: dict[str, dict[str, Any]] = {}
+
+    @staticmethod
+    def _norm(u: str) -> str:
+        return u.split("#")[0].rstrip("/").removeprefix("https://").removeprefix("http://") \
+            .removeprefix("www.")
+
+    def see(self, ev: Event) -> None:
+        if ev["type"] == "tool_call":
+            inp = ev.get("input") or {}
+            if ev["tool"] == "WebFetch" and inp.get("url"):
+                self.fetched.add(self._norm(inp["url"]))
+            if ev["tool"] == "materials_put":
+                self._calls[ev.get("id", "")] = inp.get("record") or {}
+        elif ev["type"] == "tool_result" and ev.get("id") in self._calls:
+            rec = self._calls.pop(ev["id"])
+            if ev.get("is_error"):
+                return
+            m = re.search(r"https?://\S+", str(rec.get("source", "")))
+            url = m.group(0).rstrip(").,;") if m else None
+            self.rows.append({"material_id": rec.get("material_id"),
+                              "property": rec.get("property"), "source_url": url,
+                              "fetched": bool(url) and self._norm(url) in self.fetched})
+
+    def event(self) -> Event:
+        return {"type": "source_audit", "rows": self.rows,
+                "unverified": [r for r in self.rows if not r["fetched"]]}
 
 
 def extract_json_block(text: str) -> Any:
-    blocks = re.findall(r"```json\s*(.*?)```", text, re.S)
+    blocks = re.findall(r"```json\s*(.*?)```", text, re.DOTALL)
     for b in reversed(blocks):
         try:
             return json.loads(b)

@@ -1,0 +1,145 @@
+"""Agent service: lets the UI's Ask box run `anvil ask` / `anvil research`.
+
+JSON-RPC 2.0 over WebSocket, default ws://127.0.0.1:7879 (the engine is 7878).
+It is a separate process from the engine on purpose: the engine stays free of
+claude, subprocesses and LLM failure modes, and the agent layer stays a client.
+
+Methods:
+  agent.ask      {question, project?, model?}  -> {run_id}
+  agent.research {question, study?, model?}    -> {run_id}
+  agent.cancel   {run_id}                      -> {cancelled: bool}
+  agent.runs     {}                            -> [{run_id, kind, question, state}]
+Notifications (to the client that started the run):
+  agent.progress {run_id, event}   event as in ask.py: init|text|tool_call|tool_result|error
+  agent.done     {run_id, final}   final: {type:"final", text, is_error, ...} or {type:"error"}
+"""
+
+from __future__ import annotations
+
+import asyncio
+import itertools
+import json
+import subprocess
+from collections.abc import Callable
+from typing import Any
+
+from websockets.asyncio.server import ServerConnection
+from websockets.asyncio.server import serve as ws_serve
+
+from .ask import AskError, ask, research
+from .client import EngineError
+
+
+class Service:
+    def __init__(self, engine_url: str | None, log: Callable[[str], None]) -> None:
+        self.engine_url = engine_url
+        self.log = log
+        self.runs: dict[str, dict[str, Any]] = {}
+        self._ids = itertools.count(1)
+
+    async def start(self, ws: ServerConnection, kind: str, p: dict[str, Any]) -> dict[str, Any]:
+        question = p.get("question")
+        if not isinstance(question, str) or not question.strip():
+            raise ValueError("question is required")
+        run_id = f"run-{next(self._ids)}"
+        run: dict[str, Any] = {"run_id": run_id, "kind": kind, "question": question,
+                               "state": "running", "proc": None}
+        self.runs[run_id] = run
+        loop = asyncio.get_running_loop()
+
+        def send(method: str, params: dict[str, Any]) -> None:
+            msg = json.dumps({"jsonrpc": "2.0", "method": method, "params": params})
+            asyncio.run_coroutine_threadsafe(_safe_send(ws, msg), loop)
+
+        def on_event(ev: dict[str, Any]) -> None:
+            if ev.get("type") not in ("final",):
+                send("agent.progress", {"run_id": run_id, "event": ev})
+
+        def on_proc(proc: subprocess.Popen[str]) -> None:
+            run["proc"] = proc
+
+        def work() -> dict[str, Any]:
+            try:
+                if kind == "ask":
+                    return ask(question, url=self.engine_url, project=p.get("project"),
+                               model=p.get("model"), on_event=on_event, on_proc=on_proc)
+                return research(question, url=self.engine_url, study=p.get("study"),
+                                model=p.get("model"), on_event=on_event, on_proc=on_proc)
+            except (EngineError, AskError) as exc:
+                return {"type": "error", "message": str(exc)}
+
+        async def runner() -> None:
+            final = await asyncio.to_thread(work)
+            if run["state"] == "cancelled":
+                final = {"type": "error", "message": "cancelled"}
+            else:
+                run["state"] = "error" if final.get("type") != "final" or final.get("is_error") \
+                    else "done"
+            self.log(f"{run_id} {run['state']}")
+            await _safe_send(ws, json.dumps({"jsonrpc": "2.0", "method": "agent.done",
+                                             "params": {"run_id": run_id, "final": final}}))
+
+        loop.create_task(runner())
+        self.log(f"{run_id} {kind}: {question[:80]}")
+        return {"run_id": run_id}
+
+    def cancel(self, run_id: str) -> dict[str, Any]:
+        run = self.runs.get(run_id)
+        if not run or run["state"] != "running" or run["proc"] is None:
+            return {"cancelled": False}
+        run["state"] = "cancelled"
+        run["proc"].terminate()
+        return {"cancelled": True}
+
+    async def handle(self, ws: ServerConnection) -> None:
+        async for raw in ws:
+            try:
+                msg = json.loads(raw)
+                method, p, mid = msg.get("method"), msg.get("params") or {}, msg.get("id")
+            except (json.JSONDecodeError, AttributeError):
+                await ws.send(json.dumps({"jsonrpc": "2.0", "id": None,
+                                          "error": {"code": -32700, "message": "parse error"}}))
+                continue
+            try:
+                if method == "agent.ask":
+                    result: Any = await self.start(ws, "ask", p)
+                elif method == "agent.research":
+                    result = await self.start(ws, "research", p)
+                elif method == "agent.cancel":
+                    result = self.cancel(str(p.get("run_id")))
+                elif method == "agent.runs":
+                    result = [{k: v for k, v in r.items() if k != "proc"}
+                              for r in self.runs.values()]
+                else:
+                    raise LookupError(f"method not found: {method}")
+                reply: dict[str, Any] = {"jsonrpc": "2.0", "id": mid, "result": result}
+            except LookupError as exc:
+                reply = {"jsonrpc": "2.0", "id": mid,
+                         "error": {"code": -32601, "message": str(exc)}}
+            except ValueError as exc:
+                reply = {"jsonrpc": "2.0", "id": mid, "error": {
+                    "code": -32602, "message": str(exc), "data": {"kind": "validation"}}}
+            if mid is not None:
+                await ws.send(json.dumps(reply))
+
+
+async def _safe_send(ws: ServerConnection, msg: str) -> None:
+    try:
+        await ws.send(msg)
+    except Exception:  # noqa: BLE001 - the UI closing its socket must not kill the run
+        pass
+
+
+def serve(host: str, port: int, *, engine_url: str | None, log: Callable[[str], None]) -> int:
+    svc = Service(engine_url, log)
+
+    async def main() -> None:
+        async with ws_serve(svc.handle, host, port):
+            log(f"anvil agent service on ws://{host}:{port}")
+            await asyncio.Future()
+
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
+    return 0
