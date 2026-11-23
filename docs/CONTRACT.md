@@ -1014,5 +1014,5 @@ study as if those project parameters had those values.
 - v0 r35 (2026-11-23): section 27, inside(part), H(curl)/complex direct-only, stated gaps.
 - v0 r36 (2026-11-23): section 28: user mechanism files with citation, licence, size cap and species-count warning (CR-19).
 - v0 r37 (2026-11-23): section 27: non-zero tangential values supported; n x A fixes flux, not wall field.
-- v0 r37 (2026-11-23): section 29, what-if solves via study.solve overrides; requirements.eval overrides (CR-ba-5).
-- v0 r38 (2026-11-23): section 29, the overridden_locks key.
+- v0 r38 (2026-11-23): section 29, what-if solves via study.solve overrides; requirements.eval overrides (CR-ba-5).
+- v0 r39 (2026-11-23): section 29, the overridden_locks key.
