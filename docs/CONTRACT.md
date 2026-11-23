@@ -964,6 +964,12 @@ study as if those project parameters had those values.
   `overrides: {...}` and `what_if: true`, and is stored under a scratch
   result id (`<study>~whatif-<k>`), never as the study's own result.
   `study.result {id: <scratch id>}` reads it.
+- Performance requirements never read what-if results, so a hypothetical
+  solve can't flip a real requirement to pass. `requirements.eval {overrides}`
+  evaluates geometry requirements on a shadow copy and returns `not_run`
+  ("needs a what-if solve") for performance ones.
+- A what-if result that finishes after the project changed is discarded,
+  and `study.done` reports status `discarded`.
 - Scratch results are dropped when the project changes or on
   `study.delete` of the parent.
 - Locks do not apply, because nothing in the model changes. The result lists
@@ -1030,3 +1036,4 @@ study as if those project parameters had those values.
 - v0 r38 (2026-11-23): section 29, what-if solves via study.solve overrides; requirements.eval overrides (CR-ba-5).
 - v0 r39 (2026-11-23): section 29, the overridden_locks key.
 - v0 r40 (2026-11-23): section 30, equilibrium transport functions (CR-20) and math functions in geometry expressions (CR-21).
+- v0 r41 (2026-11-23): section 29, what-if results never satisfy performance requirements; late results are discarded.
