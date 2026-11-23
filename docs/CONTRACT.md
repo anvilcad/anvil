@@ -284,9 +284,49 @@ vectors such as displacement; the UI draws magnitude and may warp.
 **Notifications:** `project.changed {parts:[ids], reason:"feature|param|part|region|study"}`,
 `study.progress {id, fraction, message}`, `study.done {id, status}`.
 
+## 10. Pinned semantics (agent builder questions, 2026-11-23)
+
+- **study.solve replies at start**: `{id, started: true}`. Completion is the
+  `study.done {id, status}` notification; data comes from `study.result`.
+  Progress streams as `study.progress`. Clients must not hold a request open
+  for the length of a solve.
+- **study.validate returns a result, not an error**:
+  `{id, valid, errors:[{where, kind, message, hint?}], warnings:[...]}`, with
+  every problem reported at once. `study.solve` on an invalid study is a
+  JSON-RPC error with `data.kind = "validation"` and `data.errors`.
+- **Symbol resolution order** (replaces section 4's list): study quantities →
+  study parameters → study constants → **project parameters** → material
+  properties of the equation's region's part. Study parameters shadow
+  project parameters of the same name.
+- **Any equation may carry an optional `region`**, including algebraic and
+  ode ones; it says which part's material properties its symbols resolve
+  against. A constant may also name a property explicitly as
+  `materials:<id>#<prop>`.
+- **Check status words**: `pass | fail | warn | not_run`. `not_run` is never
+  reported or displayed as passed; the agent says "not verified". Results
+  `status` is `failed_checks` if any check is `fail`.
+- **materials.put** returns `{row_id}`.
+
+## 11. Agent service (`anvil serve`, ws://127.0.0.1:7879)
+
+A separate process from the engine, so the engine never spawns claude or
+inherits its failure modes; the agent stays a pure API client. JSON-RPC:
+
+| Method | Purpose |
+|---|---|
+| `agent.ask {question, project?, model?}` → `{run_id}` | run the study-author loop |
+| `agent.research {question, study?}` → `{run_id}` | materials / substitution research |
+| `agent.cancel {run_id}` | stop a run |
+| `agent.runs` | list runs and their state |
+
+Notifications: `agent.progress {run_id, event: init|text|tool_call|tool_result|source_audit|error, ...}`,
+`agent.done {run_id, final}`. Research proposals are RFC 6902 patches against
+a study; `anvil study patch ID FILE` applies one after the user accepts.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
 - v0 r1 (2026-11-23): section 9, wire details requested by the app builder (CR-1): tessellate/pick shapes, face refs, feature shapes, ui.*, exact blob bytes, study.field, notification payloads.
 - v0 r2 (2026-11-23): tessellate returns region -> face_index map (CR-2, app builder).
 - v0 r3 (2026-11-23): sketch plane frames; per-feature rebuild errors (CR-3, app builder).
+- v0 r4 (2026-11-23): section 10 pinned semantics (solve replies at start, validate shape, project params in resolution, region on any equation, check words, materials.put id); section 11 agent service on 7879.
