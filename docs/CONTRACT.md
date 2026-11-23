@@ -819,6 +819,18 @@ overridable by `ANVIL_CLAUDE_MODEL` or `--model`. Every run and eval report
 records the model the `init` event reports. Earlier measurements used
 `claude-fable-5-2`, the unpinned default, and must be re-baselined.
 
+## 24. Vector literals (2026-11-23)
+
+The first Opus eval found that vector constants were undocumented. The
+cantilever case failed because the agent could not write a sideways load.
+Two forms are valid:
+- Inline in expressions: `[a, b, c]`, where each component is an
+  expression, e.g. `F/area*[1, 0, 0]` or `[0, 0, -rho*g]`. Units come
+  from the components.
+- A vector-valued parameter or constant:
+  `{"value": [1, 0, 0], "unit": "1"}`, or with a unit, `{"value": [0, 0, -9.81], "unit": "m/s**2"}`.
+`e_x`, `e_y` and `e_z` are predefined unit vectors.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -852,3 +864,4 @@ records the model the `init` event reports. Earlier measurements used
 - v0 r28 (2026-11-23): 23.3 snapshot transport via annotations.set/list (CR-15).
 - v0 r29 (2026-11-23): 23.2 requirement and lock methods, eval reply shape, agent-connection rule (CR-16).
 - v0 r30 (2026-11-23): 23.4 cut depth goes into the material; until may name another part's face (CR-17).
+- v0 r31 (2026-11-23): section 24, vector literals inline and as parameters, plus predefined e_x/e_y/e_z.
