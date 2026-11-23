@@ -974,6 +974,19 @@ study as if those project parameters had those values.
   `overrides` for geometry requirements, giving the agent layer a real
   pre-check for proposals.
 
+## 30. Transport at equilibrium; math in geometry expressions (CR-20, CR-21, 2026-11-23)
+
+- `equilibrium_mu(gas, MODE)`, `equilibrium_k(gas, MODE)` and
+  `equilibrium_Pr(gas, MODE)` give frozen transport properties at the
+  equilibrium state.
+  - They need a mechanism with transport data; without it, `validate`
+    fails.
+  - Use them instead of constants computed once, which go stale silently
+    when chamber pressure or mixture ratio change.
+- Geometry and parameter expressions accept the same math functions as
+  studies: `sqrt`, `exp`, `log`, `sin`, `cos`, `tan`, `atan2`, `pi`,
+  `min`, `max`, `abs`.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -1016,3 +1029,4 @@ study as if those project parameters had those values.
 - v0 r37 (2026-11-23): section 27: non-zero tangential values supported; n x A fixes flux, not wall field.
 - v0 r38 (2026-11-23): section 29, what-if solves via study.solve overrides; requirements.eval overrides (CR-ba-5).
 - v0 r39 (2026-11-23): section 29, the overridden_locks key.
+- v0 r40 (2026-11-23): section 30, equilibrium transport functions (CR-20) and math functions in geometry expressions (CR-21).
