@@ -72,18 +72,12 @@ Environment: `ANVIL_ENGINE_URL`, `ANVIL_AGENT_URL`, `ANVIL_CAPTURE=out.png`
 ## Limitations
 
 Exercised against the mock (screenshots `docs/screens/01`–`15`) and against
-the real engine (`20`–`30`): connect, pick, push/pull through `on: <ref>`,
-generic history rows, sketch on a face then pull its profile, `ui.camera` /
-`ui.highlight` sent by a script through the engine, and the Ask box failing
-honestly when `anvil serve` is not running.
-
-Not yet exercised against the real engine:
-
-- **Results drawing.** A conduction study validates but the solve currently
-  ends in an engine error ("Point is outside of the mesh", reported to the
-  engine builder). The app shows that error in the status pill. The heatmap,
-  scrubber and check badges have only been seen with the mock's fake field.
-- **Ask with a live agent run.** Only the "service not running" path has run.
+the real engine and agent service (`20`–`34`): connect, pick, push/pull
+through `on: <ref>`, generic history rows, sketch on a face then pull its
+profile, `ui.camera` / `ui.highlight` / `ui.show_result` sent by a script
+through the engine, a solved conduction study drawn as a heatmap with its
+failing `mesh_convergence` check named and hatched, and a live Ask run
+(steps, then the answer split into its sections).
 
 Other limits:
 

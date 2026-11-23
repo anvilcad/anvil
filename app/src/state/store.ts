@@ -17,7 +17,7 @@ export interface Highlight { faces: FaceRef[]; color: string; label?: string }
 export interface CameraWish { position?: Vec3; target?: Vec3; up?: Vec3; fitBox?: [Vec3, Vec3]; seq: number }
 export interface LoadedField { name: string; blob: FieldBlob; info: Result['fields'][string] }
 export interface Toast { id: number; text: string; tone: 'info' | 'error' }
-export interface AskEntry { id: number; question: string; text: string; state: 'running' | 'done' | 'unavailable' | 'error' }
+export interface AskEntry { id: number; question: string; text: string; steps: string[]; final?: string; state: 'running' | 'done' | 'unavailable' | 'error'; cancel?: () => void }
 
 // Named planes, build123d conventions (contract section 9). Metres.
 export const NAMED_PLANES: Record<string, Frame> = {
@@ -275,7 +275,7 @@ export async function applyUiCommand(cmd: UiCommand) {
     }
     case 'show_result':
       set({ activeStudy: a.study, showResult: true });
-      await loadResult(a.study);
+      await loadResult(a.study, { fit: false }); // an agent's own ui.camera wins
       if (typeof a.time === 'number') {
         const f = Object.values(get().fields)[0];
         if (f) set({ timeIndex: nearest(f.info.times, a.time) });
@@ -329,7 +329,7 @@ export async function deleteStudy(id: string) {
     await refreshStudies();
   } catch (e) { fail(e, `deleting ${id}`); }
 }
-export async function loadResult(id: string) {
+export async function loadResult(id: string, opts: { fit?: boolean } = {}) {
   try {
     const result = await rpc<Result>('study.result', { id });
     const fields: Record<string, LoadedField> = {};
@@ -342,7 +342,7 @@ export async function loadResult(id: string) {
     const steps = first ? fields[first].blob.timeSteps : 1;
     set({ activeStudy: id, result, fields, activeField: keep, timeIndex: Math.min(get().timeIndex, steps - 1) || steps - 1 });
     // the whole model stays in view when a result opens; the heatmap is on one part of it
-    if (keep) fitAll();
+    if (keep && opts.fit !== false) fitAll();
     if (!get().study || get().study?.id !== id) rpc<any>('study.get', { id }).then((r) => set({ study: (r?.study ?? r) as Study })).catch(() => {});
   } catch (e) { fail(e, `loading result ${id}`); }
 }
@@ -352,6 +352,7 @@ let askSeq = 0;
 export function askAppend(id: number, patch: Partial<AskEntry>, appendText?: string) {
   set((s) => ({ ask: s.ask.map((a) => (a.id === id ? { ...a, ...patch, text: appendText !== undefined ? a.text + appendText : patch.text ?? a.text } : a)) }));
 }
-export function askStart(question: string) { const id = ++askSeq; set((s) => ({ ask: [...s.ask, { id, question, text: '', state: 'running' }] })); return id; }
+export function askStart(question: string) { const id = ++askSeq; set((s) => ({ ask: [...s.ask, { id, question, text: '', steps: [], state: 'running' }] })); return id; }
+export function askStep(id: number, step: string) { set((s) => ({ ask: s.ask.map((a) => (a.id === id ? { ...a, steps: [...a.steps, step] } : a)) })); }
 
 function cross(a: Vec3, b: Vec3): Vec3 { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
