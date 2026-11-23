@@ -166,6 +166,8 @@ class StudyRun:
                 I.err(f"parameters.{n}", f"cannot read {v!r}: {e}")
                 continue
             self.base[n] = Sym(n, "parameter", u, np.shape(val), val)
+            if isinstance(v, dict) and "range" in v:
+                self._check_range(f"parameters.{n}", v["range"], val, u, pp)
         for c in st.get("constants", []):
             n = c.get("name")
             where = f"constants.{n}"
@@ -188,12 +190,36 @@ class StudyRun:
                 continue
             if not src:
                 I.warn(where, f"constant {n!r} has no source; every physical value should carry one")
+            if "range" in c:
+                self._check_range(where, c["range"], val, u, pp)
             self.base[n] = Sym(n, "constant", u, np.shape(val), val, source=src)
         self._mixtures(pp)
         for n, q in pp.items():
             if n not in self.base and n not in RESERVED:
                 b = q.to_base_units()
                 self.base[n] = Sym(n, "parameter", str(b.units), (), float(b.magnitude), source="project parameter")
+
+    def _check_range(self, where, rng, val, unit, pp):
+        """Section 21: a declared estimate range; checked, never used by the solve."""
+        if not (isinstance(rng, list) and len(rng) == 2):
+            self.issues.err(where, "range must be [low, high]")
+            return
+        try:
+            lo, hi = (quantity(b_, pp) for b_ in rng)
+        except Exception as err:
+            self.issues.err(where, f"range bound does not parse: {err}")
+            return
+        want = dim(unit) if unit else DIMENSIONLESS
+        for b_ in (lo, hi):
+            if b_.dimensionality != want:
+                self.issues.err(where, f"range bound {b_} has dimension [{fmt_dim(b_.dimensionality)}], "
+                                       f"the value has [{fmt_dim(want)}]")
+                return
+        a, b2 = float(lo.to_base_units().magnitude), float(hi.to_base_units().magnitude)
+        if a > b2:
+            self.issues.err(where, "range low is above high")
+        elif np.ndim(val) == 0 and not (a <= float(val) <= b2):
+            self.issues.warn(where, f"value lies outside its declared range {rng}")
 
     def _mixtures(self, pp):
         """Build mixture states from parameters; register reactor outputs."""
@@ -1333,7 +1359,10 @@ class StudyRun:
             sol = root(lambda xs: np.array(f(xs * scale), dtype=float), guess / scale, method="hybr")
             x = sol.x * scale
             resid = np.abs(np.array(f(x), dtype=float))
-            ref = max(1e-300, max(abs(float(sp.Abs(a))) for r in rs for a in sp.Add.make_args(sp.expand(r).xreplace(dict(zip(U, x))))))
+            # scale: the largest additive term at the solution (substituting into
+            # the whole sum collapses it to one number, the residual itself)
+            subs_x = dict(zip(U, x))
+            ref = max([1e-300] + [abs(float(sp.N(a.xreplace(subs_x)))) for r in rs for a in sp.Add.make_args(r)])
             if not sol.success or (resid > 1e-8 * ref + 1e-300).any():
                 raise StudyError(f"could not solve {', '.join(unknowns)} (nonlinear solver: {sol.message})", "solver")
             return x

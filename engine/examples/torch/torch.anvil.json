@@ -107,6 +107,8 @@
     }
   },
   "studies": [
-    "studies/torch-heat.json"
+    "studies/torch-heat.json",
+    "studies/torch-stress.json",
+    "studies/canister-burst.json"
   ]
 }

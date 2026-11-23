@@ -79,3 +79,21 @@ def test_boolean_faces_keep_refs_and_survive_rebuild():
         b = p.built("body")
         assert not b.errors, b.errors
         assert abs(b.shape.bounding_box().max.Z - 0.025) < 1e-9  # pulled 5 mm above the 20 mm boss
+
+
+def test_feature_preview_commits_nothing():
+    from anvil_engine.project import Project
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.geometry import GeometryError, tessellate
+    import tempfile, pathlib, pytest, json
+    p = Project(MaterialsDB(pathlib.Path(tempfile.mkdtemp()) / "m.db"))
+    p.doc = {"contract_version": 0, "name": "pv", "parameters": {}, "regions": {}, "studies": [], "parts": [plate()]}
+    p._invalidate()
+    before, rev = json.dumps(p.doc, sort_keys=True), p.revision
+    b = p.feature_preview("p", {"op": "fillet", "edges": "edges_of:e1.top", "r": "1 mm"})
+    assert any(r.startswith("f1") for r in b.refs)
+    b2 = p.feature_preview("p", {"distance": "20 mm"}, replace="e1")
+    assert abs(b2.shape.bounding_box().max.Z - 0.02) < 1e-9
+    with pytest.raises(GeometryError):
+        p.feature_preview("p", {"op": "fillet", "edges": "edges_of:e1.top", "r": "50 mm"})
+    assert json.dumps(p.doc, sort_keys=True) == before and p.revision == rev and not p.history

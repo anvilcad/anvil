@@ -86,6 +86,13 @@ class Engine:
         self.changed("feature", [part])
         return r
 
+    def m_feature_preview(self, part: str, feature: dict, after: str | None = None, replace: str | None = None):
+        b = self.p.feature_preview(part, feature, after, replace)
+        out = G.tessellate(b)
+        out["regions"] = {}  # regions describe the committed model, not a preview
+        out["preview"] = True
+        return out
+
     def m_feature_update(self, part: str, id: str, patch: dict):
         r = self.p.feature_update(part, id, patch)
         self.changed("feature", [part])

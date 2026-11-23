@@ -248,3 +248,14 @@ def test_study_conditions_pick_the_matching_row(tmp_path):
     r = StudyRun(p, s)
     r.validate()
     assert r.eqs[0].symtab["k"].value == 21.5
+
+
+def test_declared_range(tmp_path):
+    p = box_project(tmp_path)
+    s = json.loads(json.dumps(HEAT))
+    s["constants"] = [{"name": "h", "value": "30 W/(m**2*K)", "source": "estimate", "range": ["5 W/(m**2*K)", "25 W/(m**2*K)"]}]
+    v = StudyRun(p, s).validate()
+    assert v["valid"] and any("outside its declared range" in w["message"] for w in v["warnings"])
+    s["constants"][0]["range"] = ["5 K", "25 K"]
+    v = StudyRun(p, s).validate()
+    assert any("range bound" in e["message"] for e in v["errors"])

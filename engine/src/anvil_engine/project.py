@@ -238,6 +238,44 @@ class Project:
             self._try(new, part, f["id"])
             return {"id": f["id"]}
 
+    def feature_preview(self, part: str, feature: dict, after: str | None = None, replace: str | None = None):
+        """Section 20: the part as if `feature` were inserted (or replaced
+        `replace`), with nothing committed. Raises like feature.add would."""
+        with self.lock:
+            pd = copy.deepcopy(self.part_doc(part))
+            params = self.param_quantities()
+            others = {k: v for k, v in self.built_all().items() if k != part}
+        feats = pd.setdefault("features", [])
+        f = copy.deepcopy(feature)
+        if replace is not None:
+            k = next((i for i, x in enumerate(feats) if x.get("id") == replace), None)
+            if k is None:
+                raise G.GeometryError(f"no feature {replace!r} in {part!r}")
+            merged = dict(feats[k])
+            merged.update({kk: vv for kk, vv in f.items() if vv is not None})
+            merged["id"] = replace
+            feats[k] = merged
+            fid = replace
+        else:
+            ids = {x.get("id") for x in feats}
+            if not f.get("id"):
+                prefix = {"sketch": "s", "extrude": "e", "hole": "h", "fillet": "f", "chamfer": "c",
+                          "revolve": "r", "shell": "sh", "boolean": "b", "transform": "t"}.get(f.get("op"), "f")
+                k = 1
+                while f"{prefix}{k}" in ids:
+                    k += 1
+                f["id"] = f"{prefix}{k}"
+            elif f["id"] in ids:
+                raise G.GeometryError(f"feature id {f['id']!r} already exists")
+            pos = len(feats)
+            if after is not None:
+                pos = next((i + 1 for i, x in enumerate(feats) if x.get("id") == after), None)
+                if pos is None:
+                    raise G.GeometryError(f"no feature {after!r}")
+            feats.insert(pos, f)
+            fid = f["id"]
+        return G.build_part(pd, params, others, strict=fid)
+
     def feature_update(self, part: str, fid: str, patch: dict) -> dict:
         with self.lock:
             new = copy.deepcopy(self.doc)

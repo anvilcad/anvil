@@ -1,0 +1,139 @@
+{
+  "id": "canister-burst",
+  "question": "Gas expansion risk: canister pressure vs temperature, and the temperature at which a 30% butane / 70% propane canister reaches the DOT 2Q minimum burst pressure",
+  "parameters": {
+    "x_butane": {
+      "value": 0.3,
+      "unit": "1",
+      "range": [
+        "0 1",
+        "1 1"
+      ]
+    },
+    "T_50": "323.15 K"
+  },
+  "constants": [
+    {
+      "name": "p_atm",
+      "value": "101325 Pa",
+      "source": "standard atmosphere (ISO 2533)"
+    },
+    {
+      "name": "p_ref",
+      "value": "1 bar",
+      "source": "unit of the Antoine fits below"
+    },
+    {
+      "name": "A_b",
+      "value": "4.35576",
+      "source": "NIST Chemistry WebBook, n-butane Antoine set of Das, Reed et al. 1973 (log10 P/bar = A - B/(T + C), valid 272.66-425 K), https://webbook.nist.gov/cgi/cbook.cgi?ID=C106978&Mask=4"
+    },
+    {
+      "name": "B_b",
+      "value": "1175.581 K",
+      "source": "NIST Chemistry WebBook, n-butane Antoine set of Das, Reed et al. 1973 (log10 P/bar = A - B/(T + C), valid 272.66-425 K), https://webbook.nist.gov/cgi/cbook.cgi?ID=C106978&Mask=4"
+    },
+    {
+      "name": "C_b",
+      "value": "-2.071 K",
+      "source": "NIST Chemistry WebBook, n-butane Antoine set of Das, Reed et al. 1973 (log10 P/bar = A - B/(T + C), valid 272.66-425 K), https://webbook.nist.gov/cgi/cbook.cgi?ID=C106978&Mask=4"
+    },
+    {
+      "name": "A_p",
+      "value": "4.53678",
+      "source": "NIST Chemistry WebBook, propane Antoine set of Helgeson and Sage 1967 (valid 277.6-360.8 K; at 293 K it gives 8.38 bar, matching the reference ~8.36 bar, while the Rips 1963 set reads 8.59 bar), https://webbook.nist.gov/cgi/cbook.cgi?ID=C74986&Mask=4"
+    },
+    {
+      "name": "B_p",
+      "value": "1149.36 K",
+      "source": "NIST Chemistry WebBook, propane Antoine set of Helgeson and Sage 1967 (valid 277.6-360.8 K; at 293 K it gives 8.38 bar, matching the reference ~8.36 bar, while the Rips 1963 set reads 8.59 bar), https://webbook.nist.gov/cgi/cbook.cgi?ID=C74986&Mask=4"
+    },
+    {
+      "name": "C_p",
+      "value": "24.906 K",
+      "source": "NIST Chemistry WebBook, propane Antoine set of Helgeson and Sage 1967 (valid 277.6-360.8 K; at 293 K it gives 8.38 bar, matching the reference ~8.36 bar, while the Rips 1963 set reads 8.59 bar), https://webbook.nist.gov/cgi/cbook.cgi?ID=C74986&Mask=4"
+    },
+    {
+      "name": "p_burst_g",
+      "value": "270 psi",
+      "source": "US 49 CFR 178.33a-8(a), DOT 2Q inner non-refillable metal receptacle: a sample tested to destruction must not burst below 270 psig, https://www.ecfr.gov/api/versioner/v1/full/2024-01-01/title-49.xml?part=178"
+    },
+    {
+      "name": "p_eu_50",
+      "value": "12 bar",
+      "source": "EU Aerosol Dispensers Directive 75/324/EEC (consolidated 2013-04-09) Annex 3.1.2: max pressure at 50 C for metal dispensers, https://www.legislation.gov.uk/eudr/1975/324/pdfs/eudr_19750324_2013-04-09_en.pdf; read here as gauge pressure"
+    }
+  ],
+  "definitions": [
+    {
+      "name": "psat_b",
+      "expr": "p_ref*10**(A_b - B_b/(T_burst + C_b))"
+    },
+    {
+      "name": "psat_p",
+      "expr": "p_ref*10**(A_p - B_p/(T_burst + C_p))"
+    }
+  ],
+  "quantities": [
+    {
+      "name": "p_50",
+      "kind": "scalar",
+      "unit": "bar"
+    },
+    {
+      "name": "T_burst",
+      "kind": "scalar",
+      "unit": "degC",
+      "guess": "330 K"
+    },
+    {
+      "name": "margin_eu",
+      "kind": "scalar",
+      "unit": "1"
+    },
+    {
+      "name": "margin_burst_50",
+      "kind": "scalar",
+      "unit": "1"
+    }
+  ],
+  "equations": [
+    {
+      "id": "p50",
+      "kind": "algebraic",
+      "expr": "p_50 = x_butane*p_ref*10**(A_b - B_b/(T_50 + C_b)) + (1 - x_butane)*p_ref*10**(A_p - B_p/(T_50 + C_p))"
+    },
+    {
+      "id": "burst",
+      "kind": "algebraic",
+      "expr": "x_butane*psat_b + (1 - x_butane)*psat_p = p_burst_g + p_atm"
+    },
+    {
+      "id": "eu",
+      "kind": "algebraic",
+      "expr": "margin_eu = p_eu_50/(p_50 - p_atm)"
+    },
+    {
+      "id": "mb",
+      "kind": "algebraic",
+      "expr": "margin_burst_50 = p_burst_g/(p_50 - p_atm)"
+    }
+  ],
+  "outputs": [
+    {
+      "quantity": "p_50",
+      "viz": "value"
+    },
+    {
+      "quantity": "T_burst",
+      "viz": "value"
+    },
+    {
+      "quantity": "margin_eu",
+      "viz": "value"
+    }
+  ],
+  "checks": [
+    "units"
+  ]
+}
