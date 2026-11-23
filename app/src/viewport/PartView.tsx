@@ -43,7 +43,6 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
     return g;
   }, [geom]);
   const cutPlane = useCutPlane();
-  const capOrder = useStore((s) => 10 + 2 * Object.keys(s.meshes).indexOf(tess.part));
   const hover = useStore((s) => s.hover);
   const selection = useStore((s) => s.selection);
   const sketching = useStore((s) => !!s.sketch);
@@ -85,7 +84,6 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
   const selFace = selection?.part === part ? selection.face_index : null;
 
   if (look === 'hidden') return null;
-  const otherClips = clip.filter((p) => p !== cutPlane);
   return (
     <group matrixAutoUpdate={!previewMatrix} matrix={previewMatrix ?? undefined} key={previewMatrix ? 'preview' : 'live'}>
       <mesh
@@ -129,7 +127,7 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
         <meshStandardMaterial
           key={ghost ? 'ghost' : xray ? 'xray' : 'solid'} /* three does not recompile when `transparent` flips; a new material does */
           attach="material-0"
-          clippingPlanes={clip} clipShadows side={clip.length ? THREE.DoubleSide : THREE.FrontSide}
+          clippingPlanes={clip} clipShadows side={clip.length && !cutPlane ? THREE.DoubleSide : THREE.FrontSide}
           color={color} roughness={0.62} metalness={0.08}
           transparent={ghost || xray} opacity={ghost ? 0.12 : xray ? 0.3 : 1} depthWrite={!ghost && !xray}
           polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1}
@@ -139,7 +137,7 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
       <lineSegments geometry={edges}>
         <lineBasicMaterial color={palette.edge} transparent opacity={ghost ? 0.25 : 0.9} clippingPlanes={clip} />
       </lineSegments>
-      {cutPlane && !ghost && !xray && !previewMatrix && <SectionCap geometry={solidGeom} cut={cutPlane} others={otherClips} color={color} order={capOrder} />}
+      {cutPlane && !ghost && !xray && !previewMatrix && <SectionCap geometry={solidGeom} clip={clip} color={color} />}
       {partMode && <FaceOverlay tess={tess} faces={[...new Set(tess.face_ids)]} color={palette.hover} opacity={0.22} />}
       {!partMode && hoverFace !== null && hoverFace !== selFace && !hoverEdgeHere && <FaceOverlay tess={tess} faces={[hoverFace]} color={palette.hover} opacity={0.35} />}
       {selFace !== null && <FaceOverlay tess={tess} faces={[selFace]} color={palette.accent} opacity={0.55} />}
@@ -208,6 +206,7 @@ function PushPull({ tess, face }: { tess: Tessellation; face: number }) {
   const pvError = useStore((s) => (s.preview.part === tess.part ? s.preview.error : undefined));
   useEffect(() => () => requestPreview(tess.part, null), [tess.part]);
   const quat = useMemo(() => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n), [n]);
+  const quatInto = useMemo(() => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n.clone().negate()), [n]);
   const size = useMemo(() => { const b = new THREE.Box3().setFromArray(tris); return Math.max(6, Math.min(30, b.getSize(new THREE.Vector3()).length() * 0.35)); }, [tris]);
   const anchor = useRef<THREE.Vector3 | null>(null);
 
@@ -249,14 +248,18 @@ function PushPull({ tess, face }: { tess: Tessellation; face: number }) {
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
   };
 
-  const tip = c.clone().addScaledVector(n, Math.max(0, d) + size);
+  // a cut goes into the material (r30): the handle shows that direction, whatever the sign typed
+  const into = opts.mode === 'cut';
+  const shown = into ? -Math.abs(d) : d;
+  const tip = c.clone().addScaledVector(n, Math.max(0, shown) + size);
   return (
     <group>
       {/* the face itself is a drag handle */}
       <mesh geometry={useMemo(() => geometryFromTriangles(tris), [tris])} onPointerDown={begin} renderOrder={3}>
         <meshBasicMaterial transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />
       </mesh>
-      <group position={c.clone().addScaledVector(n, Math.max(0, d))} quaternion={quat}>
+      {/* a cut's handle stays outside the solid (it must be visible and draggable) and points down at the face */}
+      <group position={into ? c.clone().addScaledVector(n, size * 1.05) : c.clone().addScaledVector(n, Math.max(0, shown))} quaternion={into ? quatInto : quat}>
         <mesh position={[0, size * 0.45, 0]} onPointerDown={begin}>
           <cylinderGeometry args={[size * 0.035, size * 0.035, size * 0.9, 12]} />
           <meshBasicMaterial color={palette.accent} />
@@ -399,7 +402,7 @@ function ProfileOps({ tess, face, sketchId, profileRef }: { tess: Tessellation; 
     if (id) useStore.setState({ selection: null });
   };
   if (!mode) return (
-    <Html position={c} zIndexRange={[3, 0]} className="vp-edgeop profile-ops-anchor">
+    <Html position={c} zIndexRange={[9, 6]} className="vp-edgeop profile-ops-anchor">
       <span className="profile-ops" onPointerDown={(e) => e.stopPropagation()}>
         <button className="ghost-btn revolve-open" onClick={() => setOpen(true)} title="Revolve this sketch about an axis">Revolve…</button>
         <button className="ghost-btn revolve-open" onClick={() => setMode('sweep')} title="Sweep this profile along a path drawn in another sketch">Sweep…</button>

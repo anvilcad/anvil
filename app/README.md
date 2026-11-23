@@ -291,9 +291,10 @@ Other limits:
   the app shrinks the picture until it fits.
 - Marks are session state: not saved with the project and not undoable.
 - The model section is axis-aligned only (X, Y, Z), with a slider; there is
-  no drag handle in the viewport. Caps need closed solids: a part that is an
-  open sheet would cap wrongly (the mock engine's prisms show speckle for
-  that reason; real engine meshes are closed).
+  no drag handle in the viewport. The cap is the solid's back faces painted
+  flat, so it lies on the far wall, not on the cut plane: anything coplanar
+  with that wall (the floor grid under a part's bottom face) can show as a
+  faint line through it. An open sheet has no inside and shows no cap.
 - Material colours are matched on names; an unfamiliar material is drawn
   neutral grey until it gets a colour of its own.
 - The mock engine evaluates requirements only of the form

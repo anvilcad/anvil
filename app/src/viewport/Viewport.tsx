@@ -22,7 +22,7 @@ export function Viewport() {
     <Canvas
       className="viewport"
       camera={{ position: [180, -220, 160], fov: 35, near: 0.5, far: 20000 }}
-      gl={{ antialias: true, preserveDrawingBuffer: true, stencil: true }}
+      gl={{ antialias: true, preserveDrawingBuffer: true }}
       dpr={[1, 2]}
       onCreated={({ gl }) => { gl.localClippingEnabled = true; mark('canvas-created'); }}
       onPointerMissed={(e) => { const st = useStore.getState(); if (e.button === 0 && !st.sketch && !st.hoverEdge) { void selectFace(null); useStore.setState({ edgeSel: null }); } }}
