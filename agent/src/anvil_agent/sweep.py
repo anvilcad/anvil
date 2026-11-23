@@ -41,11 +41,23 @@ def _split(q: Any) -> tuple[float, str]:
     return float(m.group(1)), m.group(2)
 
 
-def parse_spec(spec: str) -> tuple[str, str]:
+def parse_spec(spec: str) -> tuple[str, str | None]:
+    """NAME=low:high[:n], or a bare NAME / NAME=:n that uses the input's own `range`."""
     if "=" not in spec:
-        raise SweepError(f"--param needs NAME=low:high[:n], got {spec!r}")
+        return spec.strip(), None
     name, rng = spec.split("=", 1)
     return name.strip(), rng.strip()
+
+
+def _range_of(study: dict[str, Any], name: str) -> list[Any] | None:
+    """The `range: [low, high]` an estimated constant or parameter declares, if any."""
+    for c in study.get("constants") or []:
+        if c.get("name") == name and isinstance(c.get("range"), list):
+            return list(c["range"])
+    p = (study.get("parameters") or {}).get(name)
+    if isinstance(p, dict) and isinstance(p.get("range"), list):
+        return list(p["range"])
+    return None
 
 
 def values_for(rng: str, current: Any) -> list[Any]:
@@ -124,6 +136,13 @@ def sweep(client: EngineClient, study_id: str, specs: list[str], *,
                                  "shared geometry, which v1 does not do. Copy it into the study's "
                                  "parameters to sweep it.")
             raise SweepError(f"{name} is not a parameter or constant of study {study_id}")
+        if rng is None or rng.startswith(":"):
+            declared = _range_of(base, name)
+            if declared is None or len(declared) != 2:
+                raise SweepError(f"{name} has no range in the study; give NAME=low:high or add "
+                                 f'"range": [low, high] to it')
+            n = rng[1:] if rng else ""
+            rng = f"{declared[0]}:{declared[1]}" + (f":{n}" if n else "")
         vals = values_for(rng, current)
         params.append({"name": name, "baseline": current, "values": vals})
         plan += [(name, v) for v in vals]

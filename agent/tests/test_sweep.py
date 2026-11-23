@@ -44,3 +44,20 @@ def test_sweep_end_to_end(capsys: pytest.CaptureFixture[str], engine_url: str,
     assert "sw" in ids and not [i for i in ids if "~sweep" in i]  # copies cleaned up
     assert main(["--url", engine_url, "--json", "study", "get", "sw"]) == 0
     assert json.loads(capsys.readouterr().out)["study"] == STUDY  # original untouched
+
+
+def test_bare_name_uses_declared_range(capsys: pytest.CaptureFixture[str], engine_url: str,
+                                       tmp_path: Path) -> None:
+    st = json.loads(json.dumps(STUDY))
+    st["id"] = "sw-range"
+    st["constants"][0]["range"] = ["40 MJ/kg", "50 MJ/kg"]
+    (tmp_path / "r.json").write_text(json.dumps(st))
+    assert main(["--url", engine_url, "-q", "study", "put", str(tmp_path / "r.json")]) == 0
+    capsys.readouterr()
+    assert main(["--url", engine_url, "--json", "-q", "sweep", "sw-range",
+                 "--param", "LHV"]) == 0
+    rep = json.loads(capsys.readouterr().out)
+    assert rep["params"][0]["values"] == ["40 MJ/kg", "50 MJ/kg"]
+    assert rep["summary"][0]["min"] == pytest.approx(4000)
+    assert main(["--url", engine_url, "-q", "sweep", "sw-range", "--param", "mdot"]) == 1
+    assert "no range" in capsys.readouterr().err
