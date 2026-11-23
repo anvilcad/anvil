@@ -791,6 +791,12 @@ Project-level `locks`: `[{target: "part:<id>" | "feature:<part>#<id>" | "param:<
   - `through_all: true`
   - `draft: "<angle>"`
   - `mode: "add" | "cut" | "new_part"`
+- `mode: "cut"` with a positive `distance` cuts that depth INTO the
+  material, against the face's outward normal. A negative distance on a cut
+  is a validation error, so it is never ambiguous.
+- `until` may name a face of the same part (`<ref>`) or of another part
+  (`{part, ref}`). Extruding up to another part's face makes that part a
+  build dependency (section 18, build order).
 - New ops:
   - `sweep {profile, path}`: profile is a sketch profile ref, path a sketch
     wire or edge refs
@@ -845,3 +851,4 @@ records the model the `init` event reports. Earlier measurements used
 - v0 r27 (2026-11-23): 23.6 part display colours in the document (CR-14).
 - v0 r28 (2026-11-23): 23.3 snapshot transport via annotations.set/list (CR-15).
 - v0 r29 (2026-11-23): 23.2 requirement and lock methods, eval reply shape, agent-connection rule (CR-16).
+- v0 r30 (2026-11-23): 23.4 cut depth goes into the material; until may name another part's face (CR-17).
