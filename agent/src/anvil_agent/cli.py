@@ -172,6 +172,8 @@ def _build_parser() -> argparse.ArgumentParser:
     ep.add_argument("--jobs", type=int, default=1,
                     help="cases in parallel, one engine each (default 1: team memory rule)")
     ep.add_argument("--model", default=None)
+    ep.add_argument("--engine-cap-mb", type=int, default=3072,
+                    help="cgroup memory cap per private engine, swap off (default 3072; 0 = none)")
     ep.add_argument("--out", help="report directory (default agent/eval/reports)")
     ep.add_argument("--rev", "--engine-rev", dest="engine_rev", default="HEAD",
                     help="measure the agent, engine, prompt and cases at this git revision "
@@ -301,7 +303,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .evaluate import run_eval
 
         return run_eval(only=args.only, jobs=args.jobs, model=args.model, out_dir=args.out,
-                        json_out=args.json, log=log, engine_rev=args.engine_rev or None)
+                        json_out=args.json, log=log, engine_rev=args.engine_rev or None,
+                        engine_cap_mb=args.engine_cap_mb or None)
     if args.group == "desktop":
         from .desktop import DesktopError, run as run_desktop
 

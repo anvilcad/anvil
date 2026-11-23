@@ -32,6 +32,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -239,7 +240,8 @@ def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
 
 
 def run_case(case: dict[str, Any], *, model: str | None, out: Path,
-             log: Callable[[str], None], snap: Path | None = None) -> dict[str, Any]:
+             log: Callable[[str], None], snap: Path | None = None,
+             engine_cap_mb: int | None = 3072) -> dict[str, Any]:
     root = repo_root()
     port = _free_port()
     data = Path(tempfile.mkdtemp(prefix=f"anvil-eval-{case['id']}-"))
@@ -247,11 +249,21 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
     env = {**os.environ, "ANVIL_DATA": str(data)}
     if snap is not None:
         env["PYTHONPATH"] = str(snap / "engine" / "src") + os.pathsep + env.get("PYTHONPATH", "")
-    eng = subprocess.Popen([str(eng_bin), "serve", "--port", str(port)], cwd=root / "engine",
+    cap_mb = int((case.get("budget") or {}).get("engine_mb") or engine_cap_mb or 0)
+    cmd = [str(eng_bin), "serve", "--port", str(port)]
+    if cap_mb and shutil.which("systemd-run"):
+        # A cgroup cap with swap off: a runaway case is killed on its own instead
+        # of pushing the shared box into the low-memory reaper (it happened once).
+        # MemoryMax alone is not enough: the excess goes to swap.
+        cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={cap_mb}M",
+               "-p", "MemorySwapMax=0", "--", *cmd]
+    rec_cap = cap_mb if cmd[0] == "systemd-run" else None
+    eng = subprocess.Popen(cmd, cwd=root / "engine",
                            env=env, stdout=open(out / f"{case['id']}.engine.log", "wb"),  # noqa: SIM115
                            stderr=subprocess.STDOUT, start_new_session=True)
     url = f"ws://127.0.0.1:{port}"
-    rec: dict[str, Any] = {"id": case["id"], "kind": case["kind"], "question": case["question"]}
+    rec: dict[str, Any] = {"id": case["id"], "kind": case["kind"], "question": case["question"],
+                           "engine_cap_mb": rec_cap}
     rss = _PeakRss(eng.pid)
     t0 = time.monotonic()
     try:
@@ -295,8 +307,14 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
                     pass
         rec["peak_rss_mb"] = rss.stop()
         rec["seconds"] = round(time.monotonic() - t0)
+        if eng.poll() is not None and eng.returncode in (137, -9):
+            # The engine was killed by its memory cap: an engine finding, not the agent's.
+            rec["engine_oom"] = True
         rec.update(_score(case, final, list(put.values()), results, events=events,
                           peak=rec["peak_rss_mb"], seconds=rec["seconds"]))
+        if rec.get("engine_oom") and not rec.get("pass"):
+            rec["engine_error"] = True
+            rec.setdefault("detail", {})["engine_oom"] = f"engine killed at its {rec_cap} MiB cap"
         rec["model"] = init.get("model")
         rec["turns"] = final.get("num_turns")
         rec["cost_usd"] = final.get("cost_usd")
@@ -310,8 +328,6 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
             eng.wait(timeout=15)
         except subprocess.TimeoutExpired:
             eng.kill()
-        import shutil
-
         shutil.rmtree(data, ignore_errors=True)
     rec.setdefault("seconds", round(time.monotonic() - t0))
     log(f"  {case['id']:<14} {'PASS' if rec.get('pass') else 'FAIL'}  {rec['seconds']} s  "
@@ -438,7 +454,8 @@ def load_cases(snap: Path | None = None) -> list[dict[str, Any]]:
 
 
 def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: str | None,
-             json_out: bool, log: Callable[[str], None], engine_rev: str | None = "HEAD") -> int:
+             json_out: bool, log: Callable[[str], None], engine_rev: str | None = "HEAD",
+             engine_cap_mb: int | None = 3072) -> int:
     root = repo_root()
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     base = Path(out_dir) if out_dir else root / "agent" / "eval" / "reports"
@@ -468,15 +485,18 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
         Path(str(resources.files("anvil_agent"))) / "prompts" / "ask.md"
     prompt = prompt_path.read_bytes()
     engine_at = rev
+    if engine_cap_mb and not shutil.which("systemd-run"):
+        log("anvil eval: WARNING no systemd-run; engines run without a memory cap")
     log(f"anvil eval: {len(cases)} cases, {jobs} at a time, agent+engine at {rev}, "
+        f"engine cap {engine_cap_mb or 'none'} MiB, "
         f"transcripts in {runs}")
     with cf.ThreadPoolExecutor(jobs) as ex:
-        recs = list(ex.map(lambda c: run_case(c, model=model, out=runs, log=log, snap=snap),
-                           cases))
+        recs = list(ex.map(lambda c: run_case(c, model=model, out=runs, log=log, snap=snap,
+                                              engine_cap_mb=engine_cap_mb), cases))
     models = sorted({r.get("model") or "?" for r in recs})
     report = {"timestamp": dt.datetime.now().isoformat(timespec="seconds"), "git": rev,
               "prompt_sha": hashlib.sha256(prompt).hexdigest()[:12], "models": models,
-              "rev": engine_at, "unmeasured_changes": tree_dirty if snap else [],
+              "rev": engine_at, "engine_cap_mb": engine_cap_mb, "unmeasured_changes": tree_dirty if snap else [],
               "passed": sum(bool(r.get("pass")) for r in recs), "total": len(recs),
               "engine_errors": sum(bool(r.get("engine_error")) for r in recs),
               "cost_usd": round(sum(r.get("cost_usd") or 0 for r in recs), 2),
