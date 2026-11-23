@@ -484,6 +484,29 @@ class StudyRun:
                     eq.outputs = self.reactor_outputs[m]
                     self.eqs.append(eq)
                 continue
+            eigen = None
+            if kind == "eigen":
+                # an eigenproblem is a pde whose terms carrying the eigenvalue form M
+                lamn = e.get("eigenvalue")
+                if not lamn or lamn not in self.base or self.base[lamn].role != "scalar":
+                    I.err(where, f"an eigen equation needs 'eigenvalue' naming a declared scalar quantity, got {lamn!r}")
+                    continue
+                try:
+                    nm = int(e.get("modes", 6))
+                except (TypeError, ValueError):
+                    nm = 0
+                if not 1 <= nm <= 200:
+                    I.err(where, "modes must be an integer between 1 and 200")
+                    continue
+                shift = None
+                if e.get("shift") is not None:
+                    try:
+                        shift = si(e["shift"])
+                    except Exception as err:
+                        I.err(where, f"bad shift {e['shift']!r}: {err}")
+                        continue
+                eigen = (lamn, nm, shift)
+                kind = "pde"
             if kind not in ("algebraic", "ode", "pde"):
                 I.err(where, f"equation kind must be algebraic, ode, pde or reactor, not {kind!r}")
                 continue
@@ -547,7 +570,9 @@ class StudyRun:
             if not ok:
                 continue
             first = symtabs[parts[0] if parts else None]
-            self.eqs.append(Eq(eid, kind, p, region, part, first, doc=e, parts=parts, symtabs=symtabs))
+            eq_ = Eq(eid, kind, p, region, part, first, doc=e, parts=parts, symtabs=symtabs)
+            eq_.eigen = eigen if kind == "pde" else None
+            self.eqs.append(eq_)
 
     def _boundaries(self):
         I = self.issues
@@ -796,6 +821,8 @@ class StudyRun:
                 I.err(f"equations.{e.id}", f"field {n!r} lives on {fr!r} but the equation is on {e.region!r}")
         for e in self.eqs:
             if e.kind == "pde":
+                if getattr(e, "eigen", None) and e.unknown:
+                    assigned[e.eigen[0]] = e  # the eigenproblem determines its eigenvalues too
                 continue
             if e.kind == "reactor":
                 e.unknown = e.outputs[0]
@@ -914,6 +941,16 @@ class StudyRun:
                 except StudyError as err:
                     I.add(err, it["where"])
             self._check_bcs(e, comp)
+            if getattr(e, "eigen", None):
+                if comp.has_dt:
+                    I.err(f"equations.{e.id}", "an eigen equation has no dt(); write the steady operator",
+                          kind="not_supported")
+                try:
+                    fem.split_eigen(comp, sp.Symbol(e.eigen[0]))
+                except StudyError as err:
+                    I.add(err, f"equations.{e.id}")
+                if any(b["type"] == "rigid" for b in self.bcs if b["eq"] is e):
+                    I.err(f"equations.{e.id}", "'rigid' is not allowed on an eigenproblem (rigid modes come out near 0)")
             if comp.has_dt and not self.study.get("time"):
                 I.err(f"equations.{e.id}", "equation has dt() but the study has no time block")
             if comp.has_dt and self.quantities[e.unknown].get("initial") is None:
@@ -1122,6 +1159,7 @@ class StudyRun:
     def _run(self, refine: float, prog) -> dict:
         self._refine = refine
         self._series_times = {}
+        self._series_axis = {}
         tb_ = self.study.get("time")
         self._tgrid = (np.linspace(0.0, si(tb_["end"], expect="s"), int(tb_.get("steps", 100)) + 1) if tb_ else None)
         from .post import clear_bases
@@ -1164,6 +1202,11 @@ class StudyRun:
                                        lambda f, m: prog(frac + f / n_blocks, f"pde {e.id}: {m}"), fields)
                 fields[e.unknown] = info
                 pde_info.append(info)
+                if info.get("eigen") is not None:
+                    lamn = e.eigen[0]
+                    known[lamn] = np.asarray(info["eigen"], dtype=float)
+                    self._series_times[lamn] = list(range(1, len(info["eigen"]) + 1))
+                    self._series_axis[lamn] = "modes"
             elif "ode" in kinds:
                 prog(frac, "ode " + ",".join(e.id for e in comp))
                 known.update(self._solve_ode(comp, known, fields, tgrid))
@@ -1270,6 +1313,8 @@ class StudyRun:
                 gtxt = f"{np.mean(vals)} {str(si_unit(q.get('unit') or ''))}"
             guess = self._bc_value(gtxt, self._symtab_with(e.symtab, known), e, self.base[e.unknown].dim,
                                    self.base[e.unknown].shape, f"quantities.{e.unknown}.guess")
+        if getattr(e, "eigen", None):
+            return self._solve_eigen(e, subs, vm, bcs, order, known_fields, prog)
         P = fem.Problem(subs, vm.mesh, bcs, order, init, t_end, steps, float(sol_cfg.get("theta", 1.0)), prog,
                         known_fields, rigid, contacts, float(nw.get("tol", 1e-8)), int(nw.get("max_iter", 30)), guess,
                         mesh_h=vm.size)
@@ -1282,6 +1327,53 @@ class StudyRun:
         return {"eq": e, "comp": comp, "vm": vm, "sol": S, "bcs": bcs,
                 "ndofs": S.asm.basis.N, "nelem": vm.mesh.nelements,
                 "newton": getattr(S.asm, "newton_log", None)}
+
+    def _solve_eigen(self, e: Eq, subs, vm, bcs, order, known_fields, prog) -> dict:
+        lamn, nm, shift = e.eigen
+        lam = sp.Symbol(lamn)
+        ks, ms = [], []
+        for sb in subs:
+            kc, mc = fem.split_eigen(sb.comp, lam)
+            ks.append(fem.Sub(sb.part, kc, sb.elements))
+            ms.append(fem.Sub(sb.part, mc, sb.elements))
+        if any(b.kind == "flux" and any(sp.sympify(v).has(lam) for v in list(b.g.const.flat) +
+                                        [q for c in b.g.coef.values() for q in c.flat]) for b in bcs):
+            raise NotSupported("the eigenvalue in a boundary condition", where=f"equations.{e.id}")
+        PK = fem.Problem(ks, vm.mesh, bcs, order, known=known_fields, mesh_h=vm.size)
+        PM = fem.Problem(ms, vm.mesh, [b for b in bcs if b.kind == "dirichlet"], order, known=known_fields,
+                         mesh_h=vm.size)
+        prog(0.2, f"eigen: {nm} modes")
+        try:
+            vals, vecs, method, asm = fem.solve_eigen(PK, PM, nm, shift)
+        except StudyError:
+            raise
+        except Exception as err:
+            raise StudyError(f"eigensolver failed on {e.id!r}: {type(err).__name__}: {err}", "solver") from err
+        if len(vals) < nm:
+            raise StudyError(f"the eigensolver returned {len(vals)} of the {nm} requested modes "
+                             f"(mesh too coarse for that many?)", "solver", where=f"equations.{e.id}")
+        S = fem.Solution(asm, [float(k) for k in range(1, len(vals) + 1)], vecs)
+        info = {"eq": e, "comp": ks[0].comp, "vm": vm, "sol": S, "bcs": bcs, "ndofs": asm.basis.N,
+                "nelem": vm.mesh.nelements, "eigen": [float(v) for v in vals], "axis": "modes", "method": method}
+        if ks[0].comp.shape == (3,):
+            # effective modal mass fraction per direction, from mass-normalised shapes
+            am = fem.Assembler(PM)
+            Mf = am.stiffness(0.0)
+            if Mf.diagonal().sum() < 0:
+                Mf = -Mf
+            N = asm.basis.N
+            comp_of = np.arange(N) % 3
+            part = []
+            for x in vecs:
+                row = {}
+                for d, name in enumerate("xyz"):
+                    r = (comp_of == d).astype(float)
+                    tot = float(r @ (Mf @ r))
+                    g = float(x @ (Mf @ r))
+                    row[name] = g * g / tot if tot > 0 else 0.0
+                part.append(row)
+            info["participation"] = part
+        return info
 
     # -------------------------------------------------------------- scalars
     def _env(self, st: dict, known: dict, ti: int | None, t: float | None = None) -> dict:
@@ -1458,8 +1550,10 @@ class StudyRun:
             x = solve_once(subs_at(ti), guess)
             out[ti] = x
             guess = np.where(x != 0, x, guess)
+        axis = "modes" if any(self._series_axis.get(n) == "modes" for n in used_series) else "times"
         for n in unknowns:
             self._series_times[n] = list(grid)
+            self._series_axis[n] = axis
         return {n: out[:, j] for j, n in enumerate(unknowns)}
 
     def _solve_ode(self, comp: list[Eq], known: dict, fields: dict, tgrid) -> dict:
@@ -1528,7 +1622,11 @@ class StudyRun:
         if not run["pde"]:
             return {"name": name, "status": "not_run", "detail": "no PDE: a balance is not definable for this study"}
         worst, gap, details = 0.0, 0.0, []
+        if all(i.get("axis") == "modes" for i in run["pde"]):
+            return {"name": name, "status": "not_run", "detail": "an eigenproblem has no source/flux balance"}
         for info in run["pde"]:
+            if info.get("axis") == "modes":
+                continue
             try:
                 r, d, g = _pde_balance(info, self.project)
             except Exception as err:
@@ -1594,6 +1692,16 @@ class StudyRun:
         worst, det = 0.0, []
         for a in base["pde"]:
             b = next(x for x in fine["pde"] if x["eq"].id == a["eq"].id)
+            if a.get("axis") == "modes":
+                # mode shapes have arbitrary sign (and degenerate pairs mix); compare eigenvalues
+                ea, eb = np.asarray(a["eigen"]), np.asarray(b["eigen"])
+                n = min(len(ea), len(eb))
+                scale = np.maximum(np.abs(eb[:n]), 1e-12 * max(np.abs(eb).max(), 1e-300))
+                rel = float(np.max(np.abs(ea[:n] - eb[:n]) / scale))
+                worst = max(worst, rel)
+                det.append(f"{a['eq'].eigen[0]}: max change {100 * rel:.2g}% over {n} modes "
+                           f"({a['nelem']} -> {b['nelem']} elements)")
+                continue
             # compare at the nearest refined surface vertex: probing coarse
             # vertices inside the refined mesh fails on curved faces, where a
             # vertex on the true surface lies just outside the finer facets
@@ -1654,8 +1762,13 @@ class StudyRun:
             entry = {"value": float(conv(v[-1] if isinstance(v, np.ndarray) else v)), "unit": unit}
             if isinstance(v, np.ndarray):
                 tt = self._series_times.get(n)
-                entry["series"] = {"times": [float(x) for x in (tt if tt is not None else run["tgrid"])],
-                                   "values": np.asarray(conv(v), dtype=float).tolist()}
+                if getattr(self, "_series_axis", {}).get(n) == "modes":
+                    vv = np.asarray(conv(v), dtype=float)
+                    entry["value"] = float(vv[0])  # the lowest mode
+                    entry["modes"] = vv.tolist()
+                else:
+                    entry["series"] = {"times": [float(x) for x in (tt if tt is not None else run["tgrid"])],
+                                       "values": np.asarray(conv(v), dtype=float).tolist()}
             scalars[shown] = entry
         fields, blobs, sections = {}, {}, {}
         for info in run["pde"]:
@@ -1663,7 +1776,10 @@ class StudyRun:
             q = self.quantities[n]
             unit = outs.get(n, {}).get("display_unit") or q.get("unit") or ""
             blob, rng = field_blob(info, unit)
-            fields[n] = {"region": q.get("region"), "unit": unit, "times": list(map(float, info["sol"].times)),
+            ax = info.get("axis", "times")
+            fields[n] = {"region": q.get("region"), "unit": unit, "axis": ax,
+                         ("modes" if ax == "modes" else "times"): (list(range(1, len(info["sol"].U) + 1)) if ax == "modes"
+                                                                   else list(map(float, info["sol"].times))),
                          "range": rng, "components": info["comp"].ncomp,
                          "mesh": f"study.field:{self.sid}/{n}",
                          "elements": int(info["nelem"]), "dofs": int(info["ndofs"])}
@@ -1671,6 +1787,8 @@ class StudyRun:
                 its = [len(h) for h in info["newton"]]
                 fields[n]["newton"] = {"steps": len(its), "max_iterations": max(its),
                                        "final_residual": info["newton"][-1][-1]["residual"]}
+            if info.get("participation"):
+                fields[n]["participation"] = info["participation"]
             if n in outs and outs[n].get("viz"):
                 fields[n]["viz"] = outs[n]["viz"]
             blobs[n] = blob

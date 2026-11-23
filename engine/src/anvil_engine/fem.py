@@ -980,3 +980,82 @@ def bc_flux_on(asm: Assembler, k: int, U: np.ndarray, t: float, facets: np.ndarr
 
         out.append(f.assemble(fb, u=uh))
     return np.array(out)
+
+
+# ---------------------------------------------------------------- eigenproblems (E3)
+
+def split_eigen(comp: Compiled, lam) -> tuple[Compiled, Compiled]:
+    """R(u; lam) = R0(u) + lam R1(u), linear in lam: the K-part (lam = 0) and
+    the M-part (d/d lam). Every coefficient of the linear form is split."""
+    import dataclasses
+
+    def part(fn):
+        R = comp.vol
+        const = _map_arr(R.const, lambda v: fn(sp.sympify(v)))
+        coef = {k: _map_arr(c, lambda v: fn(sp.sympify(v))) for k, c in R.coef.items()}
+        divs = [(fn(sp.sympify(s_)) if False else s_, LF(F.shape, _map_arr(F.const, lambda v: fn(sp.sympify(v))),
+                                                        {k: _map_arr(c, lambda v: fn(sp.sympify(v))) for k, c in F.coef.items()}))
+                for s_, F in R.divs]
+        return dataclasses.replace(comp, vol=LF(R.shape, const, coef, divs))
+
+    for s_, _F in comp.vol.divs:
+        if sp.sympify(s_).has(lam):
+            raise NotSupported("the eigenvalue multiplying div(...) directly; move it inside")
+    k_part = part(lambda v: v.subs(lam, 0))
+    m_part = part(lambda v: sp.diff(v, lam))
+    for c in list(m_part.vol.const.flat):
+        if sp.sympify(c) != 0:
+            raise NotSupported("a term with the eigenvalue but without the unknown")
+    for v in [x for c in k_part.vol.coef.values() for x in c.flat] + [x for c in m_part.vol.coef.values() for x in c.flat]:
+        if sp.sympify(v).has(lam):
+            raise NotSupported("an equation nonlinear in the eigenvalue")
+    return k_part, m_part
+
+
+def solve_eigen(PK: Problem, PM: Problem, nmodes: int, shift: float | None = None):
+    """Lowest modes of K x = lam M x (both from the residual's linear parts:
+    R = K_R x + lam M_R x, so A = -K_R, B = M_R, signs fixed so B is positive).
+    Returns (eigenvalues, list of full dof vectors, method)."""
+    ak, am = Assembler(PK), Assembler(PM)
+    N = ak.basis.N
+    KR, MR = ak.stiffness(0.0), am.stiffness(0.0)
+    D, xD = ak.dirichlet(0.0)
+    if len(xD) and np.any(xD != 0):
+        raise NotSupported("non-zero dirichlet values in an eigenproblem")
+    I = np.setdiff1d(np.arange(N), D)
+    A, B = -KR[I][:, I], MR[I][:, I]
+    if B.diagonal().sum() < 0:  # the user wrote the eigenvalue term on the other side
+        A, B = -A, -B
+    A, B = A.tocsc(), B.tocsc()
+    k = min(nmodes, len(I) - 2)
+    avail = LS.budget() - LS.used()
+    est = LS.est_direct(len(I), A.nnz)
+    sigma = shift if shift is not None else 0.0
+    if est <= min(avail, LS.direct_max()):
+        method = "shift-invert Lanczos (eigsh, SuperLU)"
+        ak.slog.method, ak.slog.dofs, ak.slog.estimate = method, len(I), est
+        # a tiny negative shift keeps a singular A (free bodies) factorisable
+        s_eff = sigma if sigma != 0.0 else -1e-6 * abs(A.diagonal()).mean() / max(abs(B.diagonal()).mean(), 1e-300)
+        vals, vecs = sla.eigsh(A, k=k, M=B, sigma=s_eff, which="LM")
+    else:
+        ea = LS.est_amg(len(I), A.nnz) * 2 + 8.0 * len(I) * (k + 4) * 3
+        if ea > avail:
+            raise StudyError(LS._budget_message(len(I), est, ea, avail, PK.mesh_h), "budget")
+        import pyamg
+
+        method = "LOBPCG with an AMG preconditioner"
+        ak.slog.method, ak.slog.dofs, ak.slog.estimate = method, len(I), ea
+        ml = pyamg.smoothed_aggregation_solver(A.tocsr())
+        X = np.random.default_rng(0).standard_normal((len(I), k + 4))
+        vals, vecs = sla.lobpcg(A.tocsr(), X, B=B.tocsr(), M=ml.aspreconditioner(), largest=False, tol=1e-8, maxiter=400)
+        vals, vecs = vals[:k], vecs[:, :k]
+    order = np.argsort(vals)
+    vals, vecs = vals[order], vecs[:, order]
+    out = []
+    for j in range(len(vals)):
+        x = np.zeros(N)
+        v = vecs[:, j]
+        nrm = float(np.sqrt(v @ (B @ v)))
+        x[I] = v / (nrm if nrm > 0 else 1.0)  # mass-normalised
+        out.append(x)
+    return vals, out, method, ak
