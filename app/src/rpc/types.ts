@@ -54,6 +54,8 @@ export interface Result {
   /** contract r37: a what-if solve, with the project parameter values it assumed */
   what_if?: boolean;
   overrides?: Record<string, string | number>;
+  /** r38: locked parameters this what-if overrode (allowed: nothing in the model changes) */
+  overridden_locks?: string[];
 }
 
 /** Contract 23.1: what a solve cost. Bytes and seconds. */

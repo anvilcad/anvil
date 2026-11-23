@@ -64,6 +64,7 @@ export function ResultsPanel() {
         {result?.what_if && (
           <span className="whatif-chip" title="A what-if solve: the study was solved with these parameter values on a copy. Nothing in the model changed.">
             what if {whatIfText(result.overrides) || 'overrides'}
+            {!!result.overridden_locks?.length && <span className="whatif-locked" title="These parameters are locked in the model; a what-if may vary them because it changes nothing">(locked: {result.overridden_locks.join(', ')})</span>}
             <button className="link" onClick={() => void backToModelResult()}>back to the model's result</button>
           </span>
         )}
@@ -294,6 +295,7 @@ export function ResultsDrawer() {
           <div className="whatif-banner" role="note">
             <strong>What if {whatIfText(result.overrides) || 'the overrides'}</strong>
             <span>A what-if solve on a copy: nothing in the model changed, and this is not the study's own result.</span>
+            {!!result.overridden_locks?.length && <span>It varies {result.overridden_locks.join(', ')}, which {result.overridden_locks.length === 1 ? 'is' : 'are'} locked in the model; the lock still holds for real changes.</span>}
             <button className="ghost-btn" onClick={() => void backToModelResult()}>Back to the model's result</button>
           </div>
         )}

@@ -540,3 +540,4 @@ button.part-swatch { border: 0; padding: 0; }
 .whatif-banner { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; margin: 4px 0 10px; border: 1px dashed #c39bff; border-radius: 8px; background: rgb(195 155 255 / .07); font-size: 13px; color: var(--muted); }
 .whatif-banner strong { color: #d8c2ff; }
 .whatif-banner .ghost-btn { align-self: flex-start; }
+.whatif-locked { color: #f0c674; }
