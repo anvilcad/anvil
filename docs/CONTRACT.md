@@ -225,7 +225,9 @@ Where this section is more specific than sections 3–6, this section wins.
 
 **geometry.tessellate** `{part, upto?}` →
 `{part, unit:"m", positions:[x,y,z,...], normals:[...], indices:[...], face_ids:[one int per triangle = face_index], edges:[x,y,z,x,y,z,...] (segment pairs), bbox:[[min],[max]]}`.
-Flat JSON arrays. SI metres; the UI displays mm. `upto` is a feature id:
+Also `regions: {"<region name>": [face_index, ...]}` for every region resolved
+on that part (CR-2), so the UI can highlight, select and fit regions without
+inverting pick. Flat JSON arrays. SI metres; the UI displays mm. `upto` is a feature id:
 geometry as of that feature, without mutating state (history scrubbing).
 
 **geometry.pick** `{part, face_index}` →
@@ -267,3 +269,4 @@ vectors such as displacement; the UI draws magnitude and may warp.
 
 - v0 (2026-11-23): first draft.
 - v0 r1 (2026-11-23): section 9, wire details requested by the app builder (CR-1): tessellate/pick shapes, face refs, feature shapes, ui.*, exact blob bytes, study.field, notification payloads.
+- v0 r2 (2026-11-23): tessellate returns region -> face_index map (CR-2, app builder).
