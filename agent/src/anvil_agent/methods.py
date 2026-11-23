@@ -31,6 +31,9 @@ class Method:
     args: tuple[Arg, ...] = field(default_factory=tuple)
     # A free-form params object (contract leaves the shape open, e.g. geometry.measure, ui.*).
     open_params: bool = False
+    # Offered to agents over MCP. Undo/redo are not: an agent rewinding the
+    # user's edits is a silent change to their model (same rule as regions).
+    mcp: bool = True
 
     @property
     def group(self) -> str:
@@ -93,6 +96,12 @@ METHODS: tuple[Method, ...] = (
     Method("study.put", "Store (create or replace) a study document", (Arg("study", "json"),)),
     Method("study.list", "List studies"),
     Method("study.get", "Return a study document", (Arg("id"),)),
+    Method(
+        "study.section",
+        "Plane cut of a result field through the volume mesh, base64 blob",
+        (Arg("id"), Arg("quantity"), Arg("plane", "json", "{origin, normal}"),
+         Arg("time_index", "int", required=False)),
+    ),
     Method("study.delete", "Delete a study and its results", (Arg("id"),)),
     Method("study.validate", "Check units, symbols and scope without solving", (Arg("id"),)),
     Method("study.solve", "Solve a study (streams study.progress)", (Arg("id"),)),
@@ -126,6 +135,10 @@ METHODS: tuple[Method, ...] = (
         (Arg("study"), Arg("time", "any", "time in s or a unit string", required=False)),
     ),
     Method("ui.state", "Last selection and camera the UI reported"),
+    Method("history.list", "Edit history: entries {revision, label, source} and cursor"),
+    Method("history.undo", "Undo the last edit", mcp=False),
+    Method("history.redo", "Redo the last undone edit", mcp=False),
+    Method("engine.info", "Engine name, contract version and served methods"),
 )
 
 BY_NAME: dict[str, Method] = {m.name: m for m in METHODS}

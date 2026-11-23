@@ -24,12 +24,14 @@ from .methods import BY_TOOL, METHODS, Method, json_schema
 from .lint import with_lint
 from .summarize import summarize
 
-_FULL = {"geometry.tessellate", "study.field"}
+_FULL = {"geometry.tessellate", "study.field", "study.section"}
 
 
 def tool_list() -> list[dict[str, Any]]:
     tools = []
     for m in METHODS:
+        if not m.mcp:
+            continue
         schema = json_schema(m)
         desc = f"anvil engine `{m.name}`: {m.help}."
         if m.name == "study.solve":
@@ -70,7 +72,7 @@ class Server:
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         m: Method | None = BY_TOOL.get(name)
-        if m is None:
+        if m is None or not m.mcp:
             return _text({"error": f"unknown tool {name}"}, error=True)
         args = dict(arguments or {})
         full = bool(args.pop("full", False))

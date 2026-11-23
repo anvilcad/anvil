@@ -38,7 +38,7 @@ def summarize(method: str, result: Any) -> Any:
                               for name, faces in regions.items()}
         out["note"] = "arrays omitted; use --json / full=true for the raw mesh"
         return out
-    if method == "study.field" and isinstance(result.get("data_b64"), str):
+    if method in ("study.field", "study.section") and isinstance(result.get("data_b64"), str):
         b64 = result["data_b64"]
         out = {k: v for k, v in result.items() if k != "data_b64"}
         out["bytes"] = len(base64.b64decode(b64))
