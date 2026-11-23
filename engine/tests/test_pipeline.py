@@ -259,3 +259,76 @@ def test_declared_range(tmp_path):
     s["constants"][0]["range"] = ["5 K", "25 K"]
     v = StudyRun(p, s).validate()
     assert any("range bound" in e["message"] for e in v["errors"])
+
+
+def test_annotations_and_color(tmp_path):
+    import base64, struct, zlib
+    p = box_project(tmp_path)
+    assert p.part_set_color("bar", "#FF8800")["color"] == "#ff8800"
+    assert p.doc["parts"][0]["color"] == "#ff8800"
+    p.part_set_color("bar", None)
+    assert "color" not in p.doc["parts"][0]
+    def png(w, h):
+        def chunk(t, d):
+            return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+        raw = b"".join(b"\x00" + b"\x00\x00\x00" * w for _ in range(h))
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+    r = p.annotations_set([{"id": "a1", "kind": "circle", "points": [[0, 0, 0.1]], "note": "hot here"}],
+                          base64.b64encode(png(4, 3)).decode())
+    assert r == {"count": 1, "snapshot": True}
+    assert p.annotations["snapshot"]["width"] == 4 and p.annotations["snapshot"]["height"] == 3
+    import pytest
+    from anvil_engine.expr import StudyError
+    with pytest.raises(StudyError):
+        p.annotations_set([{"kind": "blob", "points": []}])
+    p.annotations_clear()
+    assert p.annotations == {"items": [], "snapshot": None}
+
+
+def test_requirements_geometry_and_performance(tmp_path):
+    p = box_project(tmp_path)
+    p.requirements_put({"id": "light", "text": "bar under 100 g", "expr": "mass(bar) <= 100 g", "kind": "geometry"})
+    p.requirements_put({"id": "long", "expr": "length(bar.top) >= 50 mm", "kind": "geometry", "hard": False})
+    p.requirements_put({"id": "cool", "expr": "max(T, bar) <= 90 degC", "kind": "performance"})
+    p.requirements_put({"id": "note", "text": "keep it machinable", "kind": "geometry"})
+    st = {x["id"]: x for x in p.requirements_eval()["status"]}
+    assert st["light"]["status"] == "pass" and abs(st["light"]["value"] - 0.08) < 1e-9   # 8000 kg/m3 * 1e-5 m3
+    assert st["long"]["status"] == "warn"  # 40 mm perimeter, soft
+    assert st["cool"]["status"] == "not_run" and st["note"]["status"] == "guidance"
+    s = json.loads(json.dumps(HEAT))
+    s["boundary_conditions"].append({"equation": "heat", "on": "bar.top", "type": "dirichlet", "expr": "400 K"})
+    s["solver"] = {"mesh_size": "5 mm"}
+    r, res = run(p, s)
+    c = {x["name"]: x for x in res["checks"]}
+    assert c["req:cool"]["status"] == "fail"  # 400 K = 126.85 C > 90 C, hard
+    assert res["status"] == "failed_checks"
+    p.results["h"] = res
+    st = {x["id"]: x for x in p.requirements_eval()["status"]}
+    assert st["cool"]["status"] == "fail"
+
+
+def test_locks_refuse_agent_edits_only(tmp_path):
+    import asyncio
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path)
+    p.doc["parameters"]["L"] = "100 mm"
+    eng = Engine(p)
+
+    class WS:
+        def __init__(self, client):
+            self.anvil_client = client
+
+    def call(ws, method, **params):
+        return asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, ws))
+
+    ui, agent = WS("ui"), WS("agent")
+    assert "result" in call(ui, "locks.set", target="param:L", locked=True)
+    r = call(agent, "param.set", name="L", value="80 mm")
+    assert r["error"]["data"]["kind"] == "locked", r
+    assert "result" in call(ui, "param.set", name="L", value="90 mm")
+    assert call(agent, "locks.set", target="param:L", locked=False)["error"]["data"]["kind"] == "locked"
+    call(ui, "locks.set", target="part:bar", locked=True)
+    r = call(agent, "feature.update", part="bar", id="e1", patch={"distance": "50 mm"})
+    assert r["error"]["data"]["kind"] == "locked"
+    assert "result" in call(WS("ui"), "feature.update", part="bar", id="e1", patch={"distance": "50 mm"})

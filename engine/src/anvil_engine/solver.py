@@ -1,0 +1,191 @@
+"""Linear solves under a memory budget (contract section 23.1).
+
+Direct sparse factorisation (SuperLU) on 3D meshes fills in badly. Measured
+on this box (skfem MeshTet, COLAMD ordering, 2026-11-23):
+
+| case                     | unknowns | LU nonzeros / A nonzeros | extra memory |
+|--------------------------|----------|--------------------------|--------------|
+| P1 scalar                |   24 335 | 77x                      | 555 MiB      |
+| P2 vector (elasticity)   |    8 085 | 11x                      | 123 MiB      |
+| same, AMG-CG (pyamg)     |          | hierarchy ~1.0x A        | 10-17 MiB    |
+
+LU nonzeros grow like N^1.67 in both families, at ~22 bytes each. A P2
+elasticity problem of 114k unknowns therefore wants ~11 GB direct, which is
+what took a 16 GB machine into swap. So: estimate first, solve directly only
+when that fits the budget, else algebraic multigrid with CG (symmetric) or
+GMRES, else refuse with kind 'budget' and the mesh size that would fit.
+The estimates are a screen, not a promise; the hard cap is RLIMIT_AS in the
+solve's child process (server.py).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+
+import numpy as np
+import scipy.sparse as spa
+import scipy.sparse.linalg as sla
+
+from .expr import StudyError
+
+LU_BYTES_PER_NZ = 22.0       # measured: 555 MiB for 26.1 M LU nonzeros
+LU_FILL_C, LU_FILL_P = 1.8, 1.67  # LU nnz ~ C * N^P (conservative over P1 and P2-vector fits)
+A_BYTES_PER_NZ = 40.0        # CSR/CSC copies, slicing, rhs and work vectors
+AMG_BYTES_PER_NZ = 60.0      # hierarchy (~1x A) + smoother + Krylov vectors, with margin
+ITER_TOL = 1e-10
+
+
+def direct_max() -> int:
+    """Direct LU only below this estimate even when the budget would allow
+    more: past ~0.5 GiB the factorisation dominates memory and time, while
+    AMG-CG needs ~60 bytes per nonzero (measured: 10-17 MiB where LU took
+    123-555 MiB). ANVIL_DIRECT_MAX overrides."""
+    s = os.environ.get("ANVIL_DIRECT_MAX")
+    return _parse_bytes(s) if s else 512 * 2 ** 20
+
+
+def _parse_bytes(s: str) -> int:
+    m = re.fullmatch(r"\s*([\d.]+)\s*([kKmMgGtT]?)i?[bB]?\s*", s)
+    if not m:
+        raise ValueError(f"cannot read a memory size from {s!r} (e.g. 300M, 6G)")
+    mult = {"": 1, "k": 2 ** 10, "m": 2 ** 20, "g": 2 ** 30, "t": 2 ** 40}[m.group(2).lower()]
+    return int(float(m.group(1)) * mult)
+
+
+def total_ram() -> int:
+    with open("/proc/meminfo") as f:
+        for line in f:
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) * 1024
+    return 8 * 2 ** 30
+
+
+def budget() -> int:
+    """ANVIL_MEM_BUDGET (e.g. 300M, 6G), default 40% of physical RAM."""
+    s = os.environ.get("ANVIL_MEM_BUDGET")
+    return _parse_bytes(s) if s else int(0.4 * total_ram())
+
+
+def rss() -> int:
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) * 1024
+    except OSError:
+        pass
+    return 0
+
+
+_BASELINE = [0]
+
+
+def set_baseline():
+    """The budget covers what a solve adds, not the libraries already loaded
+    (a forked child starts with the server's ~0.4 GB resident)."""
+    _BASELINE[0] = rss()
+
+
+def used() -> int:
+    return max(0, rss() - _BASELINE[0])
+
+
+def est_direct(n: int, nnz: int) -> float:
+    return LU_BYTES_PER_NZ * LU_FILL_C * float(n) ** LU_FILL_P + A_BYTES_PER_NZ * nnz
+
+
+def est_amg(n: int, nnz: int) -> float:
+    return AMG_BYTES_PER_NZ * nnz + 64.0 * n
+
+
+@dataclass
+class SolveLog:
+    """What the linear solves of one PDE did (reported in results.resources)."""
+    method: str = ""
+    dofs: int = 0
+    nnz: int = 0
+    iterations: list = field(default_factory=list)
+    tol: float | None = None
+    estimate: float = 0.0
+
+    def as_dict(self) -> dict:
+        d = {"method": self.method, "dofs": self.dofs, "estimate_bytes": int(self.estimate)}
+        if self.tol is not None:
+            d["tol"] = self.tol
+            d["max_iterations"] = max(self.iterations) if self.iterations else 0
+        return d
+
+
+class Factor:
+    """solve(b) for one matrix, direct or AMG-preconditioned Krylov."""
+
+    def __init__(self, A, log: SolveLog, mesh_h: float | None = None, near_null: np.ndarray | None = None):
+        A = spa.csr_matrix(A)
+        n, nnz = A.shape[0], A.nnz
+        self.n = n
+        log.dofs, log.nnz = max(log.dofs, n), max(log.nnz, nnz)
+        if n == 0:
+            self.kind = "empty"
+            return
+        avail = budget() - used()
+        ed, ea = est_direct(n, nnz), est_amg(n, nnz)
+        forced = os.environ.get("ANVIL_SOLVER", "").lower()  # direct | amg (tests, benchmarks)
+        if (ed <= min(avail, direct_max()) and forced != "amg") or forced == "direct":
+            self.kind = "direct"
+            log.method = log.method or "direct (SuperLU)"
+            log.estimate = max(log.estimate, ed)
+            self.lu = sla.splu(A.tocsc())
+            return
+        if ea > avail:
+            raise StudyError(_budget_message(n, ed, ea, avail, mesh_h), "budget")
+        import pyamg
+
+        self.kind = "amg"
+        sym = abs(A - A.T).max() <= 1e-10 * abs(A).max()
+        self.accel = "cg" if sym else "gmres"
+        log.method = f"pyamg smoothed aggregation + {self.accel.upper()}"
+        log.tol = ITER_TOL
+        log.estimate = max(log.estimate, ea)
+        B = None
+        if near_null is not None and near_null.shape[0] == n:
+            B = near_null
+        self.ml = pyamg.smoothed_aggregation_solver(A, B=B, symmetry="symmetric" if sym else "nonsymmetric")
+        self.A = A
+        self.log = log
+        self.x0 = None
+
+    def solve(self, b: np.ndarray) -> np.ndarray:
+        if self.kind == "empty":
+            return np.zeros(0)
+        if self.kind == "direct":
+            return self.lu.solve(b)
+        res: list = []
+        bn = float(np.linalg.norm(b))
+        if bn == 0.0:
+            return np.zeros_like(b)
+        x = self.ml.solve(b, x0=self.x0, tol=ITER_TOL, accel=self.accel, maxiter=500, residuals=res)
+        rel = float(np.linalg.norm(b - self.A @ x)) / bn
+        self.log.iterations.append(len(res))
+        if not np.isfinite(rel) or rel > 1e3 * ITER_TOL:
+            raise StudyError(f"iterative solve did not converge (relative residual {rel:.2e} after {len(res)} "
+                             f"iterations, method {self.log.method})", "solver")
+        self.x0 = x  # warm start for the next time step
+        return x
+
+
+def _budget_message(n, ed, ea, avail, h) -> str:
+    gib = 2 ** 30
+    msg = (f"this solve needs about {ed / gib:.2f} GiB direct or {ea / gib:.2f} GiB iterative "
+           f"({n} unknowns), over the {max(avail, 0) / gib:.2f} GiB left in the memory budget "
+           f"(ANVIL_MEM_BUDGET {budget() / gib:.2f} GiB)")
+    if h:
+        # AMG memory ~ linear in unknowns ~ h^-3
+        h_fit = h * (ea / max(avail, 0.05 * budget(), 1.0)) ** (1 / 3) * 1.05
+        msg += f"; a mesh_size of {h_fit * 1000:.3g} mm or coarser would fit"
+    return msg
+
+
+def solve(A, b, log: SolveLog, mesh_h: float | None = None, near_null=None) -> np.ndarray:
+    return Factor(A, log, mesh_h, near_null).solve(b)

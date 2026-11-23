@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,7 @@ class Project:
         self.history: list[dict] = []  # entries {label, source, before, after, rev_before, rev_after}
         self.cursor = 0  # entries[:cursor] are applied
         self.sections: dict[str, dict] = {}  # study -> quantity -> (p, t, vertex values)
+        self.annotations: dict = {"items": [], "snapshot": None}  # session only, not the document
 
     def _bump(self):
         """Revisions are unique: after an undo, a new edit never reuses one."""
@@ -331,6 +333,103 @@ class Project:
             self._invalidate()
             return {"id": pid}
 
+    def part_set_color(self, pid: str, color) -> dict:
+        with self.lock:
+            pd = self.part_doc(pid)
+            if color is None:
+                pd.pop("color", None)
+            else:
+                if not (isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color)):
+                    raise G.GeometryError(f"color must be '#rrggbb' or null, not {color!r}")
+                pd["color"] = color.lower()
+            self._bump()
+            return {"id": pid, "color": pd.get("color")}
+
+    # ---------------------------------------------------------------- requirements / locks (23.2)
+    def requirements_put(self, req: dict) -> dict:
+        if not isinstance(req, dict) or not req.get("id"):
+            raise StudyError("a requirement needs an id")
+        if req.get("kind", "geometry") not in ("geometry", "performance"):
+            raise StudyError("requirement kind must be geometry or performance")
+        with self.lock:
+            rs = [r for r in self.doc.setdefault("requirements", []) if r.get("id") != req["id"]]
+            rs.append({"kind": "geometry", "hard": True, **req})
+            self.doc["requirements"] = rs
+            self._bump()
+        return {"id": req["id"]}
+
+    def requirements_delete(self, rid: str) -> dict:
+        with self.lock:
+            before = len(self.doc.get("requirements", []))
+            self.doc["requirements"] = [r for r in self.doc.get("requirements", []) if r.get("id") != rid]
+            if len(self.doc["requirements"]) == before:
+                raise StudyError(f"no requirement {rid!r}")
+            self._bump()
+        return {"id": rid}
+
+    def requirements_eval(self) -> dict:
+        from .requirements import GeometryCtx, evaluate
+
+        out = []
+        ctx = None
+        for r in self.doc.get("requirements", []):
+            if r.get("kind", "geometry") == "geometry" or not r.get("expr"):
+                ctx = ctx or GeometryCtx(self)
+                out.append(evaluate(r, ctx))
+                continue
+            # performance: the latest result carrying req:<id>
+            hit = None
+            for sid, res in self.results.items():
+                for c in res.get("checks", []):
+                    if c.get("name") == f"req:{r['id']}":
+                        hit = {"id": r["id"], "status": c["status"], "detail": f"{c.get('detail', '')} (study {sid})"}
+                        if "value" in c:
+                            hit["value"] = c["value"]
+            out.append(hit or {"id": r["id"], "status": "not_run", "detail": "no solved study uses it yet"})
+        return {"status": out}
+
+    def locked(self, target: str) -> bool:
+        return any(l_.get("target") == target for l_ in self.doc.get("locks", []))
+
+    def locks_set(self, target: str, locked: bool) -> dict:
+        if not re.fullmatch(r"(part:[\w.\-]+|feature:[\w.\-]+#[\w.\-]+|param:\w+)", target or ""):
+            raise StudyError("lock target is part:<id>, feature:<part>#<id> or param:<name>")
+        with self.lock:
+            ls = [l_ for l_ in self.doc.setdefault("locks", []) if l_.get("target") != target]
+            if locked:
+                ls.append({"target": target, "by": "user"})
+            self.doc["locks"] = ls
+            self._bump()
+        return {"locks": self.doc["locks"]}
+
+    def annotations_set(self, items: list, snapshot: str | None = None) -> dict:
+        kinds = {"circle", "arrow", "stroke", "pin"}
+        for k, it in enumerate(items or []):
+            if not isinstance(it, dict) or it.get("kind") not in kinds:
+                raise StudyError(f"annotation {k}: kind must be one of {sorted(kinds)}")
+            pts = it.get("points", [])
+            if not isinstance(pts, list) or not all(isinstance(q, list) and len(q) == 3 for q in pts):
+                raise StudyError(f"annotation {k}: points must be [[x, y, z], ...] in metres")
+        snap = self.annotations.get("snapshot")
+        if snapshot is not None:
+            import base64
+
+            raw = base64.b64decode(snapshot)
+            if len(raw) > 2 * 2 ** 20:
+                raise StudyError(f"snapshot is {len(raw) / 2**20:.2f} MB; the cap is 2 MB")
+            if raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[12:16] != b"IHDR":
+                raise StudyError("snapshot must be a PNG")
+            w, h = int.from_bytes(raw[16:20], "big"), int.from_bytes(raw[20:24], "big")
+            snap = {"mime": "image/png", "data_b64": snapshot, "width": w, "height": h}
+        with self.lock:
+            self.annotations = {"items": list(items or []), "snapshot": snap}
+        return {"count": len(self.annotations["items"]), "snapshot": snap is not None}
+
+    def annotations_clear(self) -> dict:
+        with self.lock:
+            self.annotations = {"items": [], "snapshot": None}
+        return {"ok": True}
+
     def part_set_material(self, pid: str, material: str) -> dict:
         with self.lock:
             self.part_doc(pid)["material"] = material
@@ -403,7 +502,7 @@ class Project:
             state = {"path": str(self.path) if self.path else None, "doc": self.doc, "studies": self.studies,
                      "study_files": self.study_files, "results": self.results, "stale": sorted(self.stale),
                      "revision": self.revision, "max_revision": self.max_revision,
-                     "saved_revision": self.saved_revision}
+                     "saved_revision": self.saved_revision, "annotations": self.annotations}
             tmp = d / "session.json.tmp"
             tmp.write_text(json.dumps(state, default=_jsonable))
             tmp.replace(d / "session.json")
@@ -448,6 +547,7 @@ class Project:
             self.max_revision = max(st.get("max_revision", 0), st.get("revision", 0))
             self.revision = st.get("revision", self.max_revision)
             self.saved_revision = st.get("saved_revision")
+            self.annotations = st.get("annotations") or {"items": [], "snapshot": None}
             sd = d / "sections"
             if sd.exists():
                 import numpy as np

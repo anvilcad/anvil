@@ -32,6 +32,7 @@ import sympy as sp
 from skfem import (Basis, BilinearForm, ElementTetP1, ElementTetP2, ElementVector, FacetBasis,
                    Functional, LinearForm)
 
+from . import solver as LS
 from .expr import NotSupported, StudyError
 from .lower import LF, NX, NY, NZ, T, XYZ, Compiled, field_symbols, state_symbols  # noqa: F401
 
@@ -239,6 +240,7 @@ class Problem:
     newton_tol: float = 1e-8
     newton_max_iter: int = 30
     guess: LF | None = None  # starting iterate of a steady nonlinear solve
+    mesh_h: float | None = None  # for the "mesh size that would fit" in budget errors
 
     @property
     def comp(self) -> Compiled:
@@ -339,6 +341,7 @@ class Assembler:
             any(v.has(T) for v in list(b.g.const.flat) + [q for cc in b.g.coef.values() for q in cc.flat])
             for b in P.bcs if b.g is not None)
         self.field_dep = bool(P.known)
+        self.slog = LS.SolveLog()
         # does the stiffness read a known field? (thermal stress: no, only the load does)
         ksyms = set(self.ctx.syms[len(BASE_ARGS):])
         def reads(expr_arr):
@@ -552,10 +555,23 @@ class Assembler:
         return out
 
 
-def _solve(A, b):
+def _near_null(asm, I):
+    """Rigid-body modes on the free dofs: AMG's near-null space for vector fields."""
+    if asm.scalar:
+        return None
+    return np.ascontiguousarray(rigid_modes(asm)[:, I].T)
+
+
+def _factor(asm, A, I):
+    return LS.Factor(A, asm.slog, asm.P.mesh_h, _near_null(asm, I))
+
+
+def _solve(A, b, asm=None, I=None):
     if A.shape[0] == 0:
         return np.zeros(0)
-    return sla.spsolve(A.tocsc(), b)
+    if asm is None:
+        return LS.solve(A, b, LS.SolveLog())
+    return _factor(asm, A, I).solve(b)
 
 
 @dataclass
@@ -606,19 +622,27 @@ def _steady(asm: Assembler, t: float) -> np.ndarray:
         KII = K[I][:, I]
         rhs = -L[I] - K[I][:, D] @ xD
         if len(Cm):
+            # a saddle point: AMG does not apply, so it is direct or refused
+            avail = LS.budget() - LS.used()
+            est = LS.est_direct(len(I) + len(Cm), KII.nnz)
+            if est > avail:
+                raise StudyError(LS._budget_message(len(I), est, est, avail, asm.P.mesh_h)
+                                 + " ('rigid' needs a direct solve)", "budget")
             C = spa.csr_matrix(Cm)
             A = spa.bmat([[KII, C.T], [C, None]]).tocsc()
+            asm.slog.method = asm.slog.method or "direct (SuperLU, rigid-mode constraints)"
+            asm.slog.dofs = max(asm.slog.dofs, len(I))
             sol = sla.spsolve(A, np.concatenate([rhs, np.zeros(len(Cm))]))
             U[I] = sol[:len(I)]
         else:
-            U[I] = _solve(KII, rhs)
+            U[I] = _solve(KII, rhs, asm, I)
         if not np.all(np.isfinite(U)):
             raise StudyError("rigid-body constrained solve failed (still singular)", kind="solver")
         return U
     U = np.zeros(N)
     U[D] = xD
     I = np.setdiff1d(np.arange(N), D)
-    U[I] = _solve(K[I][:, I], -L[I] - K[I][:, D] @ xD)
+    U[I] = _solve(K[I][:, I], -L[I] - K[I][:, D] @ xD, asm, I)
     if not np.all(np.isfinite(U)):
         raise StudyError("linear solve produced non-finite values (singular system: missing boundary condition?)",
                          kind="solver")
@@ -647,7 +671,7 @@ def _newton(asm: Assembler, U: np.ndarray, t: float, U_old=None, dt=None, M=None
             J = J + M / dt
         rn = float(np.linalg.norm(R[I]))
         r0 = rn if r0 is None else r0
-        dU = _solve(J[I][:, I], -R[I])
+        dU = _solve(J[I][:, I], -R[I], asm, I)
         if not np.all(np.isfinite(dU)):
             raise StudyError(f"Newton: singular Jacobian at iteration {it} (residual history {hist})", kind="solver")
         alpha = 1.0
@@ -714,7 +738,7 @@ def solve(P: Problem) -> Solution:
                 K = asm.stiffness(0.0)
                 D, xD = asm.dirichlet(0.0)
                 I = np.setdiff1d(np.arange(N), D)
-                lu = sla.splu(K[I][:, I].tocsc())
+                lu = _factor(asm, K[I][:, I], I)
                 KID = K[I][:, D]
                 for k, t in enumerate(times):
                     asm.ctx.tindex = k
@@ -762,7 +786,7 @@ def solve(P: Problem) -> Solution:
         if lu is None or redo or I is None or len(Inew) != len(I) or np.any(Inew != I):
             I = Inew
             AII = A[I][:, I].tocsc()
-            lu = sla.splu(AII) if AII.shape[0] else None
+            lu = _factor(asm, AII, I) if AII.shape[0] else None
             AID = A[I][:, D]
         Un = np.zeros(N)
         Un[D] = xD

@@ -1029,6 +1029,11 @@ class StudyRun:
         prog = progress or (lambda f, m: None)
         checks_req = list(self.study.get("checks", []))
         t0 = _time.time()
+        from . import solver as LS
+
+        LS.set_baseline()
+        sampler = _RssSampler()
+        sampler.start()
         base = self.last_run = self._run(1.0, lambda f, m: prog(0.05 + 0.55 * f if "mesh_convergence" in checks_req else 0.05 + 0.85 * f, m))
         checks = []
         fine = None
@@ -1044,18 +1049,37 @@ class StudyRun:
                 if not base["pde"]:
                     checks.append({"name": c, "status": "not_run", "detail": "no PDE in this study"})
                     continue
-                prog(0.62, "mesh_convergence: re-solving on a refined mesh")
+                refine, why = self._refine_factor(base)
+                if refine is None:
+                    checks.append({"name": c, "status": "not_run", "detail": why})
+                    continue
+                prog(0.62, f"mesh_convergence: re-solving on a mesh refined {refine:.2f}x")
                 try:
-                    fine = self._run(1.6, lambda f, m: prog(0.62 + 0.33 * f, "refined: " + m))
-                    checks.append(self._convergence(base, fine))
+                    fine = self._run(refine, lambda f, m: prog(0.62 + 0.33 * f, "refined: " + m))
+                    cc = self._convergence(base, fine)
+                    if why:
+                        cc["detail"] += f"; {why}"
+                    checks.append(cc)
                 except StudyError as err:
-                    checks.append({"name": c, "status": "fail", "detail": f"refined solve failed: {err}"})
+                    st_ = "not_run" if err.kind == "budget" else "fail"
+                    checks.append({"name": c, "status": st_, "detail": f"refined solve failed: {err}"})
             else:
                 checks.append({"name": c, "status": "not_run", "detail": f"unknown check {c!r}"})
+        checks += self._requirement_checks(base)
         status = "failed_checks" if any(c["status"] == "fail" for c in checks) else "ok"
         res = self._results(base, checks, status)
         res["warnings"] = v["warnings"]
         res["solve_seconds"] = round(_time.time() - t0, 3)
+        sampler.stop()
+        per = [{"equation": i["eq"].id, "elements": int(i["nelem"]), **i["sol"].asm.slog.as_dict()}
+               for i in base["pde"]]
+        res["resources"] = {
+            "peak_rss": int(sampler.peak), "peak_rss_over_start": int(max(0, sampler.peak - sampler.start_rss)),
+            "budget": int(LS.budget()),
+            "method": "; ".join(sorted({p_["method"] for p_ in per if p_.get("method")})) or "none (no PDE)",
+            "dofs": max([p_["dofs"] for p_ in per] or [0]),
+            "elements": max([p_["elements"] for p_ in per] or [0]),
+            "wall_s": res["solve_seconds"], "per_equation": per}
         prog(1.0, status)
         return res
 
@@ -1069,6 +1093,8 @@ class StudyRun:
             size = si(sol_cfg["mesh_size"], expect="m") if sol_cfg.get("mesh_size") else None
             try:
                 self._meshes[key] = mesh_parts([self.project.built(p_) for p_ in parts], size, refine)
+            except MemoryError as err:
+                raise StudyError(f"{err}: over the memory budget; use a coarser mesh_size", "budget") from err
             except Exception as err:
                 raise StudyError(f"meshing {', '.join(parts)} failed: {err}", "solver") from err
         return self._meshes[key]
@@ -1219,7 +1245,8 @@ class StudyRun:
             guess = self._bc_value(gtxt, self._symtab_with(e.symtab, known), e, self.base[e.unknown].dim,
                                    self.base[e.unknown].shape, f"quantities.{e.unknown}.guess")
         P = fem.Problem(subs, vm.mesh, bcs, order, init, t_end, steps, float(sol_cfg.get("theta", 1.0)), prog,
-                        known_fields, rigid, contacts, float(nw.get("tol", 1e-8)), int(nw.get("max_iter", 30)), guess)
+                        known_fields, rigid, contacts, float(nw.get("tol", 1e-8)), int(nw.get("max_iter", 30)), guess,
+                        mesh_h=vm.size)
         try:
             S = fem.solve(P)
         except StudyError:
@@ -1457,6 +1484,54 @@ class StudyRun:
                            "refine the mesh there before trusting a flux read from the gradient")
         return {"name": name, "status": st, "detail": "; ".join(details), "value": float(worst), "flux_gap": float(gap)}
 
+    def _requirement_checks(self, base: dict) -> list:
+        """req:<id> checks: geometry requirements always, performance ones
+        when this study's quantities appear in them (contract 23.2)."""
+        reqs = [r for r in self.project.doc.get("requirements", []) if r.get("expr")]
+        if not reqs:
+            return []
+        from .requirements import SolveCtx, evaluate
+
+        try:
+            ctx = SolveCtx(self.project, self, base)
+        except Exception as err:
+            return [{"name": f"req:{r['id']}", "status": "not_run", "detail": f"cannot evaluate: {err}"} for r in reqs]
+        out = []
+        for r in reqs:
+            if r.get("kind", "geometry") == "performance" and not ctx.uses(r):
+                continue
+            ev = evaluate(r, ctx)
+            c = {"name": f"req:{r['id']}", "status": ev["status"], "detail": ev.get("detail", "")}
+            if "value" in ev:
+                c["value"] = ev["value"]
+            out.append(c)
+        return out
+
+    def _refine_factor(self, base: dict):
+        """1.6x by default; smaller when the refined solve would not fit the
+        memory budget (refining by r multiplies unknowns by ~r^3)."""
+        from . import solver as LS
+
+        r = 1.6
+        avail = LS.budget() - LS.used()
+        need = 0.0
+        for info in base["pde"]:
+            lg = info["sol"].asm.slog
+            n, nnz = max(lg.dofs, 1), max(lg.nnz, 1)
+            # the cheaper of the two methods at the refined size, as the solver will choose
+            need = max(need, min(LS.est_direct(n * r ** 3, nnz * r ** 3), LS.est_amg(n * r ** 3, nnz * r ** 3)))
+        if need <= avail:
+            return r, ""
+        n0 = max(info["sol"].asm.slog.dofs for info in base["pde"])
+        nnz0 = max(info["sol"].asm.slog.nnz for info in base["pde"])
+        r_fit = (avail / max(LS.est_amg(n0, nnz0), 1.0)) ** (1 / 3)
+        if r_fit < 1.2:
+            return None, (f"not run: a refined mesh would not fit the memory budget "
+                          f"({avail / 2**30:.2f} GiB left); refine factor would be {r_fit:.2f} < 1.2")
+        r_fit = min(r, 0.95 * r_fit)
+        est_el = int(max(i["nelem"] for i in base["pde"]) * r_fit ** 3)
+        return r_fit, f"refined {r_fit:.2f}x (about {est_el} elements), limited by the memory budget"
+
     def _convergence(self, base: dict, fine: dict) -> dict:
         worst, det = 0.0, []
         for a in base["pde"]:
@@ -1472,7 +1547,8 @@ class StudyRun:
             vpart[cm.t.ravel()] = np.repeat(a["vm"].tet_part[None, :], 4, axis=0).ravel()
             Pr = _probe_matrix(b["sol"].asm.basis, pa, vpart[verts], b["vm"].tet_part)
             ncomp = a["comp"].ncomp
-            pairs = [(fem.vertex_values(a["sol"].asm, Ua, verts), _probe_vals(Pr, Ub, len(verts), ncomp))
+            allv = np.arange(b["vm"].mesh.nvertices)
+            pairs = [(fem.vertex_values(a["sol"].asm, Ua, verts), Pr @ fem.vertex_values(b["sol"].asm, Ub, allv))
                      for Ua, Ub in zip(a["sol"].U, b["sol"].U)]
             # one scale for the whole run: early steps of a transient have a
             # tiny range, and judging them against it inflates the change
@@ -1588,20 +1664,17 @@ def _probe_matrix(basis, pts: np.ndarray, pt_part=None, tet_part=None):
         best_t[i], best_b[i] = bt, bb
     bb = np.clip(best_b, 0, None)
     bb /= bb.sum(axis=1, keepdims=True)
-    bb = (1 - 1e-6) * bb + 1e-6 * 0.25  # strictly inside, or skfem's finder rejects face points
-    inside = np.einsum("ni,jin->jn", bb, m.p[:, m.t[:, best_t]])  # (3, n) points moved into their tet
-    return basis.probes(inside)
+    # Linear interpolation of the refined field's VERTEX values at the points
+    # (4 nonzeros per point). skfem's basis.probes() was used here before; its
+    # element finder allocates ~points x elements, which on the 334k-element
+    # refined mesh of Bogdan's study took 1.3 GB -> OOM (and on his laptop,
+    # with no cap, ate 16 GB). For P2 fields this compares against the
+    # vertex interpolant of the refined solution: a screen, which is all this is.
+    import scipy.sparse as spa_
 
-
-def _probe_vals(Pr, U, nv, ncomp):
-    v = Pr @ U
-    return v.reshape(-1, 1) if ncomp == 1 else _probe_vec(Pr, U, nv)
-
-
-def _probe_vec(Pr, U, nv):
-    # vector P2: probes maps all dofs -> interleaved component values
-    v = Pr @ U
-    return v.reshape(3, nv).T if v.shape[0] == 3 * nv else v.reshape(nv, 3)
+    rows = np.repeat(np.arange(pts.shape[1]), 4)
+    cols = m.t[:, best_t].T.ravel()
+    return spa_.csr_matrix((bb.ravel(), (rows, cols)), shape=(pts.shape[1], m.nvertices))
 
 
 def _zero(shape):
@@ -1806,6 +1879,38 @@ def section_data(info: dict, unit: str):
     if unit:
         vals = np.asarray(from_si(vals, unit), dtype=float)
     return mesh.p.copy(), mesh.t.copy(), vals.astype(np.float32)
+
+
+class _RssSampler:
+    """Peak resident memory of this process during a solve (sampled; the
+    child process of a server solve, so it is the solve's own peak)."""
+
+    def __init__(self, every: float = 0.05):
+        import threading
+
+        self.peak = 0
+        self.every = every
+        self._stop = threading.Event()
+        self._t = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        from . import solver as LS
+
+        while not self._stop.is_set():
+            self.peak = max(self.peak, LS.rss())
+            self._stop.wait(self.every)
+
+    def start(self):
+        from . import solver as LS
+
+        self.peak = self.start_rss = LS.rss()
+        self._t.start()
+
+    def stop(self):
+        from . import solver as LS
+
+        self._stop.set()
+        self.peak = max(self.peak, LS.rss())
 
 
 def _is_series_flux(n, comp, fields) -> bool:

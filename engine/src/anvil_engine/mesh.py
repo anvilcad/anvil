@@ -126,7 +126,14 @@ def mesh_parts(builts: list[Built], size: float | None = None, refine: float = 1
             gmsh.option.setNumber("Mesh.MeshSizeFactor", 1.0 / refine)
             gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 16)
             gmsh.option.setNumber("Mesh.Optimize", 1)
-            gmsh.model.mesh.generate(3)
+            try:
+                gmsh.model.mesh.generate(3)
+            except Exception as err:
+                msg = str(err)
+                if not msg.strip() or "alloc" in msg.lower() or "memory" in msg.lower():
+                    # under the solve's RLIMIT_AS cap gmsh fails with an empty message or bad_alloc
+                    raise MemoryError(f"gmsh ran out of memory meshing at size {h0 / refine * 1000:.3g} mm") from err
+                raise
             ntags, coords, _ = gmsh.model.mesh.getNodes()
             coords = coords.reshape(-1, 3)
             idx = np.full(int(ntags.max()) + 1, -1, dtype=np.int64)

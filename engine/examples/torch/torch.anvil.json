@@ -110,5 +110,21 @@
     "studies/torch-heat.json",
     "studies/torch-stress.json",
     "studies/canister-burst.json"
+  ],
+  "requirements": [
+    {
+      "id": "en417_gauge",
+      "text": "EN 417: pressure at 50 C at most 13.2 bar, read as GAUGE (basis unconfirmed)",
+      "expr": "p_50 <= 13.2 bar + 1.01325 bar",
+      "kind": "performance",
+      "hard": false
+    },
+    {
+      "id": "en417_abs",
+      "text": "EN 417: pressure at 50 C at most 13.2 bar, read as ABSOLUTE (basis unconfirmed)",
+      "expr": "p_50 <= 13.2 bar",
+      "kind": "performance",
+      "hard": false
+    }
   ]
 }

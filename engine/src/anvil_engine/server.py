@@ -130,6 +130,43 @@ class Engine:
         self.changed("part", [id])
         return r
 
+    def m_part_set_color(self, id: str, color=None):
+        r = self.p.part_set_color(id, color)
+        self.changed("part", [id])
+        return r
+
+    def m_requirements_put(self, requirement: dict):
+        r = self.p.requirements_put(requirement)
+        return r
+
+    def m_requirements_list(self):
+        return {"requirements": self.p.doc.get("requirements", [])}
+
+    def m_requirements_delete(self, id: str):
+        return self.p.requirements_delete(id)
+
+    def m_requirements_eval(self):
+        return self.p.requirements_eval()
+
+    def m_locks_set(self, target: str, locked: bool = True):
+        return self.p.locks_set(target, locked)
+
+    def m_locks_list(self):
+        return {"locks": self.p.doc.get("locks", [])}
+
+    def m_annotations_set(self, items: list, snapshot: str | None = None):
+        r = self.p.annotations_set(items, snapshot)
+        self._autosave()
+        return r
+
+    def m_annotations_list(self):
+        return self.p.annotations
+
+    def m_annotations_clear(self):
+        r = self.p.annotations_clear()
+        self._autosave()
+        return r
+
     def m_part_set_material(self, id: str, material: str):
         r = self.p.part_set_material(id, material)
         self.changed("part", [id])
@@ -224,15 +261,16 @@ class Engine:
             raise RpcError(f"study {id!r} is already solving", "solver")
 
         def work():
-            from .study import StudyRun
+            from .isolate import solve_in_child
 
             try:
-                fresh = StudyRun(self.p, self.p.studies[id])
-                res = fresh.solve(lambda f, m: self.notify("study.progress", {"id": id, "fraction": round(f, 4),
-                                                                              "message": m}))
+                res, blobs, sections = solve_in_child(
+                    self.p, self.p.studies[id],
+                    lambda f, m: self.notify("study.progress", {"id": id, "fraction": round(f, 4), "message": m}),
+                    lock=self.p.lock)
                 self.p.results[id] = res
-                self.p.blobs[id] = fresh.blobs
-                self.p.sections[id] = fresh.sections
+                self.p.blobs[id] = blobs
+                self.p.sections[id] = sections
                 self.p.stale.discard(id)
                 self._autosave(blobs=True)
                 self.notify("study.done", {"id": id, "status": res["status"]})
@@ -324,7 +362,10 @@ class Engine:
         return self.ui_state
 
     def m_engine_info(self):
-        return {"name": "anvil-engine", "contract_version": 0, "methods": sorted(METHODS)}
+        from . import solver as LS
+
+        return {"name": "anvil-engine", "contract_version": 0, "methods": sorted(METHODS),
+                "memory_budget": LS.budget(), "total_ram": LS.total_ram()}
 
 
 METHODS: dict[str, str] = {}
@@ -337,8 +378,22 @@ for _ui in ("camera", "highlight", "select", "show_result"):
 
 
 MUTATING = {"project.new", "project.open", "project.save", "param.set", "feature.add", "feature.update",
-            "feature.delete", "part.add", "part.delete", "part.set_material", "region.set", "study.put",
-            "study.delete"}
+            "feature.delete", "part.add", "part.delete", "part.set_material", "part.set_color", "region.set",
+            "study.put", "study.delete", "requirements.put", "requirements.delete", "locks.set"}
+
+
+def lock_targets(method: str, p: dict) -> list[str]:
+    """Targets a mutating call would change (contract 23.2)."""
+    if method == "param.set":
+        return [f"param:{p.get('name')}"]
+    if method in ("feature.add", "feature.update", "feature.delete"):
+        t = [f"part:{p.get('part')}"]
+        if p.get("id"):
+            t.append(f"feature:{p.get('part')}#{p.get('id')}")
+        return t
+    if method in ("part.delete", "part.set_material", "part.set_color"):
+        return [f"part:{p.get('id')}"]
+    return []
 
 
 async def _send(ws, msg):
@@ -357,7 +412,7 @@ def _err(id_, code, message, kind, data=None):
 
 async def handle(engine: Engine, ws):
     engine.clients.add(ws)
-    ws.anvil_client = "unknown"
+    ws.anvil_client = "ui"  # no hello = ui (r29)
     try:
         async for raw in ws:
             try:
@@ -395,6 +450,8 @@ def _label(method: str, params: dict, res) -> str:
         return f"Set {p.get('name')} = {p.get('value')}"
     if method in ("part.add", "part.delete"):
         return f"{'Add' if method == 'part.add' else 'Delete'} part {p.get('id')}"
+    if method == "part.set_color":
+        return f"Colour of {p.get('id')}"
     if method == "part.set_material":
         return f"Material of {p.get('id')} = {p.get('material')}"
     if method == "region.set":
@@ -423,6 +480,13 @@ async def dispatch(engine: Engine, r: dict, ws=None):
             ws.anvil_client = str(params.get("client", "unknown"))
         return {"jsonrpc": "2.0", "id": rid, "result": {"ok": True, "client": getattr(ws, "anvil_client", None),
                                                         "contract_version": 0}} if rid is not None else None
+    if getattr(ws, "anvil_client", "ui") == "agent" and isinstance(params, dict):
+        hit = [t for t in lock_targets(method, params) if engine.p.locked(t)]
+        if hit:
+            return _err(rid, -32000, f"{method} would change locked {', '.join(hit)} (locked by the user)", "locked",
+                        {"targets": hit})
+        if method in ("locks.set", "requirements.put", "requirements.delete"):
+            return _err(rid, -32000, f"{method} is the user's call, not an agent's", "locked")
     before = engine.p.snapshot() if method in MUTATING and method not in HISTORY_SKIP else None
     try:
         if target.startswith("ui:"):

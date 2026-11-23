@@ -1,6 +1,6 @@
 {
   "id": "canister-burst",
-  "question": "Gas expansion risk: canister pressure vs temperature, and the temperature at which the canister reaches a cited burst pressure. The 30% butane / 70% propane liquid fill is this scenario's assumption (read from the brief's '30% butane'), not a typical product: real torch cartridges are mostly butane-rich. The applicable standard for non-refillable LPG torch cartridges (EU EN 417 / CLP / transport rules, US DOT) is under research; the aerosol-directive and DOT 2Q limits below are cited but may not be the governing ones.",
+  "question": "Gas expansion risk: canister pressure vs temperature, and the temperature at which the canister reaches the DOT 2Q minimum burst pressure. The 30% butane / 70% propane liquid fill is this scenario's assumption (from the brief's '30% butane'), not a typical product: real torch cartridges are mostly butane-rich. The governing EU product standard is EN 417 (13.2 bar at 50 C), gauge or absolute unconfirmed; the aerosol directive 75/324/EEC does not apply to LPG cartridges.",
   "parameters": {
     "x_butane": {
       "value": 0.3,
@@ -56,12 +56,12 @@
     {
       "name": "p_burst_g",
       "value": "270 psi",
-      "source": "US 49 CFR 178.33a-8(a), DOT 2Q inner non-refillable metal receptacle: a sample tested to destruction must not burst below 270 psig, https://www.ecfr.gov/api/versioner/v1/full/2024-01-01/title-49.xml?part=178"
+      "source": "US 49 CFR 178.33a-8(a), DOT 2Q inner non-refillable metal receptacle: a sample tested to destruction must not burst below 270 psig, https://www.ecfr.gov/api/versioner/v1/full/2024-01-01/title-49.xml?part=178 (gauge, confirmed in 49 CFR text)"
     },
     {
-      "name": "p_eu_50",
-      "value": "12 bar",
-      "source": "EU Aerosol Dispensers Directive 75/324/EEC (consolidated 2013-04-09) Annex 3.1.2: max pressure at 50 C for metal dispensers, https://www.legislation.gov.uk/eudr/1975/324/pdfs/eudr_19750324_2013-04-09_en.pdf; read here as gauge pressure; NOTE: torch cartridges may fall under EN 417 rather than this directive (open research question)"
+      "name": "p_en417",
+      "value": "13.2 bar",
+      "source": "EN 417:2012 (non-refillable metallic LPG cartridges), scope per the BSI catalogue abstract: content pressure at 50 C must not exceed 13.2 bar. Whether that is gauge or absolute is NOT confirmed (standard paywalled); both readings are checked as project requirements. Research: anvil-ba 2026-11-23, agent/dev/data/research-cartridge-standards.out"
     }
   ],
   "definitions": [
@@ -87,12 +87,17 @@
       "guess": "330 K"
     },
     {
-      "name": "margin_eu",
+      "name": "margin_burst_50",
       "kind": "scalar",
       "unit": "1"
     },
     {
-      "name": "margin_burst_50",
+      "name": "margin_en417_gauge",
+      "kind": "scalar",
+      "unit": "1"
+    },
+    {
+      "name": "margin_en417_abs",
       "kind": "scalar",
       "unit": "1"
     }
@@ -109,14 +114,19 @@
       "expr": "x_butane*psat_b + (1 - x_butane)*psat_p = p_burst_g + p_atm"
     },
     {
-      "id": "eu",
-      "kind": "algebraic",
-      "expr": "margin_eu = p_eu_50/(p_50 - p_atm)"
-    },
-    {
       "id": "mb",
       "kind": "algebraic",
       "expr": "margin_burst_50 = p_burst_g/(p_50 - p_atm)"
+    },
+    {
+      "id": "en_g",
+      "kind": "algebraic",
+      "expr": "margin_en417_gauge = p_en417/(p_50 - p_atm)"
+    },
+    {
+      "id": "en_a",
+      "kind": "algebraic",
+      "expr": "margin_en417_abs = p_en417/p_50"
     }
   ],
   "outputs": [
@@ -129,7 +139,11 @@
       "viz": "value"
     },
     {
-      "quantity": "margin_eu",
+      "quantity": "margin_en417_gauge",
+      "viz": "value"
+    },
+    {
+      "quantity": "margin_en417_abs",
       "viz": "value"
     }
   ],
