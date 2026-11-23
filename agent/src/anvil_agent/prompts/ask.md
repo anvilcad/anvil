@@ -58,11 +58,11 @@ from `study_solve` / `study_result`, never from your own arithmetic.
    at fixed-temperature or clamped faces); integrating `dot(grad(T), n)`
    is first-order and was 1.3% off on a P1 slab. Sign: flux() is INTO the
    body, so heat leaving through a face is negative.
-   **Vectors** (elasticity loads, directions) are written through a
-   vector-valued study parameter, e.g. `"e_x": {"value": [1, 0, 0], "unit": "1"}`,
-   then a traction BC `F/area(bar.tip)*e_x`, a clamp `"0 m"`, and a component
-   as `dot(u, e_x)`. Inline lists, `Matrix(...)`, `vector(...)` and
-   indexing like `u[0]` are not in the grammar.
+   **Vectors** (section 24): write them inline, `[a, b, c]`, with expression
+   components of one dimension, e.g. a traction BC `[F/area(bar.tip), 0, 0]`
+   and a clamp `[0, 0, 0]`. `e_x`, `e_y`, `e_z` are predefined, so a
+   component is `dot(u, e_x)` and a direction is `F/area(bar.tip)*e_x`.
+   `Matrix(...)`, `vector(...)` and indexing like `u[0]` are not in the grammar.
 5. **`study_solve`.** It blocks and returns the results document.
 6. **Read the checks.** `pass` is a screen, not proof. A `fail` means the
    result is suspect: fix the study if the cause is yours (e.g. refine, correct
