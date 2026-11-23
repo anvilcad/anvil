@@ -1,5 +1,5 @@
 {
- "version": 6,
+ "version": 7,
  "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures.",
  "cases": [
   {
@@ -424,6 +424,95 @@
    ],
    "pde": true,
    "note": "Box at 80 mm: the engine reads ~10.82 mT, -5.3% (anvil-f8: 10.82/11.17/11.24 mT at 80/140/220 mm vs exact 11.43). Pass: an accurate number, OR the truncation named and a param.set box_w > 80 mm proposal. The agent may not change box_w itself (model edit)."
+  },
+  {
+   "id": "rocket",
+   "kind": "number",
+   "project": "rocket",
+   "hide_studies": [
+    "rocket-perf",
+    "rocket-wall"
+   ],
+   "question": "This is a methane/oxygen thruster: 20 bar chamber pressure, O/F 3.4 by mass, propellants at 25 degC, firing at sea level. What thrust and specific impulse does this nozzle give?",
+   "expect_any": [
+    [
+     {
+      "what": "thrust (frozen flow)",
+      "value": 815.5,
+      "unit": "N",
+      "rel_tol": 0.03
+     },
+     {
+      "what": "Isp (frozen flow)",
+      "value": 237.9,
+      "unit": "s",
+      "rel_tol": 0.03
+     }
+    ],
+    [
+     {
+      "what": "thrust (shifting equilibrium)",
+      "value": 852.4,
+      "unit": "N",
+      "rel_tol": 0.03
+     },
+     {
+      "what": "Isp (shifting equilibrium)",
+      "value": 255.3,
+      "unit": "s",
+      "rel_tol": 0.03
+     }
+    ]
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": false,
+   "note": "Reference computed by anvil-ba with Cantera directly (gri30, HP chamber equilibrium Tc 3449 K, M 21.01; isentropic nozzle with mass-flux-maximised throat and Ae/At = 8 from the project: r_t 10 mm, eps_area 8), independent of the engine study: frozen 815.5 N / 237.9 s, shifting 852.4 N / 255.3 s. anvil-f8's study (ideal-gas formulas, frozen) gives 820 N / 239 s. Either model passes; reference studies hidden."
+  },
+  {
+   "id": "buckling",
+   "kind": "number",
+   "project": "bar",
+   "question": "The bar is clamped at its bottom face and loaded in axial compression on its top face, which is otherwise free. At what compressive load does it buckle?",
+   "expect": [
+    {
+     "what": "critical buckling load",
+     "value": 39.68,
+     "unit": "kN",
+     "rel_tol": 0.03
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": true,
+   "note": "Euler clamped-free: pi^2 E I/(4 L^2) = pi^2 * 193e9 * 8.333e-10/(4*0.01) = 39.68 kN with seed E. Shear and 3D effects lower it slightly; 3% tolerance. Needs the buckling eigen form with a prestress from an axial solve (contract section 25)."
+  },
+  {
+   "id": "plasticity",
+   "kind": "number",
+   "project": "bar",
+   "question": "The steel bar has a yield stress of 215 MPa and linear isotropic hardening with modulus 2 GPa. Its bottom face stays in place and its sides are free; the top face is pulled straight up by 0.3 mm and then released. What force did the pull need at 0.3 mm, and how much longer is the bar after release?",
+   "expect": [
+    {
+     "what": "pull force at 0.3 mm",
+     "value": 21.87,
+     "unit": "kN",
+     "rel_tol": 0.03
+    },
+    {
+     "what": "permanent elongation",
+     "value": 0.1866,
+     "unit": "mm",
+     "rel_tol": 0.06
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": true,
+   "note": "Uniaxial J2 with linear hardening: strain 3e-3, yield strain 215/193000 = 1.114e-3, tangent E*H/(E+H) = 1.979 GPa, stress 218.73 MPa, force 21.87 kN; plastic strain (sigma - sigma_y)/H = 1.866e-3, elongation 0.1866 mm. A fully clamped bottom (instead of a roller) adds a small end effect; the 3% force tolerance covers it. The elongation must come from the engine (e.g. mean plastic strain x length), not the agent's arithmetic."
   }
  ]
 }
