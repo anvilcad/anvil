@@ -871,9 +871,18 @@ Two forms are valid:
 - The equations of the loop are solved in dependency order and repeated
   until the largest relative change of any field or scalar in the loop is
   below `tol`. In a transient, the loop iterates within each time step.
-- Results carry `"coupling": [{loop: [ids], iterations, residuals: [...], relax}]`.
-- Non-convergence is kind `solver`, with the residual history.
-- Loops through transient PDEs: not_supported in v0; validate says so.
+- Results carry `"coupling": [{loop: [ids], iterations, residuals: [...], relax, tol}]`.
+- Non-convergence is kind `solver`, with the residual history (for a
+  transient loop, the step and its time).
+- A loop through transient PDEs iterates within each time step. Steady
+  members are solved quasi-statically at every step, and converged at
+  t = 0 first. Inside such a loop, algebraic equations, eigenproblems,
+  H(curl) fields and `at` are `not_supported` in v0; validate says so.
+- A transient loop's coupling entry is
+  `{loop, transient: true, steps, iterations_per_step: [...],
+  mean_iterations, max_iterations, step0_iterations, worst_step,
+  residuals, relax, tol}`. Here `residuals` is the change history of
+  `worst_step`, the step that needed the most iterations.
 
 **Curl, H(curl) and complex fields.**
 - New operators `curl(F)` and `cross(a, b)`.
@@ -1047,3 +1056,4 @@ from the caller.
 - v0 r40 (2026-11-23): section 30, equilibrium transport functions (CR-20) and math functions in geometry expressions (CR-21).
 - v0 r41 (2026-11-23): section 29, what-if results never satisfy performance requirements; late results are discarded.
 - v0 r42 (2026-11-23): section 31, user mechanisms cannot shadow bundled names; added_by comes from the connection.
+- v0 r43 (2026-11-23): section 25: transient Picard loops (within-step iteration) and their coupling keys; replaces r34.
