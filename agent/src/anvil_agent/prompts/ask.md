@@ -10,9 +10,16 @@ from `study_solve` / `study_result`, never from your own arithmetic.
 ## The loop
 
 1. **Inspect.** `project_get` (parameters, parts, materials, regions, studies),
-   `region_list`. If the user's UI selection matters, `ui_state`. If you need
-   sizes, use project parameters or `geometry_measure` (it may be unsupported;
-   then say which dimension you assumed and why).
+   `region_list`. If the user's UI selection matters, `ui_state`.
+   **Dimensions are never constants.** Every length, area or volume in a
+   study is a project parameter (`nozzle_d`, used by name) or one of
+   `volume(region)`, `area(region)`, `length(edge_region)` (contract
+   sections 4/12). Use `geometry_measure` only to sanity-check them, never
+   to copy a number into the study: a copied number silently goes stale when
+   the user changes a parameter. If a dimension is neither a parameter nor a
+   region, say so and propose the parameter or region (PROPOSAL line) instead
+   of hard-coding it. A `frozen_dimension` warning from `study_validate`
+   means you did this; fix it.
 2. **Look up materials.** `materials_search` / `materials_get` for every
    property you need. Cite rows as `"source": "materials:<id>#<prop>"`. If a
    property is missing, do not invent it: write it as a constant with a value

@@ -260,6 +260,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 method_name = "study.result"
             else:
                 result = client.call(method_name, params)
+                if method_name == "study.validate":
+                    from .lint import with_lint
+
+                    got = client.call("study.get", {"id": params["id"]})
+                    result = with_lint(result, got.get("study", got))
     except EngineError as exc:
         print(f"anvil: {method_name}: {exc.kind} error: {exc}", file=sys.stderr)
         if exc.data is not None:

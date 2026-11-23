@@ -20,6 +20,7 @@ from typing import Any
 from . import __version__
 from .client import EngineClient, EngineError
 from .methods import BY_TOOL, METHODS, Method, json_schema
+from .lint import with_lint
 from .summarize import summarize
 
 _FULL = {"geometry.tessellate", "study.field"}
@@ -52,6 +53,13 @@ class Server:
         if method == "study.progress":
             self.progress.append(f"{params.get('fraction', '')} {params.get('message', '')}")
 
+    def _study(self, sid: Any) -> dict[str, Any] | None:
+        try:
+            got = self.client.call("study.get", {"id": sid})
+        except EngineError:
+            return None
+        return got.get("study", got) if isinstance(got, dict) else None
+
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         m: Method | None = BY_TOOL.get(name)
         if m is None:
@@ -65,6 +73,8 @@ class Server:
                 out: Any = {"result": result, "progress": self.progress[-40:]}
             else:
                 result = self.client.call(m.name, args)
+                if m.name == "study.validate":
+                    result = with_lint(result, self._study(args.get("id")))
                 out = result if full else summarize(m.name, result)
         except EngineError as exc:
             if exc.kind == "transport":
