@@ -132,6 +132,8 @@ def test_lumped_cooling(tmp_path):
     assert abs(T_end - exact_end) < 0.15  # time-discretisation bound, ~0.07 K expected
     assert abs(T_end - be_end) < 0.01
     assert checks(res)["energy_balance"] == "pass"
+    # near-uniform field (Bi ~ 3e-4): the convergence check must not false-fail it
+    assert checks(res)["mesh_convergence"] == "pass", res["checks"]
 
 
 def test_semi_infinite(tmp_path):

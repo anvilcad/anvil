@@ -52,7 +52,7 @@ class Engine:
 
     def changed(self, reason: str, parts: list[str] | None = None):
         self.notify("project.changed", {"parts": parts if parts is not None else [p["id"] for p in self.p.doc["parts"]],
-                                        "reason": reason})
+                                        "reason": reason, "revision": self.p.revision})
 
     # ---------------------------------------------------------------- methods
     def m_project_new(self, name: str = "untitled"):
@@ -196,6 +196,7 @@ class Engine:
                                                                               "message": m}))
                 self.p.results[id] = res
                 self.p.blobs[id] = fresh.blobs
+                self.p.sections[id] = fresh.sections
                 self.p.stale.discard(id)
                 self._autosave(blobs=True)
                 self.notify("study.done", {"id": id, "status": res["status"]})
@@ -253,6 +254,32 @@ class Engine:
         self.notify("ui.command", {"command": command, "args": args})
         return {"ok": True, "clients": len(self.clients)}
 
+    # history (contract section 15)
+    def m_history_undo(self):
+        r = self.p.undo()
+        self.changed("history")
+        return r
+
+    def m_history_redo(self):
+        r = self.p.redo()
+        self.changed("history")
+        return r
+
+    def m_history_list(self):
+        return self.p.history_list()
+
+    def m_study_section(self, id: str, quantity: str, plane: dict, time_index: int | None = None):
+        from .section import section_blob
+
+        data = self.p.sections.get(id, {}).get(quantity)
+        if data is None:
+            raise RpcError(f"no solved field {quantity!r} for {id!r}; solve the study first")
+        try:
+            blob = section_blob(*data, plane["origin"], plane["normal"], time_index)
+        except (KeyError, ValueError, IndexError) as e:
+            raise RpcError(f"bad section request: {e}") from e
+        return {"data_b64": base64.b64encode(blob).decode()}
+
     def m_ui_report(self, **kw):
         self.ui_state.update(kw)
         return {"ok": True}
@@ -268,6 +295,7 @@ METHODS: dict[str, str] = {}
 for _n in dir(Engine):
     if _n.startswith("m_"):
         METHODS[_n[2:].replace("_", ".", 1)] = _n
+METHODS["engine.hello"] = "hello"
 for _ui in ("camera", "highlight", "select", "show_result"):
     METHODS[f"ui.{_ui}"] = f"ui:{_ui}"
 
@@ -293,6 +321,7 @@ def _err(id_, code, message, kind, data=None):
 
 async def handle(engine: Engine, ws):
     engine.clients.add(ws)
+    ws.anvil_client = "unknown"
     try:
         async for raw in ws:
             try:
@@ -303,7 +332,7 @@ async def handle(engine: Engine, ws):
             batch = req if isinstance(req, list) else [req]
             outs = []
             for r in batch:
-                out = await dispatch(engine, r)
+                out = await dispatch(engine, r, ws)
                 if out is not None:
                     outs.append(out)
             if outs:
@@ -314,7 +343,37 @@ async def handle(engine: Engine, ws):
         engine.clients.discard(ws)
 
 
-async def dispatch(engine: Engine, r: dict):
+def _label(method: str, params: dict, res) -> str:
+    p = params if isinstance(params, dict) else {}
+    f = p.get("feature") or {}
+    if method == "feature.add":
+        what = f.get("op", "feature")
+        if f.get("distance"):
+            what = ("Pull " if not str(f["distance"]).strip().startswith("-") else "Push ") + str(f["distance"]).lstrip("-")
+        return f"{what} ({(res or {}).get('id', '')} on {p.get('part')})"
+    if method == "feature.update":
+        return f"Edit {p.get('id')} on {p.get('part')}"
+    if method == "feature.delete":
+        return f"Delete {p.get('id')} on {p.get('part')}"
+    if method == "param.set":
+        return f"Set {p.get('name')} = {p.get('value')}"
+    if method in ("part.add", "part.delete"):
+        return f"{'Add' if method == 'part.add' else 'Delete'} part {p.get('id')}"
+    if method == "part.set_material":
+        return f"Material of {p.get('id')} = {p.get('material')}"
+    if method == "region.set":
+        return f"Region {p.get('name')}"
+    if method == "study.put":
+        return f"Study {(p.get('study') or {}).get('id')}"
+    if method == "study.delete":
+        return f"Delete study {p.get('id')}"
+    return method
+
+
+HISTORY_SKIP = {"project.new", "project.open", "project.save"}
+
+
+async def dispatch(engine: Engine, r: dict, ws=None):
     rid = r.get("id")
     method = r.get("method")
     params = r.get("params") or {}
@@ -323,6 +382,12 @@ async def dispatch(engine: Engine, r: dict):
     target = METHODS.get(method)
     if target is None:
         return _err(rid, -32601, f"method not found: {method}", "not_supported")
+    if method == "engine.hello":
+        if ws is not None and isinstance(params, dict):
+            ws.anvil_client = str(params.get("client", "unknown"))
+        return {"jsonrpc": "2.0", "id": rid, "result": {"ok": True, "client": getattr(ws, "anvil_client", None),
+                                                        "contract_version": 0}} if rid is not None else None
+    before = engine.p.snapshot() if method in MUTATING and method not in HISTORY_SKIP else None
     try:
         if target.startswith("ui:"):
             res = engine._ui(target[3:], params if isinstance(params, dict) else {})
@@ -344,7 +409,9 @@ async def dispatch(engine: Engine, r: dict):
     except Exception as e:
         log.exception("internal error in %s", method)
         return _err(rid, -32603, f"{type(e).__name__}: {e}", "internal", {"trace": traceback.format_exc()[-2000:]})
-    if method in MUTATING:
+    if before is not None:
+        engine.p.record(_label(method, params, res), getattr(ws, "anvil_client", "unknown"), before)
+    if method in MUTATING or method.startswith("history."):
         await asyncio.to_thread(engine._autosave, method in ("study.delete", "project.open", "project.new"))
     if rid is None:
         return None

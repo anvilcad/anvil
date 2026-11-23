@@ -898,10 +898,17 @@ class StudyRun:
             else:
                 lo = min(vb.min() for _, vb in pairs)
                 hi = max(vb.max() for _, vb in pairs)
-                scale = max(hi - lo, 1e-12 * max(abs(hi), 1.0))
-                rel = max(np.abs(va - vb).max() for va, vb in pairs) / scale
+                # floor: a near-uniform steady field must not turn a 0.1 K
+                # wobble into a 20% "change" (fields are SI, so K for T)
+                amax = max(np.abs(vb).max() for _, vb in pairs)
+                scale = max(hi - lo, 1e-3 * amax, 1e-300)
+                norm_by = "its range over the run" if hi - lo >= 1e-3 * amax else "0.1% of its magnitude (field nearly uniform)"
+                absd = max(np.abs(va - vb).max() for va, vb in pairs)
+                rel = absd / scale
             worst = max(worst, rel)
-            det.append(f"{a['eq'].unknown}: max surface change {100 * rel:.2g}% of its range "
+            if ncomp > 1:
+                norm_by, absd = "its largest magnitude", rel * scale
+            det.append(f"{a['eq'].unknown}: max surface change {absd:.3g} (SI), {100 * rel:.2g}% of {norm_by} "
                        f"({a['nelem']} -> {b['nelem']} elements)")
         for n, va in base["scalars"].items():
             vb = fine["scalars"].get(n)
@@ -928,7 +935,7 @@ class StudyRun:
             if isinstance(v, np.ndarray):
                 entry["series"] = {"times": run["tgrid"].tolist(), "values": np.asarray(conv(v), dtype=float).tolist()}
             scalars[n] = entry
-        fields, blobs = {}, {}
+        fields, blobs, sections = {}, {}, {}
         for info in run["pde"]:
             n = info["eq"].unknown
             q = self.quantities[n]
@@ -941,8 +948,10 @@ class StudyRun:
             if n in outs and outs[n].get("viz"):
                 fields[n]["viz"] = outs[n]["viz"]
             blobs[n] = blob
+            sections[n] = section_data(info, unit)
         res = {"study": self.sid, "status": status, "scalars": scalars, "fields": fields, "checks": checks}
         self.blobs = blobs
+        self.sections = sections
         return res
 
 
@@ -1134,6 +1143,17 @@ def _pde_balance(info: dict, project) -> tuple[float, str, float]:
     if gap_desc:
         d += "; gradient-recovered dirichlet flux differs by " + ", ".join(gap_desc)
     return worst, d, gap
+
+
+def section_data(info: dict, unit: str):
+    """(p, t, values (steps, nvertices, ncomp) in display unit) for study.section."""
+    mesh = info["vm"].mesh
+    S = info["sol"]
+    allv = np.arange(mesh.nvertices)
+    vals = np.array([fem.vertex_values(S.asm, U, allv) for U in S.U])
+    if unit:
+        vals = np.asarray(from_si(vals, unit), dtype=float)
+    return mesh.p.copy(), mesh.t.copy(), vals.astype(np.float32)
 
 
 def field_blob(info: dict, unit: str) -> tuple[bytes, list[float]]:

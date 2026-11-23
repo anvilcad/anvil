@@ -34,6 +34,16 @@ class Project:
         self.stale: set[str] = set()
         self._built: dict[str, G.Built] | None = None
         self.revision = 0
+        self.max_revision = 0
+        self.saved_revision: int | None = None
+        self.history: list[dict] = []  # entries {label, source, before, after, rev_before, rev_after}
+        self.cursor = 0  # entries[:cursor] are applied
+        self.sections: dict[str, dict] = {}  # study -> quantity -> (p, t, vertex values)
+
+    def _bump(self):
+        """Revisions are unique: after an undo, a new edit never reuses one."""
+        self.max_revision += 1
+        self.revision = self.max_revision
 
     # ---------------------------------------------------------------- lifecycle
     def new(self, name: str = "untitled"):
@@ -41,7 +51,9 @@ class Project:
             self.doc = new_doc(name)
             self.path = None
             self.studies, self.study_files, self.results, self.blobs = {}, {}, {}, {}
+            self.sections = {}
             self._invalidate()
+            self.history, self.cursor, self.saved_revision = [], 0, None
 
     def open(self, path: str):
         p = Path(path).expanduser().resolve()
@@ -60,7 +72,9 @@ class Project:
             self.path = p
             self.studies, self.study_files = studies, files
             self.results, self.blobs = {}, {}
+            self.sections = {}
             self._invalidate()
+            self.history, self.cursor, self.saved_revision = [], 0, self.revision
 
     def save(self, path: str | None = None) -> str:
         with self.lock:
@@ -80,6 +94,7 @@ class Project:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(json.dumps(doc, indent=2) + "\n")
             self.path = p
+            self.saved_revision = self.revision
             return str(p)
 
     def get(self) -> dict:
@@ -87,11 +102,12 @@ class Project:
             d = copy.deepcopy(self.doc)
             d["studies"] = list(self.studies)
             return {"document": d, "path": str(self.path) if self.path else None,
-                    "stale_studies": sorted(self.stale), "revision": self.revision}
+                    "stale_studies": sorted(self.stale), "revision": self.revision,
+                    "saved_revision": self.saved_revision}
 
     def _invalidate(self, mark_stale: bool = True):
         self._built = None
-        self.revision += 1
+        self._bump()
         if mark_stale:
             self.stale |= set(self.results)
 
@@ -250,7 +266,7 @@ class Project:
         except Exception:
             self.doc, self._built = old_doc, old_built
             raise
-        self.revision += 1
+        self._bump()
         self.stale |= set(self.results)
 
     def part_add(self, pid: str, material: str | None = None) -> dict:
@@ -273,7 +289,7 @@ class Project:
         with self.lock:
             self.part_doc(pid)["material"] = material
             self.stale |= set(self.results)
-            self.revision += 1
+            self._bump()
             return {"id": pid}
 
     def region_set(self, name: str, part: str, select: str | None) -> dict:
@@ -284,7 +300,7 @@ class Project:
                 self.part_doc(part)
                 self.doc.setdefault("regions", {})[name] = {"part": part, "select": select}
             self.stale |= set(self.results)
-            self.revision += 1
+            self._bump()
             faces = G.select_faces(self.built(part), select) if select else []
             return {"name": name, "faces": faces}
 
@@ -317,7 +333,7 @@ class Project:
             if sid not in self.studies:
                 raise StudyError(f"no study {sid!r}")
             del self.studies[sid]
-            for d in (self.results, self.blobs, self.study_files):
+            for d in (self.results, self.blobs, self.study_files, self.sections):
                 d.pop(sid, None)
             self.stale.discard(sid)
             return {"id": sid, "deleted": True}
@@ -337,11 +353,22 @@ class Project:
         with self.lock:
             d = self.session_dir()
             state = {"path": str(self.path) if self.path else None, "doc": self.doc, "studies": self.studies,
-                     "study_files": self.study_files, "results": self.results, "stale": sorted(self.stale)}
+                     "study_files": self.study_files, "results": self.results, "stale": sorted(self.stale),
+                     "revision": self.revision, "max_revision": self.max_revision,
+                     "saved_revision": self.saved_revision}
             tmp = d / "session.json.tmp"
             tmp.write_text(json.dumps(state, default=_jsonable))
             tmp.replace(d / "session.json")
             if blobs:
+                import numpy as np
+
+                sd = d / "sections"
+                sd.mkdir(exist_ok=True)
+                for f in sd.iterdir():
+                    f.unlink()
+                for sid, qs in self.sections.items():
+                    for q, (pp, tt, vv) in qs.items():
+                        np.savez_compressed(sd / f"{sid}__{q}.npz", p=pp, t=tt, v=vv)
                 bd = d / "blobs"
                 bd.mkdir(exist_ok=True)
                 for f in bd.iterdir():
@@ -370,8 +397,62 @@ class Project:
                     sid, q = b.stem.split("__", 1)
                     self.blobs.setdefault(sid, {})[q] = b.read_bytes()
             self._built = None
-            self.revision += 1
+            self.max_revision = max(st.get("max_revision", 0), st.get("revision", 0))
+            self.revision = st.get("revision", self.max_revision)
+            self.saved_revision = st.get("saved_revision")
+            sd = d / "sections"
+            if sd.exists():
+                import numpy as np
+
+                for f in sd.glob("*.npz"):
+                    sid, q = f.stem.split("__", 1)
+                    z = np.load(f)
+                    self.sections.setdefault(sid, {})[q] = (z["p"], z["t"], z["v"])
         return True
+
+
+    # ---------------------------------------------------------------- history
+    def snapshot(self) -> dict:
+        with self.lock:
+            return {"doc": copy.deepcopy(self.doc), "studies": copy.deepcopy(self.studies), "rev": self.revision}
+
+    def record(self, label: str, source: str, before: dict):
+        """One history entry per mutating call; a mutation after undo drops the redo tail."""
+        with self.lock:
+            if before["rev"] == self.revision and before["doc"] == self.doc and before["studies"] == self.studies:
+                return
+            del self.history[self.cursor:]
+            self.history.append({"label": label, "source": source, "before": before, "after": self.snapshot()})
+            self.cursor = len(self.history)
+
+    def _restore(self, snap: dict):
+        self.doc = copy.deepcopy(snap["doc"])
+        self.studies = copy.deepcopy(snap["studies"])
+        self._built = None
+        self.revision = snap["rev"]
+        self.stale |= set(self.results)
+
+    def undo(self) -> dict:
+        with self.lock:
+            if self.cursor == 0:
+                raise StudyError("nothing to undo")
+            self.cursor -= 1
+            e = self.history[self.cursor]
+            self._restore(e["before"])
+            return {"revision": self.revision, "label": e["label"]}
+
+    def redo(self) -> dict:
+        with self.lock:
+            if self.cursor >= len(self.history):
+                raise StudyError("nothing to redo")
+            e = self.history[self.cursor]
+            self.cursor += 1
+            self._restore(e["after"])
+            return {"revision": self.revision, "label": e["label"]}
+
+    def history_list(self) -> dict:
+        return {"entries": [{"revision": e["after"]["rev"], "label": e["label"], "source": e["source"]}
+                            for e in self.history], "cursor": self.cursor}
 
 
 def _jsonable(o):

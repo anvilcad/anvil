@@ -139,3 +139,47 @@ def test_geometry_functions_stay_parametric(tmp_path):
     p.param_set("L", "50 mm")
     r, res = run(p, s)
     assert abs(res["scalars"]["m"]["value"] - 40) < 1e-6
+
+
+def test_near_uniform_steady_field_converges(tmp_path):
+    """Copper bar, fixed 300 K base, weak convection: T spans ~0.1 K; must not false-fail."""
+    p = box_project(tmp_path, material="copper-c110")
+    s = {"id": "u", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"}],
+         "parameters": {"T0": "300 K", "T_inf": "290 K"},
+         "constants": [{"name": "h", "value": "5 W/(m**2*K)", "source": "test input"}],
+         "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T))"}],
+         "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "T0"},
+                                 {"equation": "heat", "on": "bar.sides", "type": "flux", "expr": "h*(T_inf - T)"}],
+         "solver": {"mesh_size": "5 mm"}, "checks": ["mesh_convergence"]}
+    r, res = run(p, s)
+    lo, hi = res["fields"]["T"]["range"]
+    assert hi - lo < 1.0
+    c = res["checks"][0]
+    # 6 mK change on a ~0.1 K spread: warn is honest (the small gradient is only
+    # resolved to a few %), fail would be the false alarm this guards against
+    assert c["status"] in ("pass", "warn"), c
+    assert "nearly uniform" in c["detail"]
+
+
+def test_section_cut_of_linear_field(tmp_path):
+    from anvil_engine.section import section_blob
+    p = box_project(tmp_path)
+    s = json.loads(json.dumps(HEAT))
+    s["boundary_conditions"].append({"equation": "heat", "on": "bar.top", "type": "dirichlet", "expr": "400 K"})
+    s["solver"] = {"mesh_size": "5 mm"}
+    r, res = run(p, s)
+    pp, tt, vv = r.sections["T"]
+    blob = section_blob(pp, tt, vv, [0, 0, 0.03], [0, 0, 1])
+    (jl,) = struct.unpack("<I", blob[:4])
+    hdr = json.loads(blob[4:4 + jl])
+    o = 4 + jl
+    nv, nt = hdr["vertex_count"], hdr["triangle_count"]
+    pos = np.frombuffer(blob, "<f4", nv * 3, o).reshape(-1, 3); o += nv * 12
+    o += nt * 12
+    val = np.frombuffer(blob, "<f4", nv, o)
+    assert nt > 0 and np.allclose(pos[:, 2], 0.03, atol=1e-6)
+    assert np.allclose(val, 330.0, atol=1e-3)  # linear 300 -> 400 K over 100 mm
+    # the cut covers the 10x10 mm cross-section
+    tri = np.frombuffer(blob, "<u4", nt * 3, 4 + jl + nv * 12).reshape(-1, 3)
+    a = 0.5 * np.linalg.norm(np.cross(pos[tri[:, 1]] - pos[tri[:, 0]], pos[tri[:, 2]] - pos[tri[:, 0]]), axis=1).sum()
+    assert abs(a - 1e-4) < 1e-9
