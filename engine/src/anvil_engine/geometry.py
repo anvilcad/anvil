@@ -46,6 +46,11 @@ class GeometryError(Exception):
     pass
 
 
+import re as _re
+
+_PROFILE = _re.compile(r"^([A-Za-z_][\w-]*)\.profile\[(\d+)\]$")
+
+
 # ---------------------------------------------------------------- helpers
 
 def _len(v, params) -> float:
@@ -204,6 +209,12 @@ class Built:
     errors: dict[str, dict] = field(default_factory=dict)
     sketches: dict[str, list[Face]] = field(default_factory=dict)
     feature_ids: list[str] = field(default_factory=list)
+    profiles: list = field(default_factory=list)  # (ref, Face) of unconsumed sketch profiles
+    open_wires: list = field(default_factory=list)  # Edges
+
+    def all_faces(self):
+        """Solid faces then profile faces; face_index addresses this list."""
+        return list(self.faces) + [f for _, f in self.profiles], list(self.refs) + [r for r, _ in self.profiles]
 
 
 # ---------------------------------------------------------------- builder
@@ -219,6 +230,17 @@ class PartBuilder:
         self.candidates: list[Candidate] = []
         self.feature_ids: list[str] = []
         self.feature_names: set[str] = set()
+        self.open_wires: dict[str, list[Edge]] = {}
+        self.consumed: set[tuple[str, int]] = set()
+
+    def profiles(self) -> list[tuple[str, Face]]:
+        """Closed sketch profiles not yet turned into solid (CR-7)."""
+        out = []
+        for sk, faces in self.sketches.items():
+            for k, f in enumerate(faces):
+                if (sk, k) not in self.consumed:
+                    out.append((f"{sk}.profile[{k}]", f))
+        return out
 
     # -- refs on the *current* body (needed while replaying)
     def current_refs(self) -> tuple[list[Face], list[str]]:
@@ -226,6 +248,14 @@ class PartBuilder:
         return faces, attribute(faces, self.candidates)
 
     def resolve_faces(self, ref: str) -> list[Face]:
+        m = _PROFILE.match(ref)
+        if m:
+            sk, k = m.group(1), int(m.group(2))
+            if sk not in self.sketches or k >= len(self.sketches[sk]):
+                raise GeometryError(f"no profile {ref!r}")
+            if (sk, k) in self.consumed:
+                raise GeometryError(f"profile {ref!r} was already turned into solid")
+            return [self.sketches[sk][k]]
         faces, refs = self.current_refs()
         sel = [f for f, r in zip(faces, refs) if ref_matches(r, ref)]
         if not sel and ref.startswith("face:"):
@@ -306,14 +336,23 @@ class PartBuilder:
             else:
                 raise GeometryError(f"unknown sketch shape {t!r}")
             (sub if sh.get("subtract") else add).append(face)
+        open_edges: list[Edge] = []
         if loose:
             try:
                 w = Wire(loose) if len(loose) > 1 else Wire([loose[0]])
-                add.append(Face(w))
-            except Exception as e:
-                raise GeometryError(f"sketch {fid}: lines/arcs do not form a closed loop ({e})") from e
+                if w.is_closed:
+                    add.append(Face(w))
+                else:
+                    open_edges = loose
+            except Exception:
+                open_edges = loose  # disconnected strokes: shown as wires (CR-7)
+        self.open_wires[fid] = [pl.from_local_coords(e) for e in open_edges]
         if not add:
-            raise GeometryError(f"sketch {fid} has no closed shapes")
+            if open_edges:
+                self.sketches[fid] = []
+                self.sketch_edges[fid] = []
+                return
+            raise GeometryError(f"sketch {fid} has no shapes")
         region = add[0]
         for f in add[1:]:
             region = region.fuse(f)
@@ -368,6 +407,9 @@ class PartBuilder:
             if sk not in self.sketches:
                 raise GeometryError(f"{fid}: unknown sketch {sk!r}")
             base = self.sketches[sk]
+            if not base:
+                raise GeometryError(f"{fid}: sketch {sk!r} has no closed profile")
+            self.consumed |= {(sk, k) for k in range(len(base))}
             edges = self.sketch_edges[sk]
             normal = base[0].normal_at(base[0].center())
             mode = feat.get("mode", "add" if dist > 0 else "cut")
@@ -378,6 +420,9 @@ class PartBuilder:
             direction = normal * (1 if dist > 0 else -1)
         elif "on" in feat:
             base = self.resolve_faces(feat["on"])
+            pm = _PROFILE.match(feat["on"])
+            if pm:
+                self.consumed.add((pm.group(1), int(pm.group(2))))
             if len(base) != 1:
                 base = [base[0]] if all(b.geom_type == GeomType.PLANE for b in base) and len(base) == 1 else base
             edges = [e for f in base for e in f.edges()]
@@ -400,6 +445,7 @@ class PartBuilder:
             o = _vec3(feat["axis"]["origin"], self.params)
             ax = Axis(o, Vector(*feat["axis"]["dir"]))
         ang = _angle(feat.get("angle"), self.params, 360.0)
+        self.consumed |= {(sk, k) for k in range(len(self.sketches[sk]))}
         tool = _single_solid(b_revolve(Compound(children=self.sketches[sk]), axis=ax, revolution_arc=ang))
         edges = self.sketch_edges[sk]
         for tf in tool.faces():
@@ -646,7 +692,8 @@ def build_part(part: dict, params: dict, other: dict[str, Any], upto: str | None
             break
     faces = _faces(b.body)
     refs = attribute(faces, b.candidates) if faces else []
-    return Built(part["id"], b.body, faces, refs, errors=errors, sketches=b.sketches, feature_ids=b.feature_ids)
+    return Built(part["id"], b.body, faces, refs, errors=errors, sketches=b.sketches, feature_ids=b.feature_ids,
+                 profiles=b.profiles(), open_wires=[e for w in b.open_wires.values() for e in w])
 
 
 def build_all(doc: dict, params: dict, strict: tuple[str, str] | None = None) -> dict[str, Built]:
@@ -682,14 +729,16 @@ def tessellate(built: Built, tol: float | None = None, ang: float = 0.35) -> dic
     ind: list[int] = []
     fids: list[int] = []
     edges: list[float] = []
-    if built.shape is None:
+    faces, _refs = built.all_faces()
+    things = ([built.shape] if built.shape is not None else []) + [f for _, f in built.profiles] + built.open_wires
+    if not things:
         return {"part": built.part, "unit": "m", "positions": [], "normals": [], "indices": [],
-                "face_ids": [], "edges": [], "bbox": None, "errors": built.errors}
-    bb = built.shape.bounding_box()
+                "face_ids": [], "edges": [], "bbox": None, "errors": built.errors, "sketch_faces": []}
+    bb = Compound(children=things).bounding_box()
     size = max((bb.max - bb.min).length, 1e-9)
     tol = tol if tol is not None else size * 1.5e-3
     base = 0
-    for fi, f in enumerate(built.faces):
+    for fi, f in enumerate(faces):
         verts, tris = triangulate(f, tol, ang)
         if not tris:
             continue
@@ -709,7 +758,9 @@ def tessellate(built: Built, tol: float | None = None, ang: float = 0.35) -> dic
             ind.extend((base + t[0], base + t[1], base + t[2]))
             fids.append(fi)
         base += len(verts)
-    for e in built.shape.edges():
+    all_edges = (list(built.shape.edges()) if built.shape is not None else []) + \
+        [e for _, f in built.profiles for e in f.edges()] + list(built.open_wires)
+    for e in all_edges:
         try:
             L = e.length
             npts = max(2, min(64, int(math.ceil(L / (size / 60))) + 1)) if e.geom_type.name != "LINE" else 2
@@ -728,14 +779,16 @@ def tessellate(built: Built, tol: float | None = None, ang: float = 0.35) -> dic
         "edges": edges,
         "bbox": [[bb.min.X, bb.min.Y, bb.min.Z], [bb.max.X, bb.max.Y, bb.max.Z]],
         "errors": built.errors,
+        "sketch_faces": list(range(len(built.faces), len(faces))),
     }
 
 
 def pick(built: Built, face_index: int, regions: dict) -> dict:
-    if not (0 <= face_index < len(built.faces)):
+    faces, refs = built.all_faces()
+    if not (0 <= face_index < len(faces)):
         raise GeometryError(f"part {built.part!r} has no face {face_index}")
-    f = built.faces[face_index]
-    ref = built.refs[face_index]
+    f = faces[face_index]
+    ref = refs[face_index]
     in_regions = [name for name, idx in regions.items() if face_index in idx]
     out = {
         "part": built.part,
@@ -746,6 +799,9 @@ def pick(built: Built, face_index: int, regions: dict) -> dict:
         "area": f"{f.area:.6g} m**2",
         "regions": in_regions,
     }
+    if face_index >= len(built.faces):
+        out["sketch"] = True
+        out["feature"] = ref.split(".")[0]
     fr = face_frame(f)
     if fr:
         out["frame"] = fr

@@ -321,3 +321,64 @@ class Project:
                 d.pop(sid, None)
             self.stale.discard(sid)
             return {"id": sid, "deleted": True}
+
+    # ---------------------------------------------------------------- autosave
+    def session_dir(self) -> Path:
+        from .materials import data_dir
+
+        d = data_dir() / "session"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def autosave(self, blobs: bool = False):
+        """Write the open project, studies and results to $ANVIL_DATA/session so
+        an engine restart never drops the user's model (contract section 12).
+        The user's own file is only written by project.save."""
+        with self.lock:
+            d = self.session_dir()
+            state = {"path": str(self.path) if self.path else None, "doc": self.doc, "studies": self.studies,
+                     "study_files": self.study_files, "results": self.results, "stale": sorted(self.stale)}
+            tmp = d / "session.json.tmp"
+            tmp.write_text(json.dumps(state, default=_jsonable))
+            tmp.replace(d / "session.json")
+            if blobs:
+                bd = d / "blobs"
+                bd.mkdir(exist_ok=True)
+                for f in bd.iterdir():
+                    f.unlink()
+                for sid, fields in self.blobs.items():
+                    for q, b in fields.items():
+                        (bd / f"{sid}__{q}.bin").write_bytes(b)
+
+    def restore(self) -> bool:
+        d = self.session_dir()
+        f = d / "session.json"
+        if not f.exists():
+            return False
+        st = json.loads(f.read_text())
+        with self.lock:
+            self.doc = st["doc"]
+            self.path = Path(st["path"]) if st.get("path") else None
+            self.studies = st.get("studies", {})
+            self.study_files = st.get("study_files", {})
+            self.results = st.get("results", {})
+            self.stale = set(st.get("stale", []))
+            self.blobs = {}
+            bd = d / "blobs"
+            if bd.exists():
+                for b in bd.iterdir():
+                    sid, q = b.stem.split("__", 1)
+                    self.blobs.setdefault(sid, {})[q] = b.read_bytes()
+            self._built = None
+            self.revision += 1
+        return True
+
+
+def _jsonable(o):
+    import numpy as np
+
+    if isinstance(o, np.generic):
+        return o.item()
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    return str(o)

@@ -36,6 +36,12 @@ class Engine:
         self.ui_state: dict = {"selection": [], "camera": None}
         self.solving: dict[str, threading.Thread] = {}
 
+    def _autosave(self, blobs=False):
+        try:
+            self.p.autosave(blobs)
+        except Exception:
+            log.exception("autosave failed")
+
     # ---------------------------------------------------------------- notify
     def notify(self, method: str, params: dict):
         msg = json.dumps({"jsonrpc": "2.0", "method": method, "params": params})
@@ -191,6 +197,7 @@ class Engine:
                 self.p.results[id] = res
                 self.p.blobs[id] = fresh.blobs
                 self.p.stale.discard(id)
+                self._autosave(blobs=True)
                 self.notify("study.done", {"id": id, "status": res["status"]})
             except StudyError as e:
                 self.p.results[id] = {"study": id, "status": "error", "error": e.to_dict(), "scalars": {},
@@ -262,6 +269,11 @@ for _ui in ("camera", "highlight", "select", "show_result"):
     METHODS[f"ui.{_ui}"] = f"ui:{_ui}"
 
 
+MUTATING = {"project.new", "project.open", "project.save", "param.set", "feature.add", "feature.update",
+            "feature.delete", "part.add", "part.delete", "part.set_material", "region.set", "study.put",
+            "study.delete"}
+
+
 async def _send(ws, msg):
     try:
         await ws.send(msg)
@@ -329,6 +341,8 @@ async def dispatch(engine: Engine, r: dict):
     except Exception as e:
         log.exception("internal error in %s", method)
         return _err(rid, -32603, f"{type(e).__name__}: {e}", "internal", {"trace": traceback.format_exc()[-2000:]})
+    if method in MUTATING:
+        await asyncio.to_thread(engine._autosave, method in ("study.delete", "project.open", "project.new"))
     if rid is None:
         return None
     return {"jsonrpc": "2.0", "id": rid, "result": res}
@@ -338,6 +352,8 @@ async def serve(host: str, port: int, project_path: str | None):
     p = Project(MaterialsDB())
     if project_path:
         p.open(project_path)
+    elif p.restore():
+        log.warning("restored session: %s (%d studies, %d results)", p.doc.get("name"), len(p.studies), len(p.results))
     engine = Engine(p)
     engine.loop = asyncio.get_running_loop()
     async with websockets.serve(lambda ws: handle(engine, ws), host, port, max_size=2 ** 28):
