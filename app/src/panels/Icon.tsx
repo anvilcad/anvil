@@ -23,6 +23,7 @@ const paths: Record<string, string> = {
   section: 'M3 15L15 3M5 5h10v10H5z',
   arrows: 'M4 16L12 8M12 8H8M12 8v4M10 17l6-6M16 11h-3M16 11v3',
   deform: 'M3 14c3-6 5-6 7-2s4 4 7-2M3 7h14',
+  details: 'M4 5h12M4 10h12M4 15h7',
   rollback: 'M3 10h14M7 6l-4 4 4 4',
 };
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {

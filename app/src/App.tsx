@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Viewport } from './viewport/Viewport';
 import { ToolStrip } from './panels/ToolStrip';
 import { ModelPanel } from './panels/ModelPanel';
-import { ResultsPanel } from './panels/ResultsPanel';
+import { ResultsPanel, ResultsDrawer } from './panels/ResultsPanel';
 import { AskBox } from './panels/AskBox';
 import { fmtQty } from './lib/format';
 import { useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
@@ -14,11 +14,12 @@ export function App() {
   const sketch = useStore((s) => s.sketch);
   const selection = useStore((s) => s.selection);
   const toasts = useStore((s) => s.toasts);
+  const drawer = useStore((s) => s.resultsDrawer && !!s.result);
   return (
     <div className="app">
       <Viewport />
       <ToolStrip />
-      <ModelPanel />
+      {drawer ? <ResultsDrawer /> : <ModelPanel />}
       <ResultsPanel />
       <AskBox />
       <div className={`conn conn-${status}`} title={client?.url}>

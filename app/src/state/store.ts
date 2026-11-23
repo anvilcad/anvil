@@ -52,6 +52,7 @@ interface State {
   activeField: string | null;
   timeIndex: number;
   probes: Probe[];
+  resultsDrawer: boolean;
   section: SectionState | null;
   sectionBlob: { key: string; blob: FieldBlob } | null;
   sectionStatus: 'idle' | 'loading' | 'unsupported' | 'error';
@@ -66,7 +67,7 @@ const initial: State = {
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, activeStudy: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, toasts: [], ask: [],
-  probes: [], section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
+  probes: [], resultsDrawer: false, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
 export const useStore = create<State>(() => initial);

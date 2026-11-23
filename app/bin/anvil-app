@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Run the anvil desktop app in the foreground; returns when the window closes.
+#   anvil-app [--engine URL] [--agent URL] [--vd NAME] [-- electron args]
+# Display: the current one ($WAYLAND_DISPLAY or $DISPLAY). With --vd, or
+# when there is no display and use-computer is installed, it runs inside that
+# use-computer virtual desktop (this box boots headless). It does not start
+# the engine or the agent service; `anvil desktop` does that around it.
+set -euo pipefail
+here="$(builtin cd -- "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+engine="${ANVIL_ENGINE_URL:-ws://127.0.0.1:7878}"
+agent="${ANVIL_AGENT_URL:-ws://127.0.0.1:7879}"
+vd=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --engine) engine="$2"; shift 2 ;;
+    --agent) agent="$2"; shift 2 ;;
+    --vd) vd="$2"; shift 2 ;;
+    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    --) shift; break ;;
+    *) echo "anvil-app: unknown option $1" >&2; exit 2 ;;
+  esac
+done
+bin="$here/node_modules/electron/dist/electron"
+if [ ! -x "$bin" ] || [ ! -f "$here/dist/index.html" ]; then
+  echo "anvil-app: not built; run: cd $here && npm run setup" >&2; exit 1
+fi
+if [ -z "$vd" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then
+  if command -v use-computer >/dev/null; then vd=anvil; echo "anvil-app: no display, using use-computer virtual desktop '$vd' (watch: use-computer watch $vd)" >&2
+  else echo "anvil-app: no display (WAYLAND_DISPLAY/DISPLAY unset) and no use-computer to make one" >&2; exit 1; fi
+fi
+flags=()
+if [ -n "$vd" ]; then
+  envfile="$HOME/.local/state/use-computer/desktops/$vd.env"
+  [ -f "$envfile" ] || use-computer vd start "$vd" --size 1920x1080 >/dev/null
+  for _ in $(seq 50); do [ -f "$envfile" ] && break; sleep 0.2; done
+  [ -f "$envfile" ] || { echo "anvil-app: virtual desktop '$vd' did not come up" >&2; exit 1; }
+  set -a; . "$envfile"; set +a
+fi
+[ -n "${WAYLAND_DISPLAY:-}" ] && flags+=(--ozone-platform=wayland)
+export ANVIL_ENGINE_URL="$engine" ANVIL_AGENT_URL="$agent"
+exec "$bin" "$here" "${flags[@]}" "$@"

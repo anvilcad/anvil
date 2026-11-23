@@ -3,7 +3,8 @@ import { fmtNum, fmtUnit } from '../lib/format';
 export interface PlotSeries { name: string; color: string; times: number[]; values: number[] }
 
 /** Small line plot over time. One y unit per plot; a vertical cursor marks the scrubber time. */
-export function Plot({ series, unit, cursor, width = 360, height = 120 }: { series: PlotSeries[]; unit: string; cursor?: number; width?: number; height?: number }) {
+export function Plot({ series, unit, cursor, cursorAll, title, width = 360, height = 120 }: { series: PlotSeries[]; unit: string; cursor?: number; cursorAll?: number; title?: string; width?: number; height?: number }) {
+  cursor = cursor ?? cursorAll;
   const all = series.flatMap((s) => s.values).filter(Number.isFinite);
   const ts = series.flatMap((s) => s.times);
   if (!all.length || !ts.length) return null;
@@ -19,6 +20,7 @@ export function Plot({ series, unit, cursor, width = 360, height = 120 }: { seri
   const y = (v: number) => pad.t + (1 - (v - lo) / (hi - lo)) * H;
   return (
     <figure className="plot">
+      {title && <figcaption className="plot-title">{title} <span>{fmtUnit(unit) || 'dimensionless'}</span></figcaption>}
       <svg width={width} height={height} role="img" aria-label={`${series.map((s) => s.name).join(', ')} over time`}>
         <line x1={pad.l} x2={pad.l + W} y1={pad.t + H} y2={pad.t + H} className="plot-axis" />
         <line x1={pad.l} x2={pad.l} y1={pad.t} y2={pad.t + H} className="plot-axis" />
@@ -32,9 +34,8 @@ export function Plot({ series, unit, cursor, width = 360, height = 120 }: { seri
             points={s.times.map((t, i) => `${x(t).toFixed(1)},${y(s.values[i]).toFixed(1)}`).join(' ')} />
         ))}
       </svg>
-      <figcaption>
-        <span className="plot-unit">{fmtUnit(unit) || 'dimensionless'}</span>
-        {series.map((s) => <span key={s.name} className="plot-key"><i style={{ background: s.color }} />{s.name}</span>)}
+      <figcaption className="plot-keys">
+        {series.length > 1 && series.map((s) => <span key={s.name} className="plot-key"><i style={{ background: s.color }} />{s.name}</span>)}
       </figcaption>
     </figure>
   );

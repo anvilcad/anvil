@@ -25,7 +25,8 @@ export function ResultsPanel() {
   const stale = studies.find((s) => s.id === active)?.stale;
 
   const sketching = useStore((s) => !!s.sketch);
-  const [expanded, setExpanded] = useState(false);
+  const expanded = useStore((s) => s.resultsDrawer);
+  const setExpanded = (v: boolean) => useStore.setState({ resultsDrawer: v });
   const [confirmDel, setConfirmDel] = useState(false);
   if (!studies.length || sketching) return null;
   const failing = result ? result.checks.filter((c) => c.status === 'fail') : [];
@@ -84,7 +85,7 @@ export function ResultsPanel() {
           {result && Object.keys(fields).length > 0 && (
             <button className="icon-btn" aria-pressed={showResult} aria-label={showResult ? 'Hide result on model' : 'Show result on model'} title={showResult ? 'Hide result on model' : 'Show result on model'} onClick={() => useStore.setState({ showResult: !showResult })}><Icon name="eye" size={16} /></button>
           )}
-          {result && <button className="icon-btn" aria-label={expanded ? 'Collapse' : 'Details'} title={expanded ? 'Collapse' : 'Checks and values'} onClick={() => setExpanded(!expanded)}><Icon name={expanded ? 'chevronDown' : 'chevronUp'} size={16} /></button>}
+          {result && <button className="icon-btn" aria-label={expanded ? 'Collapse' : 'Details'} title={expanded ? 'Close details' : 'Checks, values and plots'} onClick={() => setExpanded(!expanded)}><Icon name={expanded ? 'close' : 'details'} size={16} /></button>}
           <button className="solid-btn" disabled={!!progress || !active} onClick={() => active && void solveStudy(active)}>
             {progress ? `${Math.round(progress.fraction * 100)}%` : result ? 'Solve again' : 'Solve'}
           </button>
@@ -92,31 +93,6 @@ export function ResultsPanel() {
       </div>
       {field && <SectionBar blob={field.blob} />}
       {stale && <p className="results-line stale">The model changed since this was solved. Solve again to update it.</p>}
-      {expanded && result && (
-        <div className="results-more">
-          {study?.question && <p className="study-q">{study.question}</p>}
-          {flagged && (
-            <div className="flag" role="alert">
-              <strong>{result.status === 'error' ? 'Solve failed' : `${failing.length} ${failing.length === 1 ? 'check' : 'checks'} failed`}</strong>
-              <span>{result.status === 'error' ? (errText || 'no error detail from the engine') : failing.map((c) => `${c.name}${c.detail ? `: ${c.detail}` : ''}`).join(' · ')}</span>
-              <span className="flag-note">Treat these numbers as unverified.</span>
-            </div>
-          )}
-          {(result.warnings ?? []).map((w, i) => <p key={i} className="results-line warn-line">{w}</p>)}
-          <div className="checks" aria-label="Checks">{result.checks.map((c) => <CheckBadge key={c.name} c={c} />)}</div>
-          <Plots fieldName={field?.name} />
-          {scalars.length > 0 && (
-            <div className="scalars">
-              {scalars.map(([k, v]) => (
-                <div key={k} className={`scalar ${flagged ? 'is-flagged' : ''}`}>
-                  <span className="scalar-name">{k}</span>
-                  <span className="scalar-val">{fmtNum(v.value)}<small>{fmtUnit(v.unit)}</small></span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
     </section>
   );
 }
@@ -253,7 +229,7 @@ function Plots({ fieldName }: { fieldName?: string }) {
   const result = useStore((s) => s.result);
   const timeIndex = useStore((s) => s.timeIndex);
   const field = fieldName ? fields[fieldName] : null;
-  const plots: { key: string; unit: string; series: PlotSeries[]; cursor?: number }[] = [];
+  const plots: { key: string; title: string; unit: string; series: PlotSeries[]; cursor?: number }[] = [];
   if (field && field.info.times.length > 1) {
     const ps = probes.filter((p) => p.field === field.name);
     const series = ps.flatMap((p, i) => {
@@ -261,12 +237,77 @@ function Plots({ fieldName }: { fieldName?: string }) {
       if (!b) return [];
       return [{ name: `probe ${i + 1}${p.source === 'section' ? ' (inside)' : ''}`, color: PROBE_COLORS[i % PROBE_COLORS.length], times: field.info.times, values: field.info.times.map((_, k) => probeValue(b, p, k)) }];
     });
-    if (series.length) plots.push({ key: 'probes', unit: field.info.unit, series, cursor: field.info.times[timeIndex] });
+    if (series.length) plots.push({ key: 'probes', title: `${field.name} at probes`, unit: field.info.unit, series, cursor: field.info.times[timeIndex] });
   }
   for (const [k, v] of Object.entries(result?.scalars ?? {})) {
     const sr = (v as any).series as { times: number[]; values: number[] } | undefined;
-    if (sr && sr.times && sr.times.length > 1) plots.push({ key: k, unit: v.unit, series: [{ name: k, color: '#9bbcff', times: sr.times, values: sr.values }] });
+    if (sr && sr.times && sr.times.length > 1) plots.push({ key: k, title: k, unit: v.unit, series: [{ name: k, color: '#9bbcff', times: sr.times, values: sr.values }] });
   }
-  if (!plots.length) return field && field.info.times.length > 1 ? <p className="results-line muted">Click the model to place a probe; its value over time is plotted here.</p> : null;
-  return <div className="plots">{plots.map((p) => <Plot key={p.key} series={p.series} unit={p.unit} cursor={p.cursor} />)}</div>;
+  if (!plots.length) return <p className="results-line muted">{field && field.info.times.length > 1 ? 'Click the model to place a probe; its value over time is plotted here.' : 'Nothing in this result varies over time.'}</p>;
+  return <div className="plots">{plots.map((p) => <Plot key={p.key} title={p.title} series={p.series} unit={p.unit} cursor={p.cursor} width={284} cursorAll={useStore.getState().fields[fieldName ?? '']?.info.times[timeIndex]} />)}</div>;
+}
+
+/**
+ * Result details live in the right-hand drawer (it replaces the model sheet
+ * while open), so reading them never covers the model.
+ */
+export function ResultsDrawer() {
+  const result = useStore((s) => s.result);
+  const study = useStore((s) => s.study);
+  const fields = useStore((s) => s.fields);
+  const activeField = useStore((s) => s.activeField);
+  if (!result) return null;
+  const field = activeField ? fields[activeField] : null;
+  const failing = result.checks.filter((c) => c.status === 'fail');
+  const flagged = result.status !== 'ok' || failing.length > 0;
+  const errText = result.error ? (typeof result.error === 'string' ? result.error : `${result.error.message ?? 'unknown error'}${result.error.kind ? ` (${result.error.kind})` : ''}`) : '';
+  const scalars = Object.entries(result.scalars ?? {});
+  return (
+    <aside className="sheet drawer" aria-label="Result details">
+      <header className="sheet-head drawer-head">
+        <h1>{result.study}</h1>
+        <button className="icon-btn" aria-label="Close details" title="Back to the model" onClick={() => useStore.setState({ resultsDrawer: false })}><Icon name="close" size={16} /></button>
+      </header>
+      <div className="drawer-body">
+        {study?.question && <p className="study-q">{study.question}</p>}
+        {flagged && (
+          <div className="flag" role="alert">
+            <strong>{result.status === 'error' ? 'Solve failed' : `${failing.length} ${failing.length === 1 ? 'check' : 'checks'} failed`}</strong>
+            <span>{result.status === 'error' ? (errText || 'no error detail from the engine') : 'Treat these numbers as unverified.'}</span>
+          </div>
+        )}
+        {(result.warnings ?? []).map((w, i) => <p key={i} className="results-line warn-line">{w}</p>)}
+        <section className="sheet-section flush">
+          <h2>Checks</h2>
+          <ul className="check-list">
+            {result.checks.map((c) => (
+              <li key={c.name} className={`check-${c.status}`}>
+                <span className="badge-dot" aria-hidden /><span className="check-name">{c.name}</span>
+                <span className="check-status">{c.status === 'not_run' ? 'not run' : c.status}</span>
+                {c.detail && <p className="check-detail">{c.detail}</p>}
+              </li>
+            ))}
+            {!result.checks.length && <li className="check-not_run"><span className="check-name">No checks ran</span></li>}
+          </ul>
+        </section>
+        {scalars.length > 0 && (
+          <section className="sheet-section flush">
+            <h2>Values</h2>
+            <dl className={`value-list ${flagged ? 'is-flagged' : ''}`}>
+              {scalars.map(([k, v]) => (
+                <div key={k} className="value-row">
+                  <dt>{k}</dt>
+                  <dd>{fmtNum(v.value)}<small>{fmtUnit(v.unit)}</small></dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
+        <section className="sheet-section flush">
+          <h2>Over time</h2>
+          <Plots fieldName={field?.name} />
+        </section>
+      </div>
+    </aside>
+  );
 }

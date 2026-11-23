@@ -63,7 +63,9 @@ Needs node 26. Keep caches off the root disk:
 export npm_config_cache=/mnt/anvil/cache/npm ELECTRON_CACHE=/mnt/anvil/cache/electron
 npm run setup           # npm ci, fetch the Electron binary, build dist/
 npm test                # client vs mock engine, real socket
-npm start               # needs a display; engine at $ANVIL_ENGINE_URL (default ws://127.0.0.1:7878)
+bin/anvil-app           # foreground; returns when the window closes. --engine/--agent URL, --vd NAME
+                        # no display -> use-computer virtual desktop 'anvil' (watch: use-computer watch anvil)
+npm start               # plain electron, needs a display
 dev/run-on-vd.sh anvil  # headless box: run inside a use-computer virtual desktop, against the mock
 dev/run-on-vd.sh anvil ws://127.0.0.1:7878   # same, against the real engine
 dev/stop-app.sh
