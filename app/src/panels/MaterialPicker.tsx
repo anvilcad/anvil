@@ -3,10 +3,10 @@ import { rpc, toast } from '../state/store';
 import { fmtNum, fmtUnit } from '../lib/format';
 import { startRun } from './AskBox';
 import { Icon } from './Icon';
+import { propertyRows, rowRef, conditionText, type MatDoc } from '../lib/materials';
 
 interface Hit { id: string; kind?: string; name?: string; properties?: number | Record<string, unknown>; source?: string }
-interface Prop { value: number | string; unit?: string; conditions?: Record<string, string>; source?: string; added_by?: string }
-interface Material { id: string; name?: string; kind?: string; properties?: Record<string, Prop> }
+type Material = MatDoc;
 
 /**
  * Inline material picker for one part: search the materials DB, see each
@@ -34,7 +34,7 @@ export function MaterialPicker({ part, current, onClose }: { part: string; curre
   useEffect(() => {
     if (!open) { setMat(null); return; }
     let live = true;
-    rpc<Material>('materials.get', { id: open }).then((m) => live && setMat(m)).catch(() => live && setMat({ id: open }));
+    rpc<Material>('materials.get', { id: open, all_rows: true }).then((m) => live && setMat(m)).catch(() => live && setMat({ id: open }));
     return () => { live = false; };
   }, [open]);
 
@@ -83,11 +83,25 @@ export function MaterialPicker({ part, current, onClose }: { part: string; curre
                 {!mat || mat.id !== h.id ? <p className="muted">Loading…</p> : (
                   <>
                     <dl className="value-list">
-                      {Object.entries(mat.properties ?? {}).map(([k, p]) => (
-                        <div key={k} className="value-row prop-row" title={p.source ?? 'no source recorded'}>
-                          <dt>{k}{p.conditions && Object.keys(p.conditions).length ? <small> @ {Object.values(p.conditions).join(', ')}</small> : null}</dt>
-                          <dd>{typeof p.value === 'number' ? fmtNum(p.value) : p.value}<small>{fmtUnit(p.unit ?? '')}</small></dd>
-                          <p className={`prop-src ${p.source ? '' : 'is-missing'}`}>{p.source ? sourceText(p.source) : 'No source recorded'}{p.added_by ? ` (${p.added_by})` : ''}</p>
+                      {propertyRows(mat).map(([k, rows]) => rows.length === 1 ? (
+                        <div key={k} className="value-row prop-row" title={rows[0].source ?? 'no source recorded'}>
+                          <dt>{k}{rows[0].conditions && <small> {conditionText(rows[0].conditions)}</small>}</dt>
+                          <dd>{typeof rows[0].value === 'number' ? fmtNum(rows[0].value) : rows[0].value}<small>{fmtUnit(rows[0].unit ?? '')}</small></dd>
+                          <p className={`prop-src ${rows[0].source ? '' : 'is-missing'}`}>{rows[0].source ? sourceText(rows[0].source) : 'No source recorded'}{rows[0].added_by ? ` (${rows[0].added_by})` : ''}</p>
+                        </div>
+                      ) : (
+                        <div key={k} className="prop-group">
+                          <div className="value-row"><dt>{k}</dt><dd className="prop-count">{rows.length} values, depends on conditions</dd></div>
+                          <p className="prop-hint">A study uses the row that best matches its conditions and warns; pin one by copying its reference.</p>
+                          {rows.map((r, i) => (
+                            <div key={i} className="value-row prop-row prop-sub">
+                              <dt>{conditionText(r.conditions) || 'no conditions stated'}</dt>
+                              <dd>{typeof r.value === 'number' ? fmtNum(r.value) : r.value}<small>{fmtUnit(r.unit ?? '')}</small></dd>
+                              <p className={`prop-src ${r.source ? '' : 'is-missing'}`}>{r.source ? sourceText(r.source) : 'No source recorded'}{r.added_by ? ` (${r.added_by})` : ''}
+                                {r.row_id !== undefined && <button className="link prop-ref" title="Copy the reference that pins this row in a study" onClick={() => { void navigator.clipboard?.writeText(rowRef(mat.id, k, r)); toast(`Copied ${rowRef(mat.id, k, r)}`); }}>copy reference</button>}
+                              </p>
+                            </div>
+                          ))}
                         </div>
                       ))}
                     </dl>

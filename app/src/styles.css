@@ -113,6 +113,12 @@ kbd { margin-left: 8px; color: var(--muted); font: inherit; font-size: 12px; }
 .prop-row dt small { color: var(--faint); font-size: 11px; }
 .prop-src { flex-basis: 100%; margin: 0; font-size: 11px; color: var(--faint); line-height: 1.35; }
 .prop-src a { color: #9bbcff; }
+.prop-group { border-bottom: 1px solid var(--line-soft); padding-bottom: 4px; }
+.prop-count { color: var(--warn); font-size: 12px; }
+.prop-hint { margin: 0 0 4px; font-size: 11px; color: var(--faint); }
+.prop-sub { padding-left: 10px; border-left: 2px solid var(--line); border-bottom: 0; }
+.prop-sub dt { font-size: 12px; }
+.prop-ref { margin-left: 6px; font-size: 11px; }
 .prop-src.is-missing { color: var(--warn); }
 .history { list-style: none; margin: 0; padding: 0 0 0 4px; position: relative; }
 .history::before { content: ''; position: absolute; left: 13px; top: 10px; bottom: 10px; width: 1px; background: var(--line); }

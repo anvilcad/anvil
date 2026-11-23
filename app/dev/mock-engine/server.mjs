@@ -75,6 +75,17 @@ function seedStudies() {
   };
 }
 
+// FAKE materials: shaped like the real DB (contract section 17), values are placeholders.
+const MOCK_MATERIALS = {
+  'mock-metal': { name: 'MOCK metal (fake values)', kind: 'solid', properties: {
+    k: [{ row_id: 1, value: 100, unit: 'W/(m*K)', conditions: { T: '293 K' }, source: 'mock fixture', added_by: 'seed' }],
+    emissivity: [
+      { row_id: 2, value: 0.05, unit: 'dimensionless', conditions: { T: '20 degC', surface: 'polished' }, source: 'mock fixture', added_by: 'seed' },
+      { row_id: 3, value: 0.8, unit: 'dimensionless', conditions: { T: '20 degC', surface: 'oxidised' }, source: 'mock fixture', added_by: 'research-agent' },
+    ] } },
+  'mock-plastic': { name: 'MOCK plastic (fake values)', kind: 'solid', properties: { k: [{ row_id: 4, value: 0.2, unit: 'W/(m*K)', source: 'mock fixture', added_by: 'seed' }] } },
+};
+
 export function createEngine({ log = () => {} } = {}) {
   let project = seedProject();
   let studies = seedStudies();
@@ -194,8 +205,14 @@ export function createEngine({ log = () => {} } = {}) {
       return { data_b64: encodeFieldBlob(cut).toString('base64') };
     },
     'study.field': ({ id, quantity }) => { const b = blobs[`${id}/${quantity}`]; if (!b) throw new RpcError(`no field ${quantity} for ${id}`); return { data_b64: b }; },
-    'materials.get': ({ id }) => ({ id, kind: 'solid', properties: {}, note: 'mock: no materials DB' }),
-    'materials.search': () => [],
+    'materials.get': ({ id, all_rows }) => {
+      const m = MOCK_MATERIALS[id];
+      if (!m) throw new RpcError(`no material ${id}`);
+      const props = Object.fromEntries(Object.entries(m.properties).map(([k, rows]) => [k, all_rows ? rows : rows[0]]));
+      return { id, name: m.name, kind: m.kind, properties: props };
+    },
+    'materials.search': ({ q = '' } = {}) => ({ results: Object.entries(MOCK_MATERIALS).filter(([id, m]) => !q || id.includes(q) || m.name.toLowerCase().includes(q.toLowerCase())).map(([id, m]) => ({ id, kind: m.kind, name: m.name, properties: Object.keys(m.properties).length })) }),
+    'part.set_material': ({ id, material }) => { const p = part(id); if (!MOCK_MATERIALS[material]) throw new RpcError(`no material ${material}`); p.material = material; changed([id], 'part'); return { id }; },
     'materials.put': () => { throw new RpcError('mock: materials DB not implemented', 'not_supported'); },
     'ui.report': (p) => { uiState = p; return { ok: true }; },
     'ui.state': () => uiState,
