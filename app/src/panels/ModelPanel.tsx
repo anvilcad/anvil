@@ -3,6 +3,7 @@ import type { Feature, Value } from '../rpc/types';
 import { addFeature as addFeatureFromPanel, isDirtyState, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc } from '../state/store';
 import { Icon } from './Icon';
 import { MaterialPicker } from './MaterialPicker';
+import { useView, cyclePartMode } from '../state/view';
 
 const NO_ERRORS = {} as Record<string, { kind: string; message: string }>;
 const valueText = (v: Value) => (typeof v === 'string' ? v : `${v.value} ${v.unit === '1' ? '' : v.unit}`.trim());
@@ -102,12 +103,15 @@ function PartHistory({ part, features, material, active }: { part: string; featu
   const [picking, setPicking] = useState(false);
   const [combining, setCombining] = useState(false);
   const consumed = useStore((s) => s.meshes[part]?.consumed_by);
+  const mode = useView((v) => v.parts[part] ?? 'shown');
+  const isolated = useView((v) => v.isolate === part);
   return (
     <div className={`part ${active ? 'is-active' : ''}`}>
       <div className="part-head-row">
         <button className="part-head" onClick={() => useStore.setState({ activePart: part })}>
           <Icon name="part" size={16} /><span className="part-id">{part}</span>
         </button>
+        <button className={`icon-btn part-act part-eye is-${mode}`} title={`${mode === 'shown' ? 'Shown' : mode === 'xray' ? 'X-ray' : 'Hidden'}${isolated ? ', isolated' : ''}. Click: ${mode === 'shown' ? 'x-ray' : mode === 'xray' ? 'hide' : 'show'}`} aria-label={`Display of ${part}: ${mode}`} onClick={() => cyclePartMode(part)}><Icon name={mode === 'hidden' ? 'eyeoff' : mode === 'xray' ? 'xray' : 'eye'} size={15} /></button>
         <button className="icon-btn part-act" title="Combine with another part (union, cut, intersect)" aria-label={`Combine ${part} with another part`} onClick={() => setCombining(!combining)}><Icon name="combine" size={15} /></button>
         <button className={`part-mat ${material ? '' : 'is-missing'}`} title="Material: click to change" onClick={() => setPicking(!picking)}>{material ?? 'Set material'}</button>
       </div>

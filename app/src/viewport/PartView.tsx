@@ -6,14 +6,19 @@ import type { Tessellation } from '../rpc/types';
 import { useStore, selectFace, addFeature, measurePick, requestPreview } from '../state/store';
 import { partGeometry, edgeGeometry, faceTriangles, geometryFromTriangles, centroid, extrudePreview } from './meshes';
 import { palette } from '../theme';
-import { useClipPlanes, isClipped } from './clip';
+import { useClipPlanes, useCutPlane, isClipped } from './clip';
+import { useView, lookOf } from '../state/view';
+import { SectionCap } from './SectionCap';
 
 interface Props { tess: Tessellation; ghost?: boolean }
 
 export function PartView({ tess, ghost: ghostProp }: Props) {
   // while sketching every part is see-through, so the sketch plane and strokes are never hidden behind a solid
   const sketchingNow = useStore((s) => !!s.sketch);
-  const ghost = ghostProp || !!tess.consumed_by || sketchingNow;
+  const look = useView((v) => lookOf(v, tess.part));
+  // ghost: faint and not pickable; x-ray: translucent but still pickable
+  const ghost = ghostProp || !!tess.consumed_by || sketchingNow || look === 'ghost';
+  const xray = !ghost && look === 'xray';
   const geom = useMemo(() => {
     const g = partGeometry(tess);
     // Contract r8/r10: sketch profiles come after the solid's faces, so they form
@@ -27,6 +32,17 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
     return g;
   }, [tess]);
   const edges = useMemo(() => edgeGeometry(tess), [tess]);
+  // the closed solid alone (sketch profiles are open sheets and would corrupt the cap's stencil count)
+  const solidGeom = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', geom.getAttribute('position'));
+    g.setIndex(geom.getIndex());
+    const grp = geom.groups.find((x) => x.materialIndex === 0);
+    g.setDrawRange(grp?.start ?? 0, grp?.count ?? 0);
+    return g;
+  }, [geom]);
+  const cutPlane = useCutPlane();
+  const capOrder = useStore((s) => 10 + 2 * Object.keys(s.meshes).indexOf(tess.part));
   const hover = useStore((s) => s.hover);
   const selection = useStore((s) => s.selection);
   const sketching = useStore((s) => !!s.sketch);
@@ -67,6 +83,8 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
   const partMode = useStore((s) => s.pickCycle === 2 && (s.hover?.part === part || s.edgeCandidate?.part === part));
   const selFace = selection?.part === part ? selection.face_index : null;
 
+  if (look === 'hidden') return null;
+  const otherClips = clip.filter((p) => p !== cutPlane);
   return (
     <group matrixAutoUpdate={!previewMatrix} matrix={previewMatrix ?? undefined} key={previewMatrix ? 'preview' : 'live'}>
       <mesh
@@ -105,11 +123,11 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
         }}
       >
         <meshStandardMaterial
-          key={ghost ? 'ghost' : 'solid'} /* three does not recompile when `transparent` flips; a new material does */
+          key={ghost ? 'ghost' : xray ? 'xray' : 'solid'} /* three does not recompile when `transparent` flips; a new material does */
           attach="material-0"
           clippingPlanes={clip} clipShadows side={clip.length ? THREE.DoubleSide : THREE.FrontSide}
           color={palette.clay} roughness={0.62} metalness={0.08}
-          transparent={ghost} opacity={ghost ? 0.12 : 1} depthWrite={!ghost}
+          transparent={ghost || xray} opacity={ghost ? 0.12 : xray ? 0.3 : 1} depthWrite={!ghost && !xray}
           polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1}
         />
         <meshBasicMaterial attach="material-1" clippingPlanes={clip} color={palette.sketchFill} transparent opacity={ghost ? 0.05 : 0.28} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
@@ -117,6 +135,7 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
       <lineSegments geometry={edges}>
         <lineBasicMaterial color={palette.edge} transparent opacity={ghost ? 0.25 : 0.9} clippingPlanes={clip} />
       </lineSegments>
+      {cutPlane && !ghost && !xray && !previewMatrix && <SectionCap geometry={solidGeom} cut={cutPlane} others={otherClips} color={palette.clay} order={capOrder} />}
       {partMode && <FaceOverlay tess={tess} faces={[...new Set(tess.face_ids)]} color={palette.hover} opacity={0.22} />}
       {!partMode && hoverFace !== null && hoverFace !== selFace && !hoverEdgeHere && <FaceOverlay tess={tess} faces={[hoverFace]} color={palette.hover} opacity={0.35} />}
       {selFace !== null && <FaceOverlay tess={tess} faces={[selFace]} color={palette.accent} opacity={0.55} />}

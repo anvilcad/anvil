@@ -28,6 +28,10 @@ const paths: Record<string, string> = {
   move: 'M10 2v16M2 10h16M10 2l-2.5 2.5M10 2l2.5 2.5M10 18l-2.5-2.5M10 18l2.5-2.5M2 10l2.5-2.5M2 10l2.5 2.5M18 10l-2.5-2.5M18 10l-2.5 2.5',
   combine: 'M3 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0zM9 13a4 4 0 1 0 8 0a4 4 0 1 0-8 0z',
   measure: 'M3 14l11-11 3 3-11 11zM6 11l1.5 1.5M8 9l1.5 1.5M10 7l1.5 1.5',
+  xray: 'M4 6.5L10 3l6 3.5v7L10 17l-6-3.5zM10 3v14M4 6.5l12 7M16 6.5l-12 7',
+  isolate: 'M7 7h6v6H7zM3 3h2M15 3h2M3 17h2M15 17h2M3 3v2M17 3v2M3 15v2M17 15v2',
+  eyeoff: 'M3 3l14 14M8.2 5a8 8 0 0 1 1.8-.5c4.5 0 7.5 5.5 7.5 5.5a14 14 0 0 1-2.2 2.8M12 15.2a7 7 0 0 1-2 .3C5.5 15.5 2.5 10 2.5 10a14 14 0 0 1 3-3.4',
+  flip: 'M10 3v14M7 6L4 10l3 4M13 6l3 4-3 4',
   rollback: 'M3 10h14M7 6l-4 4 4 4',
 };
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {

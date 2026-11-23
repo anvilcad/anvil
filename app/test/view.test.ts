@@ -1,0 +1,18 @@
+import { describe, it, expect } from 'vitest';
+import { lookOf, type ViewState } from '../src/state/view';
+
+const v = (p: Partial<ViewState>): ViewState => ({ parts: {}, xray: false, isolate: null, cut: null, ...p });
+
+describe('lookOf', () => {
+  it('defaults to solid', () => expect(lookOf(v({}), 'a')).toBe('solid'));
+  it('global x-ray makes every shown part x-ray', () => expect(lookOf(v({ xray: true }), 'a')).toBe('xray'));
+  it('hidden wins over x-ray and isolate', () => {
+    expect(lookOf(v({ xray: true, parts: { a: 'hidden' } }), 'a')).toBe('hidden');
+    expect(lookOf(v({ isolate: 'a', parts: { a: 'hidden' } }), 'a')).toBe('hidden');
+  });
+  it('isolate ghosts the others and leaves the isolated part as it was', () => {
+    const s = v({ isolate: 'a', parts: { a: 'xray' } });
+    expect(lookOf(s, 'b')).toBe('ghost');
+    expect(lookOf(s, 'a')).toBe('xray');
+  });
+});

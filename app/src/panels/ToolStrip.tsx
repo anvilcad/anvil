@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useStore, startSketch, finishSketch, cancelSketch, undoSketchShape, fitAll, NAMED_PLANES, type Tool } from '../state/store';
 import { Icon } from './Icon';
+import { useView, toggleXray, toggleCut, toggleIsolate } from '../state/view';
 
 export function ToolStrip() {
   const sketch = useStore((s) => s.sketch);
@@ -14,6 +15,10 @@ export function ToolStrip() {
     setPlaneMenu((v) => !v);
   };
   const setTool = (t: Tool) => useStore.setState({ tool: t });
+  const xray = useView((v) => v.xray);
+  const cut = useView((v) => !!v.cut);
+  const isolate = useView((v) => v.isolate);
+  const activePart = useStore((s) => s.activePart);
 
   if (sketch) {
     return (
@@ -46,6 +51,10 @@ export function ToolStrip() {
       <div className="toolstrip-sep" />
       <ToolButton icon="measure" label="Measure" hint="D" active={tool === 'measure'} onClick={() => { useStore.setState({ measure: null }); setTool(tool === 'measure' ? 'select' : 'measure'); }} />
       <ToolButton icon="fit" label="Fit view" hint="F" onClick={fitAll} />
+      <div className="toolstrip-sep" />
+      <ToolButton icon="xray" label="X-ray: see through every part" hint="X" active={xray} onClick={toggleXray} />
+      <ToolButton icon="section" label="Section the model" hint="Shift+X" active={cut} onClick={toggleCut} />
+      <ToolButton icon="isolate" label={isolate ? `Show all parts (isolating ${isolate})` : activePart ? `Isolate ${activePart}` : 'Isolate the active part'} hint="I" active={!!isolate} disabled={!isolate && !activePart} onClick={() => toggleIsolate()} />
     </nav>
   );
 }

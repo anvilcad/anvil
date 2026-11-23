@@ -387,3 +387,13 @@ kbd { margin-left: 8px; color: var(--muted); font: inherit; font-size: 12px; }
 .revolve-open { transform: translate(14px, 20px); background: var(--panel-solid); border-color: var(--line); }
 .dirty-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-left: 8px; vertical-align: middle; }
 .pick-info { display: none; } }
+
+/* modelling section bar: top centre, under the sketch pill's slot */
+.cut-bar { position: absolute; top: 52px; left: calc((100% - 340px) / 2); transform: translateX(-50%); z-index: 6;
+  display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 12px;
+  background: var(--panel-solid); border: 1px solid var(--line); border-radius: var(--r-md, 8px); box-shadow: var(--shadow); }
+.cut-bar input[type=range] { width: 220px; accent-color: var(--accent); }
+.cut-num { display: inline-flex; align-items: center; gap: 4px; color: var(--faint); font-size: 13px; }
+.cut-num input { width: 64px; background: var(--field, transparent); border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--text); padding: 2px 6px; font: inherit; text-align: right; }
+.part-eye.is-xray { color: #9bbcff; }
+.part-eye.is-hidden { color: var(--faint); }

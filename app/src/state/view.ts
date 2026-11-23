@@ -1,0 +1,73 @@
+import { create } from 'zustand';
+import * as THREE from 'three';
+import { useStore } from './store';
+import type { SectionState } from './store';
+
+/**
+ * How parts are looked at while modelling: per-part display, global x-ray,
+ * isolate, and a modelling section plane that is independent of results.
+ * Purely visual; nothing here reaches the engine.
+ */
+export type PartMode = 'shown' | 'xray' | 'hidden';
+export interface ViewState {
+  parts: Record<string, PartMode>;
+  xray: boolean;
+  isolate: string | null;
+  cut: SectionState | null; // mm, same convention as the result section
+}
+export const useView = create<ViewState>(() => ({ parts: {}, xray: false, isolate: null, cut: null }));
+
+export type Look = 'solid' | 'xray' | 'ghost' | 'hidden';
+/** What one part looks like now. Ghost = drawn faintly and not pickable. */
+export function lookOf(v: ViewState, part: string): Look {
+  const m = v.parts[part] ?? 'shown';
+  if (m === 'hidden') return 'hidden';
+  if (v.isolate && v.isolate !== part) return 'ghost';
+  if (m === 'xray' || v.xray) return 'xray';
+  return 'solid';
+}
+
+const NEXT: Record<PartMode, PartMode> = { shown: 'xray', xray: 'hidden', hidden: 'shown' };
+export function cyclePartMode(part: string) {
+  useView.setState((v) => ({ parts: { ...v.parts, [part]: NEXT[v.parts[part] ?? 'shown'] } }));
+}
+export function setPartMode(part: string, m: PartMode) {
+  useView.setState((v) => ({ parts: { ...v.parts, [part]: m } }));
+}
+export function toggleXray() { useView.setState((v) => ({ xray: !v.xray })); }
+/** Isolate the given part (or the active one); again, or with another part isolated, restores. */
+export function toggleIsolate(part?: string | null) {
+  const p = part ?? useStore.getState().activePart;
+  useView.setState((v) => ({ isolate: v.isolate || !p ? null : p }));
+}
+
+/** Bounding box of every visible part, mm. */
+export function modelBox(): THREE.Box3 {
+  const b = new THREE.Box3();
+  const v = useView.getState();
+  for (const t of Object.values(useStore.getState().meshes)) {
+    if (lookOf(v, t.part) === 'hidden') continue;
+    const [lo, hi] = t.bbox;
+    b.expandByPoint(new THREE.Vector3(lo[0] * 1000, lo[1] * 1000, lo[2] * 1000));
+    b.expandByPoint(new THREE.Vector3(hi[0] * 1000, hi[1] * 1000, hi[2] * 1000));
+  }
+  return b;
+}
+export function cutRange(axis: 'x' | 'y' | 'z'): [number, number] {
+  const b = modelBox();
+  if (b.isEmpty()) return [-50, 50];
+  return [b.min[axis], b.max[axis]];
+}
+export function toggleCut() {
+  const v = useView.getState();
+  if (v.cut) { useView.setState({ cut: null }); return; }
+  const [lo, hi] = cutRange('x');
+  useView.setState({ cut: { axis: 'x', offset: Number(((lo + hi) / 2).toFixed(2)), flip: false } });
+}
+export function setCut(p: Partial<SectionState>) {
+  const c = useView.getState().cut;
+  if (!c) return;
+  const next = { ...c, ...p };
+  if (p.axis && p.axis !== c.axis) { const [lo, hi] = cutRange(p.axis); next.offset = Number(((lo + hi) / 2).toFixed(2)); }
+  useView.setState({ cut: next });
+}

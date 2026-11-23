@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 import { Viewport } from './viewport/Viewport';
+import { useView, toggleXray, toggleCut, toggleIsolate } from './state/view';
+import { CutBar } from './panels/CutBar';
 import { ToolStrip } from './panels/ToolStrip';
 import { ModelPanel } from './panels/ModelPanel';
 import { ResultsPanel, ResultsDrawer } from './panels/ResultsPanel';
@@ -23,6 +25,7 @@ export function App() {
     <div className="app">
       <Viewport />
       <ToolStrip />
+      <CutBar />
       {askDrawer ? <AskDrawer /> : drawer ? <ResultsDrawer /> : <ModelPanel />}
       <ResultsPanel />
       <AskBox />
@@ -117,6 +120,10 @@ function useKeys() {
       if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); void redo(); return; }
       if (e.key === 'd') useStore.setState({ tool: s.tool === 'measure' ? 'select' : 'measure', measure: null });
       if (e.key === 'm') useStore.setState({ tool: s.tool === 'move' ? 'select' : 'move' });
+      if (e.key === 'x' && !e.ctrlKey && !e.metaKey) { toggleXray(); return; }
+      if (e.key === 'X' && !e.ctrlKey && !e.metaKey) { toggleCut(); return; }
+      if (e.key === 'i' && !e.ctrlKey && !e.metaKey) { toggleIsolate(); return; }
+      if (e.key === 'Escape' && useView.getState().isolate && !s.selection && !s.edgeSel) { toggleIsolate(); return; }
       if (e.key === 'f') fitAll();
       else if (e.key === 'Escape') useStore.setState({ selection: null, highlights: [], edgeSel: null, measure: null, ...(s.tool === 'measure' || s.tool === 'move' ? { tool: 'select' } : {}) });
       else if (e.key === 's') {
