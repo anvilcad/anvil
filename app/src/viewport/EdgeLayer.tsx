@@ -156,7 +156,7 @@ function EdgeOpWidget() {
         <span className="edgeop-knob" onPointerDown={knob} title="Drag sideways to change (Shift: fine)">{kind === 'fillet' ? 'r' : 'd'}</span>
         <input aria-label={kind === 'fillet' ? 'Fillet radius in mm' : 'Chamfer distance in mm'} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') useStore.setState({ edgeSel: null }); }} />
         <span className="edgeop-unit">mm</span>
-        {pvError && <span className="edgeop-err" title={pvError}>too large?</span>}
+        {pvError && <span className="edgeop-err" title={pvError}>{/fillet|chamfer|radius|smaller/i.test(pvError) ? `too large for ${sel.edges.length > 1 ? "these edges" : "this edge"}` : "engine refused this"}</span>}
         <button type="submit" className="solid-btn" disabled={!ready}>{kind === 'fillet' ? 'Fillet' : 'Chamfer'} {sel.edges.length > 1 ? `${sel.edges.length} edges` : ''}</button>
       </form>
     </Html>
