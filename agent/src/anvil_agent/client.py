@@ -37,8 +37,10 @@ class EngineClient:
     """One WebSocket connection. Notifications that arrive while waiting go to `on_notify`."""
 
     def __init__(self, url: str | None = None, *, on_notify: Notify | None = None,
-                 timeout: float = 600.0) -> None:
+                 timeout: float = 600.0, client_name: str | None = "cli") -> None:
         self.url = engine_url(url)
+        # engine.hello names the edit source in the engine's history (section 15).
+        self.client_name = client_name
         self.on_notify = on_notify
         self.timeout = timeout
         self._ws: ClientConnection | None = None
@@ -63,6 +65,15 @@ class EngineClient:
             raise EngineError(
                 f"cannot reach the engine at {self.url}: {exc}", kind="transport"
             ) from exc
+        if self.client_name:
+            try:
+                self.call("engine.hello", {"client": self.client_name})
+            except EngineError as exc:
+                # An engine older than contract r13 has no engine.hello; edits then
+                # just carry no source. Anything else is a real failure.
+                unknown = exc.code == -32601 or "not found" in str(exc).lower()
+                if not unknown:
+                    raise
 
     def close(self) -> None:
         if self._ws is not None:

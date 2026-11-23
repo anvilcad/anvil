@@ -8,7 +8,8 @@ Methods:
   agent.ask      {question, project?, model?}  -> {run_id}
   agent.research {question, study?, model?}    -> {run_id}
   agent.cancel   {run_id}                      -> {cancelled: bool}
-  agent.runs     {}                            -> [{run_id, kind, question, state}]
+  agent.runs     {}                            -> [{run_id, kind, question, state, rejected?}]
+  agent.reject   {run_id, id}                  -> {ok}  log that the user rejected proposal id
 Notifications (to the client that started the run):
   agent.progress {run_id, event}   event as in ask.py: init|text|tool_call|tool_result|error
   agent.done     {run_id, final}   final: {type:"final", text, is_error, ...} or {type:"error"}
@@ -107,6 +108,13 @@ class Service:
                     result = await self.start(ws, "research", p)
                 elif method == "agent.cancel":
                     result = self.cancel(str(p.get("run_id")))
+                elif method == "agent.reject":
+                    run = self.runs.get(str(p.get("run_id")))
+                    if run is None:
+                        raise ValueError(f"no run {p.get('run_id')!r}")
+                    run.setdefault("rejected", []).append(str(p.get("id")))
+                    self.log(f"{run['run_id']} proposal {p.get('id')} rejected")
+                    result = {"ok": True}
                 elif method == "agent.runs":
                     result = [{k: v for k, v in r.items() if k != "proc"}
                               for r in self.runs.values()]

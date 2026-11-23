@@ -174,7 +174,7 @@ def _console(json_out: bool, log: Callable[[str], None]) -> OnEvent:
 
 
 def _preflight(url: str | None, project: str | None) -> None:
-    with EngineClient(url) as c:
+    with EngineClient(url, client_name="agent") as c:
         if project:
             path = Path(project)
             c.call("project.open", {"path": str(path.resolve()) if path.exists() else project})
@@ -187,14 +187,36 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
         on_event: OnEvent, on_proc: Callable[[Any], None] | None = None) -> Event:
     _preflight(url, project)
     system = prompt("ask.md").replace("{contract}", contract_text())
+
+    def tee(ev: Event) -> None:
+        if ev["type"] == "final":
+            _attach_proposals(ev, kind="ask", on_event=on_event)
+        on_event(ev)
+
     return run_claude(question, system, url=url, tools="", model=model, max_turns=max_turns,
-                      on_event=on_event, transcript=transcript, on_proc=on_proc)
+                      on_event=tee, transcript=transcript, on_proc=on_proc)
+
+
+def _attach_proposals(final: Event, *, kind: str, on_event: OnEvent) -> None:
+    from . import proposals as P
+
+    if kind == "ask":
+        final["text"], props, errors = P.from_ask(final.get("text", ""))
+    else:
+        obj = extract_json_block(final.get("text", ""))
+        props, errors = P.from_research(obj)
+        if isinstance(obj, dict):
+            final["research"] = {"rows": obj.get("rows") or [],
+                                 "not_found": obj.get("not_found") or []}
+    final["proposals"] = props
+    for e in errors:
+        on_event({"type": "error", "message": f"dropped a malformed proposal: {e}"})
 
 
 def research(question: str, *, url: str | None = None, model: str | None = None,
              max_turns: int = 60, transcript: str | None = None, study: str | None = None,
              on_event: OnEvent, on_proc: Callable[[Any], None] | None = None) -> Event:
-    with EngineClient(url) as c:
+    with EngineClient(url, client_name="agent") as c:
         c.call("materials.search", {"q": ""})
     q = question
     if study:
@@ -206,6 +228,7 @@ def research(question: str, *, url: str | None = None, model: str | None = None,
         audit.see(ev)
         if ev["type"] == "final":
             on_event(audit.event())
+            _attach_proposals(ev, kind="research", on_event=on_event)
         on_event(ev)
 
     final = run_claude(q, prompt("research.md"), url=url, tools="WebSearch,WebFetch",

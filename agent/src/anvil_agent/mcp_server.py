@@ -47,7 +47,7 @@ def tool_list() -> list[dict[str, Any]]:
 class Server:
     def __init__(self, url: str | None) -> None:
         self.progress: list[str] = []
-        self.client = EngineClient(url, on_notify=self._notify)
+        self.client = EngineClient(url, on_notify=self._notify, client_name="agent")
 
     def _notify(self, method: str, params: dict[str, Any]) -> None:
         if method == "study.progress":

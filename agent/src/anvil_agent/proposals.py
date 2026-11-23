@@ -1,0 +1,95 @@
+"""Structured proposals in agent.done.final (contract section 11 + proposals).
+
+The model writes proposals once, as JSON; this module validates them, gives
+them ids, and renders the PROPOSAL lines for the CLI, so the text and the
+structured list cannot disagree. Kinds:
+  calls        {calls: [{method, params}]}        UI runs them in order, stops at first error
+  study_patch  {study, patch: [RFC 6902], sources?} UI: study.get -> patch -> put -> validate
+  research     {question}                          UI: agent.research {question}
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+from .methods import BY_NAME
+
+_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
+KINDS = ("calls", "study_patch", "research")
+
+
+def _check(p: Any) -> str | None:
+    if not isinstance(p, dict) or not p.get("title"):
+        return "proposal needs a title"
+    kind = p.get("kind")
+    if kind == "calls":
+        calls = p.get("calls")
+        if not isinstance(calls, list) or not calls:
+            return "calls proposal needs a non-empty calls list"
+        for c in calls:
+            if not isinstance(c, dict) or c.get("method") not in BY_NAME:
+                return f"unknown method in calls: {c!r:.80}"
+    elif kind == "study_patch":
+        if not p.get("study") or not isinstance(p.get("patch"), list) or not p["patch"]:
+            return "study_patch proposal needs study and a non-empty patch"
+    elif kind == "research":
+        if not isinstance(p.get("question"), str) or not p["question"].strip():
+            return "research proposal needs a question"
+    else:
+        return f"unknown proposal kind {kind!r}"
+    return None
+
+
+def normalize(raw: list[Any]) -> tuple[list[dict[str, Any]], list[str]]:
+    good: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for p in raw:
+        err = _check(p)
+        if err:
+            errors.append(err)
+            continue
+        good.append({"id": f"p{len(good) + 1}", "why": "", **p} | {"id": f"p{len(good) + 1}"})
+    return good, errors
+
+
+def render(props: list[dict[str, Any]]) -> str:
+    lines = []
+    for p in props:
+        detail = {"calls": lambda: "; ".join(f"{c['method']} {json.dumps(c.get('params', {}))}"
+                                             for c in p["calls"]),
+                  "study_patch": lambda: f"patch study {p['study']} ({len(p['patch'])} ops)",
+                  "research": lambda: f"anvil research {json.dumps(p['question'])}"}[p["kind"]]()
+        lines.append(f"PROPOSAL {p['id']}: {p['title']}. {p.get('why', '')} [{detail}]")
+    return "\n".join(lines)
+
+
+def from_ask(text: str) -> tuple[str, list[dict[str, Any]], list[str]]:
+    """Pull the proposals block out of an ask answer. Returns (text, proposals, errors)."""
+    for m in reversed(list(_BLOCK.finditer(text))):
+        try:
+            obj = json.loads(m.group(1))
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("proposals"), list):
+            props, errors = normalize(obj["proposals"])
+            rest = (text[: m.start()] + text[m.end():]).rstrip()
+            if props:
+                rest += "\n\n" + render(props)
+            return rest, props, errors
+    return text, [], []
+
+
+def from_research(obj: Any) -> tuple[list[dict[str, Any]], list[str]]:
+    """Turn the research agent's single `proposal` into the shared list."""
+    if not isinstance(obj, dict) or not isinstance(obj.get("proposal"), dict):
+        return [], []
+    p = obj["proposal"]
+    sources = sorted({str(r.get("source", "")).split()[0] for r in obj.get("rows") or []
+                      if str(r.get("source", "")).startswith("http")})
+    subs = "; ".join(f"{s.get('for')} -> {s.get('use')}" for s in p.get("substitutes") or [])
+    item = {"title": p.get("summary", "Study change")[:120] or "Study change",
+            "why": subs or p.get("summary", ""), "kind": "study_patch",
+            "study": p.get("study_id"), "patch": p.get("patch"), "sources": sources}
+    return normalize([item])

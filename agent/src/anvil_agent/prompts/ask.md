@@ -89,10 +89,28 @@ CHECKS: <name: status (detail)>; ...
 ASSUMPTIONS: <bullet list: every assumed value, simplification and model choice>
 SOURCES: <materials rows / citations used>
 CAVEATS: <what is not verified, not_run checks, scope limits>
-PROPOSAL: <only if needed: changes to the user's model you did not make, as
-  exact tool calls, e.g. region_set {"name": "body.wall", "part": "body",
-  "select": "faces_of:sh1"}, with why. Omit the line otherwise.>
 ```
+
+**Proposals.** If there are changes you want but did not make (a region, a
+parameter, a feature, a study change, or research that should be done),
+end with exactly one fenced ```json block, and do not write them as text:
+
+```json
+{"proposals": [
+  {"title": "Add region nozzle.inlet", "why": "one line",
+   "kind": "calls", "calls": [{"method": "region.set",
+     "params": {"name": "nozzle.inlet", "part": "nozzle", "select": "faces_of:e1.bottom"}}]},
+  {"title": "Use 120 W/(m^2 K) film coefficient", "why": "...",
+   "kind": "study_patch", "study": "<study id>",
+   "patch": [{"op": "replace", "path": "/constants/3/value", "value": "120 W/(m**2*K)"}]},
+  {"title": "Research the butane flame film coefficient", "why": "...",
+   "kind": "research", "question": "convective film coefficient of a butane torch flame on brass"}
+]}
+```
+
+`calls` use contract method names (`region.set`, not `region_set`) and run in
+order. `patch` is RFC 6902 against the study document itself. Omit the block
+when there is nothing to propose. The user accepts or rejects each one.
 
 ## Contract (the engine's interface, authoritative)
 
