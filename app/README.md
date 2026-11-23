@@ -72,10 +72,20 @@ Environment: `ANVIL_ENGINE_URL`, `ANVIL_AGENT_URL`, `ANVIL_CAPTURE=out.png`
 ## Limitations
 
 Exercised against the mock (screenshots `docs/screens/01`–`15`) and against
-the real engine (`20`–`23`: connect, pick, push/pull through `on: e1.top`,
-generic history rows). Not yet exercised against the real engine: sketch
-(needs CR-7 sketch faces from the engine), results drawing (no verified
-solver yet), `ui.*` from an agent.
+the real engine (`20`–`30`): connect, pick, push/pull through `on: <ref>`,
+generic history rows, sketch on a face then pull its profile, `ui.camera` /
+`ui.highlight` sent by a script through the engine, and the Ask box failing
+honestly when `anvil serve` is not running.
+
+Not yet exercised against the real engine:
+
+- **Results drawing.** A conduction study validates but the solve currently
+  ends in an engine error ("Point is outside of the mesh", reported to the
+  engine builder). The app shows that error in the status pill. The heatmap,
+  scrubber and check badges have only been seen with the mock's fake field.
+- **Ask with a live agent run.** Only the "service not running" path has run.
+
+Other limits:
 
 - Push/pull needs a **flat** face. Curved faces are selectable and pickable,
   but there is no gizmo for them.
@@ -90,6 +100,8 @@ solver yet), `ui.*` from an agent.
   time unit.
 - Face refs for history "on face" links are resolved by picking every face
   (`geometry.pick` per face), which is slow on large parts.
+- Highlight labels sit at a face's area centroid, which for a cylinder is on
+  its axis, so the label floats inside the part.
 - Undo/redo is not implemented (the engine has no undo method).
 - The mock's kernel has no booleans: a pull draws an overlapping prism, and a
   push only works on a prism's top cap. These are mock limits, not app ones.

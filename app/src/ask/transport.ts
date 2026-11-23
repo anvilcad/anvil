@@ -26,7 +26,7 @@ const short = (x: unknown, n = 160) => { const s = typeof x === 'string' ? x : J
 
 export async function ask(question: string, onEvent: (e: AskEvent) => void): Promise<{ cancel: () => void }> {
   const c = await open();
-  if (!c) { onEvent({ kind: 'unavailable', text: `The agent service is not running (${agentUrl}). Start it with \`anvil serve\`.` }); return { cancel: () => {} }; }
+  if (!c) { onEvent({ kind: 'unavailable', text: `The agent service is not running (${agentUrl}). Start it with: anvil serve` }); return { cancel: () => {} }; }
   let runId: string | null = null;
   const early: any[] = [];
   const handle = (method: string, p: any) => {
