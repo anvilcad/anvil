@@ -258,6 +258,12 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
         cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={cap_mb}M",
                "-p", "MemorySwapMax=0", "--", *cmd]
     rec_cap = cap_mb if cmd[0] == "systemd-run" else None
+    if cap_mb:
+        # The engine's own budget (contract 23.1) must sit inside the cgroup cap, or the
+        # engine plans for memory it does not have and the cgroup kills it before it
+        # can fall back to an iterative solver. The solve child is capped at the
+        # server's start size plus the budget, hence the headroom.
+        env["ANVIL_MEM_BUDGET"] = f"{cap_mb * 2 // 3}M"
     eng = subprocess.Popen(cmd, cwd=root / "engine",
                            env=env, stdout=open(out / f"{case['id']}.engine.log", "wb"),  # noqa: SIM115
                            stderr=subprocess.STDOUT, start_new_session=True)
