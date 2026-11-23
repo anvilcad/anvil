@@ -10,7 +10,8 @@ import { useClipPlanes, isClipped } from './clip';
 
 interface Props { tess: Tessellation; ghost?: boolean }
 
-export function PartView({ tess, ghost }: Props) {
+export function PartView({ tess, ghost: ghostProp }: Props) {
+  const ghost = ghostProp || !!tess.consumed_by;
   const geom = useMemo(() => {
     const g = partGeometry(tess);
     // Contract r8/r10: sketch profiles come after the solid's faces, so they form
@@ -60,6 +61,7 @@ export function PartView({ tess, ghost }: Props) {
   };
 
   const hoverFace = hover?.part === part ? hover.face_index : null;
+  const hoverEdgeHere = useStore((s) => s.hoverEdge?.part === part);
   const selFace = selection?.part === part ? selection.face_index : null;
 
   return (
@@ -77,9 +79,11 @@ export function PartView({ tess, ghost }: Props) {
         onPointerOut={() => { if (useStore.getState().hover?.part === part) useStore.setState({ hover: null }); }}
         onClick={(e) => {
           if (sketching || ghost || e.delta > 4) return;
+          if (useStore.getState().hoverEdge) { e.stopPropagation(); return; }
           const f = faceOf(e);
           if (f === null) return;
           e.stopPropagation();
+          useStore.setState({ edgeSel: null });
           void selectFace({ part, face_index: f });
         }}
       >
@@ -95,7 +99,7 @@ export function PartView({ tess, ghost }: Props) {
       <lineSegments geometry={edges}>
         <lineBasicMaterial color={palette.edge} transparent opacity={ghost ? 0.25 : 0.9} clippingPlanes={clip} />
       </lineSegments>
-      {hoverFace !== null && hoverFace !== selFace && <FaceOverlay tess={tess} faces={[hoverFace]} color={palette.hover} opacity={0.35} />}
+      {hoverFace !== null && hoverFace !== selFace && !hoverEdgeHere && <FaceOverlay tess={tess} faces={[hoverFace]} color={palette.hover} opacity={0.35} />}
       {selFace !== null && <FaceOverlay tess={tess} faces={[selFace]} color={palette.accent} opacity={0.55} />}
       {highlights.map((h, i) => {
         const faces = h.faces.filter((f) => f.part === part).map((f) => f.face_index);

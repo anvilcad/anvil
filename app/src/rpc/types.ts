@@ -21,6 +21,8 @@ export interface Tessellation {
   face_ids: number[]; edges: number[]; bbox: [Vec3, Vec3];
   regions?: Record<string, number[]>;
   sketch_faces?: number[];
+  edge_ids?: number[];
+  consumed_by?: string | null;
   errors?: Record<string, FeatureError>;
 }
 export interface Frame { origin: Vec3; x_dir: Vec3; normal: Vec3 }
@@ -49,3 +51,8 @@ export type UiCommand =
   | { command: 'highlight'; args: { regions?: string[]; faces?: { part: string; face_index: number }[]; color?: string; label?: string; clear?: boolean } }
   | { command: 'select'; args: { regions?: string[]; faces?: { part: string; face_index: number }[] } }
   | { command: 'show_result'; args: { study: string; time?: number } };
+
+export interface EdgePick {
+  part: string; edge_index: number; ref: string; curve: string; length: string; faces: string[];
+  line?: { origin: Vec3; dir: Vec3 }; circle?: { center: Vec3; normal: Vec3; radius: number };
+}

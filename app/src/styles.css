@@ -332,6 +332,11 @@ kbd { margin-left: 8px; color: var(--muted); font: inherit; font-size: 12px; }
 /* in-viewport labels (drei Html) */
 .vp-label { background: var(--panel-solid); border: 1px solid; padding: 2px 8px; border-radius: 999px; font-size: 12px; white-space: nowrap; pointer-events: none; }
 .vp-dim { background: rgb(21 24 29 / .85); color: #9bbcff; padding: 2px 6px; border-radius: 4px; font-size: 12px; white-space: nowrap; transform: translate(10px, -26px); pointer-events: none; font-variant-numeric: tabular-nums; }
+.vp-edgeop form { display: flex; align-items: center; gap: 6px; background: var(--panel-solid); border: 1px solid var(--accent); border-radius: var(--r-md); padding: 4px 4px 4px 6px; transform: translate(14px, -50%); box-shadow: var(--shadow); white-space: nowrap; }
+.vp-edgeop input { width: 52px; background: rgb(0 0 0 / .2); border: 1px solid var(--line); border-radius: var(--r-sm); text-align: right; padding: 3px 6px; font-variant-numeric: tabular-nums; outline: none; }
+.edgeop-knob { cursor: ew-resize; color: var(--muted); padding: 0 4px; user-select: none; font-style: italic; }
+.edgeop-unit { color: var(--muted); font-size: 13px; }
+.vp-edgeop .solid-btn { padding: 4px 10px; font-size: 13px; }
 .vp-pushpull form { display: flex; align-items: center; gap: 4px; background: var(--panel-solid); border: 1px solid var(--accent); border-radius: var(--r-sm); padding: 2px 8px 2px 2px; transform: translate(12px, -50%); box-shadow: var(--shadow); }
 .vp-pushpull input { width: 64px; background: none; border: 0; outline: none; text-align: right; padding: 3px 4px; font-variant-numeric: tabular-nums; }
 .vp-pushpull span { color: var(--muted); font-size: 13px; }

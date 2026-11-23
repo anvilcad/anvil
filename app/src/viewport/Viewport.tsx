@@ -8,6 +8,7 @@ import { PartView } from './PartView';
 import { SketchLayer } from './SketchLayer';
 import { ResultView } from './ResultView';
 import { TransformGizmo } from './TransformGizmo';
+import { EdgeLayer } from './EdgeLayer';
 import { palette } from '../theme';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1); // CAD convention: Z up
@@ -20,7 +21,7 @@ export function Viewport() {
       gl={{ antialias: true, preserveDrawingBuffer: true }}
       dpr={[1, 2]}
       onCreated={({ gl }) => { gl.localClippingEnabled = true; }}
-      onPointerMissed={(e) => { if (e.button === 0 && !useStore.getState().sketch) void selectFace(null); }}
+      onPointerMissed={(e) => { const st = useStore.getState(); if (e.button === 0 && !st.sketch && !st.hoverEdge) { void selectFace(null); useStore.setState({ edgeSel: null }); } }}
     >
       <Scene />
       <OrbitControls makeDefault enableDamping dampingFactor={0.12} zoomToCursor />
@@ -55,6 +56,7 @@ function Scene() {
       {Object.values(meshes).map((t) => <PartView key={t.part} tess={t} ghost={!!field && t.part === fieldPart} />)}
       {field && <ResultView field={field} failed={failed} />}
       <SketchLayer />
+      <EdgeLayer />
       {tool === 'move' && activePart && meshes[activePart] && !field && <TransformGizmo part={activePart} />}
     </>
   );

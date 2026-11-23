@@ -2,7 +2,7 @@
 // engine last said plus purely visual state (selection, tool, camera wishes).
 import { create } from 'zustand';
 import { EngineClient, RpcError } from '../rpc/client';
-import type { Frame, Pick, Project, Result, Study, StudySummary, Tessellation, UiCommand, Vec3 } from '../rpc/types';
+import type { EdgePick, Frame, Pick, Project, Result, Study, StudySummary, Tessellation, UiCommand, Vec3 } from '../rpc/types';
 import { base64ToArrayBuffer, parseFieldBlob, type FieldBlob } from '../lib/fieldBlob';
 
 export type Tool = 'select' | 'rect' | 'circle' | 'line' | 'move';
@@ -56,6 +56,8 @@ interface State {
   timeIndex: number;
   probes: Probe[];
   resultsDrawer: boolean;
+  hoverEdge: { part: string; edge_index: number } | null;
+  edgeSel: { part: string; edges: { edge_index: number; pick?: EdgePick }[] } | null;
   transformPreview: TransformPreview | null;
   history: { entries: { revision: number; label: string; source?: string }[]; cursor: number } | null;
   revision: number | null;
@@ -76,7 +78,7 @@ const initial: State = {
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, activeStudy: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, toasts: [], ask: [],
-  probes: [], resultsDrawer: false, askDrawer: false, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
+  probes: [], resultsDrawer: false, askDrawer: false, hoverEdge: null, edgeSel: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
 export const useStore = create<State>(() => initial);
@@ -552,4 +554,27 @@ export async function commitTransform(part: string, t: { translate?: Vec3; rotat
     await addFeature(part, feature);
   } catch (e) { fail(e, 'transform'); }
   finally { set({ transformPreview: null }); }
+}
+
+// ---------- edges (contract r19 section 18) ----------
+export async function selectEdge(part: string, edge_index: number, add: boolean) {
+  const cur = get().edgeSel;
+  let edges = add && cur?.part === part ? [...cur.edges] : [];
+  const i = edges.findIndex((e) => e.edge_index === edge_index);
+  if (i >= 0) edges.splice(i, 1); else edges.push({ edge_index });
+  set({ edgeSel: edges.length ? { part, edges } : null, selection: null, activePart: part });
+  if (i >= 0) return;
+  try {
+    const pick = await rpc<EdgePick>('geometry.pick_edge', { part, edge_index });
+    set((s) => (s.edgeSel?.part === part ? { edgeSel: { part, edges: s.edgeSel.edges.map((e) => (e.edge_index === edge_index ? { ...e, pick } : e)) } } : {}));
+  } catch (e) { fail(e, 'edge pick'); }
+}
+export async function applyEdgeOp(kind: 'fillet' | 'chamfer', size: number) {
+  const sel = get().edgeSel;
+  if (!sel) return;
+  const refs = sel.edges.map((e) => e.pick?.ref).filter(Boolean) as string[];
+  if (!refs.length) { toast('Edges are still being identified, try again', 'error'); return; }
+  const v = `${Number(size.toFixed(3))} mm`;
+  const id = await addFeature(sel.part, kind === 'fillet' ? { op: 'fillet', edges: refs, r: v } : { op: 'chamfer', edges: refs, d: v });
+  if (id) set({ edgeSel: null, hoverEdge: null });
 }
