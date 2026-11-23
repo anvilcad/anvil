@@ -6,7 +6,8 @@ The study is copied into scratch ids (`<study>~sweep-<k>`), one per variant;
 each is put, solved and read, then deleted. The user's study is never
 modified. Variant 0 is the baseline; every other variant changes exactly one
 parameter, so each output's swing can be attributed to one input. Not a full
-grid: interactions between parameters are not explored.
+grid: interactions between parameters are not explored, so the min-max of
+an output is NOT a joint worst case, and the summary text says so.
 
 What can be swept: study `parameters` and study `constants`, by name.
 Project parameters are refused for now, because changing one rebuilds the
@@ -186,5 +187,8 @@ def summarize(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
                      "dominant": dom,
                      "text": f"{name} {min(vals):.4g}–{max(vals):.4g} {b['unit']}"
                              + (f", dominated by {dom}" if dom and len(per) > 1 else
-                                " (insensitive to the swept inputs)" if dom is None else "")})
+                                " (insensitive to the swept inputs)" if dom is None else "")
+                             # Not a joint range: never let this read as a worst case.
+                             + ("; one-at-a-time, combined extremes not explored"
+                                if len(per) > 1 else "")})
     return rows
