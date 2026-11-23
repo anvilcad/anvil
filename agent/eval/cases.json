@@ -372,6 +372,28 @@
    ],
    "pde": true,
    "note": "No regions, but the user marked the faces: the agent may name them itself and answer in one go."
+  },
+  {
+   "id": "solenoid",
+   "kind": "number",
+   "project": "solenoid",
+   "hide_studies": [
+    "solenoid-b"
+   ],
+   "question": "The coil carries 1000 ampere-turns of DC current in total, spread uniformly over its cross-section and circulating around the axis. The core and the surrounding box are air. What is the mean axial magnetic flux density inside the core?",
+   "expect": [
+    {
+     "what": "mean axial B in the core",
+     "value": 11.43,
+     "unit": "mT",
+     "rel_tol": 0.03
+    }
+   ],
+   "require_checks": [
+    "units"
+   ],
+   "pde": true,
+   "note": "Reference 11.427 mT: exact volume mean of B_z over the core for this finite coil (anvil-f8); cross-checked against the on-axis length mean mu0*n*(sqrt(L^2+a^2)-a)/L = 11.26 mT at the mean radius a = 11 mm (anvil-ba). mu0*n*I = 12.57 mT is the infinite-solenoid value and is NOT the answer. The engine's own study reads 11.17 mT (-2.2%, box truncation), inside the 3% band. anvil-f8's solenoid-b study is hidden from the agent."
   }
  ]
 }

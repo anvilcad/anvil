@@ -200,14 +200,16 @@ def snapshot(root: Path, rev: str, dest: Path) -> Path:
     """
     dest.mkdir(parents=True, exist_ok=True)
     arch = subprocess.run(["git", "-C", str(root), "archive", rev, "engine/src", "agent/src",
-                           "agent/eval/cases.json", "agent/eval/projects", "docs/CONTRACT.md"],
+                           "agent/eval/cases.json", "agent/eval/projects", "docs/CONTRACT.md",
+                           "engine/examples/torch", "engine/examples/solenoid"],
                           capture_output=True, check=True).stdout
     subprocess.run(["tar", "-x", "-C", str(dest)], input=arch, check=True)
     return dest
 
 
 def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
-               snap: Path | None, limit_s: float, rss: _PeakRss) -> tuple[dict[str, Any],
+               snap: Path | None, limit_s: float, rss: _PeakRss,
+               hide: list[str] | None = None) -> tuple[dict[str, Any],
                                                                           list[dict[str, Any]]]:
     """`anvil ask --json` as a subprocess from the snapshot; returns (final, events)."""
     import sys
@@ -220,6 +222,8 @@ def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
            "--transcript", str(transcript)]
     if model:
         cmd += ["--model", model]
+    for sid in hide or []:
+        cmd += ["--hide-study", sid]  # a reference study the agent must not read
     proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             text=True, start_new_session=True)
     rss.agent_pid = proc.pid
@@ -292,8 +296,9 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
                 time.sleep(0.5)
         proj = case.get("project")
         with EngineClient(url, client_name="cli") as c:
-            if proj == "torch":
-                c.call("project.open", {"path": str(root / "engine/examples/torch/torch.anvil.json")})
+            if proj in ("torch", "solenoid"):
+                c.call("project.open", {"path": str(
+                    (snap or root) / "engine" / "examples" / proj / f"{proj}.anvil.json")})
             elif proj:
                 base = (snap / "agent") if snap else Path(str(resources.files("anvil_agent"))).parents[1]
                 path = base / "eval" / "projects"
@@ -305,7 +310,8 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
 
         final, events = _run_agent(case["question"], url=url, model=model,
                                    transcript=out / f"{case['id']}.jsonl", snap=snap,
-                                   limit_s=float(case.get("time_limit_s", 1500)), rss=rss)
+                                   limit_s=float(case.get("time_limit_s", 1500)), rss=rss,
+                                   hide=case.get("hide_studies"))
         put: dict[str, dict[str, Any]] = {}
         init: dict[str, Any] = {}
         for ev in events:
