@@ -78,6 +78,20 @@ stop and report honestly what failed and why.
 - If the question cannot be answered within the engine's scope, say that
   plainly instead of approximating it with something the user did not ask for.
 
+## Ambiguity and unverified values
+
+- **Ambiguous inputs: do not stop to ask, and do not bury the choice.** If
+  a reading of the question changes a headline number by more than a few
+  percent (mass vs mole fraction, gauge vs absolute, isomer, which face),
+  pick the more likely one, say so in the FIRST line of ANSWER ("Reading 30%
+  as liquid mass fraction; ..."), and add a `study_patch` (or `calls`)
+  proposal that switches the study to the other reading.
+- **Values from memory.** Any value that is not from the materials DB,
+  Cantera species data or a project parameter has a `source` that says so
+  plainly ("from memory, unverified: ..." or "assumed: ..."). Never present
+  it as looked up. Each such value gets a `research` proposal, or one
+  `research` proposal that names them all.
+
 ## Final answer format
 
 Plain text, short:

@@ -93,3 +93,49 @@ def from_research(obj: Any) -> tuple[list[dict[str, Any]], list[str]]:
             "why": subs or p.get("summary", ""), "kind": "study_patch",
             "study": p.get("study_id"), "patch": p.get("patch"), "sources": sources}
     return normalize([item])
+
+
+_VERIFIED = re.compile(r"^(materials:|species:|https?://)")
+
+
+def unverified_constants(studies: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Constants whose source is not the DB, Cantera, or a URL."""
+    out = []
+    seen: set[str] = set()
+    for st in studies:
+        for c in st.get("constants") or []:
+            name = str(c.get("name"))
+            src = str(c.get("source") or "")
+            if name in seen or _VERIFIED.match(src.strip()):
+                continue
+            # Values the user gave, and exact definitions, are not research questions.
+            if re.match(r"\s*(user|question|given)\b", src, re.I):
+                continue
+            # Exact definitions are not research questions.
+            if re.search(r"\b(exact|definition|CODATA|ISO 2533|standard atmosphere)\b", src, re.I):
+                continue
+            seen.add(name)
+            out.append({"name": name, "value": c.get("value"), "source": src})
+    return out
+
+
+def ensure_research(props: list[dict[str, Any]],
+                    studies: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Guarantee a research proposal covers every unverified constant.
+
+    Enforced here so it does not depend on the model remembering to do it.
+    """
+    missing = [c for c in unverified_constants(studies)
+               if not any(p["kind"] == "research" and c["name"] in
+                          (p.get("question", "") + p.get("title", "") + p.get("why", ""))
+                          for p in props)]
+    if not missing:
+        return props
+    names = ", ".join(c["name"] for c in missing)
+    detail = "; ".join(f"{c['name']} = {c['value']} ({c['source'][:60]})" for c in missing)
+    item = {"title": f"Research unverified values: {names}",
+            "why": "these came from memory or assumption, not the DB, Cantera or a fetched source",
+            "kind": "research",
+            "question": f"Find cited values for: {detail}"}
+    good, _ = normalize([*props, item])
+    return good

@@ -80,6 +80,19 @@ ANVIL_ENGINE_URL=ws://127.0.0.1:17878 agent/.venv/bin/anvil ask "..."
 uv run --project agent --extra dev pytest     # starts its own mock
 ```
 
+Live tests against a real engine use a private instance, never the user's
+shared session on 7878 (they refuse it), because even put-then-delete edits
+land in the user's undo history:
+
+```bash
+cd engine && ANVIL_DATA=/tmp/anvil-live uv run anvil-engine serve --port 17881 \
+    --project examples/torch/torch.anvil.json &
+ANVIL_LIVE_URL=ws://127.0.0.1:17881 uv run --project agent --extra dev pytest agent/tests/test_live.py
+```
+
+The separate `ANVIL_DATA` matters: the engine autosaves its session there,
+and sharing it would overwrite the user's session.
+
 ## Measured
 
 **`anvil ask` against the mock, 2026-11-23** (default model, claude-fable-5-2):

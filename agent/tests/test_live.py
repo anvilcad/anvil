@@ -1,9 +1,10 @@
 """Integration tests against a real, running engine.
 
-Skipped unless ANVIL_LIVE_URL is set (e.g. ws://127.0.0.1:7878). The engine's
-project state is shared with the app and other agents, so these tests only
-read the open project, plus put/validate/solve one study with an
-`agent-test-` id. They never open or create a project.
+Skipped unless ANVIL_LIVE_URL is set. Point it at a separate engine, not the
+user's shared session on 7878 (refused unless ANVIL_LIVE_ALLOW_SHARED=1),
+because even put-then-delete leaves entries in the undo history. The tests
+read the open project and put/validate/solve/delete `agent-test-` studies;
+they never open or create a project.
 """
 
 from __future__ import annotations
@@ -19,7 +20,16 @@ from anvil_agent.client import EngineClient
 from anvil_agent.methods import METHODS
 
 URL = os.environ.get("ANVIL_LIVE_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="ANVIL_LIVE_URL not set")
+# 7878 is the user's shared session: test edits land in their undo history.
+# Run against a separate engine (e.g. `uv run anvil-engine serve --port 17878`
+# from engine/) unless ANVIL_LIVE_ALLOW_SHARED=1 says otherwise on purpose.
+_SHARED = bool(URL) and URL.rstrip("/").endswith(":7878")
+pytestmark = [
+    pytest.mark.skipif(not URL, reason="ANVIL_LIVE_URL not set"),
+    pytest.mark.skipif(_SHARED and os.environ.get("ANVIL_LIVE_ALLOW_SHARED") != "1",
+                       reason="refusing the shared engine on 7878; use a separate engine port "
+                              "or set ANVIL_LIVE_ALLOW_SHARED=1"),
+]
 
 
 @pytest.fixture()

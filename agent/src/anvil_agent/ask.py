@@ -193,14 +193,30 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
     _preflight(url, project)
     system = prompt("ask.md").replace("{contract}", contract_text())
 
+    put: dict[str, dict[str, Any]] = {}
+
     def tee(ev: Event) -> None:
+        if ev["type"] == "tool_call" and ev.get("tool") == "study_put":
+            st = (ev.get("input") or {}).get("study")
+            if isinstance(st, dict) and st.get("id"):
+                put[st["id"]] = st  # last version of each study it wrote
         if ev["type"] == "final":
             _attach_proposals(ev, kind="ask", on_event=on_event)
+            _ensure_research(ev, list(put.values()))
         on_event(ev)
 
     return run_claude(question, system, url=url, tools="", model=model, max_turns=max_turns,
                       on_event=tee, transcript=transcript, on_proc=on_proc,
                       hide_studies=hide_studies)
+
+
+def _ensure_research(final: Event, studies: list[dict[str, Any]]) -> None:
+    from . import proposals as P
+
+    before = len(final.get("proposals") or [])
+    final["proposals"] = P.ensure_research(final.get("proposals") or [], studies)
+    if len(final["proposals"]) > before:
+        final["text"] = final.get("text", "").rstrip() + "\n" + P.render(final["proposals"][-1:])
 
 
 def _attach_proposals(final: Event, *, kind: str, on_event: OnEvent) -> None:

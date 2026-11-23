@@ -40,3 +40,24 @@ def test_from_research_maps_patch() -> None:
     assert not errors and props[0]["kind"] == "study_patch"
     assert props[0]["study"] == "torch" and props[0]["sources"] == ["https://webbook.nist.gov/x"]
     json.dumps(props)
+
+
+def test_unverified_constants_get_a_research_proposal() -> None:
+    from anvil_agent.proposals import ensure_research
+
+    study = {"constants": [
+        {"name": "M_b", "source": "materials:species:C4H10,n-butane#M"},
+        {"name": "R_u", "value": "8.314 J/(mol*K)", "source": "CODATA / SI definition (exact)"},
+        {"name": "Psat_p", "value": "836 kPa", "source": "from memory, unverified: NIST"},
+        {"name": "h_flame", "value": "100 W/(m**2*K)", "source": "assumed, Incropera Table 1.1"},
+        {"name": "k_x", "value": "1 W/(m*K)", "source": "https://example.org/table"},
+        {"name": "T_fill", "value": "293.15 K", "source": "user question: fill at 20 degC"},
+    ]}
+    props = ensure_research([], [study])
+    assert len(props) == 1 and props[0]["kind"] == "research"
+    assert "Psat_p" in props[0]["title"] and "h_flame" in props[0]["title"]
+    for name in ("R_u", "M_b", "k_x", "T_fill"):
+        assert name not in props[0]["title"]
+    covered = [{"id": "p1", "title": "Research Psat_p and h_flame", "why": "",
+                "kind": "research", "question": "Psat_p, h_flame"}]
+    assert ensure_research(covered, [study]) == covered
