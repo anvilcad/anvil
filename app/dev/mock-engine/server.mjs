@@ -161,18 +161,25 @@ export function createEngine({ log = () => {} } = {}) {
     },
     // contract r23: tessellate as if the feature were applied; nothing is committed
     // contract 23.3: session-only marks from the UI. `snapshot` (base64 PNG) is the
-    // app's proposal for how the picture reaches the engine; see app/README.
+    // shape is contract r28 (2 MB cap).
     'annotations.set': ({ items, snapshot }) => {
       if (!Array.isArray(items)) throw new RpcError('items must be a list');
       for (const a of items) {
         if (!['circle', 'arrow', 'stroke', 'pin'].includes(a.kind)) throw new RpcError(`unknown annotation kind ${a.kind}`);
         if (!Array.isArray(a.points) || !a.points.every((p) => Array.isArray(p) && p.length === 3)) throw new RpcError(`annotation ${a.id}: points must be [x,y,z] in metres`);
       }
+      if (snapshot && Buffer.from(snapshot, 'base64').length > 2 * 1024 * 1024) throw new RpcError('snapshot is over the 2 MB cap (contract r28)', 'invalid');
       annotations = items;
       if (snapshot !== undefined) annotationSnapshot = snapshot || null;
       return { count: items.length, snapshot: !!annotationSnapshot };
     },
-    'annotations.list': () => ({ items: annotations, snapshot: annotationSnapshot ? { mime: 'image/png', bytes: Buffer.from(annotationSnapshot, 'base64').length } : null }),
+    'annotations.list': () => {
+      if (!annotationSnapshot) return { items: annotations, snapshot: null };
+      const b = Buffer.from(annotationSnapshot, 'base64');
+      // PNG IHDR: width and height are the big-endian words at bytes 16 and 20
+      const png = b.length > 24 && b.readUInt32BE(12) === 0x49484452;
+      return { items: annotations, snapshot: { mime: 'image/png', data_b64: annotationSnapshot, width: png ? b.readUInt32BE(16) : null, height: png ? b.readUInt32BE(20) : null } };
+    },
     'annotations.clear': () => { annotations = []; annotationSnapshot = null; return { ok: true }; },
     'feature.preview': ({ part: pid, feature, after, replace }) => {
       const p = part(pid);

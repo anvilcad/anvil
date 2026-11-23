@@ -44,7 +44,7 @@ wss.on('connection', (ws) => {
     else {
       lines.push(`- ${ann.items.length} ${ann.items.length === 1 ? 'mark' : 'marks'} from annotations.list:`);
       ann.items.forEach((a, i) => lines.push(`  - ${i + 1}. ${a.kind}, ${a.points.length} ${a.points.length === 1 ? 'point' : 'points'}${a.faces?.length ? ` on ${a.faces.map((f) => `${f.part} ${f.ref}`).join(', ')}` : ', on no face'}${a.note ? `, note "${a.note}"` : ''}`));
-      lines.push(`- snapshot requested: ${snapshot ? 'yes' : 'no'}; stored in the engine: ${ann.snapshot ? `PNG, ${ann.snapshot.bytes} bytes` : 'none'}`);
+      lines.push(`- snapshot requested: ${snapshot ? 'yes' : 'no'}; stored in the engine: ${ann.snapshot ? `PNG ${ann.snapshot.width}x${ann.snapshot.height}, ${Buffer.from(ann.snapshot.data_b64, 'base64').length} bytes` : 'none'}`);
     }
     note('agent.done', { run_id, final: { type: 'final', text: lines.join('\n'), is_error: false, proposals: [] } });
   });

@@ -160,9 +160,9 @@ Other limits:
 - **Markup is not yet wired to a real agent.** As of 2026-11-23 the engine
   has no `annotations.*` and the agent service no `snapshot`; the round trip
   is exercised against `dev/mock-engine` and `dev/mock-agent` (a service with
-  no model that reports what it received). How the PNG reaches the engine
-  (`annotations.set {snapshot: <base64>}`) is this app's proposal; the
-  contract only says the UI renders it and the engine stores it.
+  no model that reports what it received). The snapshot travels as
+  `annotations.set {snapshot: <base64 PNG>}`, capped at 2 MB (contract r28);
+  the app shrinks the picture until it fits.
 - Marks are session state: not saved with the project and not undoable.
 - The model section is axis-aligned only (X, Y, Z), with a slider; there is
   no drag handle in the viewport. Caps need closed solids: a part that is an

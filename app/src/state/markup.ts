@@ -79,10 +79,15 @@ export function captureViewport(): string | null {
     const right = sheet && sheet.left > r.left + r.width / 2 ? sheet.left - r.left - 8 : r.width;
     const low = bottom.length ? Math.min(...bottom) - r.top - 8 : r.height;
     const w = Math.round(right * sx), h = Math.round(low * sy);
-    const out = document.createElement('canvas');
-    out.width = w; out.height = h;
-    out.getContext('2d')!.drawImage(c, 0, 0, w, h, 0, 0, w, h);
-    return out.toDataURL('image/png');
+    // contract r28 caps the PNG at 2 MB (base64 is 4/3 of that); shrink until it fits
+    for (let scale = 1; scale > 0.2; scale *= 0.75) {
+      const out = document.createElement('canvas');
+      out.width = Math.round(w * scale); out.height = Math.round(h * scale);
+      out.getContext('2d')!.drawImage(c, 0, 0, w, h, 0, 0, out.width, out.height);
+      const url = out.toDataURL('image/png');
+      if ((url.length - 22) * 0.75 <= 2 * 1024 * 1024) return url;
+    }
+    return null;
   } catch { return null; }
 }
 

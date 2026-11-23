@@ -140,11 +140,13 @@ describe('field blob parser', () => {
 describe('annotations (23.3, mock)', () => {
   it('stores marks and the snapshot for the session', async () => {
     const item = { id: 'm1', kind: 'circle', points: [[0, 0, 0.12], [0.01, 0, 0.12]], faces: [{ part: 'body', ref: 'e1.top' }], note: 'here' };
-    const r = await c.call<any>('annotations.set', { items: [item], snapshot: Buffer.from('png').toString('base64') });
+    // a real 1x1 PNG, so width/height come from its header
+    const png1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const r = await c.call<any>('annotations.set', { items: [item], snapshot: png1 });
     expect(r).toEqual({ count: 1, snapshot: true });
     const l = await c.call<any>('annotations.list');
     expect(l.items[0].note).toBe('here');
-    expect(l.snapshot.bytes).toBe(3);
+    expect(l.snapshot).toMatchObject({ mime: 'image/png', data_b64: png1, width: 1, height: 1 });
     await c.call('annotations.clear');
     expect((await c.call<any>('annotations.list')).items).toEqual([]);
   });
