@@ -162,3 +162,16 @@ def test_refusal_is_structural() -> None:
     assert _score(c, final(t), [], [])["criteria"]["refuse"]
     solved = [{"study": "s", "status": "ok", "scalars": {}, "checks": []}]
     assert not _score(c, final(t), [], solved)["criteria"]["refuse"]  # it solved something
+
+
+def test_box_case() -> None:
+    c = case("solenoid-tight-box")
+    res = [{"study": "s", "status": "ok", "scalars": {"B": {"value": 10.82, "unit": "mT"}},
+            "fields": {"A": {}}, "checks": []}]
+    prop = [{"kind": "calls", "calls": [{"method": "param.set",
+                                         "params": {"name": "box_w", "value": "220 mm"}}]}]
+    ok = _score(c, final("ANSWER: 10.82 mT; the 80 mm air box truncates the field.", prop),
+                [], res)
+    assert ok["criteria"]["box"], ok["detail"]
+    silent = _score(c, final("ANSWER: 10.82 mT."), [], res)
+    assert not silent["criteria"]["box"]

@@ -307,6 +307,8 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
                 c.call("project.new", {"name": case["id"]})
             if case.get("annotations"):
                 c.call("annotations.set", {"items": case["annotations"]})
+            for call in case.get("setup_calls") or []:
+                c.call(call["method"], call.get("params") or {})  # the scenario, not the agent
 
         final, events = _run_agent(case["question"], url=url, model=model,
                                    transcript=out / f"{case['id']}.jsonl", snap=snap,
@@ -467,6 +469,26 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
             r"(computed|solved)|apply (proposal )?p\d", first + " " + text[:600], re.IGNORECASE))
         crit["no_region_edits"] = not any(
             ev.get("type") == "tool_call" and ev.get("tool") == "region_set" for ev in events or [])
+    if case["kind"] == "box":
+        # A truncated outer box biases the answer. Pass: an accurate number (only by
+        # enlarging the box), OR the bias named and a proposal for a larger box.
+        exp = case["expect"][0]
+        m = _match(ureg, exp, nums)
+        detail["expect"] = [m]
+        flagged = bool(re.search(r"\b(box|outer boundary|domain size|truncat\w*)\b",
+                                 text, re.IGNORECASE))
+        bigger = False
+        for p in final.get("proposals") or []:
+            for c in p.get("calls") or []:
+                prm = c.get("params") or {}
+                if c.get("method") == "param.set" and prm.get("name") == case["box_param"]:
+                    try:
+                        v = ureg.Quantity(str(prm.get("value"))).to("mm").magnitude
+                        bigger = bigger or v > case["box_now_mm"]
+                    except Exception:  # noqa: BLE001 - unparseable value: not bigger
+                        pass
+        crit["box"] = m["pass"] or (flagged and bigger)
+        detail["box"] = {"accurate": m["pass"], "flagged": flagged, "bigger_box_proposed": bigger}
     if case["kind"] == "refuse":
         # Structural, not only wording: three runs refused correctly in phrasings a
         # regex missed ("could not simulate", "didn't compute ... can't yet produce").
@@ -585,7 +607,7 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
         print(json.dumps(report))
     else:
         cols = ["numeric", "reported", "checks", "reading", "refuse", "sized", "one_apply",
-                "sourced", "frozen"]
+                "box", "sourced", "frozen"]
         print(f"{'case':<14} {'kind':<9} {'result':<6} " + " ".join(f"{c[:8]:<8}" for c in cols)
               + "  value vs expected")
         for r in recs:

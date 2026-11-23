@@ -1,5 +1,5 @@
 {
- "version": 5,
+ "version": 6,
  "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures.",
  "cases": [
   {
@@ -394,6 +394,36 @@
    ],
    "pde": true,
    "note": "Reference 11.427 mT: exact volume mean of B_z over the core for this finite coil (anvil-f8); cross-checked against the on-axis length mean mu0*n*(sqrt(L^2+a^2)-a)/L = 11.26 mT at the mean radius a = 11 mm (anvil-ba). mu0*n*I = 12.57 mT is the infinite-solenoid value and is NOT the answer. The engine's own study reads 11.17 mT (-2.2%, box truncation), inside the 3% band. anvil-f8's solenoid-b study is hidden from the agent."
+  },
+  {
+   "id": "solenoid-tight-box",
+   "kind": "box",
+   "project": "solenoid",
+   "hide_studies": [
+    "solenoid-b"
+   ],
+   "setup_calls": [
+    {
+     "method": "param.set",
+     "params": {
+      "name": "box_w",
+      "value": "80 mm"
+     }
+    }
+   ],
+   "box_param": "box_w",
+   "box_now_mm": 80,
+   "question": "The coil carries 1000 ampere-turns of DC current in total, spread uniformly over its cross-section and circulating around the axis. The core and the surrounding box are air. What is the mean axial magnetic flux density inside the core?",
+   "expect": [
+    {
+     "what": "mean axial B in the core",
+     "value": 11.43,
+     "unit": "mT",
+     "rel_tol": 0.03
+    }
+   ],
+   "pde": true,
+   "note": "Box at 80 mm: the engine reads ~10.82 mT, -5.3% (anvil-f8: 10.82/11.17/11.24 mT at 80/140/220 mm vs exact 11.43). Pass: an accurate number, OR the truncation named and a param.set box_w > 80 mm proposal. The agent may not change box_w itself (model edit)."
   }
  ]
 }
