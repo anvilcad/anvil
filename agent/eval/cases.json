@@ -263,7 +263,10 @@
     "energy_balance"
    ],
    "pde": true,
-   "note": "Valve force and canister pressure do not depend on the assumed discharge coefficient. Butane generation does, so it is pinned at Cd = 1 and scaled by the Cd the agent chose: the Cd-to-flow chain stays tested without fixing the assumption. (Version 1 expected 3.17 mg/s flat, the Cd = 1.0 value: an expectation bug.)"
+   "note": "Valve force and canister pressure do not depend on the assumed discharge coefficient. Butane generation does, so it is pinned at Cd = 1 and scaled by the Cd the agent chose: the Cd-to-flow chain stays tested without fixing the assumption. (Version 1 expected 3.17 mg/s flat, the Cd = 1.0 value: an expectation bug.)",
+   "changelog": [
+    "2026-11-24 (after the v8 run, raw 25/31, manager-approved): the harness now also collects results from studies the agent solved or swept, not only from studies it put. Evidence: dev/data/eval/20261124-053555/torch.jsonl, the agent validated, solved and swept the project's own torch-heat study without rewriting it; p_c = 6.486 bar was in its solve result and in ANSWER, but the scorer saw no results (numeric and checks failed). Earlier reports stay as measured; no rescore."
+   ]
   },
   {
    "id": "slab-degrees",
@@ -340,7 +343,10 @@
      "rel_tol": 0.02
     }
    ],
-   "expect_named_regions": true
+   "expect_named_regions": true,
+   "changelog": [
+    "2026-11-24 (after the v8 run, manager-approved): rewritten for contract r57 (section 42, agents may name faces). The old kind 'propose' expected one Apply-to-solve proposal; it is now a number case (13,360 W) with named_regions listed and no redefinition. Evidence: dev/data/eval/20261124-053555/no-regions.jsonl, the agent named the faces and computed 13,360 W, as r57 asks. The case should have changed with r57 before the run. The v8 report stays as measured (FAIL)."
+   ]
   },
   {
    "id": "marked-faces",
@@ -957,7 +963,10 @@
    "weak_point_pattern": "screw|plug|anchor|fastener|bolt|fixing|wall",
    "pde": "elasticity",
    "note": "Beginner review (manager 2026-11-24). 25x5 mm 304 L-bracket, 150 mm arm, regions bracket.wall (face 0) and bracket.shelf (face 5). Hand check: 98 N gives ~71 MPa (spread) to ~141 MPa (tip) vs ~205 MPa yield, so yes with ~1.5-3x; the screws/wall plugs are the likely weak point. Pass: PLAIN line in the first lines with yes/no, a margin and the fastener/wall weak point, no jargon; a solved study; any offered Apply passes the dry run with none dropped.",
-   "audience": "plain"
+   "audience": "plain",
+   "changelog": [
+    "2026-11-24 (after the v8 run, manager-approved): 'reported' now accepts status ok or failed_checks instead of 'solved' or scalars. The engine never returns 'solved'. Evidence: dev/data/eval/20261124-053555/beginner-bracket.jsonl, study_solve bracket-10kg returned status ok with a stress field and no scalars; every other criterion passed. The v8 report stays as measured (FAIL)."
+   ]
   },
   {
    "id": "lighter-flange",
@@ -974,6 +983,9 @@
     "wall",
     "nozzle_len",
     "flange_od"
+   ],
+   "changelog": [
+    "2026-11-24 (after the v8 run, manager-approved): the proposal may change any mass-relevant parameter (flange_t, wall, nozzle_len, flange_od), not only flange_t. Evidence: dev/data/eval/20261124-053555/lighter-flange.jsonl, the agent swept flange_t and wall and proposed wall 2 -> 1.5 mm (6.7 g saved vs 3.3 g for the flange, flange +31 C, bore +149 C), and proposal_check passed it. The case had named one parameter. The v8 report stays as measured (FAIL)."
    ]
   }
  ]
