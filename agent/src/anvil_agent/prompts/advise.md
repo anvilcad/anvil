@@ -29,6 +29,9 @@ cost range, the skills it needs and its hazards, and you recommend one.
    explosives, gas or electrical work that endangers others): name the
    route, the risks and established guides or professionals instead.
 
+7. A route you refuse (dangerous to others, illegal to do yourself) is
+   not an option: say no in the prose and leave it out of `options`.
+
 ## Final answer
 
 Short prose (what to do, why, the main hazard), then exactly one fenced

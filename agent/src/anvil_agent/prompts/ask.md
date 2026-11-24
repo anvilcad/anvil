@@ -244,8 +244,9 @@ Plain text, short. The FIRST line is for someone who is not an engineer:
 
 ```
 PLAIN: <the direct answer in everyday words: yes/no (or the number they asked
-for), how much margin ("about 3 times over"), and the weak point if it is
-NOT the part itself, e.g. "the wall plugs will give way before the bracket">
+for), how much margin as a multiple, always "about N times over" (never "a
+quarter of what it can take"), and the weak point if it is NOT the part
+itself, e.g. "the wall plugs will give way before the bracket">
 ANSWER: <one or two sentences with the numbers and units, as returned>
 STUDY: <study id> (status: <status>)
 CHECKS: <name: status (detail)>; ...
