@@ -19,7 +19,7 @@ export interface ViewState {
   /** per-part colour overrides for the open project; kept in localStorage until the document can hold them */
   colors: Record<string, string>;
   /** Krita-style layers (plan): show, lock, fade a whole source at once */
-  layers: { mechanical: { visible: boolean; locked: boolean; opacity: number }; markup: { visible: boolean } };
+  layers: { mechanical: { visible: boolean; locked: boolean; opacity: number }; markup: { visible: boolean }; loads: { visible: boolean } };
 }
 const PREFS = 'anvil.view.v1';
 function loadPrefs(): { colorMode?: 'material' | 'part'; colors?: Record<string, Record<string, string>> } {
@@ -28,7 +28,7 @@ function loadPrefs(): { colorMode?: 'material' | 'part'; colors?: Record<string,
 function savePrefs(patch: { colorMode?: 'material' | 'part'; colors?: Record<string, Record<string, string>> }) {
   try { globalThis.localStorage?.setItem(PREFS, JSON.stringify({ ...loadPrefs(), ...patch })); } catch { /* storage blocked: lasts this session */ }
 }
-export const useView = create<ViewState>(() => ({ parts: {}, xray: false, isolate: null, cut: null, colorMode: loadPrefs().colorMode ?? 'material', colors: {}, layers: { mechanical: { visible: true, locked: false, opacity: 1 }, markup: { visible: true } } }));
+export const useView = create<ViewState>(() => ({ parts: {}, xray: false, isolate: null, cut: null, colorMode: loadPrefs().colorMode ?? 'material', colors: {}, layers: { mechanical: { visible: true, locked: false, opacity: 1 }, markup: { visible: true }, loads: { visible: true } } }));
 
 function projectKey(): string {
   const s = useStore.getState();

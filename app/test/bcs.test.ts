@@ -1,0 +1,46 @@
+import { describe, it, expect } from 'vitest';
+import { bcType, fieldOf, vectorOf, classify, samplePoints, bcLabel } from '../src/lib/bcs';
+
+const study = {
+  quantities: [{ name: 'u', kind: 'field', shape: 'vector', unit: 'm' }, { name: 'T', kind: 'field', unit: 'K' }],
+  equations: [{ id: 'elastic', expr: 'div(sigma(u)) = 0' }, { id: 'heat', expr: 'rho*cp*dt(T) = div(k*grad(T))' }],
+};
+
+describe('loads and supports (design note 1)', () => {
+  it('normalises section 12 aliases', () => {
+    expect(bcType('fixed')).toBe('dirichlet');
+    expect(bcType('traction')).toBe('flux');
+    expect(bcType('insulated')).toBe('natural');
+  });
+  it('finds the field an equation solves for', () => {
+    expect(fieldOf(study, 'heat')?.name).toBe('T');
+    expect(fieldOf(study, 'elastic')).toBeNull(); // sigma(u) is not a differential operator on u; classify still sees "sigma"
+  });
+  it('classifies supports, loads, fixed values and fluxes', () => {
+    expect(classify({ equation: 'elastic', on: 'wall', type: 'fixed' }, study).kind).toBe('support');
+    const load = classify({ equation: 'elastic', on: 'tip', type: 'flux', expr: '[0, 0, -1]*98 N/area(tip)' }, study);
+    expect(load.kind).toBe('load');
+    expect(load.dir).toEqual({ kind: 'vector', v: [0, 0, -1] });
+    expect(classify({ equation: 'elastic', on: 'top', type: 'traction', expr: '-p*n' }, study).dir).toEqual({ kind: 'normal', sign: -1 });
+    expect(classify({ equation: 'heat', on: 'bore', type: 'flux', expr: 'h*(T_gas - T)' }, study).kind).toBe('flux');
+    expect(classify({ equation: 'heat', on: 'base', type: 'value', expr: '353 K' }, study).kind).toBe('fixed_value');
+  });
+  it('reads vector directions with symbolic components', () => {
+    expect(vectorOf('[F_x, 0, -F_z]')).toEqual([1, 0, -1]);
+    expect(vectorOf('[0, 0, 0]')).toBeNull();
+  });
+  it('spreads sample points over a face, in mm', () => {
+    // a 10 mm square in z = 0 split into two triangles, face 0
+    const t = { part: 'p', unit: 'm' as const, positions: [0, 0, 0, 0.01, 0, 0, 0.01, 0.01, 0, 0, 0.01, 0], normals: [], indices: [0, 1, 2, 0, 2, 3], face_ids: [0, 0], edges: [], bbox: [[0, 0, 0], [0.01, 0.01, 0]] as any };
+    const pts = samplePoints(t, [0], 5);
+    expect(pts.length).toBe(2);
+    expect(pts[0].p[2]).toBeCloseTo(0);
+    expect(Math.abs(pts[0].normal[2])).toBeCloseTo(1);
+  });
+  it('labels in both modes', () => {
+    const c = classify({ equation: 'elastic', on: 'wall', type: 'fixed', components: ['x', 'z'] }, study);
+    expect(bcLabel(c, true)).toBe('Held fixed in x, z');
+    const load = classify({ equation: 'elastic', on: 'tip', type: 'flux', expr: '[0, 0, -1]*98 N/area(tip)' }, study);
+    expect(bcLabel(load, true)).toBe('Pushed down with 98 N');
+  });
+});

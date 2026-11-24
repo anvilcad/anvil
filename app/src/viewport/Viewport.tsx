@@ -16,6 +16,7 @@ import { MarkupLayer } from './MarkupLayer';
 import { useView } from '../state/view';
 import { useMarkup } from '../state/markup';
 import { useWorkspace } from '../state/workspace';
+import { BcGlyphs } from './BcGlyphs';
 import { palette } from '../theme';
 import { mark } from '../lib/timing';
 
@@ -55,6 +56,7 @@ function Scene() {
   const markupVisible = useView((v) => v.layers.markup.visible);
   const markTool = useMarkup((s) => !!s.tool);
   const inModel = useWorkspace((s) => s.active === 'model');
+  const loadsVisible = useView((v) => v.layers.loads.visible);
   // the field's region is a part id or a region name; that part is drawn as the heatmap instead
   // a field's region is a part, a named region, or a list of either (multi-part domains, contract r15)
   const fieldParts = new Set<string>();
@@ -81,6 +83,7 @@ function Scene() {
       <PreviewGhost />
       {/* its pin labels are HTML over everything: off outside the Model workspace */}
       {inModel && (markupVisible || markTool) && <MarkupLayer />}
+      {inModel && loadsVisible && <BcGlyphs />}
       {tool === 'move' && activePart && meshes[activePart] && !field && <TransformGizmo part={activePart} />}
     </>
   );

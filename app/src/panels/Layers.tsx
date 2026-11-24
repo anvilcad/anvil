@@ -24,6 +24,8 @@ export function LayersSection() {
   const showResult = useStore((s) => s.showResult);
   const nMarks = useMarkup((s) => s.items.length);
   const links = useStore((s) => s.project?.links ?? NO_LINKS);
+  const nBcs = useStore((s) => ((s.study as any)?.boundary_conditions ?? []).length as number);
+  const loadsOn = useView((v) => v.layers.loads.visible);
   return (
     <section className="sheet-section layers" aria-label="Layers">
       <h2>Layers</h2>
@@ -41,6 +43,12 @@ export function LayersSection() {
         <div className={`layer${showResult ? '' : ' is-off'}`}>
           <Eye on={showResult} label="Result overlay" onClick={() => useStore.setState({ showResult: !showResult })} />
           <span className="layer-name">Result overlay<small>the active study's field</small></span>
+        </div>
+      )}
+      {nBcs > 0 && (
+        <div className={`layer${loadsOn ? '' : ' is-off'}`}>
+          <Eye on={loadsOn} label="Loads and supports" onClick={() => setLayer('loads', { visible: !loadsOn })} />
+          <span className="layer-name">Loads and supports<small>{nBcs} in the selected study</small></span>
         </div>
       )}
       {nMarks > 0 && (
