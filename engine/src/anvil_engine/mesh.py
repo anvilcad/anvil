@@ -80,7 +80,7 @@ def mesh_parts(builts: list[Built], size: float | None = None, refine: float = 1
     for b in builts:
         if b.shape is None:
             raise RuntimeError(f"part {b.part!r} has no geometry")
-    bb = Compound(children=[b.shape for b in builts]).bounding_box()
+    bb = Compound([b.shape for b in builts]).bounding_box()
     diag = (bb.max - bb.min).length
     h0 = size if size else diag / 15.0
     with _GMSH_LOCK, tempfile.TemporaryDirectory() as td:

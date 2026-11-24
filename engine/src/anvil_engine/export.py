@@ -67,6 +67,10 @@ def step(parts: list, project) -> bytes:
         # the engine models in metres; build123d's STEP writer takes model units as mm and only labels the
         # file, so without the scale a 10 mm bar is written as a 0.01 mm one (caught by a read-back test)
         sh = b.shape.scale(1000.0)
+        # a shape that was ever a build123d Compound(children=...) child keeps a parent link, copies too;
+        # export_step then writes an empty DATA section (the app tessellates first, so every app user
+        # hit it). Geometry no longer reparents; this detaches anyway.
+        sh.parent = None
         sh.label = pid
         col = _color(project, pid)
         if col:

@@ -201,7 +201,7 @@ def _single_solid(shape):
         raise GeometryError("feature produced no solid")
     if len(solids) == 1:
         return solids[0]
-    return Compound(children=list(solids))
+    return Compound(list(solids))
 
 
 # ---------------------------------------------------------------- data
@@ -570,12 +570,12 @@ class PartBuilder:
             sign, dist = (1.0 if d > 0 else -1.0), abs(d)
         elif through:
             boxes = [base[0]] + ([self.body] if self.body is not None else [])
-            bb = Compound(children=boxes).bounding_box()
+            bb = Compound(list(boxes)).bounding_box()
             dist = 2.0 * (bb.max - bb.min).length + 1e-3
         d1 = abs(dist)
         how = feat.get("direction", "both" if feat.get("both") else "one")
         taper = _angle(feat.get("draft"), self.params, 0.0)
-        comp = Compound(children=base)
+        comp = Compound(list(base))
         dirv = normal * sign
         if how == "one":
             tool = b_extrude(comp, amount=d1, dir=dirv, taper=taper)
@@ -690,7 +690,7 @@ class PartBuilder:
             ax = Axis(o, Vector(*axis["dir"]))
         ang = _angle(feat.get("angle"), self.params, 360.0)
         self.consumed |= {(sk, k) for k in range(len(self.sketches[sk]))}
-        tool = _single_solid(b_revolve(Compound(children=self.sketches[sk]), axis=ax, revolution_arc=ang))
+        tool = _single_solid(b_revolve(Compound(list(self.sketches[sk])), axis=ax, revolution_arc=ang))
         edges = self.sketch_edges[sk]
         for tf in tool.faces():
             s = face_sample_point(tf)
@@ -1101,6 +1101,8 @@ def select_faces(built: Built, select: str) -> list[int]:
     return sorted(set(idx))
 
 
+# Never build a Compound with children= from cached shapes: build123d then sets the cached shape's parent,
+# and export_step of a shape with a parent writes an empty STEP file. Compound(list(...)) does not reparent.
 def tessellate(built: Built, tol: float | None = None, ang: float = 0.35) -> dict:
     pos: list[float] = []
     nor: list[float] = []
@@ -1113,7 +1115,7 @@ def tessellate(built: Built, tol: float | None = None, ang: float = 0.35) -> dic
         return {"part": built.part, "unit": "m", "positions": [], "normals": [], "indices": [],
                 "face_ids": [], "edges": [], "bbox": None, "errors": built.errors, "sketch_faces": [],
                 "edge_ids": [], "consumed_by": built.consumed_by}
-    bb = Compound(children=things).bounding_box()
+    bb = Compound(list(things)).bounding_box()
     size = max((bb.max - bb.min).length, 1e-9)
     tol = tol if tol is not None else size * 1.5e-3
     base = 0
