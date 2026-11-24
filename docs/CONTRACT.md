@@ -1976,6 +1976,22 @@ What changed between the CR and the running service (anvil-motion 99e11ca and la
   `geometry.faces` planes carry `x_dir` and `extent [umin, vmin, umax, vmax]`;
   motion normalises them.
 
+- **Playback** (r72a). If a real-time run cannot keep up (under 0.9x after
+  0.2 s), it announces once
+  `motion.mode {run_id, mode: "computing", rate, eta_s, detail}` and computes
+  ahead; frames and progress keep coming. When it is done,
+  `run.play {run_id, speed?, from_t?, frame_hz?}` replays the recording paced to
+  the wall clock (speed 1 = true time, 0.01 = 100x slow motion), with frames
+  marked `playback: true`, and finishes with `motion.played {run_id, frames}`.
+  Chemistry runs this way: demo 4 computes at 0.03x.
+- **Declared free parts.** A study's `"free": ["ball"]` lists the parts meant
+  to fly. `free_parts` passes them and asks about any other unseated part:
+  "pin isn't seated in anything and fell 1.23 m: was it meant to sit in
+  something?"
+- **Requirements** in results carry `value` (the evaluated left side) and
+  `unit` (SI base). A study's `"metrics": [expr, ...]` come back as
+  `run.result.metrics`.
+
 ### 51.9 Not in this CR
 
 - ESP32 free-running coupling, labelled approximate.
@@ -2242,3 +2258,4 @@ says what it changes:
 - v0 r68b (2026-11-24): section 51.10, motion as built: coupling modes (one-way chunked; two-way with couple.exchange, default 5 ms), time_convergence and exchange_convergence with remedies, sustained vs impact penetration, progress on frames, run.start couple/time overrides.
 - v0 r71 (2026-11-24): section 53, engine.progress for long non-solve waits (mesh-solid builds), with measured typical durations.
 - v0 r72 (2026-11-24): section 54, conditions (parameter, constant, load, surface, gravity, exchange, time) on run.start, and sweeps (grid and boundary modes; every flip reported; untrusted points excluded from brackets; parallel 3 by default within anvil-motion's 1 GiB), CR-motion-2.
+- v0 r72a (2026-11-24): section 51.10, motion.mode/run.play (compute ahead, play back at any speed), declared free parts, requirement value and unit, metrics.
