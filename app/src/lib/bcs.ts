@@ -125,3 +125,18 @@ export function bcLabel(c: ClassifiedBc, plain: boolean): string {
     default: return '';
   }
 }
+
+/** Largest side (mm) of the box around the given faces of a tessellation. */
+export function faceExtent(t: Tessellation, faces: number[]): number {
+  const want = new Set(faces); const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let k = 0; k < t.face_ids.length; k++) {
+    if (!want.has(t.face_ids[k])) continue;
+    for (let v = 0; v < 3; v++) { const i = t.indices[k * 3 + v]; for (let j = 0; j < 3; j++) { const x = t.positions[i * 3 + j] * 1000; if (x < lo[j]) lo[j] = x; if (x > hi[j]) hi[j] = x; } }
+  }
+  return Number.isFinite(lo[0]) ? Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) : 0;
+}
+/** Glyph size for a condition: from its own faces, so a small face (a torch nozzle) gets small arrows when the
+ *  camera fits it, clamped between 0.6 % and 2.5 % of the model so nothing vanishes or dwarfs the part. */
+export function glyphSize(regionMm: number, modelMm: number): number {
+  return Math.min(modelMm * 0.025, Math.max(modelMm * 0.006, regionMm * 0.12));
+}

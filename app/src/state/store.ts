@@ -172,7 +172,11 @@ export async function redo() {
 }
 export async function refreshAll() {
   try {
+    const prev = get().project ? { path: get().projectPath, name: get().project!.name } : null;
     const project = await getProject();
+    // a different project (opened from the engine side, an agent, another client): the old result, its field
+    // overlay and the camera belong to the old one (manager: the torch's temperatures stayed drawn over the rocket)
+    if (prev && (prev.path !== get().projectPath || prev.name !== project.name)) { resetView(); set({ resultId: null, cameraWish: null }); }
     const activePart = get().activePart && project.parts.some((p) => p.id === get().activePart) ? get().activePart : project.parts[0]?.id ?? null;
     set({ project, activePart });
     switchThread();

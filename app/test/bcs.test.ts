@@ -58,3 +58,12 @@ describe('real study forms', () => {
     expect(classify({ equation: 'stress', on: 'nozzle.flange', type: 'dirichlet', expr: '0' }, rocket).kind).toBe('support');
   });
 });
+
+import { glyphSize } from '../src/lib/bcs';
+describe('glyph size follows the loaded faces', () => {
+  it('small faces get small glyphs, within the model-relative clamp', () => {
+    expect(glyphSize(8, 150)).toBeCloseTo(0.96);      // an 8 mm nozzle tip on a 150 mm torch
+    expect(glyphSize(150, 150)).toBeCloseTo(3.75);    // a whole side: capped at 2.5 % of the model
+    expect(glyphSize(0.5, 150)).toBeCloseTo(0.9);     // a sliver: floored at 0.6 %
+  });
+});

@@ -6,7 +6,7 @@ import { Html, Line } from '@react-three/drei';
 import { useStore, regionFaces } from '../state/store';
 import { useView } from '../state/view';
 import { useMode } from '../lib/words';
-import { classify, samplePoints, bcLabel, type Bc, type ClassifiedBc } from '../lib/bcs';
+import { classify, samplePoints, bcLabel, faceExtent, glyphSize, type Bc, type ClassifiedBc } from '../lib/bcs';
 
 // The selected study's loads and supports, drawn on their faces (design note 1, read-only for now).
 // Arrow length is one fixed fraction of the model until study.eval (approved CR) gives magnitudes.
@@ -31,15 +31,15 @@ export function BcGlyphs() {
       // per face, so every face of a region shows (sampling across faces put all points on the biggest one)
       const per = Math.max(1, Math.min(3, Math.floor(6 / Math.max(1, faces.length))));
       const pts = faces.flatMap((f) => (meshes[f.part] ? samplePoints(meshes[f.part], [f.face_index], per) : []));
-      return pts.length ? { c, pts, index } : null;
-    }).filter(Boolean) as { c: ClassifiedBc; pts: ReturnType<typeof samplePoints>; index: number }[];
+      const ext = Math.max(0, ...Object.entries(byPart(faces)).map(([part, f]) => (meshes[part] ? faceExtent(meshes[part], f) : 0)));
+      return pts.length ? { c, pts, index, ext } : null;
+    }).filter(Boolean) as { c: ClassifiedBc; pts: ReturnType<typeof samplePoints>; index: number; ext: number }[];
   }, [study, meshes]);
   const [open, setOpen] = useState<number | null>(null);
   if (!items.length) return null;
-  const s = size * 0.025, L = size * 0.12;
   return (
     <group>
-      {items.map(({ c, pts, index }, i) => (
+      {items.map(({ c, pts, index, ext }, i) => { const s = glyphSize(ext, size), L = s * 4.8; return (
         <group key={i}>
           {pts.map((q, k) => <Glyph key={k} c={c} p={q.p} n={q.normal} s={s} L={L} />)}
           <Html position={offset(pts[0].p, pts[0].normal, c.kind === 'support' ? s * 1.6 : L * 1.1)} zIndexRange={[4, 0]} className="bc-label" center>
@@ -48,7 +48,7 @@ export function BcGlyphs() {
               : <button className="bc-tag" onPointerDown={(e) => e.stopPropagation()} style={{ borderColor: COLOR[c.kind] }} title={`${c.bc.type} on ${c.bc.on}${c.bc.expr ? `: ${c.bc.expr}` : ''}. Click to change or delete.`} onClick={() => setOpen(index)}>{bcLabel(c, plain)}</button>}
           </Html>
         </group>
-      ))}
+      ); })}
     </group>
   );
 }
@@ -139,4 +139,10 @@ function BcEditor({ c, studyId, index, onClose }: { c: ClassifiedBc; studyId: st
       {err && <span className="sel-msg">{err}</span>}
     </form>
   );
+}
+
+function byPart(faces: { part: string; face_index: number }[]): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  for (const f of faces) (out[f.part] ??= []).push(f.face_index);
+  return out;
 }

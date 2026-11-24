@@ -38,3 +38,19 @@ describe('conversation (ux review)', () => {
     expect(useStore.getState().ask.length).toBe(1);
   });
 });
+
+import { refreshAll } from '../src/state/store';
+describe('a project switched from the engine side', () => {
+  it('drops the old result and its overlay', async () => {
+    const torch = { contract_version: 0, name: 'torch', parameters: {}, parts: [], regions: {}, studies: [] };
+    const rocket = { ...torch, name: 'rocket' };
+    useStore.setState({ project: torch as any, projectPath: '/x/torch.anvil.json', activeStudy: 'torch-heat', result: { study: 'torch-heat' } as any, fields: { T: {} as any }, activeField: 'T',
+      client: { call: async (m: string) => (m === 'project.get' ? { document: rocket, path: '/x/rocket.anvil.json', revision: 1 } : m === 'study.list' ? { studies: [] } : {}) } as any });
+    await refreshAll();
+    const s = useStore.getState();
+    expect(s.project?.name).toBe('rocket');
+    expect(s.result).toBeNull();
+    expect(s.fields).toEqual({});
+    expect(s.activeField).toBeNull();
+  });
+});
