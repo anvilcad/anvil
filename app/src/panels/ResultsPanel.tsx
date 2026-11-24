@@ -192,6 +192,26 @@ export function namesText(checks: { name: string }[]): string {
   return [...n].map(([k, v]) => (v > 1 ? `${k} ×${v}` : k)).join(', ');
 }
 
+/** The check list with not_run rows of one check folded into one line (6a8afee adds a field_bounds row per field):
+ *  "field_bounds: not run on 3 (T, u, c)" with the reasons, each once. Pass, warn and fail rows stay one per row. */
+export function checkRows(checks: Check[]): Check[] {
+  const out: Check[] = [];
+  const folded = new Map<string, Check[]>();
+  for (const c of checks) {
+    if (c.status !== 'not_run') { out.push(c); continue; }
+    if (!folded.has(c.name)) { folded.set(c.name, []); out.push({ name: c.name, status: 'not_run' }); }
+    folded.get(c.name)!.push(c);
+  }
+  return out.map((c) => {
+    const g = c.status === 'not_run' && !c.detail && !c.where ? folded.get(c.name) : undefined;
+    if (!g) return c;
+    if (g.length === 1) return g[0];
+    const wheres = g.map((x) => x.where).filter(Boolean);
+    const reasons = [...new Set(g.map((x) => x.detail).filter(Boolean))];
+    return { name: c.name, status: 'not_run', where: `on ${g.length}${wheres.length ? ` (${wheres.join(', ')})` : ''}`, detail: reasons.join('; ') };
+  });
+}
+
 export function passText(names: string[]): string {
   const full = names.includes('mesh_convergence') && names.some((n) => n.endsWith('balance'));
   if (full) return 'All checks passed';
@@ -350,7 +370,7 @@ export function ResultsDrawer() {
         <section className="sheet-section flush">
           <h2>Checks</h2>
           <ul className="check-list">
-            {result.checks.map((c, i) => (
+            {checkRows(result.checks).map((c, i) => (
               <li key={`${c.name}-${c.where ?? ''}-${i}`} className={`check-${c.status}`}>
                 <span className="badge-dot" aria-hidden /><span className="check-name">{c.name}{c.where && <small className="check-where"> {c.where}</small>}</span>
                 <span className="check-status">{c.status === 'not_run' ? 'not run' : c.status}</span>

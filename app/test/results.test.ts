@@ -73,3 +73,19 @@ describe('check names in the pill', () => {
     expect(namesText([{ name: 'interp_range' }, { name: 'interp_range' }, { name: 'units' }])).toBe('interp_range ×2, units');
   });
 });
+
+import { checkRows } from '../src/panels/ResultsPanel';
+describe('not_run rows fold per check (6a8afee)', () => {
+  it('one line per check, where and reasons listed once', () => {
+    const rows = checkRows([
+      { name: 'units', status: 'pass' },
+      { name: 'field_bounds', status: 'not_run', where: 'T', detail: 'volume source' },
+      { name: 'field_bounds', status: 'not_run', where: 'u', detail: 'vector field' },
+      { name: 'field_bounds', status: 'not_run', where: 'c', detail: 'volume source' },
+      { name: 'energy_balance', status: 'not_run', detail: 'no equation here has a source/flux balance' },
+    ]);
+    expect(rows.map((r) => r.name)).toEqual(['units', 'field_bounds', 'energy_balance']);
+    expect(rows[1]).toEqual({ name: 'field_bounds', status: 'not_run', where: 'on 3 (T, u, c)', detail: 'volume source; vector field' });
+    expect(rows[2].detail).toMatch(/no equation/);
+  });
+});
