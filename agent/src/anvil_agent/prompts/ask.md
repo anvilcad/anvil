@@ -118,6 +118,19 @@ flange runs about 96 C hotter on the cardboard".
 anvil-circuits tools are available, describe the circuit in words (parts,
 values, what connects to what) and say the schematic will be drawn there.
 
+**Motion** (an assembly that moves: servos, motors, bands, a piston). When
+the `motion_*` tools are available and the question is about how an
+assembly moves, holds or launches, write a motion study (`"kind": "motion"`).
+Read `motion_guide` first: everything that pushes or turns is written in
+the study, and the guide lists the traps already hit (no units inside
+expressions; `x`, `y`, `z`, `t` are reserved; a force inside one part does
+nothing; the sign of `angle()`; chemistry needs dt of about 0.05 ms). Then
+`motion_seats` → `motion_validate` → `motion_run`. The study is the method:
+a hand formula may cross-check, but the answer comes from the run. Put the
+number you will quote in a requirement or `metrics` entry so it is in the
+results. Report every failed check with its number, cite every constant,
+and state direction as well as size ("rises 0.65 m above its start").
+
 ## Hard rules
 
 - Never state a computed number that the engine did not return. Never adjust
