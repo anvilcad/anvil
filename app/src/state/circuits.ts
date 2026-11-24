@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { EngineClient } from '../rpc/client';
-import { toast } from './store';
+import { toast, useStore } from './store';
 import { setCircuitsSelection } from '../ask/where';
 
 // Client for the anvil-circuits service (its PLAN.md section 4; Run-stage shapes
@@ -13,11 +13,16 @@ export interface SimFrame {
   run_id: string | null; frame: number; state: 'running' | 'paused' | 'halted' | 'crashed'; reason?: string;
   t_sim: number; realtime_factor: number;
   leds?: Record<string, number>; servos?: Record<string, number>; displays?: Record<string, unknown>; serial?: string; pins?: unknown;
+  /** anvil-heater parts: MOSFET + heater with a first-order thermal model */
+  heaters?: Record<string, { T_C: number; on: boolean }>;
 }
 export type DSel = { kind: 'diagram_part' | 'wire'; id: string } | null;
 
 interface CircuitsState {
   status: 'closed' | 'connecting' | 'open';
+  /** circuitsd keeps a session per connection (anvil-circuits-13, 2026-11-24): a fresh one has no project */
+  project: { state: 'none' | 'opening' | 'open' | 'failed'; path?: string; name?: string; error?: string; firmware?: string[] };
+  heaters: Record<string, { T_C: number; on: boolean }>;
   wiring: Wiring | null;
   runId: string | null;
   sim: { state: SimFrame['state'] | 'stopped'; reason?: string; t: number; rtf: number; lastFrame: number };
@@ -29,13 +34,15 @@ interface CircuitsState {
   pending: string | null;
 }
 export const useCircuits = create<CircuitsState>(() => ({
-  status: 'closed', wiring: null, runId: null, sim: { state: 'stopped', t: 0, rtf: 1, lastFrame: 0 },
+  status: 'closed', project: { state: 'none' }, heaters: {}, wiring: null, runId: null, sim: { state: 'stopped', t: 0, rtf: 1, lastFrame: 0 },
   leds: {}, servos: {}, serial: '', selection: null, pending: null,
 }));
 
 let url = 'ws://127.0.0.1:7880';
 let client: EngineClient | null = null;
 export function setCircuitsUrl(u: string) { url = u; }
+let defaultDir: string | null = null;
+export function setCircuitsDir(d: string | null) { defaultDir = d; }
 export const circuitsUrl = () => url;
 
 const SERIAL_KEEP = 20000; // characters of serial history kept on screen
@@ -49,6 +56,7 @@ export function applyFrame(s: CircuitsState, f: SimFrame): Partial<CircuitsState
     sim: { state: f.state, reason: f.reason, t: f.t_sim, rtf: f.realtime_factor, lastFrame: f.frame },
     leds: f.leds && Object.keys(f.leds).length ? { ...s.leds, ...f.leds } : s.leds,
     servos: f.servos && Object.keys(f.servos).length ? { ...s.servos, ...f.servos } : s.servos,
+    heaters: f.heaters && Object.keys(f.heaters).length ? { ...s.heaters, ...f.heaters } : s.heaters,
     serial,
   };
 }
@@ -59,7 +67,7 @@ export function connectCircuits() {
   useCircuits.setState({ status: 'connecting' });
   client.onStatus((st) => {
     useCircuits.setState({ status: st === 'open' ? 'open' : st === 'connecting' ? 'connecting' : 'closed' });
-    if (st === 'open') void loadWiring();
+    if (st === 'open') void openSession();
   });
   client.on('wiring.changed', () => void loadWiring());
   client.on('sim.frame', (f: SimFrame) => { const patch = applyFrame(useCircuits.getState(), f); if (patch) useCircuits.setState(patch); });
@@ -69,6 +77,33 @@ export function connectCircuits() {
 export function crpc<T = any>(method: string, params?: unknown): Promise<T> {
   if (!client || client.status !== 'open') return Promise.reject(new Error(`the circuits service is not connected (${url})`));
   return client.call<T>(method, params);
+}
+
+// ---- the session: hello, then the project, on every (re)connect ----
+const DIRS = 'anvil.circuits.dirs.v1';
+/** The electronics folder for the open anvil project: one the user picked (remembered per project), else <project dir>/electronics. */
+export function circuitsProjectPath(): string | null {
+  const p = useStore.getState().projectPath;
+  try { const picked = JSON.parse(globalThis.localStorage?.getItem(DIRS) ?? '{}')[p ?? '']; if (picked) return picked; } catch { /* no storage */ }
+  return p ? `${p.replace(/\/[^/]*$/, '')}/electronics` : defaultDir;
+}
+export function rememberCircuitsDir(dir: string) {
+  const p = useStore.getState().projectPath ?? '';
+  try { const all = JSON.parse(globalThis.localStorage?.getItem(DIRS) ?? '{}'); all[p] = dir; globalThis.localStorage?.setItem(DIRS, JSON.stringify(all)); } catch { /* this session only */ }
+}
+export async function openSession(path = circuitsProjectPath()) {
+  try { await crpc('circuits.hello', { client: 'ui' }); } catch { /* an older service without hello still works */ }
+  if (!path) { useCircuits.setState({ project: { state: 'none' }, wiring: null }); return; }
+  useCircuits.setState({ project: { state: 'opening', path } });
+  try {
+    const info = await crpc<{ name?: string; firmware?: string[] }>('project.open', { path });
+    let firmware = info.firmware;
+    if (!firmware) { try { const r = await crpc<any>('fw.list', {}); firmware = Array.isArray(r) ? r.map((x: any) => (typeof x === 'string' ? x : x.name)) : (r?.firmware ?? r?.names ?? []).map((x: any) => (typeof x === 'string' ? x : x.name)); } catch { firmware = []; } }
+    useCircuits.setState({ project: { state: 'open', path, name: info.name, firmware } });
+    await loadWiring();
+  } catch (e) {
+    useCircuits.setState({ project: { state: 'failed', path, error: (e as Error).message }, wiring: null });
+  }
 }
 
 export async function loadWiring() {
@@ -104,9 +139,11 @@ export async function clickPin(end: string) {
 }
 
 export async function simStart() {
-  const w = useCircuits.getState().wiring;
+  const { wiring: w, project } = useCircuits.getState();
+  const fw = project.firmware?.[0];
+  if (!fw) { toast('This electronics project has no firmware folder to run (firmware/<name>/).', 'error'); return; }
   try {
-    const r = await crpc<{ run_id: string }>('sim.start', { wiring: w?.name ?? 'main', firmware: w?.board ?? '' });
+    const r = await crpc<{ run_id: string }>('sim.start', { wiring: w?.name ?? 'main', firmware_name: fw });
     useCircuits.setState({ runId: r.run_id, sim: { state: 'running', t: 0, rtf: 1, lastFrame: 0 }, leds: {}, servos: {}, serial: '' });
   } catch (e) { toast(`Could not start the simulation: ${(e as Error).message}`, 'error'); }
 }

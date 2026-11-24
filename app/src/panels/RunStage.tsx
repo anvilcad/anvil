@@ -3,6 +3,9 @@ import '@wokwi/elements'; // registers the wokwi-* custom elements (MIT); this m
 import { useCircuits, wiringOp, clickPin, select, simInput, wiringUndo, wiringRedo, type DPart, type DWire } from '../state/circuits';
 
 type Pin = { name: string; x: number; y: number };
+// anvil-heater is anvil-circuits' own part (MOSFET + heater, first-order thermal model), not a wokwi-element:
+// drawn here as a box with its pins and a live temperature (sim.frame heaters)
+const CUSTOM_PINS: Record<string, Pin[]> = { 'anvil-heater': [{ name: 'IN', x: 0, y: 20 }, { name: 'GND', x: 0, y: 44 }] };
 const DRAG_PX = 4;
 
 /** Stage 4: the wiring diagram (the one in-app editor, v1) and the running board. */
@@ -84,6 +87,7 @@ function PartBox({ part, pos, running, selected, pending, onPins, onDrag, onDrop
   // pins come from the element itself, once it is defined and laid out
   useLayoutEffect(() => {
     let live = true;
+    if (CUSTOM_PINS[part.type]) { setPinList(CUSTOM_PINS[part.type]); onPins(CUSTOM_PINS[part.type]); return; }
     void customElements.whenDefined(part.type).then(() => requestAnimationFrame(() => {
       const info = ((ref.current as any)?.pinInfo ?? []) as Pin[];
       const list = info.map((q) => ({ name: q.name, x: q.x, y: q.y }));
@@ -122,13 +126,25 @@ function PartBox({ part, pos, running, selected, pending, onPins, onDrag, onDrop
 
   return (
     <div className={`run-part${selected ? ' is-sel' : ''}`} style={{ left: pos.x, top: pos.y }} onPointerDown={begin} title={part.id}>
-      {createElement(part.type, { ref })}
+      {part.type === 'anvil-heater' ? <HeaterBox id={part.id} attrs={part.attrs} /> : createElement(part.type, { ref })}
       <span className="run-part-id">{part.id}</span>
       {!running && pinList.map((q) => {
         const end = `${part.id}:${q.name}`;
         return <button key={q.name} className={`pin-dot${pending === end ? ' is-pending' : ''}`} style={{ left: q.x, top: q.y }} title={end}
           onPointerDown={(e) => { e.stopPropagation(); void clickPin(end); }} />;
       })}
+    </div>
+  );
+}
+
+function HeaterBox({ id, attrs }: { id: string; attrs: Record<string, unknown> }) {
+  const h = useCircuits((s) => s.heaters[id]);
+  const p = Number(attrs?.power_W);
+  return (
+    <div className={`heater-box${h?.on ? ' is-on' : ''}`} title={String(attrs?.note ?? 'Heater with a MOSFET switch')}>
+      <span className="heater-zigzag" aria-hidden>/\/\/\</span>
+      <span className="heater-name">Heater{Number.isFinite(p) ? `, ${p} W` : ''}</span>
+      <span className="heater-t">{h ? `${h.T_C.toFixed(1)} °C` : '— °C'}{h?.on ? ' · on' : ''}</span>
     </div>
   );
 }

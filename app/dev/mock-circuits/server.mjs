@@ -99,6 +99,10 @@ function stopClock() { clearInterval(sim.timer); sim.timer = null; }
 
 const methods = {
   'engine.hello': () => ({ service: 'anvil-circuits', mock: true, version: 'mock-0' }),
+  // circuitsd keeps a session per connection: hello, then project.open (the mock accepts any path)
+  'circuits.hello': () => ({ service: 'anvil-circuits', mock: true }),
+  'project.open': ({ path }) => ({ root: path, name: 'mock', schematic: null, sheets: [], board: null }),
+  'fw.list': () => ({ firmware: [{ name: 'blink', files: ['blink.ino'] }] }),
   'wiring.get': () => wiring,
   'wiring.op': (p) => {
     switch (p.op) {

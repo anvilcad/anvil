@@ -4,7 +4,7 @@ import { useStore } from '../state/store';
 import { LinkBadge } from './Layers';
 import type { Link } from '../rpc/types';
 import { useEffect, useRef, useState, Suspense } from 'react';
-import { useCircuits, connectCircuits, circuitsUrl, simStart, simPause, simReset, simSpeed, serialWrite, wiringOp, select } from '../state/circuits';
+import { useCircuits, connectCircuits, circuitsUrl, simStart, simPause, simReset, simSpeed, serialWrite, wiringOp, select, openSession, rememberCircuitsDir } from '../state/circuits';
 const RunCanvas = lazyPart(() => import('./RunStage').then((m) => ({ default: m.RunCanvas })), 'RunCanvas');
 const NO_LINKS: Link[] = [];
 
@@ -49,7 +49,9 @@ export function ElectronicsWorkspace() {
   const label = STAGES.find((s) => s.id === stage)!.label;
   const cstatus = useCircuits((s) => s.status);
   useEffect(() => { connectCircuits(); }, []);
-  const live = stage === 'run' && cstatus === 'open';
+  const cproject = useCircuits((s) => s.project);
+  const live = stage === 'run' && cstatus === 'open' && cproject.state === 'open';
+  const needsProject = stage === 'run' && cstatus === 'open' && cproject.state !== 'open';
   return (
     <div className="elx" aria-label="Electronics workspace">
       <div className="elx-main">
@@ -59,7 +61,13 @@ export function ElectronicsWorkspace() {
           ))}
         </ol>
         <span className={`conn conn-${cstatus} elx-conn`} title={circuitsUrl()}><span className="conn-dot" />{cstatus === 'open' ? 'Electronics ready' : cstatus === 'connecting' ? 'Starting electronics…' : 'Electronics is not available yet'}</span>
-        {live ? <div className="elx-canvas is-live"><Suspense fallback={<p className="empty">Loading the parts…</p>}><RunCanvas /></Suspense></div> : <div className="elx-canvas">
+        {needsProject ? <div className="elx-canvas"><div className="elx-placeholder">
+            <h2>No electronics open</h2>
+            {cproject.state === 'opening' ? <p>Opening {cproject.path}…</p> : <>
+              <p>{cproject.state === 'failed' ? `Could not open the electronics folder ${cproject.path}: ${cproject.error}` : 'This project has no electronics folder yet (save the project, then put the KiCad files, wiring and firmware in an "electronics" folder next to it), or open one from anywhere.'}</p>
+              <button className="solid-btn" onClick={() => void (async () => { const d = await (window as any).anvil?.openDir?.('Open an electronics folder (KiCad project, wiring, firmware)'); if (d) { rememberCircuitsDir(d); await openSession(d); } })()}>Open an electronics folder…</button>
+            </>}
+          </div></div> : live ? <div className="elx-canvas is-live"><Suspense fallback={<p className="empty">Loading the parts…</p>}><RunCanvas /></Suspense></div> : <div className="elx-canvas">
           <div className="elx-placeholder">
             <h2>{label}</h2>
             <p>{plan.centre}</p>

@@ -9,7 +9,7 @@ import './styles.css';
 import { App } from './App';
 import { connect, useStore, applyUiCommand, askStart, askAppend, refreshAll, toast } from './state/store';
 import { setAgentUrl } from './ask/transport';
-import { setCircuitsUrl } from './state/circuits';
+import { setCircuitsUrl, setCircuitsDir } from './state/circuits';
 import { setMode } from './lib/words';
 
 async function boot() {
@@ -18,6 +18,7 @@ async function boot() {
   const url = qs.get('engine') || cfg?.engineUrl || 'ws://127.0.0.1:7878';
   setAgentUrl(qs.get('agent') || cfg?.agentUrl || 'ws://127.0.0.1:7879');
   setCircuitsUrl(qs.get('circuits') || cfg?.circuitsUrl || 'ws://127.0.0.1:7880');
+  setCircuitsDir(qs.get('circuitsDir') || cfg?.circuitsDir || null);
   const presetMode = qs.get('mode') || cfg?.mode;
   if (presetMode === 'plain' || presetMode === 'engineer') setMode(presetMode);
   await connect(url);

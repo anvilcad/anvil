@@ -122,6 +122,8 @@ ipcMain.handle('anvil:config', () => ({
   circuitsUrl: process.env.ANVIL_CIRCUITS_URL || 'ws://127.0.0.1:7880',
   // ANVIL_MODE=plain|engineer presets the words (tests, screenshots) and skips the first-run question
   mode: process.env.ANVIL_MODE || null,
+  // ANVIL_CIRCUITS_DIR: the electronics folder to open when the project names none (tests, demos)
+  circuitsDir: process.env.ANVIL_CIRCUITS_DIR || null,
   // DEV ONLY: ANVIL_INJECT_ASK=file.json loads a recorded agent answer into the Ask drawer (tests of proposal cards)
   injectAsk: process.env.ANVIL_INJECT_ASK ? JSON.parse(fs.readFileSync(process.env.ANVIL_INJECT_ASK, 'utf8')) : null,
   injectSweep: process.env.ANVIL_INJECT_SWEEP ? JSON.parse(fs.readFileSync(process.env.ANVIL_INJECT_SWEEP, 'utf8')) : null,
@@ -147,6 +149,10 @@ ipcMain.handle('anvil:confirm-discard', async (e, name) => {
   return ['save', 'discard', 'cancel'][r.response];
 });
 // exports (contract section 38): show a written file, or save bytes the engine returned inline
+ipcMain.handle('anvil:open-dir', async (e, title) => {
+  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), { title: title || 'Open a folder', properties: ['openDirectory'] });
+  return r.canceled ? null : r.filePaths[0];
+});
 ipcMain.handle('anvil:reveal', (_e, file) => { if (typeof file === 'string' && path.isAbsolute(file) && fs.existsSync(file)) { shell.showItemInFolder(file); return true; } return false; });
 ipcMain.handle('anvil:save-bytes', async (e, suggested, b64) => {
   const ext = path.extname(String(suggested)).slice(1) || 'bin';
