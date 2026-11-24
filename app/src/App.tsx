@@ -85,7 +85,7 @@ export function App() {
         </div>
       )}
       <div className="toasts" aria-live="polite">
-        {toasts.map((t) => <div key={t.id} className={`toast toast-${t.tone}`}>{t.text}</div>)}
+        <Boundary name="messages">{toasts.map((t) => <div key={t.id} className={`toast toast-${t.tone}`}>{t.text}</div>)}</Boundary>
       </div>
     </div>
   );

@@ -11,6 +11,7 @@ import { connect, useStore, applyUiCommand, askStart, askAppend, refreshAll, toa
 import { setAgentUrl } from './ask/transport';
 import { setCircuitsUrl, setCircuitsDir } from './state/circuits';
 import { setMode } from './lib/words';
+import { Boundary } from './panels/Boundary';
 
 async function boot() {
   const qs = new URLSearchParams(location.search);
@@ -36,7 +37,8 @@ async function boot() {
     const w = cfg.injectSweep;
     useStore.setState((s) => ({ sweeps: { ...s.sweeps, [w.study]: { study: w.study, params: [], total: w.final.points.length, points: w.final.points, final: w.final, state: 'done' } } }));
   }
-  createRoot(document.getElementById('root')!).render(<App />);
+  // a last-resort boundary: a render error anywhere shows a message instead of a blank window
+  createRoot(document.getElementById('root')!).render(<Boundary name="app"><App /></Boundary>);
   // Ctrl+R / F5 (main process): re-read everything from the engine instead of reloading the page
   (window as any).anvil?.onRefresh?.(() => { void refreshAll().then(() => toast('Refreshed from the engine.')); });
   const crashed = qs.get('recovered');

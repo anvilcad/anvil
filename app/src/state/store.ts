@@ -111,9 +111,16 @@ const set = useStore.setState;
 const get = useStore.getState;
 
 let toastSeq = 0, camSeq = 0;
+/** An engine warning or message as text: a string, or {where, message} (study.validate since r66). */
+export function warnText(w: unknown): string {
+  if (typeof w === 'string') return w;
+  if (w && typeof w === 'object' && 'message' in w) { const o = w as { where?: string; message: unknown }; return `${o.where ? `${o.where}: ` : ''}${String(o.message)}`; }
+  try { return JSON.stringify(w); } catch { return String(w); }
+}
 export function toast(text: string, tone: Toast['tone'] = 'info') {
   const id = ++toastSeq;
-  set((s) => ({ toasts: [...s.toasts, { id, text, tone }].slice(-4) }));
+  // never store a non-string: rendering an object here blanked the whole window (React #31, rocket-wall Solve)
+  set((s) => ({ toasts: [...s.toasts, { id, text: warnText(text), tone }].slice(-4) }));
   setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), tone === 'error' ? 7000 : 3500);
 }
 function fail(e: unknown, what: string) {
@@ -247,9 +254,9 @@ export async function deleteFeature(part: string, id: string) {
 }
 export async function setParam(name: string, value: string) {
   try {
-    const r = await rpc<{ warnings?: string[] }>('param.set', { name, value });
+    const r = await rpc<{ warnings?: unknown[] }>('param.set', { name, value });
     // section 44: a centre-placed hole that moved with its face says so here; the hole's Edit offers the fix
-    for (const w of r?.warnings ?? []) toast(w);
+    for (const w of r?.warnings ?? []) toast(warnText(w));
     return true;
   } catch (e) { fail(e, `parameter ${name}`); return false; }
 }
@@ -436,13 +443,13 @@ export async function solveStudy(id: string) {
   set((s) => ({ progress: { ...s.progress, [id]: { fraction: 0, message: 'validating' } }, invalid: null }));
   const clear = () => set((s) => { const p = { ...s.progress }; delete p[id]; return { progress: p }; });
   try {
-    const v = await rpc<{ valid?: boolean; ok?: boolean; errors?: { where?: string; message: string; hint?: string }[]; warnings?: string[] }>('study.validate', { id });
+    const v = await rpc<{ valid?: boolean; ok?: boolean; errors?: { where?: string; message: string; hint?: string }[]; warnings?: unknown[] }>('study.validate', { id });
     if (v && (v.valid === false || v.ok === false)) {
       const errs = (v.errors ?? []).map((e) => `${e.where ? `${e.where}: ` : ''}${e.message}${e.hint ? ` (${e.hint})` : ''}`);
       set({ invalid: { study: id, errors: errs.length ? errs : ['the engine gave no detail'] } });
       clear(); return;
     }
-    for (const w of v?.warnings ?? []) toast(w);
+    for (const w of v?.warnings ?? []) toast(warnText(w));
     // contract section 10: solve replies at start; study.done finishes it (handled in connect())
     const r = await rpc<any>('study.solve', { id });
     if (r && r.status && !r.started) { clear(); await loadResult(id); await refreshStudies(); }
