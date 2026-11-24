@@ -1940,6 +1940,42 @@ arrives at about 30 Hz. `motion.done {run_id, status, checks, duration_s, frames
 - Datasheet constants come in as cited records: the hobby servo and DC motor
   records follow rev-vscode's constants.json shape (`verified: true|false`).
 
+### 51.10 As built (r68b, 2026-11-24)
+
+What changed between the CR and the running service (anvil-motion 99e11ca and later):
+
+- **run.start** `{study, overrides?, realtime, duration?, couple?, time?}`. `couple`
+  and `time` merge into the study's own blocks for this run only. The reply adds
+  `t_end`.
+- **motion.frame** adds `progress` (0..1) and `eta_s`: a wait is never silent.
+- **Firmware coupling modes** (each run's notes say which applies):
+  - *One-way* (no `input` entries: pins only flow out of the firmware): 20 ms of
+    1-step pin summaries per call (circuits `sim.step sub`), pipelined. It is
+    identical to lockstep.
+  - *Two-way*: inputs are sampled every `couple.exchange` (default **"5 ms"**) and
+    pins come back per step. `"1 ms"` is exact lockstep.
+- **Checks added**, each with a detail that names the worst output and the check's
+  own cost:
+  - `time_convergence`, when the study asks for it: a rerun at dt/2;
+  - `exchange_convergence`, on by default for two-way with an exchange of more
+    than one step: the first 0.5 s rerun at per-step exchange. Turn it off with
+    `couple.exchange_check: false`.
+
+  Both fail above 1 % of the output's range. Both run after the run, so first
+  motion is never delayed.
+- **remedy.** A failed convergence check carries
+  `remedy {label, run_start}`. `run_start` is a parameter set to merge into a new
+  `run.start`, e.g. `{"couple": {"exchange": "1 ms"}}`, with the measured speed
+  in the label. The app offers it as one action.
+- **penetration** fails only on contact depth held for 20 ms, the limit being
+  0.5 mm. The impact peak (pair and time) is reported separately as
+  `impact_penetration`, status `info`. Reason: at 1 ms a part landing at 6 m/s
+  travels 6 mm before its first contact exists. Measured: peak depth does not
+  shrink with solimp; it does shrink with dt.
+- **Engine replies** as built: `assembly.get` -> `{assembly, warnings?}`.
+  `geometry.faces` planes carry `x_dir` and `extent [umin, vmin, umax, vmax]`;
+  motion normalises them.
+
 ### 51.9 Not in this CR
 
 - ESP32 free-running coupling, labelled approximate.
@@ -2058,3 +2094,4 @@ arrives at about 30 Hz. `motion.done {run_id, status, checks, duration_s, frames
 - v0 r68a (2026-11-24): section 51.5 drag takes `grab` (the pulled point, default the centre of mass) and returns `grab_pos`; found at implementation.
 - v0 r69 (2026-11-24): section 52, the study language split into anvil-lang (step 1); abs/sign/clamp; pinned commit named.
 - v0 r70 (2026-11-24): section 51.2a, the engine side of CR-motion-1 as built (assembly.get reply shape, op details, revisions never reused, faces fields, mass properties, cited surface records); section 52 pin moves to 3197c2d over SSH.
+- v0 r68b (2026-11-24): section 51.10, motion as built: coupling modes (one-way chunked; two-way with couple.exchange, default 5 ms), time_convergence and exchange_convergence with remedies, sustained vs impact penetration, progress on frames, run.start couple/time overrides.
