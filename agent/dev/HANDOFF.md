@@ -49,6 +49,10 @@
    budget 2048M). Since 6f2503e the engine reports a MemoryError inside a solve
    as kind "budget", which the ask prompt already handles (use the mesh_size it
    names). Check in the v9 run that the bracket case now shows "budget".
+   Also from f8 (6ddfda0): the general vector-elasticity AMG-CG path can stall at
+   ~85k unknowns (residual 5e-7 after 501 iterations). An elasticity case that
+   fails with "iterative solve did not converge" in v9 is that engine limit, not
+   the agent: check the engine log before blaming the prompt.
 3. circuits: sim.script, power.table and the link.* calls are live (circuitsd
    user unit). Not done yet: an eval case with a circuit question. It needs
    circuitsd in the eval or a fake, so decide which first.
