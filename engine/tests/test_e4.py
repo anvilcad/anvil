@@ -590,3 +590,90 @@ def test_plastic_thermal_driver_on_segments(tmp_path):
     err = max(abs(a - b) for a, b in zip(F, ref)) / max(abs(x) for x in ref)
     record("plastic_driver_segments", n_steps=len(F), F_end=F[-1], F_end_ref=ref[-1], max_rel_err=err)
     assert len(F) == 36 and err < 1e-6
+
+
+def test_plasticity_yield_from_interp_table(tmp_path):
+    """interp() inside a plasticity block (regression: each parse of the block gives the table fresh
+    placeholder names, and the block's dimension check could not resolve them). Yield read from a
+    sourced table at a parameter temperature: interp(400 K, [300, 500] K, [200, 300] MPa) = 250 MPa,
+    so the uniaxial answer is the same exact one."""
+    p = quarter_bar(tmp_path)
+    s = _uni_study("[0, 0, d]", {"d": "0.2 mm", "T1": "400 K"})
+    s["constants"] = [{"name": "tT", "value": {"value": [300, 500], "unit": "K"}, "source": "test table"},
+                      {"name": "tS", "value": {"value": [200, 300], "unit": "MPa"}, "source": "test table"}]
+    s["equations"][0]["plasticity"]["yield"] = "interp(T1, tT, tS)"
+    r, res = run(p, s)
+    F = res["scalars"]["F"]["value"]
+    assert abs(F - A * sigma_uniaxial(0.004)) < 1e-9 * F
+    assert any(c["name"] == "interp_range" and c["status"] == "pass" for c in res["checks"])
+
+
+def test_time_varying_scalar_refused_only_where_read(tmp_path):
+    """A scalar series (here the mean of a transient T) feeding a later PDE is refused; the same series
+    present but unused by the PDE must not be (an equation's symbol table holds every study symbol)."""
+    from helpers import box_project
+    from anvil_engine.expr import StudyError
+
+    def study(src):
+        return {"id": "ts", "parameters": {"T0": "300 K", "q": "1e5 W/m**3"},
+                "constants": [{"name": "kc", "value": "16 W/(m*K)", "source": "t"},
+                              {"name": "rc", "value": "4e6 J/(m**3*K)", "source": "t"}],
+                "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar", "initial": "300 K"},
+                               {"name": "Tm", "kind": "scalar", "unit": "K"},
+                               {"name": "phi", "kind": "field", "unit": "K", "region": "bar"}],
+                "equations": [{"id": "h", "kind": "pde", "region": "bar", "expr": "rc*dt(T) = div(kc*grad(T)) + q"},
+                              {"id": "m", "kind": "algebraic", "expr": "Tm = mean(T, bar)"},
+                              {"id": "p", "kind": "pde", "region": "bar", "expr": f"0 = div(kc*grad(phi)) + {src}"}],
+                "boundary_conditions": [{"equation": "h", "on": "bar.bottom", "type": "value", "expr": "T0"},
+                                        {"equation": "p", "on": "bar.bottom", "type": "value", "expr": "T0"}],
+                "time": {"end": "10 s", "steps": 5}, "solver": {"mesh_size": "5 mm"}}
+    (tmp_path / "a").mkdir()
+    r, res = run(box_project(tmp_path / "a"), study("q*T/T0"))   # reads the field, not the series
+    assert res["status"] == "ok"
+    (tmp_path / "b").mkdir()
+    with pytest.raises(StudyError) as ei:
+        run(box_project(tmp_path / "b"), study("q*Tm/T0"))        # reads the series
+    assert "time-varying scalar ('Tm') feeding a PDE" in str(ei.value)
+
+
+def test_iterative_tangent_tolerance_follows_newton_tol(tmp_path, monkeypatch):
+    """Contract r48: when the tangent is solved iteratively (forced here with ANVIL_SOLVER=amg), the
+    linear tolerance is tied to solver.newton.tol, so tightening tol tightens the answer. Thermal-driver
+    case: its reference is exact (a 1-D return map on the engine's own T)."""
+    monkeypatch.setenv("ANVIL_SOLVER", "amg")  # the AMG-preconditioned CG path, where the tolerance matters
+    errs = {}
+    for tol in (1e-6, 1e-11):
+        (tmp_path / str(tol)).mkdir()
+        p = quarter_bar(tmp_path / str(tol))
+        s = _uni_study("[0, 0, 0]", {"T0": "293.15 K", "q0": "1.2e9 W/m**3", "t1": "1 s"},
+                       time={"end": "2 s", "steps": 20}, eigen="al*(T - T0)*I")
+        s["constants"] = [{"name": "rc", "value": "4e6 J/(m**3*K)", "source": "test input"},
+                          {"name": "al", "value": "12e-6 1/K", "source": "test input"},
+                          {"name": "kc", "value": "16 W/(m*K)", "source": "test input"}]
+        s["quantities"].append({"name": "T", "kind": "field", "unit": "K", "region": "bar", "initial": "293.15 K"})
+        s["equations"].insert(0, {"id": "heat", "kind": "pde", "region": "bar",
+                                  "expr": "rc*dt(T) = div(kc*grad(T)) + q0*(t1 - t)/t1", "solve_for": "T"})
+        s["solver"]["newton"] = {"tol": tol, "max_iter": 50}
+        r, res = run(p, s)
+        Tinfo = next(i for i in r.last_run["pde"] if i["eq"].unknown == "T")
+        sig, ep, al = 0.0, 0.0, 0.0
+        ref = []
+        for U in Tinfo["sol"].U:
+            T = float(np.mean(U))
+            tr = E * (-12e-6 * (T - 293.15) - ep)
+            f = abs(tr) - (SY + H * al)
+            if f > 0:
+                dg = f / (E + H)
+                sig = tr - E * dg * math.copysign(1, tr)
+                ep += dg * math.copysign(1, tr)
+                al += dg
+            else:
+                sig = tr
+            ref.append(A * sig)
+        F = res["scalars"]["F"]["series"]["values"]
+        errs[tol] = max(abs(a - b) for a, b in zip(F, ref)) / max(abs(x) for x in ref)
+        assert "pyamg SA on the elastic operator" in json.dumps(res["resources"])
+    record("tangent_tol_tied", err_tol_1e6=errs[1e-6], err_tol_1e11=errs[1e-11])
+    # measured: 5.7e-9 at tol 1e-6 -> 1.1e-10 at tol 1e-11, which is the floor every solver path reaches
+    # (direct, elastic-LU-preconditioned CG): roundoff of the reaction force against the reference
+    assert errs[1e-11] < 0.1 * errs[1e-6] and errs[1e-11] < 1e-9

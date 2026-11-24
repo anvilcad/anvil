@@ -53,8 +53,14 @@ class KnownField:
     grad_syms: list  # [comp][j]
     active: np.ndarray | None = None  # bool per tet: where the field lives (zero elsewhere)
 
-    def at(self, k: int) -> np.ndarray:
-        return self.U[min(k, len(self.U) - 1)]
+    def at(self, k) -> np.ndarray:
+        """Values at step k; a fractional k (a cut-back plasticity increment between two grid times)
+        interpolates linearly between the neighbouring steps."""
+        if isinstance(k, (int, np.integer)) or float(k).is_integer():
+            return self.U[min(int(k), len(self.U) - 1)]
+        i = min(int(np.floor(k)), len(self.U) - 2)
+        a = float(k) - i
+        return (1.0 - a) * self.U[i] + a * self.U[i + 1]
 
 
 class Ctx:
@@ -1380,36 +1386,38 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
                        ).assemble(pb, s=_T(sig))
         return R, (sig, ep_n, al_n, dg, n, q)
 
+    # symmetric gradients of the 30 local P2-vector basis functions, once per path: (nel, 30, 3, 3, nq)
+    from scipy.sparse import coo_matrix
+
+    _G = np.stack([0.5 * (bf[0].grad + bf[0].grad.transpose(1, 0, 2, 3)) for bf in pb.basis])  # (30,3,3,nel,nq)
+    _G = np.ascontiguousarray(_G.transpose(3, 0, 1, 2, 4))  # (nel, 30, 3, 3, nq)
+    _tr = _G[:, :, 0, 0] + _G[:, :, 1, 1] + _G[:, :, 2, 2]  # (nel, 30, nq)
+    _edofs = pb.element_dofs.T  # (nel, 30)
+    _rows = np.repeat(_edofs, _edofs.shape[1], axis=1).ravel()
+    _cols = np.tile(_edofs, (1, _edofs.shape[1])).ravel()
+    _Gf = _G.reshape(nel, _G.shape[1], 9 * nq)
+
     def k_tan(prm, st):
-        """Consistent tangent v : C_ep : u, written in scalars so that skfem's per-pair form calls
-        (900 per P2 element) do no tensor building:
-            K tr(eu) tr(ev) + 2 mu theta (eu:ev - tr(eu) tr(ev)/3) - 2 mu thetabar (n:eu)(n:ev)
-        (the same tangent as plasticity.tangent_apply, which is checked against finite differences)."""
+        """Consistent tangent v : C_ep : u, assembled with batched matrix products per element:
+            K_e = sum_q dx [a1 tr x tr + a2 (e:e - tr x tr/3) - a3 (n:e) x (n:e)]
+        (the same tangent as plasticity.tangent_apply, checked against finite differences; skfem's
+        per-pair form calls, 900 per P2 element, cost 0.86 s per assembly on the rocket wall)."""
         lam_, mu_, sy_, H_, _ = prm
         dg, n, q = st[3], st[4], st[5]
         K = lam_ + 2.0 * mu_ / 3.0
         qs = np.where(q > 0, q, 1.0)
         theta = np.where(dg > 0, 1.0 - 3.0 * mu_ * dg / qs, 1.0)
         thetabar = np.where(dg > 0, 1.0 / (1.0 + H_ / (3.0 * mu_)) - (1.0 - theta), 0.0)
-        a1, a2, a3 = K, 2.0 * mu_ * theta, 2.0 * mu_ * thetabar
-        plastic = bool(np.any(dg > 0))
-        nT = _T(n)  # (3, 3, nel, nq)
-
-        @BilinearForm
-        def kt(u, v, w):
-            gu, gv = u.grad, v.grad
-            eu = 0.5 * (gu + gu.transpose(1, 0, 2, 3))
-            ev = 0.5 * (gv + gv.transpose(1, 0, 2, 3))
-            tu = eu[0, 0] + eu[1, 1] + eu[2, 2]
-            tv = ev[0, 0] + ev[1, 1] + ev[2, 2]
-            ee = (eu * ev).sum(axis=(0, 1))
-            out = w["a1"] * tu * tv + w["a2"] * (ee - tu * tv / 3.0)
-            if plastic:
-                nn = w["n"]
-                out = out - w["a3"] * (nn * eu).sum(axis=(0, 1)) * (nn * ev).sum(axis=(0, 1))
-            return out
-        return kt.assemble(pb, a1=np.broadcast_to(a1, (nel, nq)).copy(), a2=np.broadcast_to(a2, (nel, nq)).copy(),
-                           a3=np.broadcast_to(a3, (nel, nq)).copy(), n=nT)
+        w1 = np.broadcast_to((K - 2.0 * mu_ * theta / 3.0) * wq, (nel, nq))
+        w2 = np.broadcast_to(2.0 * mu_ * theta * wq, (nel, nq))
+        w2f = np.repeat(w2[:, None, :], 9, axis=1).reshape(nel, 1, 9 * nq)
+        Ke = np.matmul(_Gf * w2f, _Gf.transpose(0, 2, 1))
+        Ke += np.matmul(_tr * w1[:, None, :], _tr.transpose(0, 2, 1))
+        if np.any(dg > 0):
+            ne = np.einsum("eqab,ejabq->ejq", n, _G)  # (nel, 30, nq)
+            w3 = 2.0 * mu_ * thetabar * wq
+            Ke -= np.matmul(ne * w3[:, None, :], ne.transpose(0, 2, 1))
+        return coo_matrix((Ke.ravel(), (_rows, _cols)), shape=(N, N)).tocsr()
 
     # K_el changes only when E or nu read a field or t; otherwise assemble it once (it was rebuilt on
     # every Newton call and every increment's stiffness check: 216 s for a 2078-dof bar)
@@ -1446,7 +1454,7 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
     times, Us, outs = [], [], {"plastic_strain": [], "von_mises": []}
     residuals = []  # converged total residual per recorded state: reactions for flux()
     report = {"increments": 0, "newton_iterations": [], "cutbacks": 0, "plastic_volume_fraction": [],
-              "path": "driver" if drivers else "ramp"}
+              "path": "driver" if drivers else "ramp", "cutback_steps": []}
     c = None
     tol = P.newton_tol
     state_prev = (0.0, 0, 0.0)  # (t, tindex, load factor) of the last converged state
@@ -1455,7 +1463,12 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
         nonlocal c
         prm = params(t, k, lam_f)  # also sets ctx.tindex for the generic stiffness/load below
         Kel = k_el(prm, (k, t))
-        Kg = asm.stiffness(t)
+        if getattr(asm, "K_reads_fields", True) or asm.time_dep or "Kg" not in kel_cache:
+            Kg = asm.stiffness(t)
+            if not getattr(asm, "K_reads_fields", True) and not asm.time_dep:
+                kel_cache["Kg"] = Kg
+        else:
+            Kg = kel_cache["Kg"]
         if c is None:
             # the generic operator holds the elastic stress term as c*K_el (c = +-1 by how the equation
             # was written); the swap is R_gen + c*(f_int - K_el U)
@@ -1484,14 +1497,33 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
             dU[D] = xD - U[D]
             rhs = -R[I] - J[I][:, D] @ dU[D]
             try:
-                dU[I] = _solve(J[I][:, I].tocsr(), rhs, asm, I)
+                # inexact Newton (Eisenstat-Walker style forcing): the linear solve only has to beat a
+                # tenth of Newton's own relative residual; 1e-10 on every iteration cost ~400 PCG
+                # iterations per solve on the rocket wall
+                # tied to the requested tol (contract r48): a tighter newton.tol tightens the solves
+                eta = min(1e-3, max(0.01 * tol, 0.1 * hist[-1])) if it > 0 else 1e-3
+                dU[I] = lin_solve(J, rhs, I, Kg, eta)
             except StudyError:
                 raise
             except Exception:
                 return U, st, hist, False
             if not np.all(np.isfinite(dU)):
                 return U, st, hist, False
-            U = U + dU
+            # backtracking on ||R_free||: near melting the yield is a few MPa and the tangent nearly
+            # singular; full steps overshoot (the rocket wall's first post-burn step wandered at ~1 and
+            # ended in NaN). The prescribed part of dU (Dirichlet increment) is always taken whole.
+            alpha, Ut = 1.0, None
+            for _ in range(8):
+                Ut = U + dU if alpha == 1.0 else U + np.where(np.isin(np.arange(N), D), dU, alpha * dU)
+                Ft, _st = f_int(Ut, prm, ep_, al_)
+                Rt = Kg @ Ut + L + c * (Ft - Kel @ Ut)
+                rt = float(np.linalg.norm(Rt[I]))
+                if np.isfinite(rt) and rt <= (1 - 1e-4 * alpha) * rn:
+                    break
+                alpha *= 0.5
+            if it == 0:
+                Ut = U + dU  # first correction: rn is the old equilibrium's residual (~0), always take it
+            U = Ut
             # divergence guard on this increment's corrections only: hist[0] is the residual of the
             # previous equilibrium (the new load enters through the correction), converged to tol, so
             # comparing against it called any ordinary first-yield iterate "diverging" (anvil-ba's
@@ -1500,6 +1532,63 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
             if len(post) > 3 and post[-1] > 1e3 * min(post):
                 return U, st, hist, False
         return U, st, hist, False
+
+    lin = {"pre": None, "I": None, "mode": None, "iters": []}
+
+    def lin_solve(J, rhs, I, Kg, rtol=1e-10):
+        """Tangent solves. Small systems: the usual direct path. Large ones: CG preconditioned by an AMG
+        hierarchy built ONCE on the elastic operator (constant along the path, well conditioned). A
+        fresh AMG on every plastic tangent cost seconds per Newton iteration and stalled near
+        melting, where the tangent loses almost all stiffness in the plastic directions (CG at 3e-2
+        after 500 iterations). If PCG stalls: direct, if it fits the whole budget."""
+        from scipy.sparse.linalg import cg
+        from . import solver as LS_
+
+        import os as _os
+
+        A = J[I][:, I].tocsr()
+        n, nnz = A.shape[0], A.nnz
+        forced = _os.environ.get("ANVIL_SOLVER", "").lower()  # direct | amg: test knob, as in solver.Factor
+        if lin["mode"] is None:
+            avail_ = LS_.budget() - LS_.used()
+            lin["mode"] = ("pcg" if forced == "amg" else "direct" if forced == "direct" else
+                           "direct" if LS_.est_direct(n, nnz) <= min(avail_, LS_.direct_max()) else "pcg")
+        if lin["mode"] == "direct":
+            return _solve(A, rhs, asm, I)
+        if lin["pre"] is None or lin["I"] is None or len(lin["I"]) != len(I) or np.any(lin["I"] != I):
+            K0 = Kg[I][:, I].tocsr()
+            avail0 = LS_.budget() - LS_.used()
+            if forced != "amg" and LS_.est_direct(n, nnz) <= avail0:
+                # the elastic operator factorised once: CG on the tangent then needs a few iterations
+                # while plasticity is a modest perturbation (smoothed aggregation on P2 elasticity needed
+                # ~400 per solve on the rocket wall)
+                from scipy.sparse.linalg import LinearOperator, splu
+
+                lu0 = splu(K0.tocsc())
+                lin["pre"] = LinearOperator(K0.shape, matvec=lu0.solve, dtype=float)
+                asm.slog.method = "elastic LU (factorised once) preconditioning CG on the plastic tangent"
+            else:
+                import pyamg
+
+                B = _near_null(asm, I)
+                lin["pre"] = pyamg.smoothed_aggregation_solver(K0, B=B, symmetry="symmetric").aspreconditioner()
+                asm.slog.method = "pyamg SA on the elastic operator, preconditioning CG on the plastic tangent"
+            lin["I"] = I.copy()
+        x, info = cg(A, rhs, rtol=rtol, maxiter=1000, M=lin["pre"])
+        rel = float(np.linalg.norm(A @ x - rhs)) / max(float(np.linalg.norm(rhs)), 1e-300)
+        if info == 0 or rel < max(1e-8, 10 * rtol):
+            return x
+        avail_ = LS_.budget() - LS_.used()
+        ed = LS_.est_direct(n, nnz)
+        if ed <= avail_:
+            from scipy.sparse.linalg import splu
+
+            asm.slog.method += "; direct fallback where PCG stalled"
+            return splu(A.tocsc()).solve(rhs)
+        raise StudyError(f"plasticity: the tangent solve did not converge (PCG relative residual {rel:.2e}; a "
+                         f"direct solve needs about {ed / 2**30:.2f} GiB, {avail_ / 2**30:.2f} GiB left). The "
+                         f"plastic zone has lost nearly all stiffness: check the yield table near this "
+                         f"temperature, or use a coarser mesh_size", "solver")
 
     def rayleigh(U_a, U_b, prm, st):
         d = U_b - U_a
@@ -1511,10 +1600,14 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
         t0, k0, f0 = state_prev
         sub = [(t, k, lam_f)]
         halvings = 0
+        smallest = None
         while sub:
             tt, kt_, ff = sub[0]
             Un, st, hist, ok = newton(U, tt, kt_, ff, ep, al)
             if ok:
+                if halvings:
+                    size = (tt - t0) if drivers else (ff - f0)
+                    smallest = size if smallest is None else min(smallest, size)
                 # the stiffness ratio is only needed to tell collapse from other failures: keep what it
                 # needs and compute it on the failure path
                 last_inc = (U, Un, (tt, kt_, ff), st) if report["increments"] else None
@@ -1526,8 +1619,9 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
                 sub.pop(0)
                 report["_last_inc"] = last_inc
                 continue
-            if halvings >= 5 or drivers:
-                # a driver step cannot be split (its known field exists only at grid times)
+            if halvings >= 5:
+                # a time-grid step is cut back too: the driving field is interpolated linearly between
+                # its grid times (the rocket wall's first post-burn step needed this)
                 pvf = pvf_of(al)
                 li = report.get("_last_inc")
                 rat = rayleigh(li[0], li[1], params(*li[2]), li[3]) if li is not None else 1.0
@@ -1540,9 +1634,15 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
                                  f" after {halvings} cutbacks; relative residual history {[float('%.3g' % h) for h in hist]}", "solver")
             halvings += 1
             report["cutbacks"] += 1
-            mid = 0.5 * (f0 + ff)
-            sub.insert(0, (tt, kt_, mid))
-        # converged at this path point: record
+            if drivers:
+                sub.insert(0, (0.5 * (t0 + tt), 0.5 * (k0 + kt_), ff))
+            else:
+                sub.insert(0, (tt, kt_, 0.5 * (f0 + ff)))
+        # converged at this path point: record (and where the solver had to subdivide, r48)
+        if halvings:
+            report["cutback_steps"].append({"step": len(times), ("time" if drivers else "load_factor"):
+                                            float(t if drivers else lam_f), "halvings": halvings,
+                                            ("smallest_substep_s" if drivers else "smallest_substep"): float(smallest)})
         times.append(t if drivers else lam_f)
         Us.append(U.copy())
         residuals.append(st[6])
@@ -1553,6 +1653,9 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
         prog(0.1 + 0.8 * (kk + 1) / total, f"plasticity {'step' if drivers else 'increment'} {kk + 1}/{total}: "
                                            f"{report['newton_iterations'][-1]} Newton iterations")
     report.pop("_last_inc", None)
+    if report["cutback_steps"] and drivers:
+        report["note"] = ("driving field linearly interpolated within cut steps (an approximation; the "
+                          "steps are listed in cutback_steps)")
     report["sign"] = c
     S = Solution(asm, times, Us)
     S.residuals = residuals

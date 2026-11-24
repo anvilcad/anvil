@@ -726,10 +726,18 @@ class StudyRun:
         step; scalar x: its values; anything else is reported as not checked."""
         out = []
         syms = self.__dict__.get("_table_syms", {})
+        raw = getattr(self, "_table_raw", {})
+        seen = set()
         for (nx, ny), site in getattr(self, "_interp_sites", {}).items():
             tx = syms.get(nx)
             if tx is None:
                 continue
+            # one call site is parsed several times (validate, compile, the block's own checks), each
+            # parse naming its tables afresh: report it once
+            key = (site["where"], str(site["x"]), raw.get(nx, {}).get("raw"), raw.get(ny, {}).get("raw"))
+            if key in seen:
+                continue
+            seen.add(key)
             x = site["x"]
             name = {"name": "interp_range", "where": site["where"]}
             vals = None
@@ -816,7 +824,14 @@ class StudyRun:
                 continue
             try:
                 pk = self._parse(str(blk[k]), f"{where}.plasticity.{k}")
-                d = check(pk.lhs, st, f"{where}.plasticity.{k}")
+                # every parse gives interp() tables fresh placeholder names: resolve this parse's
+                stk = dict(st)
+                for n in pk.names:
+                    if n.startswith("__tab_") and n not in stk:
+                        ts = self._table_sym(n, f"{where}.plasticity.{k}")
+                        if ts is not None:
+                            stk[n] = ts
+                d = check(pk.lhs, stk, f"{where}.plasticity.{k}")
                 if d.shape != shape:
                     raise StudyError(f"{k} must be {'a 3x3 tensor' if shape else 'a scalar'}, got shape {d.shape}")
                 if d.d != Q_(1, unit).dimensionality:
@@ -1547,7 +1562,12 @@ class StudyRun:
             if s.role == "scalar":
                 v = known.get(n)
                 if isinstance(v, np.ndarray):
-                    raise NotSupported(f"a time-varying scalar ({n!r}) feeding a PDE")
+                    # refused only where it is read: an equation's symbol table holds every study symbol,
+                    # and a series computed earlier but unused (T_hot next to a stress equation) is harmless
+                    sy = Sym(n, s.role, s.unit, s.shape, None, s.source, s.region)
+                    sy.series = True
+                    out[n] = sy
+                    continue
                 out[n] = Sym(n, s.role, s.unit, s.shape, v, s.source, s.region)
             else:
                 out[n] = s

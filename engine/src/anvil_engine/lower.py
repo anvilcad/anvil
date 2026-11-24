@@ -261,6 +261,8 @@ class Lowerer:
                 a = np.empty((len(vs),), dtype=object)
                 a[:] = vs
                 return LF.known(a)
+            if getattr(s, "series", False):
+                raise NotSupported(f"a time-varying scalar ({n!r}) feeding a PDE")
             if s.value is None:
                 return LF.known(_arr(sp.Symbol(n)))  # placeholder during validate
             v = s.value

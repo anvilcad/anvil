@@ -172,7 +172,14 @@ class SolveCtx(GeometryCtx):
             verts = np.unique(mesh.facets[:, fac])
         from .fem import vertex_values
 
-        vals = vertex_values(S.asm, S.U[-1], verts)
-        mag = vals[:, 0] if vals.shape[1] == 1 else np.linalg.norm(vals, axis=1)
-        v = {"max": mag.max(), "min": mag.min(), "mean_v": mag.mean()}[fn]
+        # max/min over space AND every saved step: a transient's limit is about its worst moment (the
+        # rocket wall's no_melt "passed" at 293 K after cool-down, having reached 1298 K in the burn);
+        # mean_v stays the final state
+        steps = S.U if fn in ("max", "min") else [S.U[-1]]
+        mags = []
+        for U in steps:
+            vals = vertex_values(S.asm, U, verts)
+            mags.append(vals[:, 0] if vals.shape[1] == 1 else np.linalg.norm(vals, axis=1))
+        allm = np.concatenate(mags)
+        v = {"max": allm.max(), "min": allm.min(), "mean_v": mags[-1].mean()}[fn]
         return float(v), self.solved.base[a].unit or ""
