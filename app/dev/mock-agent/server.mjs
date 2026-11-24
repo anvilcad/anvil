@@ -71,6 +71,7 @@ wss.on('connection', (ws) => {
     }
     await new Promise((r) => setTimeout(r, 400));
     const lines = [`**This is the mock agent service** (app/dev/mock-agent): no model ran, so there is no answer to "${question}". It reports what it received.`, ''];
+    lines.push(`- where (contract section 41): ${req.params?.where ? JSON.stringify(req.params.where) : 'not sent'}`);
     if (edit) lines.push(`- tried one edit: ${edit}`);
     if (err) lines.push(`- annotations.list failed: ${err}`);
     else {

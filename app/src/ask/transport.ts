@@ -4,6 +4,7 @@
 // box says so instead of pretending.
 import { EngineClient } from '../rpc/client';
 import type { Gap, Advice } from '../lib/workshop';
+import { whereNow } from './where';
 
 export type Proposal =
   | { id: string; title: string; why?: string; kind: 'calls'; calls: { method: string; params: unknown }[]; sources?: string[] }
@@ -47,10 +48,10 @@ export async function agentCall<T = any>(method: string, params: unknown): Promi
 }
 
 /** `snapshot: true` asks the agent to look at the marked-up viewport the UI just stored with annotations.set (contract 23.3). */
-export function ask(question: string, onEvent: (e: AskEvent) => void, opts: { snapshot?: boolean } = {}) { return run('agent.ask', question, onEvent, opts.snapshot ? { question, snapshot: true } : undefined); }
+export function ask(question: string, onEvent: (e: AskEvent) => void, opts: { snapshot?: boolean } = {}) { return run('agent.ask', question, onEvent, { question, ...(opts.snapshot ? { snapshot: true } : {}), where: whereNow() }); }
 export function research(question: string, onEvent: (e: AskEvent) => void) { return run('agent.research', question, onEvent); }
 /** Tool-gap advisor (section 37): options to buy, borrow or build what the workshop lacks. */
-export function advise(need: string, onEvent: (e: AskEvent) => void, context?: string) { return run('agent.advise', need, onEvent, { need, ...(context ? { context } : {}) }); }
+export function advise(need: string, onEvent: (e: AskEvent) => void, context?: string) { return run('agent.advise', need, onEvent, { need, ...(context ? { context } : {}), where: whereNow() }); }
 export function sweep(study: string, params: string[], onEvent: (e: AskEvent) => void, outputs?: string[]) { return run('agent.sweep', study, onEvent, { study, params, ...(outputs ? { outputs } : {}) }); }
 
 async function run(method: 'agent.ask' | 'agent.research' | 'agent.sweep' | 'agent.advise', question: string, onEvent: (e: AskEvent) => void, body?: Record<string, unknown>): Promise<{ cancel: () => void }> {
