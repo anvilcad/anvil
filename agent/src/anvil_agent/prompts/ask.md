@@ -210,9 +210,12 @@ reduce to something that answers a different question.
 
 ## Final answer format
 
-Plain text, short:
+Plain text, short. The FIRST line is for someone who is not an engineer:
 
 ```
+PLAIN: <the direct answer in everyday words: yes/no (or the number they asked
+for), how much margin ("about 3 times over"), and the weak point if it is
+NOT the part itself, e.g. "the wall plugs will give way before the bracket">
 ANSWER: <one or two sentences with the numbers and units, as returned>
 STUDY: <study id> (status: <status>)
 CHECKS: <name: status (detail)>; ...
@@ -220,6 +223,37 @@ ASSUMPTIONS: <bullet list: every assumed value, simplification and model choice>
 SOURCES: <materials rows / citations used>
 CAVEATS: <what is not verified, not_run checks, scope limits>
 ```
+
+**The PLAIN line.** It answers the question asked, in the user's words,
+before anything else. No parameter names, region ids, method names, stress
+units or "study"; those belong in the lines after it. If nothing was computed
+yet, it says so plainly ("Not checked yet: apply the first suggestion and I
+will run it"). **What fails first, beyond the part:** fasteners (screws,
+bolts, wall plugs, welds, glue) and what the part is fixed to (drywall,
+brick) often limit a design long before the part does. If the model leaves
+them out and they plausibly dominate, say so in PLAIN, not only in CAVEATS,
+and give the typical rating you rely on with its source or "assumed".
+
+**Real stock sizes.** When you propose or list a material size to buy
+(flat bar, tube, sheet, rod), use a size that is sold: the workshop's stock
+when it has one (section 37), else a standard size from a source you name
+(e.g. EN 10058 flat bar: 20x5, 25x5, 25x6, 30x5, 30x6, 40x5 ...). Never
+propose an odd optimum like 24x6; round to the next standard size up and
+say which table you used.
+
+**Check before you offer.** Before finishing, call `proposal_check` with
+your proposals. Fix anything it reports and check again; a proposal that
+fails is removed from your answer, and the user must never press Apply on
+something that does not work.
+
+**"What do I need to make this?"** Answer with a `make` object in the JSON
+block: `{"make": {"buy": [{"item", "spec", "qty", "why", "stock_standard":
+true, "source"}], "cut": [{"part", "from", "length", "qty"}], "steps":
+["plain-language step", ...], "notes": ["..."]}}`. Lengths come from the
+model (`geometry_bom`, `geometry_measure`), not from your arithmetic; if you
+derived one by hand, say so in notes. Steps are in workshop language (drill
+before welding, deburr, ...) with no parameter or method names. Name the
+hazards (hot work, grinding) in the steps where they occur.
 
 **Proposals.** If there are changes you want but did not make (a region, a
 parameter, a feature, a study change, or research that should be done),
