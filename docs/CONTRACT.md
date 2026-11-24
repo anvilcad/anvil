@@ -2173,6 +2173,19 @@ says what it changes:
   `exchange_convergence` run only at the boundary points and the axis ends, to
   bound the cost. The table says which points were convergence-checked.
 
+**As built (r74a)**
+- `sweep.result` points: `{index, values: [{value, unit, text}], conditions, status, trusted, metrics, requirements, checks_failed, convergence: checked | inherited | unverified | not_requested, inherits_from?: [indices], convergence_checks: {name: status}}`. Axes carry `values` in the same `{value, unit, text}` shape.
+- The convergence rule is section 56's, applied:
+  - "checked": the axis extremes (the other axes at their middle value), and both points of every pair where a requirement flips (bisection points too);
+  - a failed check spreads to its axis neighbours, round after round, until they pass or the axis ends;
+  - "inherited": every other point, naming the nearest checked points on its axis lines;
+  - "unverified": one of those checked points failed;
+  - "not_requested": the study asks for no convergence check.
+- `sweep.rerun_point {sweep_id, index, realtime?}` runs a point again, recorded, with the point's study and conditions. It returns what `run.start` returns; then `run.play` it.
+- Condition parameters are declared in the study as
+  `"parameters": {"V_supply": {"value": "4.8 V", "condition": true, "range": ["4.8 V", "6 V"], "label": "Supply voltage", "source": ...}}`.
+  They are listed as `condition_parameters` in the `run.start` and `motion.study_validate` replies. An entry without `range` says so instead of the app guessing.
+
 ### 54.4 Ask (K)
 
 - **A yes/no question** ("Can this arm lift 200 g at full reach on 5 V?") is one
@@ -2459,3 +2472,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r74 (2026-11-24): section 55, live control during Play (CR-motion-3): study controls and board inputs (batched, serial), run.step, firmware outputs, line trace and watched globals, input timelines replayed by simulated time, the slow live mode.
 - v0 r75 (2026-11-24): section 52, anvil-lang steps 2a (system) and 2b (symbols for values) done; pin 1d8fd1f.
 - v0 r76 (2026-11-24): section 56, study.sweep / sweep_cancel / sweep_check with the shared convergence rule, the quoting rule for inherited points, and memory-based parallelism (CR-33).
+- v0 r74a (2026-11-24): section 54 as built: per-point convergence markers (section 56's words), values as {value, unit, text}, sweep.rerun_point, condition parameters with range and label.
