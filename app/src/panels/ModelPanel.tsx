@@ -10,6 +10,7 @@ import { materialLook, SWATCHES } from '../lib/colors';
 import { useWorkshop, toggleWorkshop, loadWorkshop } from '../state/workshop';
 import { workshopSummary } from '../lib/workshop';
 import { openExport } from '../state/exportOpen';
+import { LayersSection } from './Layers';
 
 const NO_ERRORS = {} as Record<string, { kind: string; message: string }>;
 const valueText = (v: Value) => (typeof v === 'string' ? v : `${v.value} ${v.unit === '1' ? '' : v.unit}`.trim());
@@ -50,6 +51,7 @@ export function ModelPanel() {
         <h2>Parameters</h2>
         <Params params={project.parameters} />
       </section>
+      <LayersSection />
       <section className="sheet-section sheet-grow">
         <div className="section-row">
           <h2>History</h2>

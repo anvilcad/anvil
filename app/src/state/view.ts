@@ -18,6 +18,8 @@ export interface ViewState {
   colorMode: 'material' | 'part';
   /** per-part colour overrides for the open project; kept in localStorage until the document can hold them */
   colors: Record<string, string>;
+  /** Krita-style layers (plan): show, lock, fade a whole source at once */
+  layers: { mechanical: { visible: boolean; locked: boolean; opacity: number }; markup: { visible: boolean } };
 }
 const PREFS = 'anvil.view.v1';
 function loadPrefs(): { colorMode?: 'material' | 'part'; colors?: Record<string, Record<string, string>> } {
@@ -26,7 +28,7 @@ function loadPrefs(): { colorMode?: 'material' | 'part'; colors?: Record<string,
 function savePrefs(patch: { colorMode?: 'material' | 'part'; colors?: Record<string, Record<string, string>> }) {
   try { globalThis.localStorage?.setItem(PREFS, JSON.stringify({ ...loadPrefs(), ...patch })); } catch { /* storage blocked: lasts this session */ }
 }
-export const useView = create<ViewState>(() => ({ parts: {}, xray: false, isolate: null, cut: null, colorMode: loadPrefs().colorMode ?? 'material', colors: {} }));
+export const useView = create<ViewState>(() => ({ parts: {}, xray: false, isolate: null, cut: null, colorMode: loadPrefs().colorMode ?? 'material', colors: {}, layers: { mechanical: { visible: true, locked: false, opacity: 1 }, markup: { visible: true } } }));
 
 function projectKey(): string {
   const s = useStore.getState();
@@ -65,7 +67,7 @@ export type Look = 'solid' | 'xray' | 'ghost' | 'hidden';
 /** What one part looks like now. Ghost = drawn faintly and not pickable. */
 export function lookOf(v: ViewState, part: string): Look {
   const m = v.parts[part] ?? 'shown';
-  if (m === 'hidden') return 'hidden';
+  if (m === 'hidden' || !v.layers.mechanical.visible) return 'hidden';
   if (v.isolate && v.isolate !== part) return 'ghost';
   if (m === 'xray' || v.xray) return 'xray';
   return 'solid';
@@ -139,3 +141,7 @@ export function usePartColor(part: string): string {
 useStore.subscribe((s, prev) => {
   if (s.projectPath !== prev.projectPath || s.project?.name !== prev.project?.name) loadProjectColors();
 });
+
+export function setLayer<K extends keyof ViewState['layers']>(k: K, patch: Partial<ViewState['layers'][K]>) {
+  useView.setState((v) => ({ layers: { ...v.layers, [k]: { ...v.layers[k], ...patch } } }));
+}

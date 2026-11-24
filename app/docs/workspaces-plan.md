@@ -6,8 +6,27 @@ an electronics view where you design the board, the program, run it, test
 it, drop/add a case for it, and add it to the global view. Something like
 layers in Krita. Modularity. And everything tieable together."
 
-Status: proposal for manager-18-c4 and anvil-circuits-13. Nothing here is
-built yet. Contract items are marked CR and go through the manager.
+Status: the shell is built (tabs, layers, link layers per contract section
+40, Electronics stages as placeholders). The stages fill in when the
+anvil-circuits service runs.
+
+## Decisions since the first draft (2026-11-24)
+
+- **Manager ruling, v1 scope:** schematic and PCB editing happens in KiCad
+  itself ("Open in KiCad"); the service watches the files. The Schematic and
+  Board stages are view, select and inspect. The one in-app editor is the
+  Run stage's wiring diagram (Wokwi diagram.json-like).
+- **anvil-circuits-13, rendering:** KiCad's SVG export has no element ids
+  (measured: 2.9 MB, 18k paths for one sheet), so each sheet or layer comes
+  as the KiCad-plotted SVG as a backdrop plus a JSON hit-map in mm
+  (symbols/footprints with pins and nets, wires/tracks, labels, ERC/DRC
+  markers). The app draws the SVG and picks from the hit-map.
+- **Run stage:** state is pushed as `sim.frame` diffs at up to 30 Hz (LED
+  brightness PWM-averaged, display framebuffers when changed, servo angles,
+  serial text); inputs via `sim.input`. Parts drawn with wokwi-elements (MIT).
+- **Links are contract section 40 (r53):** statuses `fresh | stale |
+  broken`, overrides per item, `link.*` methods. Only the service writes
+  owned items (`link.update`), and only when the user presses Update.
 
 ## The shell
 
@@ -55,8 +74,11 @@ groupings you show, hide, lock and fade, not a draw order.
 - A layer is a source: `Mechanical` (the parts made here), each `Board`
   (from Electronics), each `Case`, `Study overlay` (the active result), and
   `Markup`.
-- Per layer: eye (visible), lock (no picks or edits), opacity slider,
-  and a link badge: `linked`, `stale`, or `broken`.
+- Mechanical: eye, lock (no picks or edits, same look), opacity slider.
+  Result overlay and Markup: eye.
+- Each link (section 40) is its own layer: eye for its parts, a badge
+  `fresh | stale | broken` with the count of items you edited, and Update,
+  Open in Electronics, Detach, Delete.
 - Double-click a board layer and the app opens Electronics on that board.
 - The existing per-part History rows sit inside the Mechanical layer.
 
@@ -75,7 +97,7 @@ refreshed.
 Each row shows the status, the time it was last refreshed, and "Update",
 which runs the transfer and records it in both histories.
 
-## What the app needs from anvil-circuits (the CR draft lists the names)
+## What the app needs from anvil-circuits (first draft; superseded where the decisions above differ)
 
 - A JSON-RPC service like the engine: hello, project open/get, change
   notifications naming what changed.

@@ -20,6 +20,11 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
   // ghost: faint and not pickable; x-ray: translucent but still pickable
   const ghost = ghostProp || !!tess.consumed_by || sketchingNow || look === 'ghost';
   const xray = !ghost && look === 'xray';
+  // a locked Mechanical layer keeps its look but takes no picks or edits; fade is the layer's opacity
+  const layerLocked = useView((v) => v.layers.mechanical.locked);
+  const fade = useView((v) => v.layers.mechanical.opacity);
+  const inert = ghost || layerLocked;
+  const faded = !ghost && !xray && fade < 1;
   const geom = useMemo(() => {
     const g = partGeometry(tess);
     // Contract r8/r10: sketch profiles come after the solid's faces, so they form
@@ -90,7 +95,7 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
         geometry={geom}
         userData={{ markPart: part, tess, ghost }}
         onPointerMove={(e) => {
-          if (sketching || ghost) return;
+          if (sketching || inert) return;
           const f = faceOf(e);
           if (f === null) return; // clipped away: let whatever is behind take it
           e.stopPropagation();
@@ -99,7 +104,7 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
         }}
         onPointerOut={() => { if (useStore.getState().hover?.part === part) useStore.setState({ hover: null }); }}
         onClick={(e) => {
-          if (sketching || ghost || e.delta > 4) return;
+          if (sketching || inert || e.delta > 4) return;
           if (useStore.getState().hoverEdge) { e.stopPropagation(); return; }
           if (useStore.getState().pickCycle === 2) {
             // Tab chose the whole part
@@ -125,11 +130,11 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
         }}
       >
         <meshStandardMaterial
-          key={ghost ? 'ghost' : xray ? 'xray' : 'solid'} /* three does not recompile when `transparent` flips; a new material does */
+          key={ghost ? 'ghost' : xray ? 'xray' : faded ? 'faded' : 'solid'} /* three does not recompile when `transparent` flips; a new material does */
           attach="material-0"
           clippingPlanes={clip} clipShadows side={clip.length && !cutPlane ? THREE.DoubleSide : THREE.FrontSide}
           color={color} roughness={0.62} metalness={0.08}
-          transparent={ghost || xray} opacity={ghost ? 0.12 : xray ? 0.3 : 1} depthWrite={!ghost && !xray}
+          transparent={ghost || xray || faded} opacity={ghost ? 0.12 : xray ? 0.3 : faded ? fade : 1} depthWrite={!ghost && !xray && !faded}
           polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1}
         />
         <meshBasicMaterial attach="material-1" clippingPlanes={clip} color={palette.sketchFill} transparent opacity={ghost ? 0.05 : 0.28} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
@@ -137,7 +142,7 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
       <lineSegments geometry={edges}>
         <lineBasicMaterial color={palette.edge} transparent opacity={ghost ? 0.25 : 0.9} clippingPlanes={clip} />
       </lineSegments>
-      {cutPlane && !ghost && !xray && !previewMatrix && <SectionCap geometry={solidGeom} clip={clip} color={color} />}
+      {cutPlane && !ghost && !xray && !faded && !previewMatrix && <SectionCap geometry={solidGeom} clip={clip} color={color} />}
       {partMode && <FaceOverlay tess={tess} faces={[...new Set(tess.face_ids)]} color={palette.hover} opacity={0.22} />}
       {!partMode && hoverFace !== null && hoverFace !== selFace && !hoverEdgeHere && <FaceOverlay tess={tess} faces={[hoverFace]} color={palette.hover} opacity={0.35} />}
       {selFace !== null && <FaceOverlay tess={tess} faces={[selFace]} color={palette.accent} opacity={0.55} />}
@@ -145,8 +150,8 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
         const faces = h.faces.filter((f) => f.part === part).map((f) => f.face_index);
         return faces.length ? <FaceOverlay key={i} tess={tess} faces={faces} color={h.color} opacity={0.6} label={h.label} /> : null;
       })}
-      {selFace !== null && selection?.pick?.frame && !sketching && !ghost && <PushPull tess={tess} face={selFace} />}
-      {selFace !== null && selection?.pick && (selection.pick.sketch || /\.profile\[\d+\]$/.test(selection.pick.ref)) && !sketching && !ghost && <ProfileOps tess={tess} face={selFace} sketchId={selection.pick.feature} profileRef={selection.pick.ref} />}
+      {selFace !== null && selection?.pick?.frame && !sketching && !inert && <PushPull tess={tess} face={selFace} />}
+      {selFace !== null && selection?.pick && (selection.pick.sketch || /\.profile\[\d+\]$/.test(selection.pick.ref)) && !sketching && !inert && <ProfileOps tess={tess} face={selFace} sketchId={selection.pick.feature} profileRef={selection.pick.ref} />}
     </group>
   );
 }

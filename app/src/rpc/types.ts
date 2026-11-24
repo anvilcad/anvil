@@ -4,7 +4,16 @@ export type Value = string | { value: number; unit: string };
 
 export interface Shape { type: 'rect' | 'circle' | 'line' | 'polygon' | 'arc'; [k: string]: unknown }
 export interface Feature { op: string; id: string; [k: string]: unknown }
-export interface Part { id: string; material?: string; features: Feature[] }
+/** Contract section 40: an item a link owns; `override` means a user edit the next update leaves alone. */
+export interface Origin { link: string; ref: string; override?: boolean }
+export interface Part { id: string; material?: string; features: Feature[]; origin?: Origin }
+/** Contract section 40 (r53): parts and parameters generated from another service's document. */
+export interface Link {
+  id: string; service: string; kind: string;
+  source: { file: string; hash?: string; label?: string };
+  parts: string[]; parameters: string[]; basis?: Record<string, string>;
+  status: 'fresh' | 'stale' | 'broken'; status_detail?: string; updated?: string;
+}
 export interface Region { part: string; select: string }
 export interface Project {
   contract_version: number; name: string;
@@ -12,6 +21,7 @@ export interface Project {
   parts: Part[];
   regions: Record<string, Region>;
   studies: string[];
+  links?: Link[];
 }
 
 export interface FeatureError { kind: string; message: string }

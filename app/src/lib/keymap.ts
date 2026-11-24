@@ -38,6 +38,7 @@ export const ACTIONS: KeyAction[] = [
   { id: 'file.open', label: 'Open project', group: 'Project', keys: ['Ctrl+O'], when: 'any' },
   { id: 'file.save', label: 'Save', group: 'Project', keys: ['Ctrl+S'], when: 'any' },
   { id: 'file.saveAs', label: 'Save as', group: 'Project', keys: ['Ctrl+Shift+S'], when: 'any' },
+  { id: 'workspace.next', label: 'Next workspace (Model, Electronics)', group: 'Project', keys: ['Ctrl+Tab'], when: 'any' },
   { id: 'file.export', label: 'Export parts (STL, 3MF, STEP) and the bill of materials', group: 'Project', keys: ['Ctrl+E'], when: 'any' },
   { id: 'workshop.open', label: 'Workshop: your machines, stock, skills and safety rules', group: 'Project', keys: ['W'], when: 'model' },
   { id: 'help.keys', label: 'Show these shortcuts', group: 'Project', keys: ['?'], when: 'any' },
@@ -83,10 +84,11 @@ export function comboOf(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | '
   return [...mods, letter ? k.toUpperCase() : k].join('+');
 }
 
-export function contextApplies(when: KeyContext, ctx: 'model' | 'sketch') { return when === 'any' || when === ctx; }
+/** 'other': a workspace without model keys (Electronics); only 'any' actions apply there. */
+export function contextApplies(when: KeyContext, ctx: 'model' | 'sketch' | 'other') { return when === 'any' || when === ctx; }
 
 /** The action bound to this combo in this context, if any. */
-export function actionFor(combo: string, ctx: 'model' | 'sketch'): string | null {
+export function actionFor(combo: string, ctx: 'model' | 'sketch' | 'other'): string | null {
   for (const a of ACTIONS) if (contextApplies(a.when, ctx) && keysOf(a.id).includes(combo)) return a.id;
   return null;
 }

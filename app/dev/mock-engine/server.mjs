@@ -373,6 +373,37 @@ export function createEngine({ log = () => {} } = {}) {
     'ui.report': (p) => { uiState = p; return { ok: true }; },
     'ui.state': () => uiState,
   };
+  // contract section 40 (r53): links to external services. The mock keeps the records and statuses; its
+  // link.update only stamps origin on parts that already exist (it does not rebuild geometry).
+  const links = () => (project.links ??= []);
+  const linkById = (id) => { const l = links().find((x) => x.id === id); if (!l) throw new RpcError(`no link ${id}`, 'invalid'); return l; };
+  const linkChanged = (l) => { notify('link.changed', { id: l.id, status: l.status }); changed(l.parts.filter((pid) => project.parts.some((x) => x.id === pid)), 'link'); };
+  methods['link.list'] = () => ({ links: links() });
+  methods['link.get'] = ({ id }) => ({ link: linkById(id) });
+  methods['link.put'] = ({ link }) => {
+    if (!link?.id || !link.service || !link.source?.file) throw new RpcError('link needs id, service and source.file', 'invalid');
+    const l = { parts: [], parameters: [], status: 'fresh', ...link };
+    const i = links().findIndex((x) => x.id === l.id);
+    if (i >= 0) links()[i] = l; else links().push(l);
+    linkChanged(l); return { id: l.id };
+  };
+  methods['link.mark_stale'] = ({ id, source_hash, detail }) => {
+    const l = linkById(id); l.status = detail ? 'broken' : 'stale'; if (detail) l.status_detail = detail; else delete l.status_detail;
+    l.pending_hash = source_hash; linkChanged(l); return { ok: true };
+  };
+  methods['link.update'] = ({ id, source }) => {
+    const l = linkById(id);
+    for (const pid of l.parts) { const pt = project.parts.find((x) => x.id === pid); if (pt) pt.origin = { link: id, ref: pt.origin?.ref ?? pid, ...(pt.origin?.override ? { override: true } : {}) }; }
+    l.status = 'fresh'; delete l.status_detail; if (source?.hash) l.source.hash = source.hash; l.updated = new Date().toISOString();
+    linkChanged(l); return { revision: Date.now(), added: [], changed: [], removed: [], skipped_overrides: project.parts.filter((x) => x.origin?.link === id && x.origin.override).map((x) => `part:${x.id}`) };
+  };
+  methods['link.delete'] = ({ id, keep_items }) => {
+    const l = linkById(id);
+    project.links = links().filter((x) => x.id !== id);
+    if (!keep_items) project.parts = project.parts.filter((x) => !(x.origin?.link === id && !x.origin.override));
+    for (const x of project.parts) if (x.origin?.link === id) delete x.origin;
+    notify('link.changed', { id, status: 'deleted' }); changed(l.parts, 'link'); return { ok: true };
+  };
   // contract section 38 (r51): export and BOM facts. The mock writes a labelled placeholder file, not
   // real geometry, and measures from the tessellation's bounding box (volume = box volume, said so).
   const DENSITY = { 'aluminium-6061': 2700, 'al-6061-t6': 2700, 'brass-c360': 8500, 'steel-304': 8000, 'copper-c110': 8910 };

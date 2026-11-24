@@ -21,6 +21,9 @@ const WorkshopSheet = lazy(() => import('./panels/WorkshopSheet').then((m) => ({
 import { useWorkshop, toggleWorkshop } from './state/workshop';
 const ExportSheet = lazy(() => import('./panels/ExportSheet').then((m) => ({ default: m.ExportSheet })));
 import { useExportOpen, openExport } from './state/exportOpen';
+import { useWorkspace, nextWorkspace } from './state/workspace';
+import { WorkspaceTabs } from './panels/Workspaces';
+const ElectronicsWorkspace = lazy(() => import('./panels/ElectronicsWorkspace').then((m) => ({ default: m.ElectronicsWorkspace })));
 import { viewFrom, cyclePick, fmtMeasureQty, newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
 
 export function App() {
@@ -29,6 +32,8 @@ export function App() {
   const sheetOpen = useSheet((s) => s.open);
   const workshopOpen = useWorkshop((s) => s.open);
   const exportOpen = useExportOpen((s) => s.open);
+  const workspace = useWorkspace((s) => s.active);
+  const model = workspace === 'model';
   const status = useStore((s) => s.status);
   const client = useStore((s) => s.client);
   const sketch = useStore((s) => s.sketch);
@@ -39,27 +44,30 @@ export function App() {
   const drawer = useStore((s) => s.resultsDrawer && !!s.result);
   const askDrawer = useStore((s) => s.askDrawer && s.ask.length > 0);
   return (
-    <div className="app">
+    <div className={`app ws-${workspace}`}>
+      {/* the 3D view stays mounted in every workspace, so its camera and state survive a switch */}
       <Viewport />
-      <ToolStrip />
-      <CutBar />
-      <EmptyStart />
+      <WorkspaceTabs />
+      {model && <ToolStrip />}
+      {model && <CutBar />}
+      {model && <EmptyStart />}
       {sheetOpen && <Suspense fallback={null}><KeySheet /></Suspense>}
       {workshopOpen && <Suspense fallback={null}><WorkshopSheet /></Suspense>}
       {exportOpen && <Suspense fallback={null}><ExportSheet /></Suspense>}
-      <MarkupBar />
-      <Boundary name={askDrawer ? 'answer' : drawer ? 'result details' : 'model panel'}>{askDrawer ? <AskDrawer /> : drawer ? <ResultsDrawer /> : <ModelPanel />}</Boundary>
-      <Boundary name="results bar"><ResultsPanel /></Boundary>
+      {model && <MarkupBar />}
+      {!model && <Boundary name="electronics"><Suspense fallback={null}><ElectronicsWorkspace /></Suspense></Boundary>}
+      {(model || askDrawer) && <Boundary name={askDrawer ? 'answer' : drawer ? 'result details' : 'model panel'}>{askDrawer ? <AskDrawer /> : drawer ? <ResultsDrawer /> : <ModelPanel />}</Boundary>}
+      {model && <Boundary name="results bar"><ResultsPanel /></Boundary>}
       <AskBox />
-      <HistoryButtons />
+      {model && <HistoryButtons />}
       <div className={`conn conn-${status}`} title={client?.url}>
         <span className="conn-dot" />{status === 'open' ? 'Engine connected' : status === 'connecting' ? 'Connecting to engine…' : `Engine offline · retrying ${client?.url ?? ''}`}
       </div>
-      {!sketch && (tool === 'select' || tool === 'measure') && <PickHint />}
-      {!sketch && tool === 'measure' && <MeasureReadout />}
-      {!sketch && tool === 'move' && <div className="mode-pill">Moving {activePart ?? 'nothing'}<span>Drag an arrow to move, a ring to rotate. Shift: fine steps, Alt: no snapping. Double-click an arrow or ring to type a value.</span></div>}
-      {sketch && <div className="mode-pill">Sketching on {sketch.plane}<span>Enter to finish, Esc to cancel</span></div>}
-      {!sketch && tool !== 'move' && tool !== 'measure' && selection?.pick && (
+      {model && !sketch && (tool === 'select' || tool === 'measure') && <PickHint />}
+      {model && !sketch && tool === 'measure' && <MeasureReadout />}
+      {model && !sketch && tool === 'move' && <div className="mode-pill">Moving {activePart ?? 'nothing'}<span>Drag an arrow to move, a ring to rotate. Shift: fine steps, Alt: no snapping. Double-click an arrow or ring to type a value.</span></div>}
+      {model && sketch && <div className="mode-pill">Sketching on {sketch.plane}<span>Enter to finish, Esc to cancel</span></div>}
+      {model && !sketch && tool !== 'move' && tool !== 'measure' && selection?.pick && (
         <div className="pick-info">
           <span className="pick-ref">{selection.pick.ref}</span>
           <span>{selection.pick.surface}</span>
@@ -156,12 +164,13 @@ function useKeys() {
       'help.keys': () => toggleKeySheet(),
       'workshop.open': () => toggleWorkshop(),
       'file.export': () => openExport(),
+      'workspace.next': () => nextWorkspace(),
     };
     const h = (e: KeyboardEvent) => {
       if (e.defaultPrevented || keySheetCapturing()) return;
       const combo = comboOf(e);
       const s = useStore.getState();
-      const ctx = s.sketch ? 'sketch' : 'model';
+      const ctx = useWorkspace.getState().active !== 'model' ? 'other' : s.sketch ? 'sketch' : 'model';
       const tag = (e.target as HTMLElement)?.tagName;
       const typing = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
       const id = actionFor(combo, ctx);
