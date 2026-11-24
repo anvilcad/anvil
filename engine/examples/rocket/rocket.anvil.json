@@ -8,7 +8,9 @@
     "z_t": "45 mm",
     "eps_area": "8",
     "z_e": "105 mm",
-    "wall": "5 mm"
+    "wall": "5 mm",
+    "f_melt": "0",
+    "sy_scale": "1"
   },
   "parts": [
     {
@@ -88,7 +90,8 @@
   },
   "studies": [
     "studies/rocket-perf.json",
-    "studies/rocket-wall.json"
+    "studies/rocket-wall.json",
+    "studies/rocket-wall-plastic.json"
   ],
   "requirements": [
     {

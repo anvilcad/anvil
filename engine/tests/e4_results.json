@@ -17,6 +17,14 @@
     "semi_be_err40": 0.26234250653357094,
     "semi_be_ratio": 1.9890668901043629
   },
+  "export_bom": {
+    "mass_kg": 0.08000000000000002,
+    "min_wall": 10.0,
+    "obb": "[10.0, 10.0, 100.0]",
+    "step_bytes": 15329,
+    "stl_triangles": 12,
+    "threemf_bytes": 1155
+  },
   "interp_algebraic": {
     "clamp_detail": "x = x1 spans 2..2 K against the table 272.65..274.15 K; 100% of the evaluation points are outside (clamped to the end value)",
     "k": 20.0,
@@ -79,6 +87,15 @@
     "ep_mean": 0.002722772277227722,
     "rel_err": 1.497426961727236e-14
   },
+  "requirement_time_reductions": {
+    "Tm_final": 303.2063425104286,
+    "Tm_peak": 303.65183451074824,
+    "final_only": "pass: = 303.206 (SI) <= 303.42908851058843 K = 303.429 (SI); margin +0.0734%",
+    "limit": "303.42908851058843 K",
+    "max_t": "fail: 2908851058843 K = 303.429 (SI); margin -0.0734%; max_t(Tm) at t = 25 s",
+    "min_t": "pass: ) = 300 (SI) >= 299 K = 299 (SI); margin +0.334%; min_t(Tm) at t = 0 s",
+    "space_time": "fail: 908851058843 K = 303.429 (SI); margin -0.106%; max(T, bar) at t = 60 s"
+  },
   "segments_order": {
     "dt_first": 7.1465625,
     "dt_last": 14.293124999999975,
@@ -87,9 +104,14 @@
     "n_times": 26,
     "ratio": 4.072526297391185
   },
+  "switched_bc_balance": {
+    "balance": 2.1337089935764262e-13,
+    "interp_range": "pass",
+    "status": "pass"
+  },
   "tangent_tol_tied": {
-    "err_tol_1e11": 1.1438355101430483e-10,
-    "err_tol_1e6": 5.75677804148626e-09
+    "err_tol_1e11": 1.1438739136289722e-10,
+    "err_tol_1e6": 5.756311910118434e-09
   },
   "thick_cylinder_first_yield": {
     "p_limit_MPa": 200.09435564215732,

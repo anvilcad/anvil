@@ -188,10 +188,18 @@ def _split_top(text: str) -> list[str]:
     return [a.strip() for a in out]
 
 
+def _table_name(raw: str, role: str) -> str:
+    """Deterministic: the same table text gives the same name in every parse (validate, compile, BC
+    checks and plasticity blocks each re-parse; counter-based names made each re-parse's tables
+    unresolvable). Different texts give different names; equal texts mean equal values."""
+    import hashlib
+
+    return f"{TABLE_PREFIX}{role}{hashlib.sha1(raw.strip().encode()).hexdigest()[:12]}"
+
+
 def _replace_interp(text: str, tables: dict) -> str:
-    """interp(x, xs, ys) -> interp(x, __tab_N, __tab_M); the raw list texts (which may carry units,
-    "[300 K, 600 K]") or constant names are kept for the study to resolve (contract section 34).
-    Placeholder ids are global: a definition substituted into an equation must not collide."""
+    """interp(x, xs, ys) -> interp(x, __tab_<role><hash>, ...); the raw list texts (which may carry
+    units, "[300 K, 600 K]") or constant names are kept for the study to resolve (section 34)."""
     out, i = [], 0
     while True:
         m = re.search(r"\binterp\s*\(", text[i:])
@@ -209,7 +217,7 @@ def _replace_interp(text: str, tables: dict) -> str:
         args = _split_top(text[i + m.end():j - 1])
         if len(args) != 3:
             raise StudyError(f"interp takes (x, xs, ys), got {len(args)} arguments: {text[a:j]!r}")
-        nx, ny = f"{TABLE_PREFIX}{next(_table_ids)}", f"{TABLE_PREFIX}{next(_table_ids)}"
+        nx, ny = _table_name(args[1], "x"), _table_name(args[2], "y")
         tables[nx] = {"raw": args[1], "role": "x", "pair": ny}
         tables[ny] = {"raw": args[2], "role": "y", "pair": nx}
         out.append(text[i:a] + f"interp({_replace_interp(args[0], tables)}, {nx}, {ny})")

@@ -677,3 +677,153 @@ def test_iterative_tangent_tolerance_follows_newton_tol(tmp_path, monkeypatch):
     # measured: 5.7e-9 at tol 1e-6 -> 1.1e-10 at tol 1e-11, which is the floor every solver path reaches
     # (direct, elastic-LU-preconditioned CG): roundoff of the reaction force against the reference
     assert errs[1e-11] < 0.1 * errs[1e-6] and errs[1e-11] < 1e-9
+
+
+def test_requirement_reductions_over_time(tmp_path):
+    """Contract section 36. Heat then cool (a source on for 5 s, then off; insulated except a cooled end):
+    max(T) ranges over every step, so a limit between the peak and the final temperature FAILS (it passed
+    when only the final step was read); final(...) reads the last step; max_t/min_t range a scalar series;
+    the detail names the time of the extremum."""
+    from helpers import box_project
+    from anvil_engine.requirements import SolveCtx, evaluate
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path)
+    s = {"id": "hc", "parameters": {"T0": "300 K", "q0": "2e6 W/m**3", "t1": "5 s", "t_r": "1 ms"},
+         "constants": [{"name": "kc", "value": "16 W/(m*K)", "source": "t"},
+                       {"name": "rc", "value": "4e6 J/(m**3*K)", "source": "t"},
+                       {"name": "hh", "value": "500 W/(m**2*K)", "source": "t"}],
+         "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar", "initial": "300 K"},
+                        {"name": "Tm", "kind": "scalar", "unit": "K"}],
+         "equations": [{"id": "h", "kind": "pde", "region": "bar",
+                        "expr": "rc*dt(T) = div(kc*grad(T)) + q0*min(1, max(0, (t1 - t)/t_r + 1))"},
+                       {"id": "m", "kind": "algebraic", "expr": "Tm = mean(T, bar)"}],
+         "boundary_conditions": [{"equation": "h", "on": "bar.bottom", "type": "flux", "expr": "hh*(T0 - T)"}],
+         "time": {"end": "200 s", "steps": 40}, "solver": {"mesh_size": "5 mm"}}
+    r = StudyRun(p, s)
+    res = r.solve()
+    Tm = np.asarray(r.last_run["scalars"]["Tm"])
+    peak, last = float(Tm.max()), float(Tm[-1])
+    limit = f"{0.5 * (peak + last)} K"  # between the final and the peak mean temperature
+    ctx = SolveCtx(p, r, r.last_run)
+    got = {k: evaluate({"id": k, "expr": e}, ctx) for k, e in {
+        "space_time": f"max(T, bar) <= {limit}",
+        "final_only": f"final(Tm) <= {limit}",
+        "max_t": f"max_t(Tm) <= {limit}",
+        "min_t": "min_t(Tm) >= 299 K"}.items()}
+    record("requirement_time_reductions", Tm_peak=peak, Tm_final=last, limit=limit,
+           **{k: f"{v['status']}: {v['detail'][-70:]}" for k, v in got.items()})
+    assert got["space_time"]["status"] == "fail" and "at t = " in got["space_time"]["detail"]
+    assert got["final_only"]["status"] == "pass"
+    assert got["max_t"]["status"] == "fail" and "max_t(Tm) at t = " in got["max_t"]["detail"]
+    assert got["min_t"]["status"] == "pass"
+
+
+def test_switched_bc_balance_and_interp_schedule(tmp_path):
+    """anvil-ba's blind melt-check findings: (1) a schedule written as interp(t, ...) in a BC failed
+    validate (each parse named its tables afresh; names are now deterministic); (2) energy_balance read
+    74.6 % on a switched BC because it rebuilt storage with backward-Euler differences while the
+    stepper used BDF2 (default since r45); it now uses the scheme's own differences."""
+    from helpers import box_project
+    p = box_project(tmp_path)
+    s = {"id": "sw", "parameters": {"T_gas": "1000 K", "T_air": "300 K", "hh": "200 W/(m**2*K)"},
+         "constants": [{"name": "kc", "value": "16 W/(m*K)", "source": "t"},
+                       {"name": "rc", "value": "4e6 J/(m**3*K)", "source": "t"}],
+         "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar", "initial": "300 K"}],
+         "equations": [{"id": "h", "kind": "pde", "region": "bar", "expr": "rc*dt(T) = div(kc*grad(T))"}],
+         "boundary_conditions": [{"equation": "h", "on": "bar.bottom", "type": "flux",
+                                  "expr": "hh*(interp(t, [0 s, 10 s, 10.001 s, 100 s], "
+                                          "[T_gas, T_gas, T_air, T_air]) - T)"}],
+         "time": {"segments": [{"end": "10 s", "steps": 20}, {"end": "40 s", "steps": 30}]},
+         "solver": {"mesh_size": "5 mm"}, "checks": ["energy_balance"]}
+    r, res = run(p, s)
+    ch = {c["name"]: c for c in res["checks"]}
+    record("switched_bc_balance", balance=ch["energy_balance"]["value"], status=ch["energy_balance"]["status"],
+           interp_range=ch["interp_range"]["status"])
+    assert ch["energy_balance"]["status"] == "pass" and ch["energy_balance"]["value"] < 1e-8
+    assert ch["interp_range"]["status"] == "pass"  # t spans 0..40 s inside the 0..100 s table
+
+
+def test_workshop_profile_and_generated_requirements(tmp_path):
+    """Contract section 37 (engine part): profile store with validation and one-op patches, soft
+    workshop:<machine>:fits / :min_wall requirements for a project that names a workshop, promotion to
+    hard by a project requirement with the same id, and the purchased list."""
+    import asyncio
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path)  # 10 x 10 x 100 mm bar
+    eng = Engine(p)
+
+    class WS:
+        anvil_client = "ui"
+
+    def call(method, **params):
+        return asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
+
+    prof = {"currency": "EUR", "machines": [
+        {"id": "mk4", "kind": "printer_fdm", "envelope": ["250 mm", "210 mm", "220 mm"],
+         "params": {"min_wall": "12 mm"}},
+        {"id": "tiny", "kind": "cnc_mill", "envelope": ["50 mm", "50 mm", "50 mm"]}]}
+    assert call("workshop.put", profile=prof)["result"]["revision"] == 1
+    bad = call("workshop.put", profile={"machines": [{"id": "x", "kind": "toaster"}]})
+    assert "error" in bad and "kind must be one of" in bad["error"]["message"]
+    r = call("workshop.patch", op="replace", path="/machines/1/envelope/0", value="60 mm")
+    assert r["result"]["revision"] == 2
+    assert call("workshop.get")["result"]["profile"]["machines"][1]["envelope"][0] == "60 mm"
+    assert "error" in call("workshop.patch", op="replace", path="/machines/1/envelope/0", value="-1 mm")
+
+    st = {x["id"]: x for x in call("requirements.eval")["result"]["status"]}
+    assert not any(k.startswith("workshop:") for k in st)  # opt-in: the project names no workshop
+    p.doc["workshop"] = "default"
+    p._bump()
+    st = {x["id"]: x for x in call("requirements.eval")["result"]["status"]}
+    assert st["workshop:mk4:fits"]["status"] == "pass"           # 100 mm fits 250 mm
+    assert st["workshop:tiny:fits"]["status"] == "warn"          # 100 mm > 50 mm, soft by default
+    assert st["workshop:mk4:min_wall"]["status"] == "warn"       # 10 mm wall < 12 mm
+    p.doc["requirements"] = [{"id": "workshop:tiny:fits", "hard": True}]
+    p._bump()
+    st = {x["id"]: x for x in call("requirements.eval")["result"]["status"]}
+    assert st["workshop:tiny:fits"]["status"] == "fail" and st["workshop:tiny:fits"]["hard"]
+
+    assert call("purchased.set", items=[{"name": "608 bearing", "spec": "8x22x7 mm", "qty": 2}])["result"]
+    assert call("purchased.get")["result"]["purchased"][0]["qty"] == 2
+    assert "error" in call("purchased.set", items=[{"spec": "no name"}])
+
+
+def test_export_stl_step_3mf_and_bom(tmp_path):
+    """Contract section 38: STL (binary, mm, tolerance in the header), STEP (exact B-rep: re-imported
+    volume matches), 3MF (mm, object per part, settings in metadata), never overwriting; BOM facts."""
+    import base64
+    import zipfile as zf
+    import io as _io
+    import struct as _st
+    from helpers import box_project
+    from anvil_engine import export as X
+    p = box_project(tmp_path)  # 10 x 10 x 100 mm steel bar
+    p.path = tmp_path / "bar.anvil.json"
+    r = X.export(p, {"part": "bar"}, "stl")["files"][0]
+    data = open(r["path"], "rb").read()
+    n = _st.unpack("<I", data[80:84])[0]
+    assert n == r["triangles"] and len(data) == 84 + 50 * n and b"chordal tol 0.05 mm" in data[:80]
+    v = np.frombuffer(data[84:], dtype=[("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")])["v"].reshape(-1, 3)
+    ext = v.max(axis=0) - v.min(axis=0)
+    assert np.allclose(sorted(ext), [10, 10, 100], atol=1e-4)       # mm
+    r2 = X.export(p, {"part": "bar"}, "stl")["files"][0]
+    assert r2["path"] != r["path"] and r2["path"].endswith("bar-1.stl")  # never overwritten
+    st = X.export(p, "all", "step", inline=True)["files"][0]
+    f = tmp_path / "re.step"
+    f.write_bytes(base64.b64decode(st["data_b64"]))
+    from build123d import import_step
+    back = import_step(str(f))
+    assert abs(back.volume - 10 * 10 * 100) < 1e-6 * 1e4               # mm^3: exact B-rep, read back in mm
+    m = X.export(p, "all", "3mf", inline=True)["files"][0]
+    with zf.ZipFile(_io.BytesIO(base64.b64decode(m["data_b64"]))) as z:
+        model = z.read("3D/3dmodel.model").decode()
+    assert 'unit="millimeter"' in model and 'name="bar"' in model and "anvil:tessellation" in model
+    bom = X.bom(p)
+    b0 = bom["parts"][0]
+    record("export_bom", stl_triangles=n, step_bytes=st["bytes"], threemf_bytes=m["bytes"],
+           mass_kg=b0["mass_kg"], obb=json.dumps(b0["oriented_bbox_mm"]), min_wall=b0["min_wall_estimate_mm"])
+    assert abs(b0["volume_m3"] - 1e-5) < 1e-12 and b0["mass_kg"] > 0.07   # steel, ~79 g
+    assert b0["oriented_bbox_mm"] == pytest.approx([10, 10, 100], abs=1e-3)
+    assert abs(b0["min_wall_estimate_mm"] - 10) < 0.05
+    assert any(ft["capability"] == "milling_2_5d" for ft in b0["features"])

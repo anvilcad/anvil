@@ -1173,3 +1173,80 @@ def measure_pair(ea, eb) -> dict:
         ang = math.degrees(math.acos(abs(c)))  # unsigned, 0..90 deg
         out["angle"] = f"{ang:.6g} deg"
     return out
+
+
+def obb_dims(built: Built) -> list[float]:
+    """Edge lengths (m) of the part's oriented bounding box (OCP Bnd_OBB): the stock size."""
+    from OCP.Bnd import Bnd_OBB
+    from OCP.BRepBndLib import BRepBndLib
+
+    box = Bnd_OBB()
+    BRepBndLib.AddOBB_s(built.shape.wrapped, box, True, True, False)
+    return [2.0 * box.XHSize(), 2.0 * box.YHSize(), 2.0 * box.ZHSize()]
+
+
+def min_wall_estimate(built: Built, n: int = 3000) -> dict:
+    """Approximate minimum wall thickness (contract section 38): rays cast inward along the normals
+    from up to n area-weighted points on the tessellated surface, nearest opposite hit. A feature
+    thinner than the sampling spacing (sqrt(area / n), returned) that falls between samples can be
+    missed; it is an estimate, not a measurement."""
+    import numpy as np
+
+    shp = built.shape
+    if shp is None:
+        return {"min_wall": None, "spacing": None, "samples": 0}
+    bb = shp.bounding_box()
+    defl = max((bb.max - bb.min).length / 200.0, 1e-6)
+    P, T = [], []
+    for f in shp.faces():
+        vs, ts = triangulate(f, defl)
+        if not ts:
+            continue
+        o = len(P)
+        P.extend((v.X, v.Y, v.Z) for v in vs)
+        T.extend((a + o, b + o, c + o) for a, b, c in ts)
+    if not T:
+        return {"min_wall": None, "spacing": None, "samples": 0}
+    P = np.asarray(P, dtype=float)
+    T = np.asarray(T, dtype=np.int64)
+    A, B, C = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    cr = np.cross(B - A, C - A)
+    area2 = np.linalg.norm(cr, axis=1)
+    keep = area2 > 0
+    A, B, C, cr, area2 = A[keep], B[keep], C[keep], cr[keep], area2[keep]
+    nrm = cr / area2[:, None]
+    area = 0.5 * area2
+    rng = np.random.default_rng(0)
+    k = n
+    # n points, area-weighted, uniformly inside their triangles (a box tessellates to 12 triangles:
+    # sampling whole triangles gave an 18.7 mm spacing on a 10 mm bar)
+    pick = rng.choice(len(area), size=k, replace=True, p=area / area.sum())
+    r1, r2 = rng.random(k), rng.random(k)
+    flip = r1 + r2 > 1
+    r1, r2 = np.where(flip, 1 - r1, r1), np.where(flip, 1 - r2, r2)
+    eps = 1e-6 * (bb.max - bb.min).length
+    O = A[pick] + r1[:, None] * (B[pick] - A[pick]) + r2[:, None] * (C[pick] - A[pick]) - eps * nrm[pick]
+    D = -nrm[pick]
+    e1, e2 = B - A, C - A
+    best = np.full(len(pick), np.inf)
+    for s in range(0, len(pick), 128):
+        o, d = O[s:s + 128, None, :], D[s:s + 128, None, :]
+        pv = np.cross(d, e2[None])
+        det = np.einsum("rtk,tk->rt", pv, e1)
+        ok = np.abs(det) > 1e-18
+        inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+        tv = o - A[None]
+        u = np.einsum("rtk,rtk->rt", tv, pv) * inv
+        qv = np.cross(tv, e1[None])
+        v = np.einsum("rk,rtk->rt", d[:, 0, :], qv) * inv
+        t = np.einsum("tk,rtk->rt", e2, qv) * inv
+        # only an OPPOSITE wall counts (hit normal within 60 deg of anti-parallel to the source normal):
+        # from a point near an acute edge the inward ray leaves through the adjacent face at once, which
+        # measures edge sharpness, not wall thickness (the nozzle's exit lip read 0.06 mm)
+        facing = np.einsum("rk,tk->rt", d[:, 0, :], nrm) > 0.5
+        hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > eps) & facing
+        tt = np.where(hit, t, np.inf).min(axis=1)
+        best[s:s + 128] = tt
+    finite = best[np.isfinite(best)]
+    return {"min_wall": float(finite.min() + eps) if len(finite) else None,
+            "spacing": float(np.sqrt(area.sum() / k)), "samples": int(k)}

@@ -1,0 +1,232 @@
+"""Geometry export and bill-of-materials facts (contract section 38).
+
+STL and 3MF come from the absolute-deflection tessellation used everywhere
+else (geometry.triangulate); STEP is the exact B-rep through build123d's
+XCAF writer, so it carries part names and colours. Units are converted from
+the engine's metres to the requested unit (mm by default).
+"""
+
+from __future__ import annotations
+
+import io
+import struct
+import zipfile
+from xml.sax.saxutils import escape
+
+import numpy as np
+
+from . import geometry as G
+from .expr import StudyError
+from .units import quantity
+
+SCALE = {"mm": 1e3, "m": 1.0, "cm": 1e2, "in": 1 / 0.0254}
+ANG = 0.35  # rad, angular deflection (stated in every export)
+
+
+def _mesh(built, defl: float) -> tuple[np.ndarray, np.ndarray]:
+    P, T = [], []
+    for f in built.shape.faces():
+        vs, ts = G.triangulate(f, defl, ANG)
+        o = len(P)
+        P.extend((v.X, v.Y, v.Z) for v in vs)
+        T.extend((a + o, b + o, c + o) for a, b, c in ts)
+    return np.asarray(P, dtype=float).reshape(-1, 3), np.asarray(T, dtype=np.int64).reshape(-1, 3)
+
+
+def stl(parts: list, tol: float, unit: str) -> tuple[bytes, int]:
+    """Binary STL of one or more parts [(id, built)]; header states the settings."""
+    s = SCALE[unit]
+    tris = []
+    for _pid, b in parts:
+        P, T = _mesh(b, tol)
+        if len(T):
+            tris.append(P[T] * s)
+    tri = np.concatenate(tris) if tris else np.zeros((0, 3, 3))
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    ln = np.linalg.norm(n, axis=1)
+    n = n / np.where(ln > 0, ln, 1.0)[:, None]
+    head = (f"anvil STL {unit}; chordal tol {tol * s:.4g} {unit}; angular {ANG} rad; "
+            f"parts {','.join(p for p, _ in parts)}").encode()[:80].ljust(80, b" ")
+    rec = np.zeros(len(tri), dtype=[("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")])
+    rec["n"], rec["v"] = n, tri
+    return head + struct.pack("<I", len(tri)) + rec.tobytes(), len(tri)
+
+
+def _color(project, pid):
+    for p in project.doc.get("parts", []):
+        if p.get("id") == pid:
+            return p.get("color")
+    return None
+
+
+def step(parts: list, project) -> bytes:
+    from build123d import Color, Compound, Unit, export_step
+
+    kids = []
+    for pid, b in parts:
+        # the engine models in metres; build123d's STEP writer takes model units as mm and only labels the
+        # file, so without the scale a 10 mm bar is written as a 0.01 mm one (caught by a read-back test)
+        sh = b.shape.scale(1000.0)
+        sh.label = pid
+        col = _color(project, pid)
+        if col:
+            try:
+                sh.color = Color(col)
+            except Exception:
+                pass
+        kids.append(sh)
+    buf = io.BytesIO()
+    if not export_step(Compound(children=kids) if len(kids) > 1 else kids[0], buf, unit=Unit.MM):
+        raise StudyError("STEP export failed")
+    return buf.getvalue()
+
+
+def threemf(parts: list, tol: float, unit: str, project) -> tuple[bytes, int]:
+    """3MF: one object per part, unit and settings in metadata (written directly, no dependency)."""
+    s = SCALE[unit]
+    unit_name = {"mm": "millimeter", "cm": "centimeter", "m": "meter", "in": "inch"}[unit]
+    objs, items, ntri = [], [], 0
+    meta = [("anvil:tessellation", f"chordal {tol * s:.4g} {unit}; angular {ANG} rad")]
+    for k, (pid, b) in enumerate(parts, start=1):
+        P, T = _mesh(b, tol)
+        ntri += len(T)
+        vx = "".join(f'<vertex x="{x:.6f}" y="{y:.6f}" z="{z:.6f}"/>' for x, y, z in P * s)
+        tx = "".join(f'<triangle v1="{a}" v2="{c}" v3="{d}"/>' for a, c, d in T)
+        objs.append(f'<object id="{k}" type="model" name="{escape(pid)}"><mesh><vertices>{vx}</vertices>'
+                    f'<triangles>{tx}</triangles></mesh></object>')
+        items.append(f'<item objectid="{k}"/>')
+        mat = project.part_material(pid) if hasattr(project, "part_material") else None
+        if mat:
+            meta.append((f"anvil:part:{pid}:material", mat))
+        col = _color(project, pid)
+        if col:
+            meta.append((f"anvil:part:{pid}:color", str(col)))
+    md = "".join(f'<metadata name="{escape(n)}">{escape(v)}</metadata>' for n, v in meta)
+    model = ('<?xml version="1.0" encoding="UTF-8"?>'
+             f'<model unit="{unit_name}" xml:lang="en-US" '
+             'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+             f'{md}<resources>{"".join(objs)}</resources><build>{"".join(items)}</build></model>')
+    ct = ('<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/'
+          'content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.'
+          'relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.'
+          '3dmanufacturing-3dmodel+xml"/></Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/'
+            'package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" '
+            'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", ct)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("3D/3dmodel.model", model)
+    return buf.getvalue(), ntri
+
+
+def export(project, target, fmt: str, tolerance=None, units: str = "mm", split: bool = False,
+           inline: bool = False) -> dict:
+    if fmt not in ("stl", "step", "3mf"):
+        raise StudyError(f"format must be stl, step or 3mf, not {fmt!r}")
+    if units not in SCALE:
+        raise StudyError(f"units must be one of {sorted(SCALE)}")
+    all_ids = [p["id"] for p in project.doc.get("parts", [])]
+    if target in (None, "all"):
+        ids = all_ids
+    elif isinstance(target, dict) and "part" in target:
+        ids = [target["part"]]
+    elif isinstance(target, dict) and "parts" in target:
+        ids = list(target["parts"])
+    else:
+        raise StudyError('target is {"part": id}, {"parts": [..]} or "all"')
+    bad = [i for i in ids if i not in all_ids]
+    if bad or not ids:
+        raise StudyError(f"unknown parts {bad}" if bad else "nothing to export")
+    parts = []
+    for pid in ids:
+        b = project.built(pid)
+        if b.shape is None:
+            raise StudyError(f"part {pid!r} has no geometry to export")
+        parts.append((pid, b))
+    tol = float(quantity(tolerance).to("m").magnitude) if tolerance else 5e-5  # 0.05 mm default
+    groups = [[p] for p in parts] if split else [parts]
+    outs = []
+    for grp in groups:
+        name = grp[0][0] if len(grp) == 1 else (project.doc.get("name") or "project")
+        if fmt == "stl":
+            data, ntri = stl(grp, tol, units)
+        elif fmt == "3mf":
+            data, ntri = threemf(grp, tol, units, project)
+        else:
+            data, ntri = step(grp, project), None
+        rec = {"parts": [p for p, _ in grp], "format": fmt, "bytes": len(data),
+               "tolerance": None if fmt == "step" else f"{tol * 1e3:.4g} mm chordal, {ANG} rad angular",
+               "units": units}
+        if ntri is not None:
+            rec["triangles"] = int(ntri)
+        if inline or not project.path:
+            import base64
+
+            rec["data_b64"] = base64.b64encode(data).decode()
+        else:
+            from pathlib import Path
+
+            d = Path(project.path).parent / "exports"
+            d.mkdir(parents=True, exist_ok=True)
+            ext = {"stl": "stl", "step": "step", "3mf": "3mf"}[fmt]
+            f = d / f"{name}.{ext}"
+            k = 1
+            while f.exists():  # never overwrite silently
+                f = d / f"{name}-{k}.{ext}"
+                k += 1
+            f.write_bytes(data)
+            rec["path"] = str(f)
+        outs.append(rec)
+    return {"files": outs}
+
+
+CAPABILITY = {"extrude": "milling_2_5d", "revolve": "turning", "hole": "drilling", "fillet": "edge_radius",
+              "chamfer": "edge_chamfer", "shell": "thin_wall", "sweep": "multi_axis_or_printing",
+              "loft": "multi_axis_or_printing", "mesh_solid": "printing_or_casting"}
+
+
+def bom(project) -> dict:
+    """Facts per part (section 38); matching against the workshop is the agent layer's."""
+    out = []
+    for p in project.doc.get("parts", []):
+        pid = p["id"]
+        b = project.built(pid)
+        if b.shape is None:
+            out.append({"id": pid, "error": "no geometry"})
+            continue
+        mat_id = project.part_material(pid)
+        rec = project.db.prop(mat_id, "rho") if mat_id else None
+        mrow = project.db.get(mat_id) if mat_id else None
+        vol = float(b.shape.volume)
+        rho = float(quantity(f"{rec['value']} {rec['unit']}").to("kg/m**3").magnitude) if rec else None
+        bb = b.shape.bounding_box()
+        feats = []
+        for f in p.get("features", []):
+            op = f.get("op")
+            cap = CAPABILITY.get(op)
+            if op == "extrude" and f.get("mode") == "cut":
+                cap = "pocket"
+            if op == "boolean" and f.get("mode", "cut") == "cut":
+                cap = "pocket"
+            if cap is None:
+                continue
+            prm = {k: f[k] for k in ("d", "depth", "through", "r", "distance", "thickness", "axis", "angle")
+                   if k in f}
+            feats.append({"id": f.get("id"), "op": op, "capability": cap, "params": prm})
+        wall = G.min_wall_estimate(b)
+        out.append({
+            "id": pid, "name": p.get("name", pid), "color": p.get("color"),
+            "material": {"id": mat_id, "name": (mrow or {}).get("name") if isinstance(mrow, dict) else None},
+            "volume_m3": vol, "mass_kg": vol * rho if rho else None,
+            "mass_note": None if rho else "the material has no density",
+            "surface_area_m2": float(b.shape.area),
+            "bbox_mm": [round(1e3 * (bb.max.X - bb.min.X), 4), round(1e3 * (bb.max.Y - bb.min.Y), 4),
+                        round(1e3 * (bb.max.Z - bb.min.Z), 4)],
+            "oriented_bbox_mm": [round(1e3 * x, 4) for x in sorted(G.obb_dims(b))],
+            "min_wall_estimate_mm": None if wall["min_wall"] is None else round(1e3 * wall["min_wall"], 4),
+            "min_wall_sampling_mm": None if wall["spacing"] is None else round(1e3 * wall["spacing"], 4),
+            "features": feats})
+    return {"parts": out, "purchased": project.doc.get("purchased", []),
+            "gaps": ["threads are not modelled"]}

@@ -1660,3 +1660,186 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
     S = Solution(asm, times, Us)
     S.residuals = residuals
     return S, report, {"basis": pb, "tets": tets, **outs}
+
+
+# ---------------------------------------------------------------- topology optimisation (contract section 39)
+
+def p2_unit_stiffness(pb, lam, mu):
+    """Element stiffness blocks (nel, 30, 30) of P2-vector elasticity on basis pb, and the global
+    row/col index arrays: batched products of the symmetric basis gradients (the same integrals the
+    generic assembler computes, on the same quadrature)."""
+    nel, nq = pb.nelems, pb.X.shape[-1]
+    G = np.stack([0.5 * (bf[0].grad + bf[0].grad.transpose(1, 0, 2, 3)) for bf in pb.basis])  # (30,3,3,nel,nq)
+    G = np.ascontiguousarray(G.transpose(3, 0, 1, 2, 4))  # (nel, 30, 3, 3, nq)
+    tr = G[:, :, 0, 0] + G[:, :, 1, 1] + G[:, :, 2, 2]
+    wq = np.asarray(pb.dx)
+    lam_ = np.broadcast_to(np.asarray(lam, dtype=float), (nel, nq)) * wq
+    mu2 = np.broadcast_to(2.0 * np.asarray(mu, dtype=float), (nel, nq)) * wq
+    Gf = G.reshape(nel, G.shape[1], 9 * nq)
+    w2f = np.repeat(mu2[:, None, :], 9, axis=1).reshape(nel, 1, 9 * nq)
+    Ke = np.matmul(Gf * w2f, Gf.transpose(0, 2, 1)) + np.matmul(tr * lam_[:, None, :], tr.transpose(0, 2, 1))
+    ed = pb.element_dofs.T
+    rows = np.repeat(ed, ed.shape[1], axis=1).ravel()
+    cols = np.tile(ed, (1, ed.shape[1])).ravel()
+    return Ke, ed, rows, cols
+
+
+@dataclass
+class TopoSpec:
+    E: Any
+    nu: Any
+    volume_fraction: float
+    penal: float
+    rmin: float
+    iterations: int
+    tol: float
+    keep: np.ndarray  # element ids fixed at 1
+    void: np.ndarray  # element ids fixed at 0
+    symmetry: str | None = None
+
+
+def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
+    """SIMP compliance minimisation at a volume fraction (contract section 39).
+
+    K(rho) = K_gen + sum_e (s_e - 1) K_e with s_e = Emin + rho_e^p (1 - Emin), Emin = 1e-9: the generic
+    operator holds the full-density elastic term (the block's stress compiled as elastic), the swap
+    scales it per element. Density filter: cone weights between element centroids within rmin,
+    volume-weighted; OC update, move 0.2, volume constraint by element volume. Supports must be
+    homogeneous (compliance = F.u). Returns (Solution at the final design, report, densities)."""
+    import time
+    from scipy.sparse import coo_matrix
+    from scipy.spatial import cKDTree
+
+    from . import solver as LS
+
+    prog = prog or (lambda f, m: None)
+    asm = Assembler(P)
+    if asm.nonlinear or asm.dtype != np.float64 or asm.scalar or P.order != 2:
+        raise NotSupported("topology optimisation on a nonlinear, complex, scalar or P1 equation")
+    if P.comp.has_dt or P.rigid or P.contacts:
+        raise NotSupported("topology optimisation with dt(), rigid boundaries or contact")
+    mesh, N = P.mesh, asm.basis.N
+    tets = np.unique(np.concatenate([np.asarray(s_.elements) for s_ in P.subs]))
+    pb = Basis(mesh, asm.elem, elements=tets, intorder=asm.intorder)
+    nel, nq = len(tets), pb.X.shape[-1]
+    W = _QP(pb.global_coordinates().value)
+
+    def qp(expr):
+        e = sp.sympify(expr)
+        if not e.free_symbols:
+            return np.full((nel, nq), float(e))
+        return np.broadcast_to(_ev(asm.ctx.lam(e), W, 0.0, None, asm.ctx._known_vals(pb)), (nel, nq)).astype(float)
+
+    E_, nu_ = qp(spec.E), qp(spec.nu)
+    lam_ = E_ * nu_ / ((1 + nu_) * (1 - 2 * nu_))
+    mu_ = E_ / (2 * (1 + nu_))
+    mem = nel * 900 * 8 * 3
+    avail = LS.budget() - LS.used()
+    if mem > avail:
+        raise StudyError(f"topology optimisation needs about {mem / 2**30:.2f} GiB for {nel} element stiffness blocks, "
+                         f"over the {avail / 2**30:.2f} GiB left; use a coarser mesh_size", "budget")
+    Ke, ed, rows, cols = p2_unit_stiffness(pb, lam_, mu_)
+    Kg = asm.stiffness(0.0)
+    L = asm.load(0.0)
+    D, xD = asm.dirichlet(0.0)
+    if len(xD) and np.abs(xD).max() > 0:
+        raise NotSupported("topology optimisation with a non-zero prescribed displacement (compliance needs "
+                           "homogeneous supports; apply the load as a force or traction)")
+    I = np.setdiff1d(np.arange(N), D)
+    F = -L
+    vol_e = np.asarray(pb.dx).sum(axis=1)
+    cen = mesh.p[:, mesh.t[:, tets]].mean(axis=1).T  # (nel, 3)
+    tree = cKDTree(cen)
+    Hd = tree.sparse_distance_matrix(tree, spec.rmin, output_type="coo_matrix")
+    w = np.maximum(0.0, spec.rmin - Hd.data)
+    keep_d = (w > 0) | (Hd.row == Hd.col)
+    H = coo_matrix((np.where(Hd.row == Hd.col, spec.rmin, w)[keep_d], (Hd.row[keep_d], Hd.col[keep_d])),
+                   shape=(nel, nel)).tocsr()
+    HV = H.multiply(vol_e[None, :]).tocsr()  # volume-weighted
+    Hs = np.asarray(HV.sum(axis=1)).ravel()
+    mirror = None
+    if spec.symmetry:
+        ax = {"YZ": 0, "XZ": 1, "XY": 2}[spec.symmetry]
+        mc = cen.copy()
+        mc[:, ax] *= -1
+        dist, mirror = tree.query(mc)
+    fixed1 = np.zeros(nel, dtype=bool)
+    fixed1[spec.keep] = True
+    fixed0 = np.zeros(nel, dtype=bool)
+    fixed0[spec.void] = True
+    free_e = ~(fixed1 | fixed0)
+    Emin, p = 1e-9, spec.penal
+    x = np.full(nel, spec.volume_fraction)
+    x[fixed1], x[fixed0] = 1.0, 0.0
+    Vtot = vol_e.sum()
+
+    def filt(xx):
+        xp = np.asarray(HV @ xx).ravel() / Hs
+        xp[fixed1], xp[fixed0] = 1.0, 0.0
+        return xp
+
+    def solve_u(xp):
+        s_e = Emin + xp ** p * (1 - Emin)
+        Kd = coo_matrix((((s_e - 1.0)[:, None, None] * Ke).ravel(), (rows, cols)), shape=(N, N)).tocsr()
+        K = Kg + Kd
+        U = np.zeros(N)
+        U[I] = _solve(K[I][:, I].tocsr(), F[I], asm, I)
+        return U, s_e
+
+    def comp_and_sens(xp):
+        U, s_e = solve_u(xp)
+        ue = U[ed]
+        ce = np.einsum("ei,eij,ej->e", ue, Ke, ue)
+        c = float(F @ U)
+        dc = -p * xp ** (p - 1) * (1 - Emin) * ce
+        return c, dc, U
+
+    c_solid, _, _ = comp_and_sens(np.ones(nel))
+    xPhys = filt(x)
+    hist, times_it = [], []
+    import resource
+    peak0 = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    for it in range(spec.iterations):
+        t0 = time.time()
+        c, dc, U = comp_and_sens(xPhys)
+        dv = vol_e.copy()
+        # chain rule through the filter: d xPhys_i / d x_j = HV_ij / Hs_i
+        dc = np.asarray(HV.T @ (dc / Hs)).ravel()
+        dv = np.asarray(HV.T @ (dv / Hs)).ravel()
+        if mirror is not None:
+            dc = 0.5 * (dc + dc[mirror])
+            dv = 0.5 * (dv + dv[mirror])
+        dc = np.minimum(dc, -1e-300)
+        l1, l2, move = 0.0, 1e12, 0.2
+        target = spec.volume_fraction * Vtot
+        while (l2 - l1) / (l1 + l2 + 1e-300) > 1e-4:
+            lm = 0.5 * (l1 + l2)
+            xn = np.clip(x * np.sqrt(-dc / dv / lm), np.maximum(0.0, x - move), np.minimum(1.0, x + move))
+            xn[fixed1], xn[fixed0] = 1.0, 0.0
+            xp_ = filt(xn)
+            if float(vol_e @ xp_) > target:
+                l1 = lm
+            else:
+                l2 = lm
+        change = float(np.abs(xn[free_e] - x[free_e]).max()) if free_e.any() else 0.0
+        x, xPhys = xn, xp_
+        dt_ = time.time() - t0
+        times_it.append(dt_)
+        hist.append({"iteration": it + 1, "compliance": c, "volume_fraction": float(vol_e @ xPhys) / Vtot,
+                     "change": change, "seconds": round(dt_, 3)})
+        if history_cb:
+            history_cb(hist[-1])
+        prog(0.1 + 0.8 * (it + 1) / spec.iterations, f"topology iteration {it + 1}: compliance {c:.4g}, change {change:.3g}")
+        if change < spec.tol and it >= 2:
+            break
+    c_final, _, U = comp_and_sens(xPhys)
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    report = {"objective": "compliance", "iterations": len(hist), "converged": hist[-1]["change"] < spec.tol,
+              "compliance": c_final, "compliance_solid": c_solid, "ratio_to_solid": c_final / c_solid,
+              "volume_fraction": float(vol_e @ xPhys) / Vtot, "target_volume_fraction": spec.volume_fraction,
+              "history": hist, "seconds_per_iteration": float(np.mean(times_it)) if times_it else 0.0,
+              "peak_rss_GiB": round(peak / 2**20, 3), "peak_rss_growth_GiB": round((peak - peak0) / 2**20, 3),
+              "elements": nel, "dofs": N, "filter_radius_m": spec.rmin, "penal": p,
+              "note": "the optimiser's own numbers on the density field; the verified answer is a normal "
+                      "solve on the extracted shape (section 39)"}
+    return Solution(asm, [0.0], [U]), report, {"tets": tets, "density": xPhys, "basis": pb}

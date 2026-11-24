@@ -37,6 +37,42 @@ def _literal(text: str, params):
     return q
 
 
+def _calls(text: str, name: str) -> list[tuple[int, int, str]]:
+    """(start, end, inner) of each name(...) call, balanced parentheses."""
+    out, i = [], 0
+    while True:
+        m = re.search(rf"\b{name}\s*\(", text[i:])
+        if not m:
+            return out
+        a, j, depth = i + m.start(), i + m.end(), 1
+        while j < len(text) and depth:
+            depth += text[j] == "("
+            depth -= text[j] == ")"
+            j += 1
+        out.append((a, j, text[i + m.end():j - 1]))
+        i = j
+
+
+def _time_forms(text: str, ctx, red: dict) -> str:
+    """Contract section 36: final(e) is e at the last step (the default for scalars and reductions,
+    written out); max_t(e)/min_t(e) range a scalar expression over its time series."""
+    for fn in ("max_t", "min_t", "final"):
+        while True:
+            hits = _calls(text, fn)
+            if not hits:
+                break
+            a, b, inner = hits[0]
+            if fn == "final":
+                text = text[:a] + f"({inner})" + text[b:]
+                continue
+            if not hasattr(ctx, "series_extreme"):
+                raise StudyError(f"{fn}({inner}) needs a solved study")
+            k = f"__red_{len(red)}"
+            red[k] = ("series", fn, inner)
+            text = text[:a] + k + text[b:]
+    return text
+
+
 def _side(text: str, ctx) -> tuple[float, object]:
     """(SI value, dimensionality) of one side."""
     q = _literal(text, ctx.params)
@@ -55,11 +91,17 @@ def _side(text: str, ctx) -> tuple[float, object]:
         red[k] = ("mass", m.group(1), None)
         return k
 
-    t = _MASS.sub(sub_mass, _RED.sub(sub_red, text))
+    t = _MASS.sub(sub_mass, _RED.sub(sub_red, _time_forms(text, ctx, red)))
     p = parse(t, "requirement")
     st = dict(ctx.symtab)
     st = ctx.run._geo_syms(p, st, "requirement")
     for k, (fn, a, b) in red.items():
+        if fn == "series":
+            from .study import _unit_for
+
+            v, D_ = ctx.series_extreme(a, b)
+            st[k] = Sym(k, "geometry", _unit_for(D_), (), v)
+            continue
         v, unit = ctx.reduce(fn, a, b)
         st[k] = Sym(k, "geometry", unit, (), v)
     for n in p.names:
@@ -105,8 +147,12 @@ def evaluate(req: dict, ctx) -> dict:
                 shown = f"{float(from_si(va, lit_unit)):.6g} {lit_unit}"
             except Exception:
                 pass
+        notes = getattr(ctx, "notes", [])
+        extra = f"; {'; '.join(notes)}" if notes else ""
+        if hasattr(ctx, "notes"):
+            ctx.notes = []
         return {"id": rid, "status": status, "value": shown, "value_si": va,
-                "detail": f"{a} = {va:.6g} (SI) {op} {b} = {vb:.6g} (SI); margin {100 * rel:+.3g}%"}
+                "detail": f"{a} = {va:.6g} (SI) {op} {b} = {vb:.6g} (SI); margin {100 * rel:+.3g}%{extra}"}
     except (StudyError, UnitError, ValueError) as err:
         return {"id": rid, "status": "not_run", "detail": str(err)}
 
@@ -147,9 +193,38 @@ class SolveCtx(GeometryCtx):
         super().__init__(project)
         self.solved = run
         self.base = results_run
+        self.notes: list[str] = []
         for n, v in results_run["scalars"].items():
             unit = run.base[n].unit if n in run.base else ""
             self.symtab[n] = Sym(n, "scalar", unit, (), float(v[-1] if isinstance(v, np.ndarray) else v))
+
+    def series_extreme(self, fn: str, inner: str):
+        """max_t/min_t of a scalar expression over its series (all on one grid); the time is noted."""
+        p = parse(inner, "requirement")
+        names = [n for n in p.names if n in self.base["scalars"]]
+        st = dict(self.symtab)
+        D = check(p.lhs, st, "requirement")
+        series = {n: np.atleast_1d(np.asarray(self.base["scalars"][n], dtype=float)) for n in names}
+        lens = {len(v) for v in series.values() if len(v) > 1}
+        if len(lens) > 1:
+            raise StudyError(f"{fn}({inner}): its series live on different grids")
+        nt = lens.pop() if lens else 1
+        sy = [sp.Symbol(n) for n in names]
+        vals_c = {sp.Symbol(n): sp.Float(float(s_.value)) for n, s_ in st.items()
+                  if n not in names and s_.value is not None and np.ndim(s_.value) == 0}
+        f = sp.lambdify(sy, p.lhs.xreplace(vals_c), "numpy")
+        vals = np.array([float(f(*[series[n][min(i, len(series[n]) - 1)] for n in names])) for i in range(nt)])
+        i = int(np.argmax(vals) if fn == "max_t" else np.argmin(vals))
+        times = None
+        for n in names:
+            tt = getattr(self.solved, "_series_times", {}).get(n)
+            if tt is not None and len(tt) == nt:
+                times = tt
+        if times is None and getattr(self.solved, "_tgrid", None) is not None and len(self.solved._tgrid) == nt:
+            times = self.solved._tgrid
+        if times is not None:
+            self.notes.append(f"{fn}({inner}) at t = {float(times[i]):.4g} s")
+        return float(vals[i]), D.d
 
     def uses(self, req) -> bool:
         names = set(re.findall(r"[A-Za-z_]\w*", req.get("expr") or ""))
@@ -182,4 +257,7 @@ class SolveCtx(GeometryCtx):
             mags.append(vals[:, 0] if vals.shape[1] == 1 else np.linalg.norm(vals, axis=1))
         allm = np.concatenate(mags)
         v = {"max": allm.max(), "min": allm.min(), "mean_v": mags[-1].mean()}[fn]
+        if fn in ("max", "min") and len(steps) > 1:
+            k = int(np.argmax([m.max() for m in mags]) if fn == "max" else np.argmin([m.min() for m in mags]))
+            self.notes.append(f"{fn}({a}, {b}) at t = {float(S.times[k]):.4g} s")
         return float(v), self.solved.base[a].unit or ""

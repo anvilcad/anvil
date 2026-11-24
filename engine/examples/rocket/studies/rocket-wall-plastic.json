@@ -1,0 +1,356 @@
+{
+  "id": "rocket-wall-plastic",
+  "question": "Uncooled copper nozzle: 1.2 s burn at 20 bar, then 3 h of natural cool-down. Where does the wall yield, and what residual stress and plastic strain remain once it is cold again? Copper yield(T) is cited to 800 K (NASA CR-134806, OFHC); above 800 K it is a labelled ASSUMPTION (linear fall to f_melt x the 800 K value at the 1358 K melting point; baseline f_melt = 0). Above ~680 K (0.5 Tm) creep, which the model lacks, dominates real behaviour, so the plastic damage here is a LOWER bound.",
+  "parameters": {
+    "Pc": "20 bar",
+    "n_ox": "1.7046",
+    "T0": "293.15 K",
+    "e_z": {
+      "value": [
+        0,
+        0,
+        1
+      ],
+      "unit": ""
+    },
+    "T_air": "293.15 K",
+    "t_b": "1.2 s",
+    "t_r": "0.02 s"
+  },
+  "constants": [
+    {
+      "name": "Ru",
+      "value": "8.314462618 J/(mol*K)",
+      "source": "CODATA 2018"
+    },
+    {
+      "name": "h_amb",
+      "value": "10 W/(m**2*K)",
+      "source": "estimate: natural convection to still air, typical 5-25 W/(m^2 K)",
+      "range": [
+        "5 W/(m**2*K)",
+        "25 W/(m**2*K)"
+      ]
+    },
+    {
+      "name": "tT_cu",
+      "value": {
+        "value": [
+          294.3,
+          366.5,
+          422.0,
+          477.6,
+          533.1,
+          588.7,
+          644.3,
+          699.8,
+          755.4,
+          799.8
+        ],
+        "unit": "K"
+      },
+      "source": "NASA CR-134806 (1975) Fig. 24, OFHC copper annealed, TYS 0.2% offset; digitized by anvil-ba, materials rows 79-88 (grade OFHC C10200, not C11000: verify applicability)"
+    },
+    {
+      "name": "tSy_cu",
+      "value": {
+        "value": [
+          53.1,
+          51.8,
+          50.0,
+          47.7,
+          45.5,
+          42.8,
+          39.4,
+          36.0,
+          32.9,
+          29.7
+        ],
+        "unit": "MPa"
+      },
+      "source": "NASA CR-134806 (1975) Fig. 24, OFHC copper annealed, TYS 0.2% offset; digitized by anvil-ba, materials rows 79-88"
+    }
+  ],
+  "definitions": [
+    {
+      "name": "Rg",
+      "expr": "Ru/M"
+    },
+    {
+      "name": "Dt",
+      "expr": "2*r_t"
+    },
+    {
+      "name": "h_t",
+      "expr": "0.026/Dt**0.2*mu_g**0.2*cp_g/Pr_g**0.6*(Pc/cstar)**0.8*(Dt/(1.5*r_t))**0.1"
+    },
+    {
+      "name": "h_g",
+      "expr": "h_t*(r_t/sqrt(x**2 + y**2))**1.8"
+    },
+    {
+      "name": "burn",
+      "expr": "min(1, max(0, (t_b - t)/t_r + 1))"
+    }
+  ],
+  "quantities": [
+    {
+      "name": "gas",
+      "kind": "mixture",
+      "mechanism": "gri30.yaml",
+      "composition": "CH4:1, O2:n_ox",
+      "T": "298.15 K",
+      "p": "Pc"
+    },
+    {
+      "name": "Tc",
+      "kind": "scalar",
+      "unit": "K"
+    },
+    {
+      "name": "g",
+      "kind": "scalar",
+      "unit": "1"
+    },
+    {
+      "name": "M",
+      "kind": "scalar",
+      "unit": "g/mol"
+    },
+    {
+      "name": "cp_g",
+      "kind": "scalar",
+      "unit": "J/(kg*K)"
+    },
+    {
+      "name": "mu_g",
+      "kind": "scalar",
+      "unit": "Pa*s"
+    },
+    {
+      "name": "Pr_g",
+      "kind": "scalar",
+      "unit": "1"
+    },
+    {
+      "name": "cstar",
+      "kind": "scalar",
+      "unit": "m/s"
+    },
+    {
+      "name": "h_throat",
+      "kind": "scalar",
+      "unit": "kW/(m**2*K)"
+    },
+    {
+      "name": "T",
+      "kind": "field",
+      "unit": "K",
+      "region": "nozzle",
+      "initial": "293.15 K"
+    },
+    {
+      "name": "T_hot",
+      "kind": "scalar",
+      "unit": "K"
+    },
+    {
+      "name": "u",
+      "kind": "field",
+      "unit": "m",
+      "region": "nozzle",
+      "shape": "vector"
+    },
+    {
+      "name": "svm_hot",
+      "kind": "scalar",
+      "unit": "MPa"
+    },
+    {
+      "name": "ep_hot",
+      "kind": "scalar",
+      "unit": "1"
+    },
+    {
+      "name": "T_mean",
+      "kind": "scalar",
+      "unit": "K"
+    }
+  ],
+  "equations": [
+    {
+      "id": "tc",
+      "kind": "algebraic",
+      "expr": "Tc = equilibrium_T(gas, HP)"
+    },
+    {
+      "id": "gam",
+      "kind": "algebraic",
+      "expr": "g = equilibrium_gamma(gas, HP)"
+    },
+    {
+      "id": "mm",
+      "kind": "algebraic",
+      "expr": "M = equilibrium_M(gas, HP)"
+    },
+    {
+      "id": "cpg",
+      "kind": "algebraic",
+      "expr": "cp_g = equilibrium_cp(gas, HP)"
+    },
+    {
+      "id": "mug",
+      "kind": "algebraic",
+      "expr": "mu_g = equilibrium_mu(gas, HP)"
+    },
+    {
+      "id": "prg",
+      "kind": "algebraic",
+      "expr": "Pr_g = equilibrium_Pr(gas, HP)"
+    },
+    {
+      "id": "cs",
+      "kind": "algebraic",
+      "expr": "cstar = sqrt(Rg*Tc/g)*((g + 1)/2)**((g + 1)/(2*(g - 1)))"
+    },
+    {
+      "id": "ht",
+      "kind": "algebraic",
+      "expr": "h_throat = h_t"
+    },
+    {
+      "id": "heat",
+      "kind": "pde",
+      "region": "nozzle",
+      "expr": "rho*cp*dt(T) = div(k*grad(T))"
+    },
+    {
+      "id": "th",
+      "kind": "algebraic",
+      "expr": "T_hot = mean(T, nozzle.hot)"
+    },
+    {
+      "id": "stress",
+      "kind": "pde",
+      "region": "nozzle",
+      "expr": "0 = div(sp)",
+      "solve_for": "u",
+      "plasticity": {
+        "stress": "sp",
+        "E": "E",
+        "nu": "nu",
+        "yield": "sy_scale*interp(T, tT_cu, tSy_cu)*interp(T, [800 K, 1358 K], [1, f_melt])",
+        "eigenstrain": "alpha*(T - T0)*I",
+        "outputs": {
+          "plastic_strain": "ep",
+          "von_mises": "svm"
+        }
+      }
+    },
+    {
+      "id": "svh",
+      "kind": "algebraic",
+      "expr": "svm_hot = mean(svm, nozzle.hot)"
+    },
+    {
+      "id": "eph",
+      "kind": "algebraic",
+      "expr": "ep_hot = mean(ep, nozzle.hot)"
+    },
+    {
+      "id": "tm",
+      "kind": "algebraic",
+      "expr": "T_mean = mean(T, nozzle)"
+    }
+  ],
+  "boundary_conditions": [
+    {
+      "equation": "heat",
+      "on": "nozzle.hot",
+      "type": "flux",
+      "expr": "burn*h_g*(Tc - T) + h_amb*(T_air - T)"
+    },
+    {
+      "equation": "heat",
+      "on": "nozzle.outer",
+      "type": "flux",
+      "expr": "h_amb*(T_air - T)"
+    },
+    {
+      "equation": "heat",
+      "on": "nozzle.flange",
+      "type": "flux",
+      "expr": "h_amb*(T_air - T)"
+    },
+    {
+      "equation": "heat",
+      "on": "nozzle.lip",
+      "type": "flux",
+      "expr": "h_amb*(T_air - T)"
+    },
+    {
+      "equation": "stress",
+      "on": "nozzle.flange",
+      "type": "dirichlet",
+      "expr": "0"
+    }
+  ],
+  "time": {
+    "segments": [
+      {
+        "end": "1.2 s",
+        "steps": 60
+      },
+      {
+        "end": "6 s",
+        "steps": 48
+      },
+      {
+        "end": "60 s",
+        "steps": 54
+      },
+      {
+        "end": "600 s",
+        "steps": 54
+      },
+      {
+        "end": "3 h",
+        "steps": 102
+      }
+    ]
+  },
+  "solver": {
+    "mesh_size": "4 mm"
+  },
+  "outputs": [
+    {
+      "quantity": "T",
+      "viz": "heatmap",
+      "display_unit": "degC"
+    },
+    {
+      "quantity": "svm",
+      "viz": "heatmap",
+      "display_unit": "MPa"
+    },
+    {
+      "quantity": "ep",
+      "viz": "heatmap"
+    },
+    {
+      "quantity": "svm_hot",
+      "viz": "series"
+    },
+    {
+      "quantity": "ep_hot",
+      "viz": "series"
+    },
+    {
+      "quantity": "T_hot",
+      "viz": "series"
+    }
+  ],
+  "checks": [
+    "units"
+  ]
+}

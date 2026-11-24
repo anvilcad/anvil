@@ -486,7 +486,31 @@ class Project:
                             if k_ in c:
                                 hit[k_] = c[k_]
             out.append(hit or {"id": r["id"], "status": "not_run", "detail": "no solved study uses it yet"})
+        # generated workshop requirements (section 37): soft unless the project promotes the id
+        if target.doc.get("workshop"):
+            from . import workshop
+
+            # a project entry with a workshop:<machine>:<rule> id only carries "hard": drop its own
+            # (expression-less) evaluation and use the generated one, which reads that flag
+            out = [o for o in out if not str(o["id"]).startswith("workshop:")] + workshop.requirements(target)
         return {"status": out, **extra}
+
+    def purchased_set(self, items: list) -> dict:
+        """Bought parts (section 37): [{name, spec, qty, url?}], replaced as a whole."""
+        if not isinstance(items, list):
+            raise StudyError("purchased is a list of {name, spec, qty, url?}")
+        for k, it in enumerate(items):
+            if not isinstance(it, dict) or not it.get("name"):
+                raise StudyError(f"purchased[{k}] needs a name")
+            if not isinstance(it.get("qty", 1), (int, float)) or it.get("qty", 1) <= 0:
+                raise StudyError(f"purchased[{k}].qty must be a positive number")
+            extra = set(it) - {"name", "spec", "qty", "url"}
+            if extra:
+                raise StudyError(f"purchased[{k}]: unknown keys {sorted(extra)}")
+        with self.lock:
+            self.doc["purchased"] = items
+            self._bump()
+        return {"purchased": items}
 
     def locked(self, target: str) -> bool:
         return any(l_.get("target") == target for l_ in self.doc.get("locks", []))

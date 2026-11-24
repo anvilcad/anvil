@@ -386,6 +386,44 @@ class Engine:
         except ValueError as e:
             raise RpcError(str(e)) from e
 
+    # export and BOM facts (contract section 38): read-only
+    def m_geometry_export(self, target="all", format: str = "stl", tolerance=None, units: str = "mm",
+                          split: bool = False, inline: bool = False):
+        from . import export
+
+        return export.export(self.p, target, format, tolerance, units, split, inline)
+
+    def m_geometry_bom(self):
+        from . import export
+
+        return export.bom(self.p)
+
+    # workshop profile (contract section 37): user-level data, like materials rows
+    def m_workshop_get(self):
+        from . import workshop
+
+        return workshop.get()
+
+    def m_workshop_put(self, profile: dict):
+        from . import workshop
+
+        r = workshop.put(profile)
+        self.notify("workshop.changed", r)
+        return r
+
+    def m_workshop_patch(self, op: str, path: str, value=None, **kw):
+        from . import workshop
+
+        r = workshop.patch(op, path, value, kw.get("from"))
+        self.notify("workshop.changed", r)
+        return r
+
+    def m_purchased_get(self):
+        return {"purchased": self.p.doc.get("purchased", [])}
+
+    def m_purchased_set(self, items: list):
+        return self.p.purchased_set(items)
+
     # mechanisms (contract section 28): data like materials rows; agents may put them
     def m_mechanisms_put(self, name: str, yaml: str, source: str, licence: str | None = None,
                          url: str | None = None, citation: str | None = None, added_by: str = "user"):
@@ -468,7 +506,7 @@ for _ui in ("camera", "highlight", "select", "show_result"):
 
 MUTATING = {"project.new", "project.open", "project.save", "param.set", "feature.add", "feature.update",
             "feature.delete", "part.add", "part.delete", "part.set_material", "part.set_color", "region.set",
-            "study.put", "study.delete", "requirements.put", "requirements.delete", "locks.set"}
+            "study.put", "study.delete", "requirements.put", "requirements.delete", "locks.set", "purchased.set"}
 
 
 def lock_targets(method: str, p: dict) -> list[str]:
