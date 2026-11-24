@@ -1,4 +1,6 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { setBoundaryCondition } from '../state/store';
+import { DIRS, loadFrom, loadExpr, forceExpr } from '../panels/SelectionBar';
 import * as THREE from 'three';
 import { Html, Line } from '@react-three/drei';
 import { useStore, regionFaces } from '../state/store';
@@ -22,25 +24,28 @@ export function BcGlyphs() {
   }, [meshes]);
   const items = useMemo(() => {
     const bcs = (study?.boundary_conditions ?? []) as Bc[];
-    return bcs.map((bc) => {
+    return bcs.map((bc, index) => {
       const c = classify(bc, study);
       if (c.kind === 'none') return null;
       const faces = regionFaces(bc.on);
       // per face, so every face of a region shows (sampling across faces put all points on the biggest one)
       const per = Math.max(1, Math.min(3, Math.floor(6 / Math.max(1, faces.length))));
       const pts = faces.flatMap((f) => (meshes[f.part] ? samplePoints(meshes[f.part], [f.face_index], per) : []));
-      return pts.length ? { c, pts } : null;
-    }).filter(Boolean) as { c: ClassifiedBc; pts: ReturnType<typeof samplePoints> }[];
+      return pts.length ? { c, pts, index } : null;
+    }).filter(Boolean) as { c: ClassifiedBc; pts: ReturnType<typeof samplePoints>; index: number }[];
   }, [study, meshes]);
+  const [open, setOpen] = useState<number | null>(null);
   if (!items.length) return null;
   const s = size * 0.025, L = size * 0.12;
   return (
     <group>
-      {items.map(({ c, pts }, i) => (
+      {items.map(({ c, pts, index }, i) => (
         <group key={i}>
           {pts.map((q, k) => <Glyph key={k} c={c} p={q.p} n={q.normal} s={s} L={L} />)}
           <Html position={offset(pts[0].p, pts[0].normal, c.kind === 'support' ? s * 1.6 : L * 1.1)} zIndexRange={[4, 0]} className="bc-label" center>
-            <span style={{ borderColor: COLOR[c.kind] }} title={`${c.bc.type} on ${c.bc.on}${c.bc.expr ? `: ${c.bc.expr}` : ''}`}>{bcLabel(c, plain)}</span>
+            {open === index
+              ? <BcEditor c={c} studyId={study.id} index={index} onClose={() => setOpen(null)} />
+              : <button className="bc-tag" onPointerDown={(e) => e.stopPropagation()} style={{ borderColor: COLOR[c.kind] }} title={`${c.bc.type} on ${c.bc.on}${c.bc.expr ? `: ${c.bc.expr}` : ''}. Click to change or delete.`} onClick={() => setOpen(index)}>{bcLabel(c, plain)}</button>}
           </Html>
         </group>
       ))}
@@ -84,5 +89,48 @@ function Glyph({ c, p, n, s, L }: { c: ClassifiedBc; p: [number, number, number]
         <meshBasicMaterial color={color} depthTest={false} />
       </mesh>
     </group>
+  );
+}
+
+/** Change or delete one condition (design note 1, editing half). Writes through study.put + validate. */
+function BcEditor({ c, studyId, index, onClose }: { c: ClassifiedBc; studyId: string; index: number; onClose: () => void }) {
+  const back = c.kind === 'load' && c.bc.expr ? loadFrom(c.bc.expr) : null;
+  const [amount, setAmount] = useState(back?.amount ?? '');
+  const [dir, setDir] = useState(back?.dir ?? 'down');
+  const [expr, setExpr] = useState(c.bc.expr ?? '');
+  const [axes, setAxes] = useState<string[]>(c.bc.components ?? ['x', 'y', 'z']);
+  const [err, setErr] = useState<string | null>(null);
+  const save = async (next: Record<string, unknown> | null) => {
+    const errs = await setBoundaryCondition(studyId, index, next);
+    if (errs === null) return;
+    if (errs.length) setErr(`Saved, but the study does not validate: ${errs.join('; ')}`); else onClose();
+  };
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (c.kind === 'load' && back) {
+      const x = loadExpr(amount, dir, c.bc.on);
+      if (!x || !forceExpr(amount)) { setErr('Type a force (98 N) or a mass (10 kg).'); return; }
+      void save({ ...c.bc, expr: x });
+    } else if (c.kind === 'support') {
+      const all = axes.length === 3;
+      const { components: _c, ...rest } = c.bc;
+      void save(all ? rest : { ...rest, components: axes });
+    } else void save({ ...c.bc, expr });
+  };
+  return (
+    <form className="bc-edit" onSubmit={submit} onPointerDown={(e) => e.stopPropagation()}>
+      {c.kind === 'load' && back && <>
+        <input autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Total force or mass" style={{ width: 70 }} />
+        <select value={dir} onChange={(e) => setDir(e.target.value)} aria-label="Direction">{DIRS.map((d) => <option key={d.k} value={d.k}>{d.label}</option>)}</select>
+      </>}
+      {c.kind === 'support' && ['x', 'y', 'z'].map((a) => (
+        <label key={a} className="bc-axis"><input type="checkbox" checked={axes.includes(a)} onChange={(e) => setAxes(e.target.checked ? [...axes, a].sort() : axes.filter((x) => x !== a))} />{a}</label>
+      ))}
+      {(c.kind === 'flux' || c.kind === 'fixed_value' || (c.kind === 'load' && !back)) && <input autoFocus value={expr} onChange={(e) => setExpr(e.target.value)} aria-label="Expression" className="mono" style={{ width: 200 }} />}
+      <button className="solid-btn" type="submit">Save</button>
+      <button className="ghost-btn danger" type="button" onClick={() => void save(null)}>Delete</button>
+      <button className="link" type="button" onClick={onClose}>Cancel</button>
+      {err && <span className="sel-msg">{err}</span>}
+    </form>
   );
 }

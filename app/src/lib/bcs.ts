@@ -99,9 +99,13 @@ export function bcLabel(c: ClassifiedBc, plain: boolean): string {
       // the "total force over area" form the app writes (design note 1) reads back as a force and a direction
       const f = /^\s*\[[^\]]+\]\s*\*\s*(.+?)\s*\/\s*area\(/.exec(e);
       const way = c.dir?.kind === 'vector' ? directionWord(c.dir.v) : c.dir?.kind === 'normal' ? (c.dir.sign < 0 ? 'pressed in' : 'pulled out') : '';
-      // the weight form the selection bar writes for a mass reads back as that mass
-      const amount = f ? (/^\((\S+ kg)\*9\.80665 m\/s\*\*2\)$/.exec(f[1])?.[1] ?? f[1]) : null;
-      if (plain) return amount ? `Pushed ${way} with ${amount}` : `Pushed ${way}: ${e}`.replace('  ', ' ');
+      // a mass is shown with its weight in newtons, so "10 kg" is never read as 10 N (manager, screen 217)
+      const kg = f ? /^\((\S+) kg\*9\.80665 m\/s\*\*2\)$/.exec(f[1]) : null;
+      const verb = way === 'pressed in' ? 'pressing in' : way === 'pulled out' ? 'pulling out' : `pushing ${way}`;
+      if (plain) {
+        if (kg) return `${kg[1]} kg load (${Number((parseFloat(kg[1]) * 9.80665).toPrecision(3))} N) ${verb}`;
+        return f ? `${f[1]} ${verb}` : `${verb}: ${e}`;
+      }
       return `traction ${e}`;
     }
     case 'fixed_value': return plain ? `Kept at ${e}` : `${c.quantity ?? ''} = ${e}`;

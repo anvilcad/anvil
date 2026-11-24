@@ -895,11 +895,18 @@ export async function nameFaces(name: string, part: string, refs: string[]): Pro
   catch (e) { fail(e, 'naming faces'); return false; }
 }
 /** Append a boundary condition to a study (study.put + validate, the path proposals use); returns the validate errors. */
-export async function addBoundaryCondition(studyId: string, bc: Record<string, unknown>): Promise<string[] | null> {
+export function addBoundaryCondition(studyId: string, bc: Record<string, unknown>): Promise<string[] | null> {
+  return changeBoundaryConditions(studyId, (list) => [...list, bc]);
+}
+/** Replace (bc) or delete (null) the condition at `index`; the region it used stays (other conditions may use it). */
+export function setBoundaryCondition(studyId: string, index: number, bc: Record<string, unknown> | null): Promise<string[] | null> {
+  return changeBoundaryConditions(studyId, (list) => (bc ? list.map((x, i) => (i === index ? bc : x)) : list.filter((_, i) => i !== index)));
+}
+async function changeBoundaryConditions(studyId: string, change: (list: Record<string, unknown>[]) => Record<string, unknown>[]): Promise<string[] | null> {
   try {
     const r = await rpc<any>('study.get', { id: studyId });
     const doc = r?.study ?? r;
-    doc.boundary_conditions = [...(doc.boundary_conditions ?? []), bc];
+    doc.boundary_conditions = change(doc.boundary_conditions ?? []);
     await rpc('study.put', { study: doc });
     const v = await rpc<any>('study.validate', { id: studyId });
     const fresh = await rpc<any>('study.get', { id: studyId });

@@ -12,3 +12,13 @@ describe('loads from the selection bar (design note 1)', () => {
     expect(loadExpr('98 N', 'in', 'body.load1')).toBe('-98 N/area(body.load1)*n');
   });
 });
+
+import { loadFrom } from '../src/panels/SelectionBar';
+describe('editing a load reads it back', () => {
+  it('round-trips the forms the bar writes', () => {
+    expect(loadFrom(loadExpr('10 kg', 'down', 'r')!)).toEqual({ amount: '10 kg', dir: 'down' });
+    expect(loadFrom(loadExpr('98 N', '+x', 'r')!)).toEqual({ amount: '98 N', dir: '+x' });
+    expect(loadFrom(loadExpr('5 kg', 'in', 'r')!)).toEqual({ amount: '5 kg', dir: 'in' });
+    expect(loadFrom('p*n')).toBeNull();
+  });
+});

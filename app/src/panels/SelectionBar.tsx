@@ -5,7 +5,7 @@ import { useMode } from '../lib/words';
 
 // What to do with the selected faces (design notes 1 and 2): name them, hold them fixed, or load them.
 // Loads go in as a total force over the faces' live area, so they stay right when the faces change size.
-const DIRS: { k: string; label: string; v: string | null }[] = [
+export const DIRS: { k: string; label: string; v: string | null }[] = [
   { k: 'down', label: 'down', v: '[0, 0, -1]' }, { k: 'up', label: 'up', v: '[0, 0, 1]' },
   { k: '+x', label: '+x', v: '[1, 0, 0]' }, { k: '-x', label: '-x', v: '[-1, 0, 0]' },
   { k: '+y', label: '+y', v: '[0, 1, 0]' }, { k: '-y', label: '-y', v: '[0, -1, 0]' },
@@ -19,6 +19,18 @@ export function forceExpr(amount: string): string | null {
   const m = /^([-+]?\d*\.?\d+)\s*kg$/.exec(t);
   if (m) return `(${m[1]} kg*9.80665 m/s**2)`;
   return null;
+}
+/** Back from a stored load: the amount as typed ("10 kg" or "98 N") and the direction key, or null when it is not our form. */
+export function loadFrom(expr: string): { amount: string; dir: string } | null {
+  const kg = /\*\((\S+) kg\*9\.80665 m\/s\*\*2\)\/area\(/.exec(expr);
+  const n = /\*\s*([-+]?\d*\.?\d+\s*k?N)\s*\/area\(/.exec(expr);
+  const into = /^-(.+?)\/area\([^)]*\)\*n$/.exec(expr.trim());
+  const amount = kg ? `${kg[1]} kg` : n ? n[1] : into ? into[1].replace(/^\((\S+) kg\*9\.80665 m\/s\*\*2\)$/, '$1 kg') : null;
+  if (!amount) return null;
+  if (into) return { amount, dir: 'in' };
+  const v = /^\s*(\[[^\]]+\])/.exec(expr)?.[1].replace(/\s+/g, ' ');
+  const d = DIRS.find((x) => x.v === v);
+  return d ? { amount, dir: d.k } : null;
 }
 export function loadExpr(amount: string, dir: string, region: string): string | null {
   const f = forceExpr(amount); if (!f) return null;
