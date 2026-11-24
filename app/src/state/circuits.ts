@@ -70,6 +70,8 @@ export function connectCircuits() {
     if (st === 'open') void openSession();
   });
   client.on('wiring.changed', () => void loadWiring());
+  // a KiCad save changed a board already pushed to the model: circuitsd marks the engine's link stale too
+  client.on('link.stale', (p: { link: string }) => { toast(`The board behind "${p.link}" changed in KiCad. The model's copy is now out of date: Update it from its layer.`); void import('./store').then((m) => m.refreshAll()); });
   client.on('sim.frame', (f: SimFrame) => { const patch = applyFrame(useCircuits.getState(), f); if (patch) useCircuits.setState(patch); });
   client.connect();
 }
@@ -155,3 +157,29 @@ export async function simReset() {
 export const simSpeed = (x: number) => crpc('sim.speed', { x }).catch((e) => toast((e as Error).message, 'error'));
 export const simInput = (part: string, control: string, value: unknown) => crpc('sim.input', { part, control, value }).catch((e) => toast((e as Error).message, 'error'));
 export const serialWrite = (text: string) => crpc('sim.serial_write', { text }).catch((e) => toast((e as Error).message, 'error'));
+
+// ---- links to the model (circuitsd link.*, anvil contract section 40) ----
+const SUPPLIES_KEY = 'anvil.circuits.supplies.v1';
+/** The supplies typed in the Run stage's Power section for this electronics project: {text, board}. */
+export function savedSupplies(path = useCircuits.getState().project.path ?? ''): { text: string; board: string } {
+  try { return JSON.parse(globalThis.localStorage?.getItem(SUPPLIES_KEY) ?? '{}')[path] ?? { text: '', board: '' }; } catch { return { text: '', board: '' }; }
+}
+export function saveSupplies(text: string, board: string, path = useCircuits.getState().project.path ?? '') {
+  try { const all = JSON.parse(globalThis.localStorage?.getItem(SUPPLIES_KEY) ?? '{}'); all[path] = { text, board }; globalThis.localStorage?.setItem(SUPPLIES_KEY, JSON.stringify(all)); } catch { /* this session only */ }
+}
+export interface LinkPlan { parts: { id: string; material?: string }[] | string[]; parameters: Record<string, { value: string; source?: string }>; basis: Record<string, string>; skipped: Record<string, string> }
+/** Arguments every link.* call needs: power source, supplies, and the engine the APP talks to (not circuitsd's default). */
+export function linkArgs(link_id: string, supplies: Record<string, number>, board: string, source: 'run' | 'estimate') {
+  const engine = useStore.getState().client?.url;
+  return { link_id, source, supplies, ...(board ? { board_supply_net: board } : {}), ...(engine ? { engine } : {}) };
+}
+export const linkPlan = (args: ReturnType<typeof linkArgs>) => crpc<LinkPlan>('link.plan', args);
+/** Create or update the link in the engine's open project (one history entry). Only on the user's Update. */
+export async function linkPush(args: ReturnType<typeof linkArgs>, label?: string) {
+  const p = useStore.getState().projectPath;
+  const r = await crpc<LinkPlan & { link: string; update?: any }>('link.push', { ...args, ...(p ? { anvil_project_dir: p.replace(/\/[^/]*$/, '') } : {}), ...(label ? { label } : {}) });
+  void import('./store').then((m) => m.refreshAll());
+  return r;
+}
+export interface LinkTemps { study: string; status?: string; stale_links?: string[]; field_range_C?: [number, number]; checks?: { name: string; status: string; detail?: string }[]; components: Record<string, { T_mean_C?: number; T_max_C?: number }> }
+export const linkTemperatures = (link_id: string, study: string) => crpc<LinkTemps>('link.temperatures', { link_id, study, ...(useStore.getState().client?.url ? { engine: useStore.getState().client!.url } : {}) });

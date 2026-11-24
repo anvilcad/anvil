@@ -5,6 +5,8 @@ import { useStore, rpc, toast } from '../state/store';
 import { useMarkup } from '../state/markup';
 import { linkText, overrideCount, setWorkspace, type LinkStatus } from '../state/workspace';
 import type { Link } from '../rpc/types';
+import { useCircuits, savedSupplies, linkArgs, linkPush } from '../state/circuits';
+import { parseSupplies } from '../lib/power';
 
 /** One look for every link (contract section 40), so "stale" reads the same everywhere. */
 export function LinkBadge({ status, detail, overrides = 0 }: { status: LinkStatus; detail?: string; overrides?: number }) {
@@ -79,6 +81,21 @@ function LinkLayer({ link }: { link: Link }) {
   const shown = useView((v) => link.parts.some((p) => (v.parts[p] ?? 'shown') !== 'hidden'));
   const overrides = overrideCount(link, project?.parts ?? [], project?.parameter_meta ?? {});
   const toggle = () => { for (const p of link.parts) setPartMode(p, shown ? 'hidden' : 'shown'); };
+  const cstatus = useCircuits((s) => s.status);
+  const cproj = useCircuits((s) => s.project);
+  const ran = useCircuits((s) => s.sim.state !== 'stopped');
+  const [updating, setUpdating] = useState(false);
+  const canUpdate = link.service === 'anvil-circuits' && cstatus === 'open' && cproj.state === 'open';
+  const updateWhy = link.service !== 'anvil-circuits' ? `${link.service} is not a service this app talks to` : cstatus !== 'open' ? 'The electronics service is not connected: open the Electronics workspace' : 'Open the board\'s electronics folder in the Electronics workspace first';
+  const update = async () => {
+    const sup = savedSupplies(cproj.path ?? '');
+    const parsed = parseSupplies(sup.text);
+    if (!parsed.ok) { toast(`The supplies set in Power do not parse ("${parsed.bad}")`, 'error'); return; }
+    setUpdating(true);
+    try { const r = await linkPush(linkArgs(link.id, parsed.supplies, sup.board, ran ? 'run' : 'estimate'), link.source.label); toast(`Updated ${link.id}: ${(r.parts as unknown[]).length} parts.`); }
+    catch (e) { toast(`Could not update ${link.id}: ${(e as Error).message}`, 'error'); }
+    setUpdating(false);
+  };
   const del = async (keep: boolean) => {
     try { await rpc('link.delete', { id: link.id, keep_items: keep }); toast(keep ? `Detached ${link.id}: its parts stay, and no longer update.` : `Deleted ${link.id} and the parts it made.`); }
     catch (e) { toast(`Could not ${keep ? 'detach' : 'delete'} ${link.id}: ${(e as Error).message}`, 'error'); }
@@ -89,8 +106,8 @@ function LinkLayer({ link }: { link: Link }) {
       <span className="layer-name">{link.source.label ?? link.id}<small>{link.kind} from {link.service}, {link.parts.length} {link.parts.length === 1 ? 'part' : 'parts'}{link.parameters.length ? `, ${link.parameters.length} values` : ''}</small></span>
       <LinkBadge status={link.status} detail={link.status_detail} overrides={overrides} />
       <span className="layer-actions">
-        {/* section 40: only the service writes the items (link.update), and only when the user asks */}
-        <button className="ghost-btn" disabled title={`Update asks ${link.service} to rebuild these items from ${link.source.file}; ${link.service} is not available in this app yet`}>Update</button>
+        {/* section 40: only the service writes the items (link.update), and only when the user asks: this button */}
+        <button className="ghost-btn" disabled={!canUpdate || updating} title={canUpdate ? `Ask ${link.service} to rebuild these parts from ${link.source.file}` : updateWhy} onClick={() => void update()}>{updating ? 'Updating…' : 'Update'}</button>
         <button className="ghost-btn" onClick={() => setWorkspace('electronics')}>Open in Electronics</button>
         <Armed label="Detach" title="Keep the parts as ordinary parts; they will no longer update" onConfirm={() => del(true)} />
         <Armed label="Delete" danger title="Remove the link and the parts it made (parts you edited stay)" onConfirm={() => del(false)} />

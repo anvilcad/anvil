@@ -216,14 +216,15 @@ function ProposalCardView({ entry, card }: { entry: AskEntry; card: ProposalCard
       {p.why && <p className="proposal-why">{p.why}</p>}
       <ul className="proposal-ops">
         {p.kind === 'calls' && p.calls.map((c, i) => <li key={i}>{describeCall(c as any)}</li>)}
+        {p.kind === 'circuits_calls' && p.calls.map((c, i) => <li key={i}>Electronics: {describeCircuitsCall(c)}</li>)}
         {p.kind === 'study_patch' && (before === undefined ? <li className="muted">Reading {p.study}…</li> : p.patch.map((o, i) => { const t = describeStudyOp(o, before); return t ? <li key={i}>{t}</li> : null; }))}
         {p.kind === 'research' && <li>Research: {p.question}</li>}
         {p.kind === 'advise' && <li>Ask the tool-gap advisor how to get: {p.need}</li>}
       </ul>
-      {(p.kind === 'calls' || p.kind === 'study_patch') && (
+      {(p.kind === 'calls' || p.kind === 'study_patch' || p.kind === 'circuits_calls') && (
         <>
           <button className="link proposal-details-toggle" onClick={() => setRaw(!raw)}>{raw ? 'Hide details' : 'Details'}</button>
-          {raw && <pre className="proposal-raw">{p.kind === 'calls' ? p.calls.map((c) => `${c.method} ${JSON.stringify(c.params)}`).join('\n') : p.patch.map((o) => JSON.stringify(o)).join('\n')}</pre>}
+          {raw && <pre className="proposal-raw">{p.kind === 'calls' || p.kind === 'circuits_calls' ? p.calls.map((c) => `${c.method} ${JSON.stringify(c.params)}`).join('\n') : p.patch.map((o) => JSON.stringify(o)).join('\n')}</pre>}
         </>
       )}
       {'sources' in p && p.sources?.length ? (
@@ -243,4 +244,18 @@ function ProposalCardView({ entry, card }: { entry: AskEntry; card: ProposalCard
       {card.state === 'dismissed' && <p className="proposal-done">Dismissed</p>}
     </article>
   );
+}
+
+/** One line per circuits call, in words (the raw call is under Details). */
+export function describeCircuitsCall(c: { method: string; params: unknown }): string {
+  const p = (c.params ?? {}) as Record<string, any>;
+  switch (c.method) {
+    case 'fw.write': return `rewrite ${p.file ?? 'a file'} in the ${p.name ?? ''} firmware`;
+    case 'fw.build': return `build the ${p.name ?? ''} firmware`;
+    case 'wiring.op': return p.op === 'part.add' ? `add a ${String(p.part?.type ?? 'part').replace(/^wokwi-/, '')}` : p.op === 'wire.add' ? `wire ${p.from} to ${p.to}` : p.op === 'attr.set' ? `set ${p.key} of ${p.id} to ${JSON.stringify(p.value)}` : `${p.op} ${p.id ?? ''}`.trim();
+    case 'wiring.undo': return 'undo the last wiring change';
+    case 'wiring.redo': return 'redo a wiring change';
+    case 'link.push': return `update the board "${p.link_id ?? ''}" in the model`;
+    default: return c.method;
+  }
 }

@@ -599,6 +599,19 @@ export async function applyProposal(entryId: number, pid: string, startRun: (kin
       if (v.valid === false) setCard(entryId, pid, { state: 'failed', message: `Patched, but ${p.study} does not validate: ${(v.errors ?? []).map((e: any) => `${e.where ? `${e.where}: ` : ''}${e.message}`).join('; ')}` });
       else setCard(entryId, pid, { state: 'applied', message: `Applied to ${p.study}; it validates${(v.warnings ?? []).length ? ` with ${v.warnings.length} warning(s)` : ''}. Solve it again to see the effect.` });
       await refreshStudies();
+    } else if (p.kind === 'circuits_calls') {
+      // the circuits service's own calls (circuitsd, ws 7880), in order, stopping at the first error, as the engine's kind does
+      const allowed = new Set(['fw.write', 'fw.build', 'wiring.op', 'wiring.undo', 'wiring.redo', 'link.push']);
+      const { crpc, loadWiring } = await import('./circuits');
+      for (const [i, c] of p.calls.entries()) {
+        if (!allowed.has(c.method)) throw new Error(`step ${i + 1} (${c.method}) is not a call the circuits service accepts from a proposal`);
+        const params = c.method === 'link.push' ? { ...(c.params as object), engine: get().client?.url } : c.params;
+        try { await crpc(c.method, params); }
+        catch (e) { throw new Error(`step ${i + 1} of ${p.calls.length} (${c.method}) failed: ${(e as Error).message}${i ? '; earlier steps were applied' : ''}`); }
+      }
+      await loadWiring();
+      if (p.calls.some((c) => c.method === 'link.push')) await refreshAll();
+      setCard(entryId, pid, { state: 'applied', message: `Applied ${p.calls.length} ${p.calls.length === 1 ? 'step' : 'steps'} on the electronics side.` });
     } else if (p.kind === 'advise') {
       startRun('advise', p.need);
       setCard(entryId, pid, { state: 'applied' });

@@ -63,3 +63,19 @@ describe('advise proposals (contract r50)', () => {
     expect(card(id, 'a1').state).toBe('applied');
   });
 });
+
+import { describeCircuitsCall } from '../src/panels/AskBox';
+describe('circuits_calls proposals (anvil-circuits AGENT_TOOLS section 3)', () => {
+  it('reads each call in words', () => {
+    expect(describeCircuitsCall({ method: 'fw.write', params: { name: 'heater', file: 'heater.ino' } })).toBe('rewrite heater.ino in the heater firmware');
+    expect(describeCircuitsCall({ method: 'wiring.op', params: { op: 'attr.set', id: 'heat', key: 'r_th_K_per_W', value: 31.5 } })).toBe('set r_th_K_per_W of heat to 31.5');
+    expect(describeCircuitsCall({ method: 'link.push', params: { link_id: 'heater' } })).toBe('update the board "heater" in the model');
+  });
+  it('refuses a call circuitsd does not accept from a proposal', async () => {
+    const id = askStart('q');
+    askAppend(id, { state: 'done', runId: 'r', proposals: [{ state: 'open', p: { id: 'c1', title: 'x', kind: 'circuits_calls', calls: [{ method: 'project.open', params: {} }] } }] });
+    await applyProposal(id, 'c1', () => {});
+    expect(card(id, 'c1').state).toBe('failed');
+    expect(card(id, 'c1').message).toMatch(/not a call the circuits service accepts/);
+  });
+});

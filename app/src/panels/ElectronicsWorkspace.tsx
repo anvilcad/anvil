@@ -1,10 +1,11 @@
 import { useWorkspace, setStage, setWorkspace, STAGES, type StageId } from '../state/workspace';
 import { lazyPart } from '../lib/lazyPart';
-import { useStore } from '../state/store';
+import { useStore, toast } from '../state/store';
 import { LinkBadge } from './Layers';
 import type { Link } from '../rpc/types';
 import { useEffect, useRef, useState, Suspense } from 'react';
 import { parseSupplies, wattText, powerRows, type PowerTable } from '../lib/power';
+import { savedSupplies, saveSupplies, linkArgs, linkPlan, linkPush, linkTemperatures, type LinkPlan, type LinkTemps } from '../state/circuits';
 import { useCircuits, crpc, connectCircuits, circuitsUrl, simStart, simPause, simReset, simSpeed, serialWrite, wiringOp, select, openSession, rememberCircuitsDir } from '../state/circuits';
 const RunCanvas = lazyPart(() => import('./RunStage').then((m) => ({ default: m.RunCanvas })), 'RunCanvas');
 const NO_LINKS: Link[] = [];
@@ -86,6 +87,7 @@ export function ElectronicsWorkspace() {
             <ul className="elx-list">{plan.sheet.map((x) => <li key={x}>{x}</li>)}</ul>
           </section>
         )}
+        {cstatus === 'open' && cproject.state === 'open' && <BoardLinkSection links={links} />}
         <section className="sheet-section">
           <h2>Links to the model</h2>
           <p className="muted">Each link is a record in the project file and goes out of date like a study, until you press Update.</p>
@@ -165,12 +167,11 @@ function RunSheet() {
   );
 }
 
-const SUPPLIES_KEY = 'anvil.circuits.supplies.v1';
 /** Power per component (circuits power.table): what the heat link to a 3D study will carry. */
 function PowerSection() {
   const path = useCircuits((s) => s.project.path ?? '');
   const ran = useCircuits((s) => s.sim.state !== 'stopped');
-  const saved = (() => { try { return JSON.parse(globalThis.localStorage?.getItem(SUPPLIES_KEY) ?? '{}')[path] ?? {}; } catch { return {}; } })();
+  const saved = savedSupplies(path);
   const [text, setText] = useState<string>(saved.text ?? '');
   const [board, setBoard] = useState<string>(saved.board ?? '');
   const [table, setTable] = useState<PowerTable | null>(null);
@@ -181,9 +182,7 @@ function PowerSection() {
     if (!parsed.ok) { setErr(`"${parsed.bad}" is not "name = volts"`); return; }
     setBusy(true); setErr(null);
     try {
-      const all = (() => { try { return JSON.parse(globalThis.localStorage?.getItem(SUPPLIES_KEY) ?? '{}'); } catch { return {}; } })();
-      all[path] = { text, board };
-      try { globalThis.localStorage?.setItem(SUPPLIES_KEY, JSON.stringify(all)); } catch { /* this session only */ }
+      saveSupplies(text, board, path);
       setTable(await crpc<PowerTable>('power.table', { source, supplies: parsed.supplies, ...(board ? { board_supply_net: board } : {}) }));
     } catch (e) { setErr((e as Error).message); setTable(null); }
     setBusy(false);
@@ -217,6 +216,67 @@ function PowerSection() {
         </table>
       )}
       {table && <p className="muted">This is what a link to a 3D study will carry as heat. Hover a row for its notes and sources.</p>}
+    </section>
+  );
+}
+
+/** The board as parts of the 3D model (circuitsd link.plan / link.push / link.temperatures; contract section 40). */
+function BoardLinkSection({ links }: { links: Link[] }) {
+  const cproj = useCircuits((s) => s.project);
+  const ran = useCircuits((s) => s.sim.state !== 'stopped');
+  const studies = useStore((s) => s.studies);
+  const saved = savedSupplies(cproj.path ?? '');
+  const [linkId, setLinkId] = useState(() => links.find((l) => l.service === 'anvil-circuits')?.id ?? (cproj.name ?? 'board').toLowerCase().replace(/[^a-z0-9_-]+/g, '_'));
+  const [plan, setPlan] = useState<LinkPlan | null>(null);
+  const [temps, setTemps] = useState<LinkTemps | null>(null);
+  const [study, setStudy] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  // read the supplies when a button is pressed: the Power section above may have changed them since this drew
+  const args = () => {
+    const sv = savedSupplies(cproj.path ?? '');
+    const supplies = parseSupplies(sv.text);
+    if (!supplies.ok) throw new Error(`the supplies in Power do not parse ("${supplies.bad}")`);
+    return linkArgs(linkId, supplies.supplies, sv.board, ran ? 'run' : 'estimate');
+  };
+  const go = async (what: string, f: () => Promise<void>) => { setBusy(what); setErr(null); try { await f(); } catch (e) { setErr((e as Error).message); } setBusy(null); };
+  const existing = links.find((l) => l.id === linkId);
+  const partIds = (plan?.parts ?? []).map((p) => (typeof p === 'string' ? p : p.id));
+  return (
+    <section className="sheet-section board-link">
+      <h2>The board in the model</h2>
+      <label className="power-in">Link name<input value={linkId} onChange={(e) => setLinkId(e.target.value.replace(/[^A-Za-z0-9_-]/g, '_'))} aria-label="Link name" /></label>
+      <p className="muted">Power comes from {ran ? 'the last run' : 'datasheet estimates (run the firmware for measured duties)'}, with the supplies set in Power above.</p>
+      <div className="run-controls">
+        <button className="ghost-btn" disabled={!!busy} onClick={() => void go('plan', async () => setPlan(await linkPlan(args())))}>Preview</button>
+        <button className="solid-btn" disabled={!!busy || !plan} title={plan ? 'Adds the board and its parts to the model as one step you can undo' : 'Preview first'} onClick={() => void go('push', async () => { const r = await linkPush(args(), cproj.name); setPlan(r); toast(`${existing ? 'Updated' : 'Added'} ${linkId}: ${(r.parts as unknown[]).length} parts in the model.`); })}>{existing ? 'Update the model' : 'Add to the model'}</button>
+      </div>
+      {busy && <p className="muted">{busy === 'plan' ? 'Working out what goes in…' : busy === 'push' ? 'Writing to the model…' : 'Reading the study…'}</p>}
+      {err && <p className="ws-error">{err}</p>}
+      {plan && (
+        <div className="link-plan">
+          <p><b>{partIds.length}</b> parts, <b>{Object.keys(plan.parameters).length}</b> power values go in:</p>
+          <ul>{Object.entries(plan.parameters).map(([k, v]) => <li key={k} title={plan.basis[k]}><code>{k}</code> {v.value}</li>)}</ul>
+          {Object.keys(plan.skipped).length > 0 && <details><summary>{Object.keys(plan.skipped).length} left out</summary><ul>{Object.entries(plan.skipped).map(([k, why]) => <li key={k}><code>{k}</code> {why}</li>)}</ul></details>}
+        </div>
+      )}
+      {existing && (
+        <div className="link-temps">
+          <label className="power-in">Temperatures from
+            <select value={study} onChange={(e) => setStudy(e.target.value)}><option value="">a solved study…</option>{studies.filter((s) => s.has_result).map((s) => <option key={s.id} value={s.id}>{s.id}</option>)}</select>
+          </label>
+          <button className="ghost-btn" disabled={!study || !!busy} onClick={() => void go('temps', async () => setTemps(await linkTemperatures(linkId, study)))}>Read temperatures</button>
+          {temps && (
+            <>
+              {temps.stale_links?.length ? <p className="ws-error">This study used a board that has changed since ({temps.stale_links.join(', ')}). Update the model and solve again.</p> : null}
+              <table className="power-table"><tbody>
+                {Object.entries(temps.components).sort((a, b) => (b[1].T_max_C ?? 0) - (a[1].T_max_C ?? 0)).map(([ref, t]) => <tr key={ref}><td>{ref}</td><td className="num">{t.T_mean_C !== undefined ? `${t.T_mean_C.toFixed(1)} °C avg` : ''}</td><td className="num">{t.T_max_C !== undefined ? `${t.T_max_C.toFixed(1)} °C max` : ''}</td></tr>)}
+              </tbody></table>
+              {temps.checks?.some((c) => c.status !== 'pass') && <p className="muted">Checks not passed: {temps.checks.filter((c) => c.status !== 'pass').map((c) => `${c.name} (${c.status})`).join(', ')}</p>}
+            </>
+          )}
+        </div>
+      )}
     </section>
   );
 }

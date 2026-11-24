@@ -14,7 +14,9 @@ export type Proposal =
   | { id: string; title: string; why?: string; kind: 'study_patch'; study: string; patch: import('../lib/jsonpatch').PatchOp[]; sources?: string[] }
   | { id: string; title: string; why?: string; kind: 'research'; question: string }
   /** r50: hand a workshop gap to the tool-gap advisor (agent.advise) */
-  | { id: string; title: string; why?: string; kind: 'advise'; need: string };
+  | { id: string; title: string; why?: string; kind: 'advise'; need: string }
+  /** anvil-circuits AGENT_TOOLS section 3: calls run in order against circuitsd (fw.write, fw.build, wiring.*, link.push) */
+  | { id: string; title: string; why?: string; kind: 'circuits_calls'; calls: { method: string; params: unknown }[] };
 
 /** r58 / anvil-ba: what to buy, what to cut, in what order */
 export interface MakeList { buy?: { item: string; spec?: string; qty?: number | string; why?: string; stock_standard?: boolean; source?: string }[]; cut?: { part: string; from?: string; length?: string; qty?: number | string }[]; steps?: string[]; notes?: string[] }

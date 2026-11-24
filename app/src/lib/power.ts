@@ -19,6 +19,7 @@ export function wattText(w: number): string {
   if (a >= 1) return `${w.toPrecision(3)} W`;
   if (a >= 1e-3) return `${(w * 1e3).toPrecision(3)} mW`;
   if (a === 0) return '0 W';
+  if (a < 1e-9) return '≈ 0 W'; // solver noise (2.26e-63 µW was printed in full)
   return `${(w * 1e6).toPrecision(3)} µW`;
 }
 

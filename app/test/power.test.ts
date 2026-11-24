@@ -11,6 +11,7 @@ describe('power table (circuits power.table)', () => {
     expect(wattText(3.06)).toBe('3.06 W');
     expect(wattText(0.12)).toBe('120 mW');
     expect(wattText(2.18e-6)).toBe('2.18 µW');
+    expect(wattText(2.26e-69)).toBe('≈ 0 W');
   });
   it('sorts rows largest first and totals them', () => {
     const r = powerRows({ components: { U1: { P_W: 0.1, basis: 'estimate' }, Q1: { P_W: 0.5, basis: 'run' } } });
