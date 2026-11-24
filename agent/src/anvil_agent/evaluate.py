@@ -231,6 +231,22 @@ class _PeakRss:
 
 STATUS_TTY_S, STATUS_LOG_S = 5.0, 15.0  # eval status cadence: terminal / log file
 
+# Process groups this run started (case engines, agent subprocesses). A stop
+# (SIGINT/SIGTERM) kills exactly these: on 2026-11-24 an interrupted eval kept
+# starting queued cases and left engines and claude processes behind.
+_LIVE: set[int] = set()
+_STOPPING = False
+
+
+def _stop_all() -> None:
+    global _STOPPING
+    _STOPPING = True
+    for pgid in list(_LIVE):
+        try:
+            os.killpg(pgid, 15)
+        except (ProcessLookupError, PermissionError):
+            pass
+
 
 def snapshot(root: Path, rev: str, dest: Path) -> Path:
     """engine/src, agent/src, agent/eval and docs/CONTRACT.md at a git revision.
@@ -363,6 +379,7 @@ def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
         cmd += ["--audience", audience]  # a reference study the agent must not read
     proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             text=True, start_new_session=True)
+    _LIVE.add(proc.pid)
     rss.agent_pid = proc.pid
     events: list[dict[str, Any]] = []
     t_start = time.monotonic()
@@ -389,6 +406,7 @@ def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
         proc.wait(timeout=30)
         events.append({"type": "error", "message": f"case time limit {limit_s:.0f} s reached"})
     t.join(timeout=10)
+    _LIVE.discard(proc.pid)
     final = next((e for e in reversed(events) if e.get("type") in ("final",)), None) or \
         next((e for e in reversed(events) if e.get("type") == "error"),
              {"type": "error", "message": "no result"})
@@ -437,6 +455,7 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
     url = f"ws://127.0.0.1:{port}"
     rec: dict[str, Any] = {"id": case["id"], "kind": case["kind"], "question": case["question"],
                            "engine_cap_mb": rec_cap}
+    _LIVE.add(eng.pid)
     rss = _PeakRss(eng.pid)
     t0 = time.monotonic()
     try:
@@ -524,6 +543,7 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
     finally:
         rec.setdefault("peak_rss_mb", rss.stop())
         eng.terminate()
+        _LIVE.discard(eng.pid)
         try:
             eng.wait(timeout=15)
         except subprocess.TimeoutExpired:
@@ -888,7 +908,21 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
     done: list[float] = []
     lock = threading.Lock()
 
+    import signal
+
+    def on_stop(signum: int, _frame: Any) -> None:
+        log(f"anvil eval: stopping on signal {signum}: no new cases; killing "
+            f"{len(_LIVE)} running process groups")
+        _stop_all()
+        raise KeyboardInterrupt
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, on_stop)
+
     def one(c: dict[str, Any]) -> dict[str, Any]:
+        if _STOPPING:
+            return {"id": c["id"], "case": c["id"], "rep": c["_rep"] + 1, "kind": c["kind"],
+                    "question": c["question"], "pass": None, "stopped": True}
         cc = {k: v for k, v in c.items() if k != "_rep"}
         if repeat > 1:
             cc["id"] = f"{c['id']}.r{c['_rep'] + 1}"

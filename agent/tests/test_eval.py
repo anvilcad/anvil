@@ -436,3 +436,46 @@ def test_motion_case_scoring() -> None:
     r = _score(c, final(t), [], [], events=ev)
     assert r["pass"], r["criteria"]
     assert not _score(c, final(t), [], [], events=[])["criteria"]["motion_run"]  # no run
+
+
+def test_eval_stops_cleanly_on_sigterm(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """A SIGTERM kills the running case's process groups and starts no queued case."""
+    import os
+    import signal
+    import subprocess
+    import sys
+    import time
+
+    script = f"""
+import subprocess, sys, time
+from anvil_agent import evaluate as E
+def slow_case(cc, **kw):
+    p = subprocess.Popen(["sleep", "300"], start_new_session=True)
+    E._LIVE.add(p.pid)
+    open({str(tmp_path / 'child')!r}, 'a').write(str(p.pid) + ' ')
+    p.wait()
+    return {{"id": cc["id"], "kind": cc["kind"], "question": cc["question"], "pass": True,
+            "seconds": 1, "criteria": {{}}, "peak_rss_mb": {{}}}}
+E.run_case = slow_case
+E.run_eval(only=["slab", "slab-robin", "cantilever"], jobs=1, model=None,
+           out_dir={str(tmp_path)!r}, json_out=True, log=print, engine_rev=None,
+           engine_cap_mb=None, repeat=1)
+"""
+    p = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True)
+    child = tmp_path / "child"
+    for _ in range(100):
+        if child.exists() and child.read_text().strip():
+            break
+        time.sleep(0.1)
+    p.send_signal(signal.SIGTERM)
+    p.wait(timeout=30)
+    pids = [int(x) for x in child.read_text().split()]
+    assert len(pids) == 1                    # no queued case was started after the stop
+    time.sleep(0.3)
+    try:
+        os.kill(pids[0], 0)
+        alive = True
+    except ProcessLookupError:
+        alive = False
+    assert not alive                         # the running case's group was killed
