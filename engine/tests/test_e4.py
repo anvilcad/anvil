@@ -1679,3 +1679,27 @@ def test_manifold_repair_adds_one_bridge_per_pinch():
     P, F, keep = TX.threshold_surface(m, np.arange(m.t.shape[1]), dens, 0.5, smooth=0)
     assert TX.is_closed(F) and len(TX._pinched_vertices(F)) == 0
     assert TX.threshold_surface.repaired_narrow == TX.threshold_surface.repaired == 1
+
+
+def test_study_language_comes_from_anvil_lang():
+    """Contract r69: the five language modules are aliases of anvil_lang's (same module objects, so private
+    names, monkeypatching and exception identity hold), and engine.hello names the anvil-lang commit that is
+    actually imported."""
+    import asyncio
+
+    import anvil_lang
+    from anvil_engine import chem, expr, materials, mechanisms, units
+    from anvil_engine.server import Engine, dispatch
+    from anvil_engine.study import lang_rev
+    for m in (units, expr, chem, materials, mechanisms):
+        assert m is getattr(anvil_lang, m.__name__.rsplit(".", 1)[1], None) or \
+            m.__name__ == "anvil_lang." + m.__name__.rsplit(".", 1)[1], m
+    assert expr.StudyError is anvil_lang.StudyError
+    r = lang_rev()
+    assert len(r) == 40 or r.startswith(("path:", "v")), r
+
+    class WS:
+        anvil_client = None
+    h = asyncio.run(dispatch(Engine(None), {"jsonrpc": "2.0", "id": 1, "method": "engine.hello",
+                                            "params": {"client": "ui"}}, WS()))["result"]
+    assert h["lang_rev"] == r

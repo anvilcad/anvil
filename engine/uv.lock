@@ -7,6 +7,7 @@ name = "anvil-engine"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "anvil-lang" },
     { name = "build123d" },
     { name = "cantera" },
     { name = "fast-simplification" },
@@ -26,6 +27,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anvil-lang", git = "https://github.com/BogdanStamenovic/anvil-lang?rev=dfd93f5b1895fd0025d3036957f9657d3327f3bd" },
     { name = "build123d", specifier = ">=0.13.0" },
     { name = "cantera", specifier = ">=3.2.0" },
     { name = "fast-simplification", specifier = ">=0.2.0" },
@@ -40,6 +42,18 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.2.0" }]
+
+[[package]]
+name = "anvil-lang"
+version = "0.1.0"
+source = { git = "https://github.com/BogdanStamenovic/anvil-lang?rev=dfd93f5b1895fd0025d3036957f9657d3327f3bd#dfd93f5b1895fd0025d3036957f9657d3327f3bd" }
+dependencies = [
+    { name = "cantera" },
+    { name = "numpy" },
+    { name = "pint" },
+    { name = "ruamel-yaml" },
+    { name = "sympy" },
+]
 
 [[package]]
 name = "anytree"

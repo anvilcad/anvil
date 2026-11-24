@@ -60,6 +60,30 @@ def engine_rev() -> str:
 
 _ENGINE_REV = None
 
+
+def lang_rev() -> str:
+    """The anvil-lang commit actually imported: the installed package's vcs commit, or path:<dir> when
+    anvil_lang comes from elsewhere (an eval snapshot on PYTHONPATH), so a mixed-version run shows."""
+    import json as _json
+    from importlib import metadata
+    from pathlib import Path
+
+    import anvil_lang
+
+    here = Path(anvil_lang.__file__).resolve().parent
+    try:
+        dist = metadata.distribution("anvil-lang")
+        files = [Path(dist.locate_file(f)).resolve() for f in (dist.files or []) if f.name == "__init__.py"]
+        if any(f.parent == here for f in files):
+            info = _json.loads(dist.read_text("direct_url.json") or "{}")
+            commit = (info.get("vcs_info") or {}).get("commit_id")
+            if commit:
+                return commit
+            return "v" + dist.version
+    except metadata.PackageNotFoundError:
+        pass
+    return f"path:{here.parent}"
+
 BALANCE_CHECKS = {"energy_balance", "mass_balance", "force_balance", "balance", "conservation"}
 KNOWN_CHECKS = {"units", "mesh_convergence", "time_convergence"} | BALANCE_CHECKS
 CONV_FAIL, CONV_WARN = 0.05, 0.01

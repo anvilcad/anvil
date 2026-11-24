@@ -1909,6 +1909,37 @@ arrives at about 30 Hz. `motion.done {run_id, status, checks, duration_s, frames
 - Flexible bodies.
 - Sweeps (M4; a separate CR).
 
+## 52. The study language is a shared package: anvil-lang (r69)
+
+- **What.** The study language's units, expressions, chemistry, mechanisms and materials database live in
+  the package `anvil-lang` (repo BogdanStamenovic/anvil-lang, private): modules `anvil_lang.units`,
+  `.expr`, `.chem`, `.mechanisms`, `.materials`. The engine and anvil-motion both depend on it.
+- **Pinned revision.** The engine pins one exact commit in `engine/pyproject.toml` and `engine/uv.lock`:
+  currently **dfd93f5b1895fd0025d3036957f9657d3327f3bd**. anvil-motion pins the same commit. A grammar
+  change is a change to anvil-lang plus a CR here naming the new commit.
+- **Runtime truth.** `engine.hello` reports `lang_rev`: the commit of the `anvil_lang` actually imported,
+  or `path:<dir>` when it comes from a source tree (an eval snapshot). A harness asserts it.
+- **Engine modules are aliases.** `anvil_engine.units|expr|chem|materials|mechanisms` are the same
+  module objects as anvil-lang's (`sys.modules` aliases). Imports, private names and exception identity
+  are unchanged.
+- **What stays in each consumer.** Weak-form lowering (`lower`), meshes, FEM solves and the FEM domain
+  checks stay in the engine. Rigid-body stepping and its checks stay in anvil-motion. Each consumer owns
+  its clock.
+- **Language additions with this section.**
+  - `abs(x)` keeps x's dimension (scalars). Before, it demanded a dimensionless argument.
+  - `sign(x)` is dimensionless and takes any scalar.
+  - `clamp(x, lo, hi) = min(max(x, lo), hi)`, so lo and hi must carry x's dimension.
+- **`anvil-lang check STUDY.json [--project P]`.** An offline lint of parse errors, unreadable units,
+  undeclared or reserved names, and dimension mismatches on fully declared equations. Names only the
+  engine can resolve are info, never errors. Every engine example study lints clean.
+- **Verified at the split.** The full engine suite ran before (123 passed) and after (124 passed: the
+  added test checks the aliases and lang_rev). Of the 356 recorded result values, 349 were bit-identical.
+  The other 7 are the measured run-to-run noise class: eigensolver starts (7.4e-10 relative), a
+  near-zero rigid-mode eigenvalue, a process id, and iterative tolerances.
+- **Next (step 2, not done).** `symbols` (symbol resolution with a provider hook for domain symbols) and
+  `system` (a compiled `evaluate`/`rhs`, with per-call cost measured for motion's 1 ms loop) move into
+  anvil-lang.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -1985,3 +2016,4 @@ arrives at about 30 Hz. `motion.done {run_id, status, checks, duration_s, frames
 - v0 r67 (2026-11-24): section 50, max/min of a field over a region in study equations; the vertex-extreme gap, measured.
 - v0 r68 (2026-11-24): section 51, assembly and motion (CR-motion-1): assembly instances and surface conditions in the project, seats recognised from faces and never stored, motion studies (kind motion) with provider symbols and apply entries, the motion service API on 7881, lockstep co-simulation with circuits.
 - v0 r68a (2026-11-24): section 51.5 drag takes `grab` (the pulled point, default the centre of mass) and returns `grab_pos`; found at implementation.
+- v0 r69 (2026-11-24): section 52, the study language split into anvil-lang (step 1); abs/sign/clamp; pinned commit named.

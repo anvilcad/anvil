@@ -18,7 +18,7 @@
     "semi_be_ratio": 1.9890668901043629
   },
   "child_dies_with_parent": {
-    "child_pid": 2325740,
+    "child_pid": 2787155,
     "gone_within_5s": true
   },
   "export_bom": {
@@ -122,8 +122,8 @@
     "status": "pass"
   },
   "tangent_tol_tied": {
-    "err_tol_1e11": 1.1438659430941578e-10,
-    "err_tol_1e6": 5.756983101609212e-09
+    "err_tol_1e11": 1.1438239166378637e-10,
+    "err_tol_1e6": 5.750011202347661e-09
   },
   "thick_cylinder_first_yield": {
     "p_limit_MPa": 200.09435564215732,
@@ -157,11 +157,11 @@
   "topology_cantilever": {
     "converged": false,
     "iterations": 100,
-    "peak_GiB": 1.635,
+    "peak_GiB": 1.425,
     "ratio_3d": 2.762236383895977,
     "ref_20x10": 2.6856898259590642,
     "ref_40x20": 2.59618474461779,
-    "s_per_it": 0.24566116333007812,
+    "s_per_it": 0.3093035554885864,
     "tail_spread": 0.000968636080940305,
     "volume": 0.4999995694479351
   },
@@ -180,7 +180,7 @@
       [
         0.275,
         "fail",
-        831.302
+        942.483
       ],
       [
         0.388,
@@ -201,11 +201,12 @@
     "grey": 0.0784431137724551,
     "part_volume_mm3": 854.8090287958343,
     "repaired": 66,
+    "repaired_narrow": 66,
     "tets": 1774,
     "triangles": 458,
     "triangles_in": 916,
     "u_mm": 1.555912987859277,
-    "verify_s": 5.3,
+    "verify_s": 5.6,
     "vm_MPa": 25.004514510906002
   }
 }

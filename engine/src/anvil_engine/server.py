@@ -793,11 +793,12 @@ async def dispatch(engine: Engine, r: dict, ws=None):
     if method == "engine.hello":
         if ws is not None and isinstance(params, dict):
             ws.anvil_client = str(params.get("client", "unknown"))
-        from .study import CHECKS_VERSION, engine_rev
+        from .study import CHECKS_VERSION, engine_rev, lang_rev
 
-        return {"jsonrpc": "2.0", "id": rid, "result": {"ok": True, "client": getattr(ws, "anvil_client", None),
+        return ({"jsonrpc": "2.0", "id": rid, "result": {"ok": True, "client": getattr(ws, "anvil_client", None),
                                                         "contract_version": 0, "checks_version": CHECKS_VERSION,
-                                                        "engine_rev": engine_rev()}} if rid is not None else None
+                                                        "engine_rev": engine_rev(), "lang_rev": lang_rev()}}
+                if rid is not None else None)
     if getattr(ws, "anvil_client", "ui") == "agent" and isinstance(params, dict):
         hit = [t for t in lock_targets(method, params) if engine.p.locked(t)]
         if hit:
