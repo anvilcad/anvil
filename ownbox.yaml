@@ -52,7 +52,9 @@ install:
     linux:
       - rm -rf engine/.venv agent/.venv app/node_modules app/dist
       - install/desktop.sh remove
-      - echo "anvil: electronics (anvil-circuits) is a separate tool and stays installed; remove it with ownbox remove anvil-circuits"
+      # Block scalar on purpose: a plain "- echo anvil: ..." line parses as a YAML mapping.
+      - |
+        echo "anvil: electronics (anvil-circuits) is a separate tool and stays installed; remove it with ownbox remove anvil-circuits"
       - |
         data="${ANVIL_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/anvil}"
         if [ -d "$data" ] && [ -t 0 ]; then
