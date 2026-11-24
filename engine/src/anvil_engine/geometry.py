@@ -1469,3 +1469,100 @@ def min_wall_estimate(built: Built, n: int = 3000) -> dict:
     finite = best[np.isfinite(best)]
     return {"min_wall": float(finite.min() + eps) if len(finite) else None,
             "spacing": float(np.sqrt(area.sum() / k)), "samples": int(k)}
+
+
+# ---------------------------------------------------------------- faces for motion (contract section 51.2)
+
+def _vec(p) -> list[float]:
+    return [float(p.X()), float(p.Y()), float(p.Z())]
+
+
+def _face_points(f: Face, n: int = 400) -> np.ndarray:
+    """Points on a trimmed face (its tessellation vertices): extents and axial ranges come from these."""
+    try:
+        bb = f.bounding_box()
+        verts, _ = triangulate(f, max((bb.max - bb.min).length, 1e-9) * 0.02, 0.3)
+    except Exception:
+        verts = []
+    pts = [[v.X, v.Y, v.Z] for v in verts] or [[v.X, v.Y, v.Z] for v in f.vertices()]
+    return np.asarray(pts[:: max(1, len(pts) // n)], dtype=float)
+
+
+def face_info(built: Built) -> list[dict]:
+    """Section 51.2 geometry.faces: per face of the solid, its stable ref, surface type, area and the
+    parameters a seat needs, in the part frame, metres. `inner` (cylinder, sphere, cone): the material is
+    outside the surface (a bore or a socket); it is the sign of the outward normal against the radial
+    direction, which follows the face orientation (verified on a shaft, a bore, a ball and a socket)."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+
+    out = []
+    for i, (f, ref) in enumerate(zip(built.faces, built.refs)):
+        rec: dict = {"ref": ref, "index": i, "area": float(f.area)}
+        gt = f.geom_type
+        s = face_sample_point(f)
+        n = f.normal_at(s).normalized()
+        ad = BRepAdaptor_Surface(f.wrapped)
+        pts = _face_points(f)
+        try:
+            if gt == GeomType.PLANE:
+                fr = face_frame(f)
+                o = np.asarray(fr["origin"])
+                x = np.asarray(fr["x_dir"])
+                nn = np.asarray([n.X, n.Y, n.Z])
+                y = np.cross(nn, x)
+                uv = np.stack([(pts - o) @ x, (pts - o) @ y], axis=1)
+                rec.update(type="plane", origin=o.tolist(), normal=nn.tolist(), x_dir=x.tolist(),
+                           extent=[float(uv[:, 0].min()), float(uv[:, 1].min()),
+                                   float(uv[:, 0].max()), float(uv[:, 1].max())])
+            elif gt in (GeomType.CYLINDER, GeomType.CONE):
+                g = ad.Cylinder() if gt == GeomType.CYLINDER else ad.Cone()
+                ax = g.Axis()
+                o = np.asarray(_vec(ax.Location()))
+                a = np.asarray(_vec(ax.Direction()))
+                t = (pts - o) @ a
+                sp_ = np.asarray([s.X, s.Y, s.Z])
+                radial = (sp_ - o) - a * ((sp_ - o) @ a)
+                inner = bool(np.dot([n.X, n.Y, n.Z], radial) < 0)
+                if gt == GeomType.CYLINDER:
+                    rec.update(type="cylinder", origin=o.tolist(), axis=a.tolist(), radius=float(g.Radius()),
+                               axial_range=[float(t.min()), float(t.max())], inner=inner)
+                else:
+                    rec.update(type="cone", origin=o.tolist(), axis=a.tolist(), ref_radius=float(g.RefRadius()),
+                               half_angle=float(g.SemiAngle()), apex=_vec(g.Apex()),
+                               axial_range=[float(t.min()), float(t.max())], inner=inner)
+            elif gt == GeomType.SPHERE:
+                g = ad.Sphere()
+                c = np.asarray(_vec(g.Location()))
+                sp_ = np.asarray([s.X, s.Y, s.Z])
+                rec.update(type="sphere", centre=c.tolist(), radius=float(g.Radius()),
+                           inner=bool(np.dot([n.X, n.Y, n.Z], sp_ - c) < 0))
+            elif gt == GeomType.TORUS:
+                g = ad.Torus()
+                ax = g.Axis()
+                rec.update(type="torus", origin=_vec(ax.Location()), axis=_vec(ax.Direction()),
+                           major_radius=float(g.MajorRadius()), minor_radius=float(g.MinorRadius()))
+            else:
+                rec["type"] = "other"
+        except Exception as e:  # a surface OCC cannot classify: still listed, with the reason
+            rec.update(type="other", note=f"{type(e).__name__}: {e}")
+        out.append(rec)
+    return out
+
+
+def mass_properties(built: Built, density: float) -> dict:
+    """Section 51.2 part.mass_properties: volume integrals of the solid (OCC GProp, unit density) times
+    the density. Inertia is about the centre of mass, in the part frame, kg m^2."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+
+    if built.shape is None:
+        raise GeometryError(f"part {built.part!r} has no solid")
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(built.shape.wrapped, props)
+    vol = float(props.Mass())  # with unit density, GProp's "mass" is the volume
+    if vol <= 0:
+        raise GeometryError(f"part {built.part!r} has a non-positive volume ({vol}); is the solid inside out?")
+    c = props.CentreOfMass()
+    m = props.MatrixOfInertia()  # about the centre of mass, unit density
+    inertia = [[float(m.Value(i, j)) * density for j in (1, 2, 3)] for i in (1, 2, 3)]
+    return {"volume": vol, "mass": vol * density, "com": _vec(c), "inertia": inertia}

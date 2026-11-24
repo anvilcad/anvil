@@ -1703,3 +1703,97 @@ def test_study_language_comes_from_anvil_lang():
     h = asyncio.run(dispatch(Engine(None), {"jsonrpc": "2.0", "id": 1, "method": "engine.hello",
                                             "params": {"client": "ui"}}, WS()))["result"]
     assert h["lang_rev"] == r
+
+
+def _asm_engine(tmp_path):
+    import asyncio
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="10 mm")
+    p.feature_add("bar", {"op": "hole", "id": "h1", "on": "e1.top", "d": "6 mm", "through": True,
+                          "c": ["0 mm", "0 mm"]})
+    eng = Engine(p)
+    sent = []
+    eng.notify = lambda m, prm: sent.append((m, prm))
+
+    class WS:
+        anvil_client = "ui"
+
+    def call(method, **params):
+        r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
+        return r.get("result", r.get("error"))
+    return p, call, sent
+
+
+def test_assembly_ops_history_and_notifications(tmp_path):
+    """Contract section 51.2: instances (first grounded, ids from the part), poses normalised, surfaces
+    validated against real face refs, one history entry per op, assembly.changed after every op AND after
+    an undo, and revision numbers never reused after an undo."""
+    p, call, sent = _asm_engine(tmp_path)
+    r1 = call("assembly.instance_add", part="bar", pose={"pos": [0, 0, 0], "quat": [2, 0, 0, 0]})
+    r2 = call("assembly.instance_add", part="bar", pose={"pos": [0, 0, 0.05]})
+    a = call("assembly.get")["assembly"]
+    assert (r1["id"], r2["id"]) == ("bar", "bar-2")
+    assert a["instances"][0]["grounded"] is True and a["instances"][1]["grounded"] is False
+    assert a["instances"][0]["pose"]["quat"] == [1.0, 0.0, 0.0, 0.0]
+    assert "message" in call("assembly.instance_add", part="nope")
+    assert "message" in call("assembly.instance_set_pose", id="bar-2", pose={"pos": [0, 0], "quat": [1, 0, 0, 0]})
+    call("assembly.instance_set_pose", id="bar-2", pose={"pos": [0.1, 0, 0], "quat": [1, 0, 0, 0]})
+    call("assembly.set_grounded", id="bar-2", grounded=True)
+    assert "message" in call("assembly.surface_set", instance="bar-2", faces=["no.such.face"], condition="greased")
+    call("assembly.surface_set", instance="bar-2", faces=["h1.wall"], condition="greased")
+    assert call("assembly.get")["assembly"]["surfaces"] == [
+        {"instance": "bar-2", "face": "h1.wall", "condition": "greased"}]
+    call("assembly.surface_set", instance="bar-2", faces=["h1.wall"], condition="dry")
+    assert call("assembly.get")["assembly"]["surfaces"] == []
+    labels = [e["label"] for e in p.history_list()["entries"]][-6:]
+    assert labels[:2] == ["Place bar", "Place bar-2"] and "Move bar-2" in labels and "Ground bar-2" in labels
+    n_changed = len([m for m, _ in sent if m == "assembly.changed"])
+    assert n_changed == 6
+    rev = call("assembly.get")["assembly"]["revision"]
+    call("history.undo")
+    assert sent[-1][0] == "assembly.changed" and sent[-1][1]["revision"] == rev - 1
+    r = call("assembly.instance_add", part="bar")
+    assert r["revision"] == rev + 1            # never the reused number rev
+    call("assembly.instance_delete", id="bar-2")
+    assert [i["id"] for i in call("assembly.get")["assembly"]["instances"]] == ["bar", "bar-3"]
+
+
+def test_geometry_faces_and_mass_properties(tmp_path):
+    """Section 51.2: the bore through a 40x20x10 mm steel plate is a cylinder with inner = true; mass
+    properties equal the analytic plate-minus-bore values; density is cited."""
+    import math
+    p, call, sent = _asm_engine(tmp_path)
+    faces = call("geometry.faces", part="bar")["faces"]
+    bore = next(f for f in faces if f["ref"] == "h1.wall")
+    assert bore["type"] == "cylinder" and bore["inner"] is True and abs(bore["radius"] - 3e-3) < 1e-12
+    assert abs((bore["axial_range"][1] - bore["axial_range"][0]) - 10e-3) < 1e-6
+    top = next(f for f in faces if f["ref"] == "e1.top")
+    assert top["type"] == "plane" and abs(top["normal"][2] - 1) < 1e-12
+    mp = call("part.mass_properties", part="bar")
+    rho = mp["density"]
+    v = 40e-3 * 20e-3 * 10e-3 - math.pi * 3e-3 ** 2 * 10e-3
+    m_box, m_h = rho * 40e-3 * 20e-3 * 10e-3, rho * math.pi * 3e-3 ** 2 * 10e-3
+    izz = m_box * ((40e-3) ** 2 + (20e-3) ** 2) / 12 - m_h * (3e-3) ** 2 / 2
+    assert abs(mp["volume"] - v) < 1e-15 and abs(mp["mass"] - rho * v) < 1e-12
+    assert abs(mp["inertia"][2][2] - izz) / izz < 1e-9 and mp["density_source"]
+    shaft = {"op": "sketch", "id": "s9", "plane": "XY", "shapes": [{"type": "circle", "r": "3 mm"}]}
+    p.doc["parts"].append({"id": "pin", "material": "steel-304", "features": [
+        shaft, {"op": "extrude", "id": "e9", "sketch": "s9", "distance": "20 mm"}]})
+    p._invalidate()
+    pin = [f for f in call("geometry.faces", part="pin")["faces"] if f["type"] == "cylinder"]
+    assert pin and pin[0]["inner"] is False
+
+
+def test_motion_studies_are_stored_not_run(tmp_path):
+    """Section 51.4: a kind:"motion" study is stored as-is; validate and solve answer not_supported and
+    name the motion service."""
+    p, call, sent = _asm_engine(tmp_path)
+    st = {"id": "servo-arm", "kind": "motion", "equations": [{"id": "s", "kind": "algebraic",
+                                                              "expr": "tau = clamp(k*e, -ts, ts)"}],
+          "apply": [{"torque": "tau", "on": "arm/base"}]}
+    assert call("study.put", study=st)["id"] == "servo-arm"
+    assert p.studies["servo-arm"]["apply"] == st["apply"]
+    for m in ("study.validate", "study.solve"):
+        e = call(m, id="servo-arm")
+        assert e["data"]["kind"] == "not_supported" and "7881" in e["message"], e

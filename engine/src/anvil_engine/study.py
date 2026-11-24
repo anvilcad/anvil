@@ -184,6 +184,11 @@ class StudyRun:
     # ================================================================ validate
     def validate(self) -> dict:
         self.issues, self.base, self.eqs, self.bcs, self.order, self.quantities = Issues(), {}, [], [], [], {}
+        if self.study.get("kind") == "motion":  # section 51.4: stored by the engine, run by anvil-motion
+            self.issues.err("study", "a motion study is validated and run by the motion service "
+                                     "(motion.study_validate / run.start at ws://127.0.0.1:7881)",
+                            kind="not_supported")
+            return {"id": self.sid, "valid": False, "errors": self.issues.errors, "warnings": []}
         self.ifaces = []
         self._mixture_docs, self.mixtures, self.implicit_units, self.reactor_outputs = {}, {}, {}, {}
         I = self.issues

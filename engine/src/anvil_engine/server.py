@@ -192,6 +192,64 @@ class Engine:
     def m_region_list(self):
         return {"regions": self.p.region_list()}
 
+    # section 51.2: assembly data (one history entry per op; assembly.changed tells anvil-motion to reload)
+    def _asm_changed(self, r: dict) -> dict:
+        self.notify("assembly.changed", {"revision": r["revision"]})
+        return r
+
+    def m_assembly_get(self):
+        from . import assembly as A
+
+        return A.get(self.p)
+
+    def m_assembly_instance_add(self, part: str, pose: dict | None = None, grounded: bool | None = None,
+                                id: str | None = None, link: str | None = None):
+        from . import assembly as A
+
+        return self._asm_changed(A.instance_add(self.p, part, pose, grounded, id, link))
+
+    def m_assembly_instance_set_pose(self, id: str, pose: dict):
+        from . import assembly as A
+
+        return self._asm_changed(A.instance_set_pose(self.p, id, pose))
+
+    def m_assembly_instance_delete(self, id: str):
+        from . import assembly as A
+
+        return self._asm_changed(A.instance_delete(self.p, id))
+
+    def m_assembly_set_grounded(self, id: str, grounded: bool):
+        from . import assembly as A
+
+        return self._asm_changed(A.set_grounded(self.p, id, grounded))
+
+    def m_assembly_surface_set(self, instance: str, faces: list, condition: str | None = None,
+                               record: str | None = None, source: str | None = None):
+        from . import assembly as A
+
+        return self._asm_changed(A.surface_set(self.p, instance, faces, condition, record, source))
+
+    # section 51.2: what anvil-motion reads from the engine (read-only; the build is cached per revision)
+    def m_geometry_faces(self, part: str):
+        b = self.p.built(part)
+        if b.shape is None:
+            raise RpcError(f"part {part!r} has no solid", "geometry")
+        return {"part": part, "revision": self.p.revision, "faces": G.face_info(b)}
+
+    def m_part_mass_properties(self, part: str):
+        from .materials import prop_si
+
+        b = self.p.built(part)
+        mat = self.p.part_material(part)
+        if not mat:
+            raise RpcError(f"part {part!r} has no material, so it has no density", "validation")
+        rec = self.p.db.prop(mat, "rho")
+        if rec is None:
+            raise RpcError(f"material {mat!r} has no density (rho) record", "validation")
+        mp = G.mass_properties(b, float(prop_si(rec)))
+        return {"part": part, "revision": self.p.revision, **mp, "material": mat,
+                "density": float(prop_si(rec)), "density_source": rec.get("source")}
+
     def m_geometry_tessellate(self, part: str, upto: str | None = None):
         if upto is not None:
             pd = self.p.part_doc(part)
@@ -264,10 +322,22 @@ class Engine:
             raise RpcError(f"no study {id!r}")
         return StudyRun(self.p, self.p.studies[id])
 
+    def _not_motion(self, id: str, what: str):
+        """Section 51.4: motion studies are stored here, run by anvil-motion."""
+        st = self.p.studies.get(id) or {}
+        if st.get("kind") == "motion":
+            raise RpcError(f"study {id!r} is a motion study: the engine stores it but does not {what} it; use "
+                           f"{'motion.study_validate' if what == 'validate' else 'run.start'} on the motion "
+                           "service at ws://127.0.0.1:7881", "not_supported",
+                           data={"service": "anvil-motion", "url": "ws://127.0.0.1:7881",
+                            "method": "motion.study_validate" if what == "validate" else "run.start"})
+
     def m_study_validate(self, id: str):
+        self._not_motion(id, "validate")
         return self._run(id).validate()
 
     def m_study_solve(self, id: str, overrides: dict | None = None):
+        self._not_motion(id, "solve")
         if overrides:
             return self._what_if(id, overrides)
         run = self._run(id)
@@ -610,13 +680,21 @@ class Engine:
 
     # history (contract section 15)
     def m_history_undo(self):
+        rev0 = (self.p.doc.get("assembly") or {}).get("revision")
         r = self.p.undo()
         self.changed("history")
+        rev1 = (self.p.doc.get("assembly") or {}).get("revision")
+        if rev1 != rev0:  # an assembly op was undone/redone: anvil-motion must reload, as after the op itself
+            self.notify("assembly.changed", {"revision": rev1 or 0})
         return r
 
     def m_history_redo(self):
+        rev0 = (self.p.doc.get("assembly") or {}).get("revision")
         r = self.p.redo()
         self.changed("history")
+        rev1 = (self.p.doc.get("assembly") or {}).get("revision")
+        if rev1 != rev0:  # an assembly op was undone/redone: anvil-motion must reload, as after the op itself
+            self.notify("assembly.changed", {"revision": rev1 or 0})
         return r
 
     def m_history_list(self):
@@ -661,7 +739,8 @@ MUTATING = {"project.new", "project.open", "project.save", "param.set", "feature
             "feature.delete", "part.add", "part.delete", "part.set_material", "part.set_color", "region.set",
             "study.put", "study.delete", "requirements.put", "requirements.delete", "locks.set", "purchased.set",
             "param.set_label", "link.put", "link.update", "link.delete", "link.reset_override",
-            "topology.make_part"}
+            "topology.make_part", "assembly.instance_add", "assembly.instance_set_pose",
+            "assembly.instance_delete", "assembly.set_grounded", "assembly.surface_set"}
 
 
 def lock_targets(method: str, p: dict) -> list[str]:
@@ -741,6 +820,13 @@ def _label(method: str, params: dict, res) -> str:
     p = params if isinstance(params, dict) else {}
     if method == "link.update":
         return f"Update link {p.get('id')}"
+    if method.startswith("assembly."):
+        rid = (res or {}).get("id") or p.get("id") or p.get("instance") or p.get("part")
+        return {"assembly.instance_add": f"Place {rid}", "assembly.instance_set_pose": f"Move {rid}",
+                "assembly.instance_delete": f"Remove {rid}",
+                "assembly.set_grounded": f"{'Ground' if p.get('grounded') else 'Unground'} {rid}",
+                "assembly.surface_set": f"Surface of {rid}: {p.get('condition') or p.get('record')}"}.get(
+                    method, method)
     if method in ("link.put", "link.delete", "link.reset_override"):
         return f"{method.split('.', 1)[1].replace('_', ' ').capitalize()} link {p.get('id') or (p.get('link') or {}).get('id')}"
     f = p.get("feature") or {}
