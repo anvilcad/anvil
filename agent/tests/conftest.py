@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import socket
 import subprocess
 import sys
@@ -9,6 +10,10 @@ from pathlib import Path
 import pytest
 
 DEV = Path(__file__).resolve().parents[1] / "dev"
+
+# A live circuitsd on this box would add its tools to every MCP session and change tool
+# counts; the circuits tools have their own tests against a fake circuitsd.
+os.environ["ANVIL_MCP_NO_CIRCUITS"] = "1"
 
 
 @pytest.fixture(scope="session")
