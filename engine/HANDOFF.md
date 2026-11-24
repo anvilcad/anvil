@@ -9,12 +9,13 @@ and the exact next steps in priority order. Every hash is from `git log`.
 - The last full plain suite ran at 05:23-05:34 on the then-uncommitted tree that became `76c6516`:
   109 passed, 1 failed (a test that picked a check by position; fixed, file re-run 21/21). Peak
   1.54 GiB under a 3 GiB cap.
-- **Everything after `76c6516` was tested only with light subsets under a 1.5 GiB cap** (last count:
-  85 passed). Two E3 solenoid tests cannot run under that cap: they need 1.5 GiB and the engine's budget
-  refuses them. A full suite is the first heavy job of the next session.
+- Full plain suite at `cd6a90b` (06:54-07:05, 3 GiB cap): **121 passed, 1 failed**, 627 s, peak 1.75 GiB
+  (own process tree). The failure: the capped-child runaway test reported a MemoryError during assembly
+  as `solver` instead of `budget`. Fixed in `6f2503e`; test_budget.py re-ran 3/3. Not yet re-run: the
+  whole suite after `6f2503e` (a one-line exception mapping).
 - Shared test engine: `anvil-engine serve --port 7878`, started by
   `/tmp/claude-1000/-mnt-anvil-anvil/757ebaa6-8144-4d49-97b7-460a55b88e57/scratchpad/restart7878.sh`. It
-  stops only the pid recorded in `srv7878.pid`. It runs `1de37aa` (`engine.hello` reports it). The
+  stops only the pid recorded in `srv7878.pid`. It runs the engine at the time of the last restart (`engine.hello` reports `engine_rev`). The
   scratchpad does not survive the power-off; recreate the script from this description if needed.
 
 ## Done tonight (after the 76c6516 commit)
@@ -42,19 +43,18 @@ Contract: r59 to r64, r61a, r62a, r66, r67 (sections 39.1 and 44 to 50).
 
 ## Next steps, in order
 
-1. **Full plain suite** (heavy slot, about 11 min, 1.6 GiB). Nothing after `76c6516` has had one.
-2. **Re-run anvil-ba's beginner-bracket eval case** to confirm `05548a4`: mesh_convergence must either
+1. **Re-run anvil-ba's beginner-bracket eval case** to confirm `05548a4`: mesh_convergence must either
    refine at a smaller factor or report not_run, never die with MemoryError. Transcript:
    `agent/dev/data/eval/20261124-060347/beginner-bracket.jsonl`.
-3. **Bracket manifold repair inflates material** (result below: 2728 of 11059 elements added). Replace
+2. **Bracket manifold repair inflates material** (result below: 2728 of 11059 elements added). Replace
    "add the elements around a pinch" with splitting pinched vertices and edges in the surface, then
    re-run the bracket. After that the 4-probe mass search (about 2 h; schedule it early in a session).
-4. **Measure time_convergence memory on the rocket wall plastic study.** It was OOM-killed at 3 GiB
+3. **Measure time_convergence memory on the rocket wall plastic study.** It was OOM-killed at 3 GiB
    before `3dad32d`. The saving is the point of CR-31 and is unmeasured.
-5. **The "both" rocket variant** (f_melt 0.5 and sy_scale 0.87) stalls in the plastic tangent PCG.
+4. **The "both" rocket variant** (f_melt 0.5 and sy_scale 0.87) stalls in the plastic tangent PCG.
    Try a line-searched direct solve when the budget allows (manager's note). Do not loosen the
    tolerance.
-6. **Install smoke test**: STEP read-back after tessellation goes into the ownbox install check.
+5. **Install smoke test**: STEP read-back after tessellation goes into the ownbox install check.
 
 ## Bracket topology result
 
