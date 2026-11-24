@@ -496,7 +496,8 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
         for ev in events:
             if ev.get("type") == "init":
                 init.update(ev)
-            if ev.get("type") == "tool_call" and ev.get("tool") == "study_put":
+            # study_run (turn reduction B) puts and solves in one call: its study is a put.
+            if ev.get("type") == "tool_call" and ev.get("tool") in ("study_put", "study_run"):
                 st = (ev.get("input") or {}).get("study")
                 if isinstance(st, dict) and st.get("id"):
                     put[st["id"]] = st
