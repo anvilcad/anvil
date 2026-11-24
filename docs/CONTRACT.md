@@ -1541,9 +1541,11 @@ handshake.
 
 ```json
 {"op": "hole", "id": "h1", "on": "e1.top", "d": "6 mm", "through": true,
- "at": {"from": [{"edge": "e1.top.edge.0", "distance": "edge_off"},
-                 {"edge": "e1.top.edge.1", "distance": "12 mm"}]}}
+ "at": {"from": [{"edge": "edge:e1.side.0&e1.top", "distance": "edge_off"},
+                 {"edge": "edge:e1.side.1&e1.top", "distance": "12 mm"}]}}
 ```
+
+Edge refs are the existing stable scheme `edge:<faceA>&<faceB>[k]` (the same as fillet and chamfer use).
 
 - The centre is the intersection of the two lines offset by `distance` from the two named edges, toward
   the inside of the face. Distances are expressions and bind to parameters.
@@ -1552,7 +1554,8 @@ handshake.
 - An edge ref that no longer resolves makes the feature fail rebuild with a named error. The hole does
   not move to a guessed position.
 - `c` stays valid (measured from the face frame origin, the face centre). When a rebuild moves a
-  `c`-positioned hole relative to its face's edges, the rebuild returns a warning:
+  `c`-positioned hole relative to its face's edges (the sorted distances from the centre to the face's
+  straight edges change by more than 1e-7 m), `param.set` returns `warnings: [...]`:
   "hole h1 is placed from the face centre and moved with it; use 'at' to fix it to the edges". The app
   may offer a one-click conversion to `at`.
 - `at` and `c` together are an error.

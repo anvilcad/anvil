@@ -213,6 +213,8 @@ class Built:
     profiles: list = field(default_factory=list)  # (ref, Face) of unconsumed sketch profiles
     consumed_by: str | None = None  # "<part>#<feature>" when used as a boolean tool
     open_wires: list = field(default_factory=list)  # Edges
+    # "c"-positioned holes: fid -> distances from the centre to the hole face's straight edges (section 44)
+    hole_positions: dict = field(default_factory=dict)
 
     def all_faces(self):
         """Solid faces then profile faces; face_index addresses this list."""
@@ -681,7 +683,17 @@ class PartBuilder:
         if fr is None:
             raise GeometryError(f"{fid}: hole must start on a planar face")
         pl = Plane(origin=tuple(fr["origin"]), x_dir=tuple(fr["x_dir"]), z_dir=tuple(fr["normal"]))
-        cx, cy = _pt2(feat.get("c"), self.params)
+        if "at" in feat and "c" in feat:
+            raise GeometryError(f"{fid}: give the hole position as 'at' or 'c', not both")
+        if "at" in feat:
+            cx, cy = self._hole_at(feat["at"], f0, pl, fid)
+        else:
+            cx, cy = _pt2(feat.get("c"), self.params)
+            # remember where the centre sits relative to the face's straight edges: a rebuild that moves it
+            # (the face grew, the centre moved with it) is reported as a warning
+            ctr = pl.from_local_coords(Vector(cx, cy, 0))
+            dists = sorted(round(float(e.distance_to(ctr)), 9) for e in f0.edges() if e.geom_type == GeomType.LINE)
+            self.__dict__.setdefault("hole_pos", {})[fid] = {"on": feat["on"], "edge_distances": dists}
         d = _len(feat["d"], self.params)
         bb = self.body.bounding_box()
         diag = (bb.max - bb.min).length
@@ -702,6 +714,44 @@ class PartBuilder:
             elif not through and (s - pl.origin).dot(pl.z_dir) < -0.5 * depth:
                 self.candidates.append(Candidate(fid, "floor", tf, s))
         self._combine(tool, "cut", fid)
+
+    def _hole_at(self, at, f0, pl, fid):
+        """Section 44: the centre is where the two lines offset inward from two straight edges of the hole
+        face intersect. Returns plane-local (x, y)."""
+        fr_ = (at or {}).get("from") if isinstance(at, dict) else None
+        if not isinstance(fr_, list) or len(fr_) != 2:
+            raise GeometryError(f"{fid}: at needs from: [{{edge, distance}}, {{edge, distance}}]")
+        faces, refs = self.current_refs()
+        n = pl.z_dir
+        c0 = pl.to_local_coords(f0.center())
+        lines = []
+        for k, it in enumerate(fr_):
+            ref = it.get("edge", "")
+            hit = resolve_edges(self.body, faces, refs, ref) if str(ref).startswith("edge:") else []
+            if len(hit) != 1:
+                raise GeometryError(f"{fid}: at.from[{k}].edge {ref!r} matches {len(hit)} edges; it must name "
+                                    "exactly one edge of the hole face")
+            e = hit[0]
+            if e.geom_type != GeomType.LINE:
+                raise GeometryError(f"{fid}: at.from[{k}].edge {ref!r} is not straight")
+            a, b = e.position_at(0), e.position_at(1)
+            if max(abs((a - pl.origin).dot(n)), abs((b - pl.origin).dot(n))) > 1e-7:
+                raise GeometryError(f"{fid}: at.from[{k}].edge {ref!r} does not lie on the hole face")
+            al, bl = pl.to_local_coords(a), pl.to_local_coords(b)
+            dx, dy = bl.X - al.X, bl.Y - al.Y
+            ln = (dx * dx + dy * dy) ** 0.5
+            dx, dy = dx / ln, dy / ln
+            mx, my = -dy, dx  # in-plane normal; flip toward the face centre
+            if (c0.X - al.X) * mx + (c0.Y - al.Y) * my < 0:
+                mx, my = -mx, -my
+            dist = _len(it.get("distance"), self.params)
+            lines.append((al.X + dist * mx, al.Y + dist * my, dx, dy))
+        (x1, y1, u1, v1), (x2, y2, u2, v2) = lines
+        den = u1 * v2 - v1 * u2
+        if abs(den) < 1e-9:
+            raise GeometryError(f"{fid}: the two edges in at.from are parallel; pick two that meet")
+        t = ((x2 - x1) * v2 - (y2 - y1) * u2) / den
+        return x1 + t * u1, y1 + t * v1
 
     def _edges_for(self, sel, fid):
         if sel in (None, "all"):
@@ -943,7 +993,7 @@ def build_part(part: dict, params: dict, other: dict[str, Any], upto: str | None
     faces = _faces(b.body)
     refs = attribute(faces, b.candidates) if faces else []
     return Built(part["id"], b.body, faces, refs, errors=errors, sketches=b.sketches, feature_ids=b.feature_ids,
-                 profiles=b.profiles(), open_wires=[e for w in b.open_wires.values() for e in w])
+                 profiles=b.profiles(), open_wires=[e for w in b.open_wires.values() for e in w], hole_positions=getattr(b, "hole_pos", {}))
 
 
 def build_order(doc: dict) -> tuple[list[dict], dict[str, str]]:

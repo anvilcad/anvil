@@ -222,8 +222,36 @@ class Project:
             except G.GeometryError:
                 self.doc = old
                 raise
+            before = {pid: dict(getattr(bb, "hole_positions", {}) or {}) for pid, bb in (self._built or {}).items()}
             self._invalidate()
-            return {"parts": [p["id"] for p in self.doc["parts"]]}
+            out = {"parts": [p["id"] for p in self.doc["parts"]]}
+            warns = self._hole_drift(before)
+            if warns:
+                out["warnings"] = warns
+            return out
+
+    def _hole_drift(self, before: dict) -> list[str]:
+        """Section 44: a "c"-positioned hole that moved relative to its face's edges in this rebuild."""
+        if not any(before.values()):
+            return []
+        out = []
+        try:
+            after = self.built_all()
+        except Exception:
+            return []
+        for pid, holes in before.items():
+            nb = after.get(pid)
+            if nb is None:
+                continue
+            for fid, old in holes.items():
+                new = (nb.hole_positions or {}).get(fid)
+                if new is None or old["on"] != new["on"]:
+                    continue
+                a, b = old["edge_distances"], new["edge_distances"]
+                if len(a) != len(b) or any(abs(x - y) > 1e-7 for x, y in zip(a, b)):
+                    out.append(f"hole {fid} on {pid} is placed from the face centre and moved with it; "
+                               "use 'at' to fix it to the edges")
+        return out
 
     # ---------------------------------------------------------------- geometry
     def built_all(self) -> dict[str, G.Built]:

@@ -1325,3 +1325,42 @@ def test_extrude_on_multi_match_needs_one_plane():
             with_(bad)
         msg = str(ei.value)
         assert ("different normals" in msg) if isinstance(bad, str) else ("list" in msg)
+
+
+def test_hole_at_follows_edges_and_centre_holes_warn(tmp_path):
+    """Contract section 44: a hole placed from two edges stays at its distances from them when the face
+    grows; a centre-placed hole moves with the centre and param.set warns about it; parallel edges and
+    unknown edges are named errors."""
+    from helpers import box_project
+    from anvil_engine.geometry import GeomType
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="5 mm")
+    at = {"from": [{"edge": "edge:e1.side.0&e1.top", "distance": "8 mm"},
+                   {"edge": "edge:e1.side.1&e1.top", "distance": "5 mm"}]}
+    p.feature_add("bar", {"op": "hole", "id": "h1", "on": "e1.top", "d": "3 mm", "through": True, "at": at})
+
+    def centre(fid):
+        b = p.built("bar")
+        cyl = [f for f, r in zip(b.faces, b.refs) if r.startswith(fid) and f.geom_type == GeomType.CYLINDER]
+        import build123d as bd
+        bb = bd.Compound(cyl).bounding_box()          # the wall's box: its centre is on the hole axis
+        c = (bb.min + bb.max) * 0.5
+        return round(c.X * 1e3, 6), round(c.Y * 1e3, 6)
+    assert centre("h1") == (-12.0, -5.0)
+    r = p.param_set("w", "60 mm")
+    assert centre("h1") == (-22.0, -5.0)          # still 8 mm from the (moved) left edge
+    assert not r.get("warnings")
+    p.feature_add("bar", {"op": "hole", "id": "h2", "on": "e1.top", "d": "3 mm", "through": True,
+                          "c": ["10 mm", "0 mm"]})
+    r = p.param_set("w", "80 mm")
+    assert any("h2" in w and "use 'at'" in w for w in r["warnings"]), r
+    assert not any("h1" in w for w in r["warnings"])
+    for bad, msg in ((["edge:e1.side.0&e1.top", "edge:e1.side.2&e1.top"], "parallel"),
+                     (["edge:e1.side.0&e1.top", "edge:nope&e1.top"], "matches 0 edges")):
+        f = {"op": "hole", "id": "h9", "on": "e1.top", "d": "3 mm", "through": True,
+             "at": {"from": [{"edge": bad[0], "distance": "5 mm"}, {"edge": bad[1], "distance": "5 mm"}]}}
+        with pytest.raises(Exception) as ei:
+            p.feature_add("bar", f)
+        assert msg in str(ei.value)
+    with pytest.raises(Exception) as ei:
+        p.feature_add("bar", {"op": "hole", "id": "h9", "on": "e1.top", "d": "3 mm", "at": at, "c": [0, 0]})
+    assert "not both" in str(ei.value)

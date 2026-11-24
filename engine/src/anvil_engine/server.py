@@ -102,7 +102,10 @@ class Engine:
     def m_param_set(self, name: str, value):
         r = self.p.param_set(name, value)
         self.changed("param", r["parts"])
-        return {"ok": True, "stale_studies": sorted(self.p.stale)}
+        out = {"ok": True, "stale_studies": sorted(self.p.stale)}
+        if r.get("warnings"):
+            out["warnings"] = r["warnings"]  # section 44: centre-positioned holes that moved
+        return out
 
     def m_feature_add(self, part: str, feature: dict, after: str | None = None):
         r = self.p.feature_add(part, feature, after)
