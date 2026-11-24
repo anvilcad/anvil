@@ -216,7 +216,7 @@ bin/anvil-app           # foreground; returns when the window closes. --engine/-
 npm start               # plain electron, needs a display
 dev/run-on-vd.sh anvil  # headless box: run inside a use-computer virtual desktop, against the mock
 dev/run-on-vd.sh anvil ws://127.0.0.1:7878   # same, against the real engine
-dev/stop-app.sh
+dev/stop-app.sh anvil     # stops only the window launched with --vd anvil (pid recorded at launch)
 ```
 
 `npm run setup` runs `electron/install.js` by hand because npm 12 does not

@@ -40,4 +40,8 @@ if [ -n "$vd" ]; then
 fi
 [ -n "${WAYLAND_DISPLAY:-}" ] && flags+=(--ozone-platform=wayland)
 export ANVIL_ENGINE_URL="$engine" ANVIL_AGENT_URL="$agent" ANVIL_CIRCUITS_URL="$circuits"
+# Record this launch's pid under its name (the virtual desktop, or "default"), so
+# dev/stop-app.sh stops this window and nothing else. exec keeps the pid.
+rundir="${XDG_STATE_HOME:-$HOME/.local/state}/anvil-app"
+mkdir -p "$rundir" && echo $$ > "$rundir/${vd:-default}.pid"
 exec "$bin" "$here" "${flags[@]}" "$@"
