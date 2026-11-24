@@ -2927,15 +2927,31 @@ class StudyRun:
         saved = self.study
         self.study = {**saved, "time": tb2}
         prog(0.62, "time_convergence: re-solving with halved time steps")
+        # section 47: the re-solve keeps its per-step states on disk (only the end state and the scalars
+        # are compared), so the check costs about one solve of memory instead of two
+        import shutil
+        import tempfile
+
+        spill = tempfile.mkdtemp(prefix="anvil-tc-")
+        fem.SPILL_DIR = spill
         try:
             fine = self._run(1.0, lambda f, m: prog(0.62 + 0.33 * f, "halved dt: " + m))
         except StudyError as err:
+            shutil.rmtree(spill, ignore_errors=True)
             return {"name": name, "status": "not_run" if err.kind == "budget" else "fail",
                     "detail": f"the re-solve with halved steps failed: {err}"}
         finally:
+            fem.SPILL_DIR = None
             self.study = saved
             for k, v in keep.items():
                 setattr(self, k, v)
+        try:
+            return self._time_conv_compare(base, fine, name)
+        finally:
+            del fine
+            shutil.rmtree(spill, ignore_errors=True)
+
+    def _time_conv_compare(self, base: dict, fine: dict, name: str) -> dict:
         worst, det = 0.0, []
         for n, v in base["scalars"].items():
             w_ = fine["scalars"].get(n)

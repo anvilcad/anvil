@@ -696,6 +696,99 @@ def _solve(A, b, asm=None, I=None):
     return _factor(asm, A, I).solve(b)
 
 
+SPILL_DIR: str | None = None  # set by study's time_convergence: per-step states go to disk (section 47)
+
+
+class SpillList:
+    """A list of numpy arrays kept on disk except the last `keep` (the stepper reads n-1 and n-2), so a
+    re-solve whose steps are only compared at the end costs about one state of memory, not all of them.
+    Supports append, len, int get/set (negative too), iteration and whole-slice assignment."""
+
+    def __init__(self, directory: str, keep: int = 3):
+        import itertools
+        import os
+
+        self._dir = directory
+        os.makedirs(directory, exist_ok=True)
+        self._tag = f"{os.getpid()}-{next(SpillList._ids)}"
+        self._n = 0
+        self._mem: dict[int, np.ndarray] = {}
+        self._keep = keep
+
+    import itertools as _it
+    _ids = _it.count()
+
+    def _path(self, i):
+        return f"{self._dir}/{self._tag}-{i}.npy"
+
+    def _evict(self):
+        for i in [k for k in self._mem if k < self._n - self._keep]:
+            np.save(self._path(i), self._mem.pop(i), allow_pickle=False)
+
+    def append(self, a):
+        self._mem[self._n] = a
+        self._n += 1
+        self._evict()
+
+    def __len__(self):
+        return self._n
+
+    def _idx(self, i):
+        i = int(i)
+        if i < 0:
+            i += self._n
+        if not 0 <= i < self._n:
+            raise IndexError(i)
+        return i
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            return [self[k] for k in range(*i.indices(self._n))]
+        i = self._idx(i)
+        if i in self._mem:
+            return self._mem[i]
+        return np.load(self._path(i), allow_pickle=False)
+
+    def __setitem__(self, i, a):
+        if isinstance(i, slice):
+            if i != slice(None):
+                raise TypeError("SpillList supports only whole-slice assignment")
+            self.clear()
+            for x in a:
+                self.append(x)
+            return
+        i = self._idx(i)
+        if i in self._mem:
+            self._mem[i] = a
+        else:
+            np.save(self._path(i), a, allow_pickle=False)
+
+    def __iter__(self):
+        for k in range(self._n):
+            yield self[k]
+
+    def clear(self):
+        import os
+
+        for k in range(self._n):
+            try:
+                os.unlink(self._path(k))
+            except FileNotFoundError:
+                pass
+        self._mem.clear()
+        self._n = 0
+
+    def __del__(self):
+        try:
+            self.clear()
+        except Exception:
+            pass
+
+
+def _store():
+    """A per-step store: a plain list, or a SpillList while SPILL_DIR is set."""
+    return SpillList(SPILL_DIR) if SPILL_DIR else []
+
 @dataclass
 class Solution:
     asm: Assembler
@@ -840,7 +933,7 @@ def solve(P: Problem) -> Solution:
             # steady equation fed by a transient field: quasi-static at the
             # requested times (the known fields were interpolated to them)
             times = transient_inputs[0].times
-            Us = []
+            Us = _store()
             if not asm.K_reads_fields and not asm.time_dep and not asm.P.rigid:
                 # one factorisation, only the load changes
                 K = asm.stiffness(0.0)
@@ -900,7 +993,7 @@ class Stepper:
         self.dt = float(self.grid[1] - self.grid[0])
         self.transient = bool(P.comp.has_dt)
         self.N = asm.basis.N
-        self.Us = Us if Us is not None else []
+        self.Us = Us if Us is not None else _store()
         self.times = [0.0]
         if asm.nonlinear:
             asm.newton_log = []
@@ -1451,8 +1544,8 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
     ep = np.zeros((nel, nq, 3, 3))
     al = np.zeros((nel, nq))
     U = np.zeros(N)
-    times, Us, outs = [], [], {"plastic_strain": [], "von_mises": []}
-    residuals = []  # converged total residual per recorded state: reactions for flux()
+    times, Us, outs = [], _store(), {"plastic_strain": _store(), "von_mises": _store()}
+    residuals = _store()  # converged total residual per recorded state: reactions for flux()
     report = {"increments": 0, "newton_iterations": [], "cutbacks": 0, "plastic_volume_fraction": [],
               "path": "driver" if drivers else "ramp", "cutback_steps": []}
     c = None
