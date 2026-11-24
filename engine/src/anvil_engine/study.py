@@ -39,7 +39,7 @@ def engine_rev() -> str:
         # commits must not change the stamp), "+dirty" when the engine has uncommitted changes
         eng = str(Path(__file__).resolve().parents[2])
         try:
-            _ENGINE_REV = subprocess.run(["git", "-C", eng, "log", "-1", "--format=%h", "--", "."],
+            _ENGINE_REV = subprocess.run(["git", "-C", eng, "log", "-1", "--format=%h", "--", "src"],
                                          capture_output=True, text=True, timeout=5).stdout.strip()
             if _ENGINE_REV:
                 dirty = subprocess.run(["git", "-C", eng, "status", "--porcelain", "--untracked-files=no", "--", "src"],
