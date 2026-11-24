@@ -78,7 +78,14 @@ def step(parts: list, project) -> bytes:
     buf = io.BytesIO()
     if not export_step(Compound(children=kids) if len(kids) > 1 else kids[0], buf, unit=Unit.MM):
         raise StudyError("STEP export failed")
-    return buf.getvalue()
+    data = buf.getvalue()
+    # an empty DATA section is a silent failure (a reviewer got a 314-byte motor_bracket.step next to a
+    # good STL): refuse to hand it over
+    if not any(k in data for k in (b"MANIFOLD_SOLID_BREP", b"BREP_WITH_VOIDS", b"SHELL_BASED_SURFACE_MODEL",
+                                   b"ADVANCED_BREP_SHAPE_REPRESENTATION")):
+        raise StudyError(f"STEP export produced no solid for {[pid for pid, _ in parts]} (empty DATA section); "
+                         f"the STL export of the same parts still works")
+    return data
 
 
 def threemf(parts: list, tol: float, unit: str, project) -> tuple[bytes, int]:
@@ -202,19 +209,67 @@ def bom(project) -> dict:
         vol = float(b.shape.volume)
         rho = float(quantity(f"{rec['value']} {rec['unit']}").to("kg/m**3").magnitude) if rec else None
         bb = b.shape.bounding_box()
-        feats = []
+        feats, stock = [], []
+        sketches = {f.get("id"): f for f in p.get("features", []) if f.get("op") == "sketch"}
+        params = project.param_quantities()
+
+        def mm(v):
+            try:
+                return round(float(quantity(v, params).to("mm").magnitude), 3)
+            except Exception:
+                return v
+        fabricable = True
         for f in p.get("features", []):
             op = f.get("op")
-            cap = CAPABILITY.get(op)
-            if op == "extrude" and f.get("mode") == "cut":
-                cap = "pocket"
-            if op == "boolean" and f.get("mode", "cut") == "cut":
-                cap = "pocket"
-            if cap is None:
+            if op == "sketch":
                 continue
+            cap = CAPABILITY.get(op)
             prm = {k: f[k] for k in ("d", "depth", "through", "r", "distance", "thickness", "axis", "angle")
                    if k in f}
+            shapes = (sketches.get(f.get("sketch")) or {}).get("shapes", []) if op == "extrude" else []
+            types = {sh.get("type") for sh in shapes if not sh.get("subtract")}
+            if op == "extrude" and f.get("mode", "add") != "cut" and len(shapes) == 1 and types <= {"rect", "circle", "polygon"}:
+                # a constant cross-section member: cut from stock (beginner review: a welded flat-bar bracket
+                # was tagged "milling (2.5D), pockets")
+                sh = shapes[0]
+                # the length is the LONGEST of the three dimensions, whichever way the user drew it (a flat
+                # bar is as often a 200x6 side profile extruded 24 as a 24x6 section extruded 200)
+                if sh["type"] == "rect":
+                    dims = sorted(x for x in (mm(sh.get("w")), mm(sh.get("h")), mm(f.get("distance")))
+                                  if isinstance(x, float))
+                    cap = "cut_from_bar_stock"
+                    prm = {"section_mm": dims[:2], "length_mm": dims[-1]} if len(dims) == 3 else {}
+                elif sh["type"] == "circle":
+                    cap = "cut_from_round_bar"
+                    prm = {"diameter_mm": mm(f"2*({sh.get('r')})"), "length_mm": mm(f.get("distance"))}
+                else:
+                    cap = "cut_from_plate"
+                    prm = {"thickness_mm": mm(f.get("distance"))}
+                stock.append({"feature": f.get("id"), "capability": cap, **prm})
+            elif op == "extrude" and f.get("mode") == "cut" and types == {"circle"}:
+                cap = "drilling"
+                prm = {"diameter_mm": [mm(f"2*({sh.get('r')})") for sh in shapes], "depth": f.get("distance", "through")}
+            elif op == "extrude" and f.get("mode") == "cut":
+                cap, fabricable = "pocket", False
+            elif op == "boolean" and f.get("mode", "cut") == "cut":
+                cap, fabricable = "pocket", False
+            elif op == "hole":
+                cap = "drilling"
+            elif op in ("fillet", "chamfer"):
+                pass  # edge finishing: by hand or a tool, still fabricable
+            else:
+                fabricable = False
+            if cap is None:
+                continue
             feats.append({"id": f.get("id"), "op": op, "capability": cap, "params": prm})
+        route = None
+        if stock and fabricable:
+            steps = ["cut stock to length"]
+            if any(ft["capability"] == "drilling" for ft in feats):
+                steps.append("drill")
+            if len(stock) > 1:
+                steps.append("join (weld or bolt: the user's choice)")
+            route = {"route": "fabricated_from_stock", "steps": steps, "pieces": stock}
         wall = G.min_wall_estimate(b)
         out.append({
             "id": pid, "name": p.get("name", pid), "color": p.get("color"),
@@ -227,6 +282,6 @@ def bom(project) -> dict:
             "oriented_bbox_mm": [round(1e3 * x, 4) for x in sorted(G.obb_dims(b))],
             "min_wall_estimate_mm": None if wall["min_wall"] is None else round(1e3 * wall["min_wall"], 4),
             "min_wall_sampling_mm": None if wall["spacing"] is None else round(1e3 * wall["spacing"], 4),
-            "features": feats})
+            "features": feats, **({"fabrication": route} if route else {})})
     return {"parts": out, "purchased": project.doc.get("purchased", []),
             "gaps": ["threads are not modelled"]}

@@ -156,7 +156,7 @@ def test_near_uniform_steady_field_converges(tmp_path):
     r, res = run(p, s)
     lo, hi = res["fields"]["T"]["range"]
     assert hi - lo < 1.0
-    c = res["checks"][0]
+    c = next(x for x in res["checks"] if x["name"] == "mesh_convergence")
     # 6 mK change on a ~0.1 K spread: warn is honest (the small gradient is only
     # resolved to a few %), fail would be the false alarm this guards against
     assert c["status"] in ("pass", "warn"), c

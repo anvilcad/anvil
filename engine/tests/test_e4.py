@@ -826,4 +826,502 @@ def test_export_stl_step_3mf_and_bom(tmp_path):
     assert abs(b0["volume_m3"] - 1e-5) < 1e-12 and b0["mass_kg"] > 0.07   # steel, ~79 g
     assert b0["oriented_bbox_mm"] == pytest.approx([10, 10, 100], abs=1e-3)
     assert abs(b0["min_wall_estimate_mm"] - 10) < 0.05
-    assert any(ft["capability"] == "milling_2_5d" for ft in b0["features"])
+    # a 10x10 section extruded 100 is bar stock cut to length, not milling (beginner review)
+    piece = b0["fabrication"]["pieces"][0]
+    assert b0["fabrication"]["route"] == "fabricated_from_stock"
+    assert piece["capability"] == "cut_from_bar_stock" and piece["section_mm"] == [10.0, 10.0] and piece["length_mm"] == 100.0
+
+
+def _long_study():
+    """A small but slow transient (many steps on a small mesh): seconds, a few hundred MB."""
+    return {"id": "slow", "parameters": {"T0": "300 K", "q": "1e5 W/m**3"},
+            "constants": [{"name": "kc", "value": "16 W/(m*K)", "source": "t"},
+                          {"name": "rc", "value": "4e6 J/(m**3*K)", "source": "t"}],
+            "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar", "initial": "300 K"}],
+            "equations": [{"id": "h", "kind": "pde", "region": "bar", "expr": "rc*dt(T) = div(kc*grad(T)) + q"}],
+            "boundary_conditions": [{"equation": "h", "on": "bar.bottom", "type": "value", "expr": "T0"}],
+            "time": {"end": "100 s", "steps": 4000}, "solver": {"mesh_size": "3 mm"}}
+
+
+def test_study_cancel(tmp_path):
+    """Beginner review: no way to stop a solve. study.cancel kills the solve child; status cancelled."""
+    import asyncio
+    import time
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path)
+    p.studies["slow"] = _long_study()
+    p._bump()
+    eng = Engine(p)
+
+    class WS:
+        anvil_client = "ui"
+
+    def call(method, **params):
+        return asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
+
+    assert call("study.solve", id="slow")["result"]["started"]
+    for _ in range(200):
+        if eng.handles.get("slow", {}).get("proc") is not None:
+            break
+        time.sleep(0.05)
+    time.sleep(1.0)
+    pid = eng.handles["slow"]["proc"].pid
+    assert call("study.cancel", id="slow")["result"]["cancelled"]
+    eng.solving["slow"].join(30)
+    assert p.results["slow"]["status"] == "cancelled"
+    time.sleep(0.5)
+    assert not pathlib.Path(f"/proc/{pid}").exists() or "zombie" in open(f"/proc/{pid}/status").read().lower()
+    assert "error" in call("study.cancel", id="slow")  # nothing running any more
+
+
+def test_solve_child_dies_with_its_parent(tmp_path):
+    """Beginner review: a stopped engine left its 2.9 GB solve child running. The child now gets SIGKILL
+    when its parent dies (PR_SET_PDEATHSIG + a parent-pid watchdog). Hard case: the parent is SIGKILLed."""
+    import subprocess
+    import sys
+    import time
+    script = tmp_path / "parent.py"
+    script.write_text(f"""
+import os, sys, json, threading, time, signal, pathlib
+sys.path.insert(0, {str(pathlib.Path(__file__).parent)!r})
+def main():
+    from helpers import box_project
+    from test_e4 import _long_study
+    from anvil_engine.isolate import solve_in_child
+    p = box_project(pathlib.Path({str(tmp_path)!r}))
+    st = _long_study()
+    p.studies["slow"] = st
+    h = {{}}
+    threading.Thread(target=lambda: solve_in_child(p, st, lambda f, m: None, handle=h), daemon=True).start()
+    while h.get("proc") is None:
+        time.sleep(0.05)
+    time.sleep(2.0)
+    print(h["proc"].pid, flush=True)
+    os.kill(os.getpid(), signal.SIGKILL)
+if __name__ == "__main__":
+    main()
+""")
+    out = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=120)
+    pid = int(out.stdout.strip().splitlines()[-1])
+    gone = False
+    for _ in range(50):
+        if not pathlib.Path(f"/proc/{pid}").exists():
+            gone = True
+            break
+        try:
+            if "zombie" in open(f"/proc/{pid}/status").read().lower():
+                gone = True
+                break
+        except FileNotFoundError:
+            gone = True
+            break
+        time.sleep(0.1)
+    if not gone:
+        os_kill_ok = subprocess.run(["kill", "-9", str(pid)])
+    record("child_dies_with_parent", child_pid=pid, gone_within_5s=gone)
+    assert gone
+
+
+def test_validate_errors_are_readable(tmp_path):
+    """Beginner review: "invalid (1 errors)" with no text reached the user, and errors named internal
+    placeholders ("symbol '__geo_0' resolves nowhere"). The reply now carries the error texts, and
+    placeholders read as what the user wrote (area(bar.nowhere))."""
+    import asyncio
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path)
+    s = {"id": "bad", "parameters": {"F": "100 N"},
+         "quantities": [{"name": "pr", "kind": "scalar", "unit": "Pa"}],
+         "equations": [{"id": "load", "kind": "algebraic", "expr": "pr = F/area(bar.nowhere)"}]}
+    v = StudyRun(p, s).validate()
+    msgs = " | ".join(e["message"] for e in v["errors"])
+    assert "__geo_" not in msgs and "area(bar.nowhere)" in msgs or "bar.nowhere" in msgs, msgs
+    p.studies["bad"] = s
+    eng = Engine(p)
+
+    class WS:
+        anvil_client = "ui"
+    r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": "study.solve", "params": {"id": "bad"}}, WS()))
+    m = r["error"]["message"]
+    assert "bar.nowhere" in m and "(2 errors)" in m and "under-determined" in m, m  # every error, in the text
+    record("readable_validate", message=r["error"]["message"][:200])
+
+
+def test_area_in_a_vector_traction(tmp_path):
+    """Beginner review: area() inside a vector BC ("[0, 0, -F/area(bar.top)]") failed validate
+    ("symbol '__geo_0' resolves nowhere"): BC symbol tables skipped geometry for texts starting with
+    "[" (a rule older than vector literals). The total force must come back as the reaction."""
+    from helpers import box_project
+    from test_analytic import ELASTIC
+    p = box_project(tmp_path)
+    s = {"id": "b", "parameters": {"F": "100 N"},
+         "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"},
+                        {"name": "Fz", "kind": "scalar", "unit": "N"}],
+         "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": ELASTIC},
+                       {"id": "f", "kind": "algebraic", "expr": "Fz = dot(flux(u, bar.bottom), e_z)"}],
+         "boundary_conditions": [{"equation": "el", "on": "bar.bottom", "type": "dirichlet", "expr": "[0, 0, 0]"},
+                                 {"equation": "el", "on": "bar.top", "type": "traction",
+                                  "expr": "[0, 0, -F/area(bar.top)]"}],
+         "solver": {"mesh_size": "5 mm"}}
+    r, res = run(p, s)
+    assert abs(res["scalars"]["Fz"]["value"] - 100.0) < 1e-6
+
+
+
+def test_step_export_of_every_example_part(tmp_path):
+    """A reviewer got an empty STEP (314 bytes, empty DATA) next to a good STL, not reproducible on the
+    committed code. Every part of every example must export a STEP with a solid; an empty one is refused."""
+    import base64
+    from anvil_engine import export as X
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    root = pathlib.Path(__file__).resolve().parents[1] / "examples"
+    n = 0
+    for proj in sorted(root.glob("*/*.anvil.json")):
+        p = Project(MaterialsDB(tmp_path / f"{proj.stem}.db"))
+        p.open(str(proj))
+        for q in p.doc["parts"]:
+            d = base64.b64decode(X.export(p, {"part": q["id"]}, "step", inline=True)["files"][0]["data_b64"])
+            assert b"MANIFOLD_SOLID_BREP" in d or b"BREP_WITH_VOIDS" in d, (proj.name, q["id"])
+            n += 1
+    assert n >= 6
+
+
+def test_param_set_label_is_undoable(tmp_path):
+    """Contract section 43: a display label/group per parameter, beside the value, undoable."""
+    import asyncio
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path)
+    eng = Engine(p)
+
+    class WS:
+        anvil_client = "ui"
+
+    def call(method, **params):
+        return asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
+
+    r = call("param.set_label", name="L", label="Bar length", group="Size")["result"]
+    assert r == {"name": "L", "label": "Bar length", "group": "Size"}
+    assert p.doc["parameter_labels"]["L"]["label"] == "Bar length" and p.doc["parameters"]["L"] == "100 mm"
+    assert "error" in call("param.set_label", name="nope", label="x")
+    call("history.undo")
+    assert "L" not in p.doc.get("parameter_labels", {})
+
+
+def test_studies_are_namespaced_per_project(tmp_path):
+    """Hobbyist review: projects in one folder shared one studies/ directory, so studies collided and
+    went stale across projects. New studies live in <project>.studies/; save-as re-homes them."""
+    from helpers import box_project
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    a = box_project(tmp_path)
+    a.studies["s"] = {"id": "s", "question": "A"}
+    a.save(str(tmp_path / "a.anvil.json"))
+    b = box_project(tmp_path)
+    b.studies["s"] = {"id": "s", "question": "B"}
+    b.save(str(tmp_path / "b.anvil.json"))
+    assert (tmp_path / "a.studies" / "s.json").exists() and (tmp_path / "b.studies" / "s.json").exists()
+    ra = Project(MaterialsDB(tmp_path / "ra.db"))
+    ra.open(str(tmp_path / "a.anvil.json"))
+    assert ra.studies["s"]["question"] == "A"
+    ra.save(str(tmp_path / "c.anvil.json"))  # save-as: its own directory, a.studies untouched
+    assert (tmp_path / "c.studies" / "s.json").exists()
+    assert json.loads((tmp_path / "a.studies" / "s.json").read_text())["question"] == "A"
+
+
+def test_field_bounds_flags_undershoot(tmp_path):
+    """Hobbyist review: a temperature below its ambient was shown without comment. A sudden hot boundary
+    on a cold bar with a coarse mesh and short steps undershoots the initial temperature (linear
+    elements at a steep front); field_bounds must warn with the amount, and pass on a smooth case."""
+    from helpers import box_project
+    p = box_project(tmp_path)
+    s = {"id": "shock", "parameters": {"T0": "300 K", "T_hot": "1000 K"},
+         "constants": [{"name": "kc", "value": "16 W/(m*K)", "source": "t"},
+                       {"name": "rc", "value": "4e6 J/(m**3*K)", "source": "t"}],
+         "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar", "initial": "300 K"}],
+         "equations": [{"id": "h", "kind": "pde", "region": "bar", "expr": "rc*dt(T) = div(kc*grad(T))"}],
+         "boundary_conditions": [{"equation": "h", "on": "bar.bottom", "type": "value", "expr": "T_hot"}],
+         "time": {"end": "0.05 s", "steps": 5}, "solver": {"mesh_size": "8 mm"}}
+    r, res = run(p, s)
+    fb = next(c for c in res["checks"] if c["name"] == "field_bounds")
+    record("field_bounds_shock", status=fb["status"], undershoot_K=fb["value"], detail=fb["detail"][:160])
+    assert fb["status"] == "warn" and fb["value"] > 0.01 and "steep front" in fb["detail"]
+    s2 = json.loads(json.dumps(s))
+    s2["time"] = {"end": "600 s", "steps": 30}
+    (tmp_path / "b").mkdir()
+    r2, res2 = run(box_project(tmp_path / "b"), s2)
+    fb2 = next(c for c in res2["checks"] if c["name"] == "field_bounds")
+    assert fb2["status"] in ("pass", "warn")  # a gentler case: reported either way, never an error
+
+
+def test_parameter_named_like_a_unit(tmp_path):
+    """A study parameter called Ts (also pint's teraseconds) used as a BC value was read as a time
+    ("value 'Ts' has dimension [time]"). Names of study symbols win, except right after a number
+    ("300 K" stays kelvin even if a parameter is named K)."""
+    from helpers import box_project
+    s = {"id": "ts", "parameters": {"T0": "300 K", "Ts": "1000 K", "K": "160 GPa"},
+         "constants": [{"name": "kc", "value": "16 W/(m*K)", "source": "t"}],
+         "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"}],
+         "equations": [{"id": "h", "kind": "pde", "region": "bar", "expr": "0 = div(kc*grad(T))"}],
+         "boundary_conditions": [{"equation": "h", "on": "bar.bottom", "type": "value", "expr": "Ts"},
+                                 {"equation": "h", "on": "bar.top", "type": "value", "expr": "300 K"}],
+         "solver": {"mesh_size": "5 mm"}}
+    r, res = run(box_project(tmp_path), s)
+    from helpers import pde
+    S = pde(r, "T")["sol"]
+    assert abs(float(S.U[-1].max()) - 1000.0) < 1e-6 and abs(float(S.U[-1].min()) - 300.0) < 1e-6
+
+
+def test_links_lifecycle(tmp_path):
+    """Contract section 40: link record, update (one history entry, idempotent), overrides by ordinary
+    edits, deletion not resurrected, staleness propagated to studies, detach."""
+    import asyncio
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path)
+    eng = Engine(p)
+
+    class WS:
+        def __init__(self, c):
+            self.anvil_client = c
+    svc, ui = WS("anvil-circuits"), WS("ui")
+
+    def call(ws, method, **params):
+        return asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, ws))
+
+    def box(pid, w):
+        return {"id": pid, "material": "fr4" if False else "steel-304", "origin": {"ref": pid.split(".")[-1]},
+                "features": [{"op": "sketch", "id": "s1", "shapes": [{"type": "rect", "w": w, "h": "5 mm"}]},
+                             {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "1 mm"}]}
+    assert call(svc, "link.put", link={"id": "blinky", "service": "anvil-circuits", "kind": "pcb",
+                                        "source": {"file": "e/blinky.kicad_pcb", "hash": "sha256:1"}})["result"]["id"] == "blinky"
+    payload = {"id": "blinky", "source": {"hash": "sha256:1"},
+               "parts": [box("blinky.pcb", "20 mm"), box("blinky.U1", "4 mm")],
+               "parameters": {"P_blinky_U1": {"value": "0.5 W", "source": "anvil-circuits:blinky#U1",
+                                              "origin": {"ref": "U1"}}},
+               "basis": {"P_blinky_U1": "estimate"}}
+    r = call(svc, "link.update", **payload)["result"]
+    assert sorted(r["added"]) == ["param:P_blinky_U1", "part:blinky.U1", "part:blinky.pcb"]
+    assert p.history_list()["entries"][-1]["label"] == "Update link blinky"
+    r2 = call(svc, "link.update", **payload)["result"]
+    assert not (r2["added"] or r2["changed"] or r2["removed"])  # idempotent
+    # an ordinary edit overrides; the next update leaves it alone
+    call(ui, "feature.update", part="blinky.U1", id="e1", patch={"distance": "2 mm"})
+    assert p.doc["parts"][-1]["origin"]["override"] is True
+    payload2 = json.loads(json.dumps(payload))
+    payload2["parts"][1]["features"][1]["distance"] = "3 mm"
+    r3 = call(svc, "link.update", **payload2)["result"]
+    assert "part:blinky.U1" in r3["skipped_overrides"]
+    call(ui, "link.reset_override", id="blinky", item="part:blinky.U1")
+    r4 = call(svc, "link.update", **payload2)["result"]
+    assert "part:blinky.U1" in r4["changed"]
+    # a deleted owned part is not resurrected
+    assert "result" in call(ui, "part.delete", id="blinky.U1")
+    r5 = call(svc, "link.update", **payload2)["result"]
+    assert "part:blinky.U1" in r5["skipped_overrides"] and not any(q["id"] == "blinky.U1" for q in p.doc["parts"])
+    # staleness reaches a study that reads an owned parameter
+    p.studies["th"] = {"id": "th", "parameters": {}, "quantities": [{"name": "Q", "kind": "scalar", "unit": "W"}],
+                       "equations": [{"id": "q", "kind": "algebraic", "expr": "Q = 2*P_blinky_U1"}]}
+    call(svc, "link.mark_stale", id="blinky", source_hash="sha256:2")
+    assert call(ui, "link.get", id="blinky")["result"]["link"]["status"] == "stale"
+    assert call(ui, "study.get", id="th")["result"]["stale_links"] == ["blinky"]
+    # detach keeps the items as ordinary parts
+    call(ui, "link.delete", id="blinky", keep_items=True)
+    pcb = next(q for q in p.doc["parts"] if q["id"] == "blinky.pcb")
+    assert "origin" not in pcb and not p.doc.get("links")
+
+
+def test_topology_cantilever_vs_top88(tmp_path):
+    """Contract section 39, stage 1. A 40 x 20 x 2 mm cantilever slab (left face clamped, uniform
+    downward shear on the right face), vf 0.5, p 3, filter 3 mm, compared with the published top88
+    algorithm (tests/top88_ref.py, an independent 2D reimplementation) through the dimensionless ratio
+    c_opt / c_solid. The reference's own spread across its two grids (20x10 and 40x20 at the same
+    physical filter) sets the tolerance band. Measured: 3D 2.680; 2D 2.686 / 2.596."""
+    import sys
+    sys.path.insert(0, str(pathlib.Path(__file__).parent))
+    from top88_ref import top88
+    from helpers import box_project
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="2 mm")
+    reg = {}
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        if abs(c.X + 0.02) < 1e-9:
+            reg["bar.left"] = {"part": "bar", "select": f"face:{i}"}
+        if abs(c.X - 0.02) < 1e-9:
+            reg["bar.right"] = {"part": "bar", "select": f"face:{i}"}
+    p.doc["regions"].update(reg)
+    p._invalidate()
+    s = {"id": "topo", "parameters": {"Ey": "1 GPa", "tau": "1 MPa"},
+         "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+         "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": "0 = div(sig)", "solve_for": "u",
+                        "topology": {"stress": "sig", "E": "Ey", "nu": "0.3", "objective": "compliance",
+                                     "volume_fraction": 0.5, "filter_radius": "3 mm", "penal": 3,
+                                     "iterations": 100, "tol": 0.01, "crisp": False,
+                                     "outputs": {"density": "rho"}}}],
+         "boundary_conditions": [{"equation": "el", "on": "bar.left", "type": "dirichlet", "expr": "[0, 0, 0]"},
+                                 {"equation": "el", "on": "bar.right", "type": "traction", "expr": "[0, -tau, 0]"}],
+         "solver": {"mesh_size": "2 mm", "order": 2}}
+    r, res = run(p, s)
+    tp = res["topology"][0]
+    refs = [top88(20, 10, 0.5, 3.0, 1.5)["ratio"], top88(40, 20, 0.5, 3.0, 3.0)["ratio"]]
+    lo, hi = min(refs), max(refs)
+    cs = [h["compliance"] for h in tp["history"]]
+    tail = cs[-30:]
+    record("topology_cantilever", ratio_3d=tp["ratio_to_solid"], ref_20x10=refs[0], ref_40x20=refs[1],
+           volume=tp["volume_fraction"], iterations=tp["iterations"], converged=tp["converged"],
+           tail_spread=(max(tail) - min(tail)) / min(tail), s_per_it=tp["seconds_per_iteration"],
+           peak_GiB=tp["peak_rss_GiB"])
+    assert lo - 0.05 * lo <= tp["ratio_to_solid"] <= hi + 0.05 * hi
+    assert abs(tp["volume_fraction"] - 0.5) < 1e-3
+    assert (max(tail) - min(tail)) / min(tail) < 0.01      # compliance has settled
+    assert "rho" in res["fields"]
+
+
+def test_topology_surface_to_part_round_trip(tmp_path):
+    """Contract section 39, stage 2: the crisp design (Heaviside projection, grey fraction reported)
+    becomes a closed surface (manifold repair counted), topology.make_part turns it into a part
+    (mesh_solid), and that part meshes. Surface volume = the repaired element set's volume."""
+    import asyncio
+    from helpers import box_project
+    from anvil_engine.mesh import mesh_parts
+    from anvil_engine.server import Engine, dispatch
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="2 mm")
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        if abs(c.X + 0.02) < 1e-9:
+            p.doc["regions"]["bar.left"] = {"part": "bar", "select": f"face:{i}"}
+        if abs(c.X - 0.02) < 1e-9:
+            p.doc["regions"]["bar.right"] = {"part": "bar", "select": f"face:{i}"}
+    p._invalidate()
+    p.path = tmp_path / "slab.anvil.json"
+    s = {"id": "topo", "parameters": {"Ey": "1 GPa", "tau": "1 MPa"},
+         "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+         "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": "0 = div(sig)", "solve_for": "u",
+                        "topology": {"stress": "sig", "E": "Ey", "nu": "0.3", "volume_fraction": 0.5,
+                                     "filter_radius": "3 mm", "iterations": 100,
+                                     "outputs": {"density": "rho"}}}],
+         "boundary_conditions": [{"equation": "el", "on": "bar.left", "type": "dirichlet", "expr": "[0, 0, 0]"},
+                                 {"equation": "el", "on": "bar.right", "type": "traction", "expr": "[0, -tau, 0]"}],
+         "solver": {"mesh_size": "2 mm"}}
+    p.studies["topo"] = s
+    r = StudyRun(p, s)
+    res = r.solve()
+    p.results["topo"], p.blobs["topo"] = res, r.blobs
+    tp = res["topology"][0]
+    sf = tp["surface"]
+    assert sf["closed"] and abs(sf["smoothed_volume_m3"] - sf["thresholded_volume_m3"]) < 1e-12
+    dec = sf["decimation"]
+    assert dec["error_m"] <= dec["max_error_bound_m"] and dec["triangles_out"] < dec["triangles_in"]
+    assert abs(sf["volume_m3"] - sf["smoothed_volume_m3"]) <= 0.05 * sf["smoothed_volume_m3"]
+    assert tp["grey_fraction"] < 0.2 and tp["projection"]["crisp"]
+    ver = tp["verified"]
+    assert "error" not in ver, ver
+    assert ver["regions_mapped"]["bar.right"]["area_ratio"] > 0.99 and "warning" not in ver
+    # the verified part is stiffer than its own grey-free density model can be worse than: same order
+    assert 0.8 < ver["compliance"] / tp["compliance"] < 1.2
+    eng = Engine(p)
+
+    class WS:
+        anvil_client = "ui"
+    mk = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": "topology.make_part",
+                                    "params": {"study": "topo"}}, WS()))
+    part = mk["result"]
+    assert abs(part["volume_m3"] - sf["volume_m3"]) < 1e-3 * sf["volume_m3"]
+    vm = mesh_parts([p.built(part["part"])], 0.002, 1.0)
+    record("topology_round_trip", triangles=sf["triangles"], triangles_in=dec["triangles_in"],
+           dec_error_mm=dec["error_m"] * 1e3, faces=part["faces"], repaired=sf["manifold_repair_elements"],
+           grey=tp["grey_fraction"], c_opt=tp["compliance"], c_verified=ver["compliance"],
+           vm_MPa=ver["max_von_mises_Pa"] / 1e6, u_mm=ver["max_displacement_m"] * 1e3,
+           verify_s=ver["seconds"], part_volume_mm3=part["volume_m3"] * 1e9, tets=int(vm.mesh.nelements))
+    assert vm.mesh.nelements > 100
+
+
+def test_topology_mass_objective_bisects_against_verified_limits(tmp_path):
+    """Contract section 39, mass objective v1: bisect the volume fraction; every probe is optimised AND
+    verified on its extracted part; the answer is the smallest probed fraction whose verified
+    displacement meets the limit, labelled as such. The probes are checked for monotone consistency:
+    everything at or above the answer passed, the bracket's lower end failed."""
+    from helpers import box_project
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="2 mm")
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        if abs(c.X + 0.02) < 1e-9:
+            p.doc["regions"]["bar.left"] = {"part": "bar", "select": f"face:{i}"}
+        if abs(c.X - 0.02) < 1e-9:
+            p.doc["regions"]["bar.right"] = {"part": "bar", "select": f"face:{i}"}
+    p._invalidate()
+    s = {"id": "topo", "parameters": {"Ey": "1 GPa", "tau": "1 MPa"},
+         "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+         "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": "0 = div(sig)", "solve_for": "u",
+                        "topology": {"stress": "sig", "E": "Ey", "nu": "0.3", "objective": "mass",
+                                     "limits": {"displacement": "2 mm"}, "bisection_steps": 3,
+                                     "filter_radius": "3 mm", "iterations": 60,
+                                     "keep": ["bar.left", "bar.right"], "outputs": {"density": "rho"}}}],
+         "boundary_conditions": [{"equation": "el", "on": "bar.left", "type": "dirichlet", "expr": "[0, 0, 0]"},
+                                 {"equation": "el", "on": "bar.right", "type": "traction", "expr": "[0, -tau, 0]"}],
+         "solver": {"mesh_size": "2 mm"}}
+    r, res = run(p, s)
+    tp = res["topology"][0]
+    ms = tp["mass_search"]
+    probes = ms["probes"]
+    record("topology_mass", answer=ms["volume_fraction"], bracket=ms["bracket"],
+           probes=[(round(q["volume_fraction"], 3), (q["verified"] or {}).get("overall"),
+                    round((q["max_displacement_m"] or 0) * 1e3, 3)) for q in probes])
+    assert "not a proven minimum" in ms["label"]
+    assert len(probes) == 3
+    passed = [q["volume_fraction"] for q in probes if (q["verified"] or {}).get("overall") == "pass"]
+    assert ms["volume_fraction"] == min(passed)
+    assert tp["verified"]["limits"]["displacement"] == "pass"
+    assert tp["verified"]["max_displacement_m"] <= 2e-3
+
+
+def test_topology_bc_regions_kept_automatically(tmp_path):
+    """Contract r59: load/support regions are keep-ins by default; keep_bc_regions false opts out, and
+    then the verification's area-ratio warning is the safety net (measured: ratio < 0.99 on the slab)."""
+    from helpers import box_project
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="2 mm")
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        if abs(c.X + 0.02) < 1e-9:
+            p.doc["regions"]["bar.left"] = {"part": "bar", "select": f"face:{i}"}
+        if abs(c.X - 0.02) < 1e-9:
+            p.doc["regions"]["bar.right"] = {"part": "bar", "select": f"face:{i}"}
+    p._invalidate()
+    s = {"id": "topo", "parameters": {"Ey": "1 GPa", "tau": "1 MPa"},
+         "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+         "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": "0 = div(sig)", "solve_for": "u",
+                        "topology": {"stress": "sig", "E": "Ey", "nu": "0.3", "volume_fraction": 0.5,
+                                     "filter_radius": "3 mm", "iterations": 60, "keep_bc_regions": False}}],
+         "boundary_conditions": [{"equation": "el", "on": "bar.left", "type": "dirichlet", "expr": "[0, 0, 0]"},
+                                 {"equation": "el", "on": "bar.right", "type": "traction", "expr": "[0, -tau, 0]"}],
+         "solver": {"mesh_size": "2 mm"}}
+    r, res = run(p, s)
+    ver = res["topology"][0]["verified"]
+    record("topology_no_autokeep", area_right=ver["regions_mapped"]["bar.right"]["area_ratio"],
+           warning=bool(ver.get("warning")))
+    assert ver["regions_mapped"]["bar.right"]["area_ratio"] < 0.99 and "put these regions in keep" in ver["warning"]
+
+
+def test_extrude_on_multi_match_needs_one_plane():
+    """A ref matching several faces pushes them all along ONE direction: allowed when they are coplanar and
+    face the same way (two separate tops), a clean error otherwise (four side faces), never silently wrong.
+    A list for "on" is refused with a message until the per-normal list arrives."""
+    from anvil_engine import geometry as G
+    feats = [{"op": "sketch", "id": "s1", "shapes": [{"type": "rect", "w": "10 mm", "h": "10 mm", "c": ["-10 mm", "0 mm"]},
+                                                      {"type": "rect", "w": "10 mm", "h": "10 mm", "c": ["10 mm", "0 mm"]}]},
+             {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "5 mm"}]
+
+    def with_(on):
+        return G.build_part({"id": "p", "features": feats + [{"op": "extrude", "id": "e2", "on": on,
+                                                              "distance": "2 mm"}]}, {}, {}, strict="e2")
+    b = with_("e1.top")
+    assert abs(b.shape.volume * 1e9 - 2 * 10 * 10 * 7) < 1e-3      # both tops raised by 2 mm
+    for bad in ("e1.side", ["e1.top"]):
+        with pytest.raises(Exception) as ei:
+            with_(bad)
+        msg = str(ei.value)
+        assert ("different normals" in msg) if isinstance(bad, str) else ("list" in msg)

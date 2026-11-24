@@ -35,6 +35,7 @@ class Engine:
         self.loop: asyncio.AbstractEventLoop | None = None
         self.ui_state: dict = {"selection": [], "camera": None}
         self.solving: dict[str, threading.Thread] = {}
+        self.handles: dict[str, dict] = {}  # study id -> {"proc": child process, "cancelled": bool}
 
     def _autosave(self, blobs=False):
         try:
@@ -92,6 +93,11 @@ class Engine:
 
     def m_project_get(self):
         return self.p.get()
+
+    def m_param_set_label(self, name: str, label: str, group: str | None = None):
+        r = self.p.param_set_label(name, label, group)
+        self.changed("param", [])
+        return r
 
     def m_param_set(self, name: str, value):
         r = self.p.param_set(name, value)
@@ -242,7 +248,11 @@ class Engine:
     def m_study_get(self, id: str):
         if id not in self.p.studies:
             raise RpcError(f"no study {id!r}")
-        return {"study": self.p.studies[id]}
+        out = {"study": self.p.studies[id]}
+        sl = _study_stale_links(self.p, self.p.studies[id])
+        if sl:
+            out["stale_links"] = sl
+        return out
 
     def _run(self, id: str):
         from .study import StudyRun
@@ -260,7 +270,10 @@ class Engine:
         run = self._run(id)
         v = run.validate()
         if not v["valid"]:
-            raise RpcError(f"study {id!r} is invalid ({len(v['errors'])} errors)", "validation",
+            # the reply text carries the errors themselves: "invalid (1 errors)" reached a user with nothing
+            # to act on (beginner review)
+            every = "; ".join(f"{e_.get('where')}: {e_.get('message')}" for e_ in v["errors"])
+            raise RpcError(f"study {id!r} is invalid ({len(v['errors'])} errors): {every}", "validation",
                            data={"errors": v["errors"], "warnings": v["warnings"]})
         if id in self.solving and self.solving[id].is_alive():
             raise RpcError(f"study {id!r} is already solving", "solver")
@@ -268,11 +281,20 @@ class Engine:
         def work():
             from .isolate import solve_in_child
 
+            handle = self.handles.setdefault(id, {})
+            handle.clear()
             try:
                 res, blobs, sections = solve_in_child(
                     self.p, self.p.studies[id],
                     lambda f, m: self.notify("study.progress", {"id": id, "fraction": round(f, 4), "message": m}),
-                    lock=self.p.lock)
+                    lock=self.p.lock, handle=handle)
+                sl = _study_stale_links(self.p, self.p.studies[id])
+                if sl:
+                    res["stale_links"] = sl
+                    for c in res.get("checks", []):  # a performance requirement on a stale link: warn
+                        if str(c.get("name", "")).startswith("req:") and c.get("status") == "pass":
+                            c["status"] = "warn"
+                            c["detail"] = (c.get("detail", "") + f"; uses stale link {', '.join(sl)}").lstrip("; ")
                 self.p.results[id] = res
                 self.p.blobs[id] = blobs
                 self.p.sections[id] = sections
@@ -280,6 +302,11 @@ class Engine:
                 self._autosave(blobs=True)
                 self.notify("study.done", {"id": id, "status": res["status"]})
             except StudyError as e:
+                if e.kind == "cancelled":
+                    self.p.results[id] = {"study": id, "status": "cancelled", "scalars": {}, "fields": {},
+                                          "checks": []}
+                    self.notify("study.done", {"id": id, "status": "cancelled"})
+                    return
                 if getattr(e, "trace", None):
                     log.error("solve %s failed in the child:\n%s", id, e.trace)
                 self.p.results[id] = {"study": id, "status": "error", "error": e.to_dict(), "scalars": {},
@@ -311,7 +338,8 @@ class Engine:
         except StudyError as e:
             raise RpcError(str(e), "validation") from e
         if not v["valid"]:
-            raise RpcError(f"study {id!r} is invalid with these overrides ({len(v['errors'])} errors)", "validation",
+            raise RpcError(f"study {id!r} is invalid with these overrides ({len(v['errors'])} errors): " + "; ".join(
+                f"{e_.get('where')}: {e_.get('message')}" for e_ in v["errors"]), "validation",
                            data={"errors": v["errors"], "warnings": v["warnings"], "overrides": ov})
         self.what_if_k = getattr(self, "what_if_k", 0) + 1
         rid = f"{id}{WHATIF}{self.what_if_k}"
@@ -353,6 +381,20 @@ class Engine:
         return {"id": id, "result_id": rid, "started": True, "what_if": True, "overrides": ov,
                 "overridden_locks": locked}
 
+    def m_study_cancel(self, id: str):
+        """Kill a running solve's child process; the study reports status "cancelled"."""
+        h = self.handles.get(id) or {}
+        proc = h.get("proc")
+        t = self.solving.get(id)
+        if proc is None or t is None or not t.is_alive():
+            raise RpcError(f"study {id!r} is not solving", "validation")
+        h["cancelled"] = True
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        return {"id": id, "cancelled": True}
+
     def m_study_result(self, id: str):
         if id not in self.p.results:
             if id in self.solving and self.solving[id].is_alive():
@@ -385,6 +427,97 @@ class Engine:
             return self.p.db.put(record)
         except ValueError as e:
             raise RpcError(str(e)) from e
+
+    # links to external services (contract section 40)
+    def m_link_put(self, link: dict):
+        from . import links
+
+        r = links.put(self.p, link)
+        self.notify("link.changed", {"id": r["id"], "status": link.get("status", "fresh")})
+        return r
+
+    def m_link_get(self, id: str):
+        from . import links
+
+        return links.get(self.p, id)
+
+    def m_link_list(self):
+        from . import links
+
+        return links.list_(self.p)
+
+    def m_link_update(self, id: str, source: dict | None = None, parts: list | None = None,
+                      parameters: dict | None = None, basis: dict | None = None):
+        from . import links
+
+        r = links.update(self.p, id, source or {}, parts or [], parameters or {}, basis)
+        self.notify("link.changed", {"id": id, "status": "fresh", "revision": r["revision"]})
+        self.changed("link", [])
+        return r
+
+    def m_link_mark_stale(self, id: str, source_hash: str, detail: str | None = None):
+        from . import links
+
+        r = links.mark_stale(self.p, id, source_hash, detail)
+        self._autosave()  # saved with the document, but not a history entry
+        self.notify("link.changed", {"id": id, "status": r["status"]})
+        return r
+
+    def m_link_delete(self, id: str, keep_items: bool = True):
+        from . import links
+
+        r = links.delete(self.p, id, keep_items)
+        self.notify("link.changed", {"id": id, "status": "deleted"})
+        self.changed("link", [])
+        return r
+
+    def m_link_reset_override(self, id: str, item: str):
+        from . import links
+
+        return links.reset_override(self.p, id, item)
+
+    # generative design (contract section 39): the extracted surface becomes a part, outside the solve
+    def m_topology_make_part(self, study: str, id: str | None = None):
+        import os
+        from pathlib import Path
+
+        stl = (self.p.blobs.get(study) or {}).get("__topology_stl")
+        res = self.p.results.get(study) or {}
+        if stl is None or not res.get("topology"):
+            raise RpcError(f"study {study!r} has no topology result with an extracted surface; solve it first",
+                           "validation")
+        design = next((e for e in self.p.studies[study].get("equations", []) if e.get("topology")), None)
+        region = design.get("region") if design else None
+        src_part = region[0] if isinstance(region, list) else str(region).split(".")[0]
+        base = id or f"{src_part}-topo"
+        ids = {q["id"] for q in self.p.doc.get("parts", [])}
+        pid, k = base, 1
+        while pid in ids:
+            pid, k = f"{base}-{k}", k + 1
+        if self.p.path:
+            d = Path(self.p.path).parent / "exports"
+            d.mkdir(parents=True, exist_ok=True)
+            f = d / f"{pid}.stl"
+            ref = os.path.relpath(f, Path(self.p.path).parent)
+        else:
+            from .materials import data_dir
+
+            d = Path(data_dir()) / "meshes"
+            d.mkdir(parents=True, exist_ok=True)
+            f = d / f"{pid}.stl"
+            ref = str(f)
+        f.write_bytes(stl)
+        mat = self.p.part_material(src_part) if src_part in ids else None
+        with self.p.lock:
+            self.p.doc.setdefault("parts", []).append(
+                {"id": pid, "material": mat, "features": [{"op": "mesh_solid", "id": "m1", "file": ref}],
+                 "origin": {"topology": study}})
+            self.p._invalidate()
+        b = self.p.built(pid)
+        if b.shape is None:
+            raise RpcError(f"the extracted surface did not build into a solid: {b.errors}", "geometry")
+        self.changed("part", [pid])
+        return {"part": pid, "file": ref, "volume_m3": float(b.shape.volume), "faces": len(b.faces)}
 
     # export and BOM facts (contract section 38): read-only
     def m_geometry_export(self, target="all", format: str = "stl", tolerance=None, units: str = "mm",
@@ -506,7 +639,9 @@ for _ui in ("camera", "highlight", "select", "show_result"):
 
 MUTATING = {"project.new", "project.open", "project.save", "param.set", "feature.add", "feature.update",
             "feature.delete", "part.add", "part.delete", "part.set_material", "part.set_color", "region.set",
-            "study.put", "study.delete", "requirements.put", "requirements.delete", "locks.set", "purchased.set"}
+            "study.put", "study.delete", "requirements.put", "requirements.delete", "locks.set", "purchased.set",
+            "param.set_label", "link.put", "link.update", "link.delete", "link.reset_override",
+            "topology.make_part"}
 
 
 def lock_targets(method: str, p: dict) -> list[str]:
@@ -561,8 +696,33 @@ async def handle(engine: Engine, ws):
         engine.clients.discard(ws)
 
 
+def _study_stale_links(project, study: dict) -> list:
+    """Section 40: links (stale/broken) whose owned parameters the study reads or whose parts it covers."""
+    if not project.doc.get("links"):
+        return []
+    import re as _re
+
+    from . import links
+
+    text = json.dumps(study)
+    names = set(_re.findall(r"[A-Za-z_][A-Za-z_0-9]*", text))
+    parts = set()
+    for e in study.get("equations", []):
+        r = e.get("region")
+        for x in (r if isinstance(r, list) else [r] if r else []):
+            parts.add(str(x).split(".")[0])
+    for b in study.get("boundary_conditions", []):
+        if b.get("on"):
+            parts.add(str(b["on"]).split(".")[0])
+    return links.stale_links_for(project, study, names, parts)
+
+
 def _label(method: str, params: dict, res) -> str:
     p = params if isinstance(params, dict) else {}
+    if method == "link.update":
+        return f"Update link {p.get('id')}"
+    if method in ("link.put", "link.delete", "link.reset_override"):
+        return f"{method.split('.', 1)[1].replace('_', ' ').capitalize()} link {p.get('id') or (p.get('link') or {}).get('id')}"
     f = p.get("feature") or {}
     if method == "feature.add":
         what = f.get("op", "feature")

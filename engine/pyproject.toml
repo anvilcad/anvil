@@ -10,6 +10,7 @@ requires-python = ">=3.14"
 dependencies = [
     "build123d>=0.13.0",
     "cantera>=3.2.0",
+    "fast-simplification>=0.2.0",
     "gmsh>=4.15.2",
     "pint>=0.26.2",
     "pyamg>=5.4.1",

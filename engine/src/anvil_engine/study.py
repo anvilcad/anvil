@@ -99,6 +99,16 @@ def probe(info: dict, points: np.ndarray, step: int = -1) -> np.ndarray:
 
 
 class StudyRun:
+    def _plain(self, txt) -> bool:
+        """A plain quantity ("300 K") unless a token names a study symbol used as a name: a parameter
+        called Ts is a parameter, not teraseconds (a BC value "Ts" read as a time). A name right after a
+        number ("300 K") stays a unit, so a parameter named K does not break "300 K"."""
+        if isinstance(txt, str):
+            for m_ in re.finditer(r"[A-Za-z_][A-Za-z_0-9]*", txt):
+                if m_.group(0) in self.base and not re.search(r"[0-9.)]\s*$", txt[:m_.start()]):
+                    return False
+        return _is_plain_quantity(txt)
+
     def __init__(self, project, study: dict):
         self.project = project
         self.study = study
@@ -129,7 +139,46 @@ class StudyRun:
         for c in self.study.get("checks", []):
             if c not in KNOWN_CHECKS:
                 I.warn(f"checks.{c}", f"unknown check {c!r}; it will be reported not_run")
-        return {"id": self.sid, "valid": not I.errors, "errors": I.errors, "warnings": I.warnings}
+        if not I.errors:
+            try:
+                self._cost_warnings()
+            except Exception:
+                pass  # an estimate must never block validation
+        self._translate_issues(I)
+        out = {"id": self.sid, "valid": not I.errors, "errors": I.errors, "warnings": I.warnings}
+        est = [{"equation": e.id, **e.topo_cost} for e in getattr(self, "eqs", []) if getattr(e, "topo_cost", None)]
+        if est:
+            out["estimates"] = est  # contract section 39: time and memory before a topology run
+        return out
+
+    def _translate_issues(self, I):
+        """Replace internal placeholder names in messages with what the user wrote."""
+        from .expr import INSIDE_PREFIX, inside_part
+
+        maps = self.__dict__.get("_ph", {})
+        allm: dict = {}
+        for m_ in maps.values():
+            allm.update(m_)
+
+        def fix(msg, where):
+            m_ = {}
+            w_ = where or ""
+            while True:  # the issue's own location, then its enclosing ones
+                if w_ in maps:
+                    m_ = {**maps[w_], **m_}
+                if "." not in w_:
+                    break
+                w_ = w_.rsplit(".", 1)[0]
+
+            def sub(mt):
+                k_ = mt.group(0)
+                if k_.startswith(INSIDE_PREFIX):
+                    return f"inside({inside_part(k_)})"
+                return m_.get(k_) or allm.get(k_) or k_
+            return re.sub(r"__(?:geo|flux|chem|tab|in)_[A-Za-z0-9_]+", sub, msg)
+        for lst in (I.errors, I.warnings):
+            for it in lst:
+                it["message"] = fix(it.get("message", ""), it.get("where"))
 
     def _symbols(self):
         I, st = self.issues, self.study
@@ -444,7 +493,9 @@ class StudyRun:
 
     def _bc_symtab(self, txt, part, where) -> dict:
         st = self._material_overlay(self._names_of(txt), part, where)
-        if isinstance(txt, str) and not _is_plain_quantity(txt) and not txt.strip().startswith("["):
+        # vector literals parse since r31: "[0, 0, -F/area(bar.top)]" must resolve its geometry too
+        # (the "[" exclusion predated them and silently dropped area() in vector tractions)
+        if isinstance(txt, str) and not self._plain(txt):
             try:
                 st = self._geo_syms(self._parse(txt, where), st, where)
             except StudyError:
@@ -653,6 +704,20 @@ class StudyRun:
             if not ok:
                 continue
             first = symtabs[parts[0] if parts else None]
+            if kind in ("algebraic", "ode"):
+                # a field outside integral()/mean()/flux() has no single value in a scalar equation
+                # (beginner review: "SF = sigma_y / max(svm)" passed validate and failed at solve with
+                # "'svm' has no value")
+                outside = p.residual
+                for node in find_ops(outside, "integral"):
+                    outside = outside.xreplace({node: sp.Integer(1)})
+                bad = sorted(n.name for n in outside.free_symbols
+                             if n.name in self.base and self.base[n.name].role == "field")
+                if bad:
+                    I.err(where, f"{', '.join(repr(b_) for b_ in bad)} is a field; {'an' if kind[0] in 'aeiou' else 'a'} {kind} equation needs a "
+                                 f"scalar from it: mean({bad[0]}, region), integral(...), or a requirement "
+                                 f"max({bad[0]}, region) for its largest value")
+                    continue
             eq_ = Eq(eid, kind, p, region, part, first, doc=e, parts=parts, symtabs=symtabs)
             eq_.eigen = eigen if kind == "pde" else None
             eq_.plast = plast
@@ -735,6 +800,73 @@ class StudyRun:
         cache[n] = sym
         return sym
 
+    def _bound_checks(self, run: dict) -> list[dict]:
+        """Maximum principle (hobbyist review: a field 10 C below its 20 C ambient shown without
+        comment). For a linear scalar diffusion equation with no volume source and constant boundary
+        values, the exact field lies within [min, max] of its initial value, Dirichlet values and
+        convective ambient values (flux g = h (T_ref - T) -> T_ref = -g0/g1). A computed field outside
+        is discretisation (linear elements at a steep front), worth a warning with the amount. Applied
+        only where the principle provably holds; skipped otherwise."""
+        out = []
+        for info in run["pde"]:
+            try:
+                e, comp = info["eq"], info["comp"]
+                S = info["sol"]
+                if comp.shape != () or comp.nonlinear or getattr(S.asm, "nonlinear", False):
+                    continue
+                if any(sp.sympify(v) != 0 for v in comp.vol.const.flat):
+                    continue  # a volume source: no upper (or lower) bound from the data alone
+                vals = []
+                ok = True
+                for b in info["bcs"]:
+                    if b.g is None:
+                        continue
+                    g0 = sp.sympify(b.g.const.flat[0])
+                    if b.kind == "dirichlet":
+                        if g0.free_symbols:
+                            ok = False
+                            break
+                        vals.append(float(g0))
+                    else:
+                        g1 = sp.sympify((b.g.coef.get(("u", 0)) if b.g.coef else np.array(0)).flat[0]) \
+                            if b.g.coef else sp.Integer(0)
+                        if g0.free_symbols or g1.free_symbols:
+                            ok = False
+                            break
+                        if float(g1) != 0.0:
+                            vals.append(-float(g0) / float(g1))
+                        elif float(g0) != 0.0:
+                            ok = False  # a prescribed heat flux: no bound from it
+                            break
+                if not ok:
+                    continue
+                init = self.quantities.get(e.unknown, {}).get("initial")
+                if len(S.U) > 1:
+                    if init is None or not self._plain(str(init)):
+                        continue
+                    vals.append(float(si(init)))
+                if not vals:
+                    continue
+                lo, hi = min(vals), max(vals)
+                verts = np.unique(info["vm"].mesh.t[:, S.asm.active_tets])
+                fmin = min(float(fem.vertex_values(S.asm, U, verts).min()) for U in S.U)
+                fmax = max(float(fem.vertex_values(S.asm, U, verts).max()) for U in S.U)
+                span = max(hi - lo, abs(hi), 1e-300)
+                under, over = max(0.0, lo - fmin), max(0.0, fmax - hi)
+                unit = self.base[e.unknown].unit or ""
+                st = "warn" if max(under, over) > 1e-6 * span else "pass"
+                det = (f"{e.unknown}: no volume source, so its values must stay within {lo:.6g}..{hi:.6g} (SI) set by "
+                       f"its initial and boundary values; computed {fmin:.6g}..{fmax:.6g}")
+                if st == "warn":
+                    det += (f" ({'undershoot ' + format(under, '.3g') if under else ''}"
+                            f"{', ' if under and over else ''}{'overshoot ' + format(over, '.3g') if over else ''} SI): "
+                            f"linear elements at a steep front; refine the mesh (or the time step) there")
+                out.append({"name": "field_bounds", "where": f"equations.{e.id}", "status": st, "detail": det,
+                            "value": max(under, over)})
+            except Exception:
+                continue  # a diagnostic must never break a result
+        return out
+
     def _interp_checks(self, run: dict) -> list[dict]:
         """Contract section 34: never a silent clamp. Per call site: the fraction of evaluation points
         outside [x1, xn] and the min/max x seen. Field x: vertex values on its parts at every saved
@@ -815,7 +947,8 @@ class StudyRun:
         known_keys = ({"stress", "E", "nu", "yield", "hardening", "eigenstrain", "increments", "outputs"}
                       if key == "plasticity" else
                       {"stress", "E", "nu", "objective", "volume_fraction", "limits", "keep", "void",
-                       "filter_radius", "penal", "iterations", "tol", "symmetry", "outputs"})
+                       "filter_radius", "penal", "iterations", "tol", "symmetry", "outputs", "crisp", "beta_max", "bisection_steps",
+                       "keep_bc_regions"})
         for k in sorted(set(blk) - known_keys):
             hint = " (Newton settings go in solver.newton: {tol, max_iter})" if k == "newton" else ""
             I.warn(w, f"unknown {key} key {k!r} is ignored{hint}")
@@ -863,6 +996,10 @@ class StudyRun:
         p_ = blk.get("penal", 3)
         if not isinstance(p_, (int, float)) or not 1 <= p_ <= 6:
             I.err(w, "penal must be a number from 1 to 6")
+            ok = False
+        bs = blk.get("bisection_steps", 5)
+        if not isinstance(bs, int) or not 1 <= bs <= 10:
+            I.err(w, "bisection_steps must be an integer from 1 to 10")
             ok = False
         it = blk.get("iterations", 100)
         if not isinstance(it, int) or not 1 <= it <= 1000:
@@ -1005,6 +1142,17 @@ class StudyRun:
 
     def _parse(self, text, where=""):
         p = parse(text, where)
+        # user-level names for internal placeholders, per location (geo/flux numbering restarts per
+        # parse): messages must say "area(bracket.shelf)", not "__geo_0"
+        ph = self.__dict__.setdefault("_ph", {}).setdefault(where, {})
+        for k_, (fn, rg) in (p.geo or {}).items():
+            ph[k_] = f"{fn}({rg})"
+        for k_, (fld, rg) in (p.flux or {}).items():
+            ph[k_] = f"flux({fld}, {rg})"
+        for k_, c_ in (p.chem or {}).items():
+            ph[k_] = f"{c_[0]}({', '.join(x for x in c_[1:] if x)})"
+        for k_, t_ in (getattr(p, "tables", None) or {}).items():
+            ph[k_] = f"the interp() table {t_['raw']}"
         if getattr(p, "tables", None):
             if not hasattr(self, "_table_raw"):
                 self._table_raw, self._interp_sites = {}, {}
@@ -1029,7 +1177,7 @@ class StudyRun:
         return p
 
     def _names_of(self, txt) -> set[str]:
-        if not isinstance(txt, str) or _is_plain_quantity(txt) or txt.strip().startswith("["):
+        if not isinstance(txt, str) or self._plain(txt):
             return set()
         try:
             return self._parse(txt).names
@@ -1233,7 +1381,7 @@ class StudyRun:
             for b in self.bcs:
                 if b["eq"] is e and "text" in b:
                     try:
-                        ns |= self._parse(str(b["text"]), b["where"]).names if not _is_plain_quantity(b["text"]) else set()
+                        ns |= self._parse(str(b["text"]), b["where"]).names if not self._plain(b["text"]) else set()
                     except StudyError:
                         pass
             for n in ns:
@@ -1443,7 +1591,7 @@ class StudyRun:
             a = np.empty((3,), dtype=object)
             a[:] = [sp.Float(v) for v in arr]
             return LF.known(a)
-        if _is_plain_quantity(txt):
+        if self._plain(txt):
             q = quantity(txt)
             if q.dimensionality != want_dim:
                 raise StudyError(f"value {txt!r} has dimension [{fmt_dim(q.dimensionality)}], expected [{fmt_dim(want_dim)}]",
@@ -1477,7 +1625,7 @@ class StudyRun:
         sampler = _RssSampler()
         sampler.start()
         base = self.last_run = self._run(1.0, lambda f, m: prog(0.05 + 0.55 * f if "mesh_convergence" in checks_req else 0.05 + 0.85 * f, m))
-        checks = list(self._interp_checks(base))
+        checks = list(self._interp_checks(base)) + self._bound_checks(base)
         fine = None
         for c in checks_req:
             if c == "units":
@@ -1547,6 +1695,8 @@ class StudyRun:
         if key not in self._meshes:
             sol_cfg = self.study.get("solver", {})
             size = si(sol_cfg["mesh_size"], expect="m") if sol_cfg.get("mesh_size") else None
+            if size is None:
+                size = self._default_mesh_size(parts)["h"]
             try:
                 self._meshes[key] = mesh_parts([self.project.built(p_) for p_ in parts], size, refine)
             except MemoryError as err:
@@ -1554,6 +1704,92 @@ class StudyRun:
             except Exception as err:
                 raise StudyError(f"meshing {', '.join(parts)} failed: {err}", "solver") from err
         return self._meshes[key]
+
+    # elements per unit of V/h^3 for gmsh tets (measured: 6972 tets for 68676 mm3 at h = 4 mm -> 0.154)
+    _TET_PER_H3 = 0.15
+    _DEFAULT_ELEMENT_CAP = 30000
+
+    def _default_mesh_size(self, parts) -> dict:
+        """Default sizing that follows the geometry (beginner review: a welded flat-bar bracket ran at
+        2.9 GB): about one element through the thinnest member (P2 bends accurately with one), clamped
+        to diag/60..diag/15, then coarsened to stay under an element cap."""
+        from . import geometry as G
+
+        vols, diag, tmin = 0.0, 0.0, None
+        for p_ in parts:
+            b = self.project.built(p_)
+            if b.shape is None:
+                continue
+            vols += float(b.shape.volume)
+            bb = b.shape.bounding_box()
+            diag = max(diag, (bb.max - bb.min).length)
+            w = G.min_wall_estimate(b, n=800)
+            if w["min_wall"] is not None:
+                tmin = w["min_wall"] if tmin is None else min(tmin, w["min_wall"])
+        if diag <= 0:
+            return {"h": None, "elements": 0, "thinnest": None}
+        h = tmin if tmin else diag / 15.0
+        h = min(max(h, diag / 60.0), diag / 15.0)
+        est = vols / (self._TET_PER_H3 * h ** 3)
+        if est > self._DEFAULT_ELEMENT_CAP:
+            h = (vols / (self._TET_PER_H3 * self._DEFAULT_ELEMENT_CAP)) ** (1.0 / 3.0)
+            est = self._DEFAULT_ELEMENT_CAP
+        return {"h": h, "elements": int(est), "thinnest": tmin, "volume": vols}
+
+    def _cost_warnings(self):
+        """Validate-time cost estimate per PDE (elements, unknowns, memory); warns when an explicit
+        mesh_size implies a heavy model, with the thinnest member and a suggested size."""
+        from . import solver as LS
+
+        sol_cfg = self.study.get("solver", {}) or {}
+        explicit = sol_cfg.get("mesh_size")
+        checks = set(self.study.get("checks", []) or [])
+        for e in self.eqs:
+            if e.kind != "pde" or not e.parts:
+                continue
+            try:
+                d = self._default_mesh_size(tuple(e.parts))
+            except Exception:
+                continue
+            if not d.get("volume"):
+                continue
+            h = si(explicit, expect="m") if explicit else d["h"]
+            nel = d["volume"] / (self._TET_PER_H3 * h ** 3)
+            vec = self.base.get(e.unknown) is not None and self.base[e.unknown].shape == (3,)
+            order = int(sol_cfg.get("order", 2 if vec else 1))
+            dofs = nel * (6.0 if (vec and order == 2) else 1.6 if order == 2 else 0.2)
+            mem = min(LS.est_direct(int(dofs), int(dofs * (80 if vec else 15))),
+                      LS.est_amg(int(dofs), int(dofs * (80 if vec else 15))))
+            mult = 4.1 if "mesh_convergence" in checks else 1.0
+            e.cost = {"elements": int(nel), "unknowns": int(dofs), "memory_bytes": int(mem), "convergence_x": mult}
+            tb = (getattr(e, "plast", None) or {}).get("block") if getattr(e, "plast", None) else None
+            if tb is not None and getattr(e, "plast", {}).get("key") == "topology":
+                # calibrated on ONE measurement (10.5k unknowns: 0.47 s per iteration, 0.66 GiB peak, plus
+                # ~25 s extraction and verification); scaled by unknowns^1.2. Rough: +-50 % or worse.
+                its = int(tb.get("iterations", 100))
+                runs = int(tb.get("bisection_steps", 5)) if tb.get("objective") == "mass" else 1
+                s_it = 0.47 * (dofs / 10461.0) ** 1.2
+                secs = runs * (its * s_it + 25.0 * max(1.0, dofs / 10461.0))
+                e.topo_cost = {"elements": int(nel), "unknowns": int(dofs), "seconds_per_iteration": round(s_it, 2),
+                               "iterations": its, "runs": runs, "seconds": int(secs),
+                               "peak_memory_bytes": int(max(mem, 0.66 * 2 ** 30)),
+                               "note": "calibrated on one measured case; rough (about +-50 % or worse)"}
+                if secs > 600:
+                    self.issues.warn(f"equations.{e.id}.topology",
+                                     f"long run: about {secs / 60:.0f} min ({runs} optimisation run(s) x {its} "
+                                     f"iterations at ~{s_it:.1f} s each); a coarser mesh_size or fewer "
+                                     "iterations shortens it")
+            if explicit and (nel > 60000 or mem * mult > 1.5 * 2 ** 30):
+                thin = d.get("thinnest")
+                sug = d["h"]
+                self.issues.warn(f"equations.{e.id}",
+                                 f"heavy model: mesh_size {explicit} gives about {int(nel / 1000)}k elements, "
+                                 f"{int(dofs / 1000)}k unknowns and ~{mem / 2**30:.1f} GiB per solve"
+                                 + (f" (mesh_convergence re-solves at ~{mult:.0f}x the elements)" if mult > 1 else "")
+                                 + (f"; the thinnest member is about {thin * 1e3:.1f} mm, so mesh_size "
+                                    f"{sug * 1e3:.1f} mm (one P2 element through it) would give about "
+                                    f"{int(d['elements'] / 1000) or 1}k elements" if thin else "")
+                                 + "; these estimates are rough (about +-50 %)")
 
     def _run(self, refine: float, prog) -> dict:
         self._refine = refine
@@ -1825,7 +2061,43 @@ class StudyRun:
         return info
 
     def _solve_topology(self, e: Eq, P, comp, vm, bcs, prog) -> dict:
-        """Contract section 39, stage 1: SIMP compliance minimisation on one design part."""
+        """Contract section 39. compliance: one SIMP run at the given volume fraction. mass (v1): bisect the
+        volume fraction, each probe a full optimisation plus its verification solve, keeping the smallest
+        fraction whose VERIFIED displacement/stress meet the limits. Not minimum mass: no stress
+        constraint inside the optimiser (MMA is a stated gap)."""
+        tb = e.plast["block"]
+        if tb.get("objective", "compliance") == "compliance":
+            return self._topo_once(e, P, comp, vm, bcs, prog, float(tb["volume_fraction"]))
+        lo, hi = 0.05, 0.95
+        n = int(tb.get("bisection_steps", 5))
+        probes, best = [], None
+        vf = 0.5
+        for k in range(n):
+            info = self._topo_once(e, P, comp, vm, bcs,
+                                   lambda f, m, k=k: prog((k + f) / n, f"volume fraction {vf:.3f}: {m}"), vf)
+            ver = info["topology"].get("verified") or {}
+            ok = (ver.get("limits") or {}).get("overall") == "pass" and "warning" not in ver
+            probes.append({"volume_fraction": vf, "verified": ver.get("limits"),
+                           "max_von_mises_Pa": ver.get("max_von_mises_Pa"),
+                           "max_displacement_m": ver.get("max_displacement_m"),
+                           "error": ver.get("error"), "warning": ver.get("warning")})
+            if ok:
+                best, hi = info, vf
+            else:
+                lo = vf
+            vf = 0.5 * (lo + hi)
+        if best is None:
+            raise StudyError(f"no probed volume fraction (up to {probes[-1]['volume_fraction']:.3f}, "
+                             f"bracket [{lo:.3f}, {hi:.3f}]) met the verified limits; probes: "
+                             + "; ".join(f"{p_['volume_fraction']:.3f} {(p_['verified'] or {}).get('overall', p_['error'])}"
+                                         for p_ in probes))
+        best["topology"]["mass_search"] = {
+            "label": "smallest volume fraction found meeting the verified limits (not a proven minimum mass)",
+            "volume_fraction": hi, "bracket": [lo, hi], "probes": probes}
+        return best
+
+    def _topo_once(self, e: Eq, P, comp, vm, bcs, prog, vf: float) -> dict:
+        """One SIMP compliance minimisation on one design part, then surface extraction and verification."""
         from types import SimpleNamespace
 
         from skfem import Basis, ElementTetP1, LinearForm
@@ -1847,9 +2119,6 @@ class StudyRun:
                 raise NotSupported(f"topology {k} depends on the displacement", where=f"equations.{e.id}")
             return lf.const[()]
 
-        if tb.get("objective", "compliance") != "compliance":
-            raise NotSupported("objective mass (volume-fraction bisection against verified limits) arrives with "
-                               "the verification stage; v1 stage 1 runs compliance", where=f"equations.{e.id}")
         tets_all = np.asarray(vm.part_tets[pt])
         pos = {int(t_): i for i, t_ in enumerate(np.sort(tets_all))}
 
@@ -1865,10 +2134,24 @@ class StudyRun:
                 out |= {pos[int(t_)] for t_ in owners if int(t_) in pos}
             return np.array(sorted(out), dtype=np.int64)
 
-        spec = fem.TopoSpec(low("E"), low("nu"), float(tb["volume_fraction"]), float(tb.get("penal", 3)),
+        # every load/support region of this equation is kept solid (one element layer under it) unless the
+        # study opts out: a per-area load on a partly removed face would total less force on the part
+        keep_names = list(tb.get("keep") or [])
+        if tb.get("keep_bc_regions", True):
+            for b_ in self.study.get("boundary_conditions", []):
+                on = b_.get("on")
+                if b_.get("equation") == e.id and on and on not in keep_names:
+                    try:
+                        if self.project.is_part(on) or self.project.region_part(on) == pt:
+                            if not self.project.is_part(on):
+                                keep_names.append(on)
+                    except Exception:
+                        pass
+        spec = fem.TopoSpec(low("E"), low("nu"), vf, float(tb.get("penal", 3)),
                             float(quantity(tb["filter_radius"]).to("m").magnitude), int(tb.get("iterations", 100)),
-                            float(tb.get("tol", 0.01)), region_elems(tb.get("keep")), region_elems(tb.get("void")),
-                            (tb.get("symmetry") or {}).get("plane"))
+                            float(tb.get("tol", 0.01)), region_elems(keep_names), region_elems(tb.get("void")),
+                            (tb.get("symmetry") or {}).get("plane"), bool(tb.get("crisp", True)),
+                            float(tb.get("beta_max", 16.0)))
         S, rep, q = fem.solve_topology(P, spec, prog)
         info = {"eq": e, "comp": comp, "vm": vm, "sol": S, "bcs": bcs, "ndofs": S.asm.basis.N,
                 "nelem": vm.mesh.nelements, "topology": rep}
@@ -1887,7 +2170,152 @@ class StudyRun:
                             "ndofs": int(vm.mesh.nvertices), "nelem": vm.mesh.nelements, "derived": key})
         info["derived_infos"] = derived
         info["element_density"] = q["density"]
+        # stage 2: the thresholded design as a closed, smoothed surface (STL bytes kept as a result blob;
+        # topology.make_part turns it into a part, outside the solve)
+        try:
+            import tempfile as _tf
+
+            from . import topo_extract as TX
+
+            Pp, Fp, keep = TX.threshold_surface(vm.mesh, q["tets"], q["density"], 0.5)
+            vol_thr = TX.volume_of(Pp, Fp)
+            # quadric decimation, error bound a quarter of the filter radius (the minimum member size)
+            Pp, Fp, drep = TX.decimate(Pp, Fp, 0.25 * spec.rmin)
+            with _tf.NamedTemporaryFile(suffix=".stl", delete=False) as fh:
+                tmp_ = fh.name
+            TX.write_stl(tmp_, Pp, Fp, header=f"anvil topology {e.id}: rho >= 0.5, Taubin-smoothed, mm")
+            info["topology_stl"] = open(tmp_, "rb").read()
+            import os as _os
+
+            if not getattr(self, "_no_verify", False):
+                try:
+                    rep["verified"] = self._verify_topology(e, pt, tb, tmp_, float(spec.E), float(spec.nu))
+                except Exception as err:
+                    rep["verified"] = {"error": f"verification solve failed: {err}",
+                                       "limits": {"overall": "not_run"}}
+            _os.unlink(tmp_)
+            rep["surface"] = {"triangles": int(len(Fp)), "closed": TX.is_closed(Fp),
+                              "volume_m3": TX.volume_of(Pp, Fp), "smoothed_volume_m3": vol_thr,
+                              "decimation": drep,
+                              "thresholded_volume_m3": float(np.asarray(q["basis"].dx).sum(axis=1)[
+                                  np.isin(q["tets"], keep)].sum()),
+                              "threshold": 0.5, "surface_pieces": TX.components(Fp),
+                              "manifold_repair_elements": int(getattr(TX.threshold_surface, "repaired", 0))}
+        except Exception as err:
+            rep["surface"] = {"error": f"surface extraction failed: {err}"}
         return info
+
+    def _verify_topology(self, e: Eq, pt: str, tb: dict, stl_path: str, E: float, nu: float) -> dict:
+        """Contract section 39: a normal linear elasticity solve on the extracted design. A shadow project
+        swaps the design part for the mesh solid (same id); every region on that part is remapped onto the
+        new part's faces by geometric coincidence; the study runs without its topology block, with the
+        stress defined as plain isotropic elasticity from the block's E and nu."""
+        import copy as _copy
+        import time as _time
+
+        from build123d import Vector
+
+        from . import geometry as G
+
+        t0 = _time.time()
+        orig = self.project.built(pt)
+        q = self.project.shadow({})
+        for part in q.doc["parts"]:
+            if part["id"] == pt:
+                part["features"] = [{"op": "mesh_solid", "id": "m1", "file": stl_path}]
+        q._invalidate(mark_stale=False)
+        new = q.built(pt)
+        if new.shape is None:
+            raise StudyError(f"the extracted surface did not build into a solid: {new.errors}")
+        tol = 1e-6
+        mapped, unmapped = {}, []
+        for rn, r in list(q.doc.get("regions", {}).items()):
+            if r["part"] != pt:
+                continue
+            try:
+                ofaces = [orig.faces[i] for i in G.select_faces(orig, r["select"])]
+            except Exception:
+                ofaces = []
+            hits = []
+            for j, f in enumerate(new.faces):
+                pts_ = [f.center()] + [Vector(x.X, x.Y, x.Z) for x in f.vertices()[:6]]
+                if ofaces and all(min(of.distance_to(pp) for of in ofaces) < tol for pp in pts_):
+                    hits.append(j)
+            if hits:
+                q.doc["regions"][rn] = {"part": pt, "select": "|".join(f"face:{j}" for j in hits)}
+                a0 = sum(float(of.area) for of in ofaces)
+                a1 = sum(float(new.faces[j].area) for j in hits)
+                mapped[rn] = {"faces": len(hits), "area_ratio": a1 / a0 if a0 > 0 else None}
+            else:
+                del q.doc["regions"][rn]
+                unmapped.append(rn)
+        q._invalidate(mark_stale=False)
+        used = {b_.get("on") for b_ in self.study.get("boundary_conditions", [])}
+        lost = sorted(r for r in unmapped if r in used)
+        if lost:
+            raise StudyError(f"load/support regions {lost} have no material on the design (add them to keep)")
+        s2 = _copy.deepcopy(self.study)
+        s2["id"] = f"{self.sid}__verify"
+        for eq in s2["equations"]:
+            if eq.get("id") == e.id:
+                eq.pop("topology", None)
+        stress = tb["stress"]
+        s2.setdefault("definitions", [])
+        s2["definitions"] = [d for d in s2["definitions"] if d.get("name") != stress] + [
+            {"name": "lam__v", "expr": f"({tb['E']})*({tb['nu']})/((1 + ({tb['nu']}))*(1 - 2*({tb['nu']})))"},
+            {"name": "mu__v", "expr": f"({tb['E']})/(2*(1 + ({tb['nu']})))"},
+            {"name": stress, "expr": f"lam__v*tr(sym_grad({e.unknown}))*I + 2*mu__v*sym_grad({e.unknown})"}]
+        s2.pop("requirements", None)
+        s2.pop("checks", None)
+        s2["outputs"] = [o for o in s2.get("outputs", []) if o.get("quantity") == e.unknown]
+        vr = StudyRun(q, s2)
+        vr._no_verify = True
+        vres = vr.solve()
+        if vres.get("status") not in ("ok", "warn", "solved", None) and not vr.last_run:
+            raise StudyError(f"verification study did not solve: {vres.get('status')}")
+        info = next(i for i in vr.last_run["pde"] if i["eq"].id == e.id)
+        S = info["sol"]
+        basis = S.asm.basis
+        uh = basis.interpolate(S.U[-1])
+        G_ = np.asarray(uh.grad)  # (3, 3, nel, nqp)
+        eps = 0.5 * (G_ + G_.transpose(1, 0, 2, 3))
+        lam, mu = E * nu / ((1 + nu) * (1 - 2 * nu)), E / (2 * (1 + nu))
+        tr_ = eps[0, 0] + eps[1, 1] + eps[2, 2]
+        sig = 2 * mu * eps
+        for k in range(3):
+            sig[k, k] += lam * tr_
+        dev = sig.copy()
+        trs = (sig[0, 0] + sig[1, 1] + sig[2, 2]) / 3
+        for k in range(3):
+            dev[k, k] -= trs
+        vmis = np.sqrt(1.5 * (dev * dev).sum(axis=(0, 1)))
+        energy = float(((sig * eps).sum(axis=(0, 1)) * np.asarray(basis.dx)).sum())
+        Un = np.asarray(uh.value)  # (3, nel, nqp)
+        umax = float(np.sqrt((Un ** 2).sum(axis=0)).max())  # at quadrature points, so slightly below nodal
+        out = {"max_von_mises_Pa": float(vmis.max()), "max_displacement_m": umax, "compliance": energy,
+               "elements": int(info["nelem"]), "dofs": int(info["ndofs"]), "regions_mapped": mapped,
+               "regions_unmapped": unmapped, "seconds": round(_time.time() - t0, 1),
+               "note": "linear elastic solve on the extracted part (solid material, no density); "
+                       "stress is the quadrature-point maximum, sensitive to faceted corners"}
+        lim = tb.get("limits") or {}
+        verdict = {}
+        if lim.get("displacement"):
+            d = float(quantity(lim["displacement"]).to("m").magnitude)
+            verdict["displacement"] = "pass" if umax <= d else "fail"
+        if lim.get("stress"):
+            sl = float(quantity(lim["stress"]).to("Pa").magnitude)
+            verdict["stress"] = "pass" if vmis.max() <= sl else "fail"
+        verdict["overall"] = ("fail" if "fail" in verdict.values() else "pass") if verdict else "no_limits"
+        partial = {rn: m["area_ratio"] for rn, m in mapped.items()
+                   if rn in used and m["area_ratio"] is not None and m["area_ratio"] < 0.99}
+        if partial:
+            # a per-area load (traction, flux) on a partly removed face carries less total force on the part
+            out["warning"] = ("load/support regions only partly covered by the design (area ratio "
+                              + ", ".join(f"{k} {v:.2f}" for k, v in partial.items())
+                              + "): per-area loads total less on the part than in the optimiser; put these "
+                                "regions in keep")
+        out["limits"] = verdict
+        return out
 
     def _guess_info(self, e: Eq, refine: float) -> dict:
         """A loop field before its first solve: its guess/initial value, frozen."""
@@ -2662,6 +3090,9 @@ class StudyRun:
         tps = [{"equation": i["eq"].id, **i["topology"]} for i in run["pde"] if i.get("topology")]
         if tps:
             res["topology"] = tps
+            for i in run["pde"]:
+                if i.get("topology_stl"):
+                    self._topology_stl = i["topology_stl"]
         if self.mixtures:
             from . import chem
 
@@ -2674,6 +3105,8 @@ class StudyRun:
                                            "source": md.get("source"), "licence": md.get("licence")}
             res["chemistry"] = {"cantera": chem.version(), "mechanisms": sorted(self._chem_used),
                                 "mechanism_files": [files[k] for k in sorted(files)]}
+        if getattr(self, "_topology_stl", None):
+            blobs["__topology_stl"] = self._topology_stl  # the extracted design surface (section 39)
         self.blobs = blobs
         self.sections = sections
         return res
@@ -2743,7 +3176,7 @@ def _full(shape, v):
 
 
 def _names_of(txt) -> set[str]:
-    if not isinstance(txt, str) or _is_plain_quantity(txt) or txt.strip().startswith("["):
+    if not isinstance(txt, str) or self._plain(txt) or txt.strip().startswith("["):
         return set()
     try:
         return parse(txt).names

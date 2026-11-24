@@ -17,6 +17,10 @@
     "semi_be_err40": 0.26234250653357094,
     "semi_be_ratio": 1.9890668901043629
   },
+  "child_dies_with_parent": {
+    "child_pid": 2132430,
+    "gone_within_5s": true
+  },
   "export_bom": {
     "mass_kg": 0.08000000000000002,
     "min_wall": 10.0,
@@ -24,6 +28,11 @@
     "step_bytes": 15329,
     "stl_triangles": 12,
     "threemf_bytes": 1155
+  },
+  "field_bounds_shock": {
+    "detail": "T: no volume source, so its values must stay within 300..1000 (SI) set by its initial and boundary values; computed 294.317..1000 (undershoot 5.68 SI): linear e",
+    "status": "warn",
+    "undershoot_K": 5.683337709508464
   },
   "interp_algebraic": {
     "clamp_detail": "x = x1 spans 2..2 K against the table 272.65..274.15 K; 100% of the evaluation points are outside (clamped to the end value)",
@@ -87,6 +96,9 @@
     "ep_mean": 0.002722772277227722,
     "rel_err": 1.497426961727236e-14
   },
+  "readable_validate": {
+    "message": "study 'bad' is invalid (2 errors): equations.load: unknown region 'bar.nowhere'; quantities.pr: quantity 'pr' is not determined by any equation (under-determined)"
+  },
   "requirement_time_reductions": {
     "Tm_final": 303.2063425104286,
     "Tm_peak": 303.65183451074824,
@@ -110,8 +122,8 @@
     "status": "pass"
   },
   "tangent_tol_tied": {
-    "err_tol_1e11": 1.1438739136289722e-10,
-    "err_tol_1e6": 5.756311910118434e-09
+    "err_tol_1e11": 1.1438601463415655e-10,
+    "err_tol_1e6": 5.755831504247348e-09
   },
   "thick_cylinder_first_yield": {
     "p_limit_MPa": 200.09435564215732,
@@ -141,5 +153,59 @@
     "jump_warning": "step jumps 0.04764 s -> 142.9 s = 2999x; add an intermediate segment (the first steps after a change are where the trans",
     "status": "pass",
     "value": 1.817720494213354e-05
+  },
+  "topology_cantilever": {
+    "converged": false,
+    "iterations": 100,
+    "peak_GiB": 1.626,
+    "ratio_3d": 2.762236383895977,
+    "ref_20x10": 2.6856898259590642,
+    "ref_40x20": 2.59618474461779,
+    "s_per_it": 0.24336243629455567,
+    "tail_spread": 0.000968636080940305,
+    "volume": 0.4999995694479351
+  },
+  "topology_mass": {
+    "answer": 0.5,
+    "bracket": [
+      0.3875,
+      0.5
+    ],
+    "probes": [
+      [
+        0.5,
+        "pass",
+        1.537
+      ],
+      [
+        0.275,
+        "fail",
+        831.302
+      ],
+      [
+        0.388,
+        "fail",
+        2.112
+      ]
+    ]
+  },
+  "topology_no_autokeep": {
+    "area_right": 0.95,
+    "warning": true
+  },
+  "topology_round_trip": {
+    "c_opt": 0.057568819867439336,
+    "c_verified": 0.054387736827398704,
+    "dec_error_mm": 0.0602721857653234,
+    "faces": 198,
+    "grey": 0.0784431137724551,
+    "part_volume_mm3": 854.8090287958343,
+    "repaired": 66,
+    "tets": 1774,
+    "triangles": 458,
+    "triangles_in": 916,
+    "u_mm": 1.555912987859277,
+    "verify_s": 5.2,
+    "vm_MPa": 25.004514510906002
   }
 }

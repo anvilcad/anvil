@@ -221,6 +221,10 @@ class Built:
 
 # ---------------------------------------------------------------- builder
 
+BASE_DIR = None  # the open project's directory (relative mesh_solid files); set by Project before builds
+_MESH_SOLIDS: dict = {}  # (path, mtime) -> Solid: sewing thousands of triangles on every rebuild is slow
+
+
 class PartBuilder:
     def __init__(self, part: dict, params: dict, other_shapes: dict[str, Any]):
         self.part = part
@@ -380,9 +384,32 @@ class PartBuilder:
                 self.sketch_edges[fid] = []
                 return
             raise GeometryError(f"sketch {fid} has no shapes")
-        region = add[0]
-        for f in add[1:]:
-            region = region.fuse(f)
+        # nested closed loops are holes (even-odd by containment, as in Fusion/Shapr3D): a shape lying
+        # entirely inside an odd number of others is cut, at even depth it is added back (an island in a
+        # hole). Partly overlapping shapes still fuse. (A reviewer's plate with 5 circles came out solid.)
+        areas = [f.area for f in add]
+
+        def inside(i, j):
+            if areas[j] <= areas[i] * (1 + 1e-9):
+                return False
+            try:
+                common = add[i].intersect(add[j])  # build123d 0.13: a ShapeList of faces
+                if common is None:
+                    return False
+                ca = sum(f.area for f in common) if isinstance(common, (list, tuple)) else common.area
+            except Exception:
+                return False
+            return ca >= areas[i] * (1 - 1e-6)
+        depth = [sum(1 for j in range(len(add)) if j != i and inside(i, j)) for i in range(len(add))]
+        order = sorted(range(len(add)), key=lambda i: depth[i])
+        region = None
+        for i in order:
+            if region is None:
+                region = add[i]
+            elif depth[i] % 2 == 0:
+                region = region.fuse(add[i])
+            else:
+                region = region.cut(add[i])
         for f in sub:
             region = region.cut(f)
         faces = [pl.from_local_coords(f) for f in region.faces()]
@@ -452,12 +479,31 @@ class PartBuilder:
             edges = self.sketch_edges[sk]
             normal = base[0].normal_at(base[0].center())
         elif "on" in feat:
+            if not isinstance(feat["on"], str):
+                raise GeometryError(f"{fid}: 'on' takes one face or profile ref; a list of faces is not "
+                                    "supported yet (send one extrude per face)")
             base = self.resolve_faces(feat["on"])
             pm = _PROFILE.match(feat["on"])
             if pm:
                 self.consumed.add((pm.group(1), int(pm.group(2))))
             edges = [e for f in base for e in f.edges()]
             normal = base[0].normal_at(face_sample_point(base[0]))
+            if len(base) > 1:
+                # every face is pushed along ONE direction: only right when all are coplanar and face the
+                # same way; anything else would be silently wrong geometry
+                n0 = normal.normalized()
+                o0 = face_sample_point(base[0])
+                for f in base[1:]:
+                    if not f.is_planar:
+                        bad = True
+                    else:
+                        sp_ = face_sample_point(f)
+                        nf = f.normal_at(sp_).normalized()
+                        bad = nf.dot(n0) < 1 - 1e-6 or abs((sp_ - o0).dot(n0)) > 1e-7
+                    if bad:
+                        raise GeometryError(
+                            f"{fid}: on {feat['on']!r} matches {len(base)} faces with different normals or "
+                            "planes; pick one face (face:<i> or a numbered ref) or send one extrude per face")
         else:
             raise GeometryError(f"{fid}: extrude needs 'sketch' or 'on'")
         normal = normal.normalized()
@@ -751,6 +797,30 @@ class PartBuilder:
                 self.candidates.append(Candidate(fid, f"{tool_id}.{r}", f, None))
         mode = feat.get("mode", "union")
         self._combine(tool, {"union": "add"}.get(mode, mode), fid)
+
+    def op_mesh_solid(self, feat, fid):
+        """A solid from a triangle surface file (STL, mm): topology results (section 39) become parts."""
+        import os
+
+        from . import topo_extract as TX
+
+        f = feat.get("file")
+        if not f:
+            raise GeometryError(f"{fid}: mesh_solid needs a file")
+        path = f if os.path.isabs(f) else os.path.join(BASE_DIR or ".", f)
+        if not os.path.exists(path):
+            raise GeometryError(f"{fid}: mesh file {f!r} not found")
+        key = (path, os.path.getmtime(path))
+        if key not in _MESH_SOLIDS:
+            P, F = TX.read_stl(path)
+            try:
+                _MESH_SOLIDS[key] = TX.solid_from_triangles(P, F)
+            except Exception as e:
+                raise GeometryError(f"{fid}: the mesh in {f!r} does not close into a solid ({e})") from e
+        tool = _MESH_SOLIDS[key]
+        for tf in tool.faces():
+            self.candidates.append(Candidate(fid, "surface", tf, face_sample_point(tf)))
+        self._combine(tool, feat.get("mode", "add"), fid)
 
     def op_transform(self, feat, fid):
         if self.body is None:

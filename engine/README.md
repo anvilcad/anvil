@@ -247,6 +247,30 @@ with the flange clamped.
   value.
 - The 2.5 mm heat + stress run: 139k dofs, 44 s, 1.97 GiB peak.
 
+**rocket-wall-plastic**: the same heating with J2 plasticity (contract section 32), through the burn and
+the cool-down (5 time segments).
+- Yield strength is a table in temperature: NASA rows for C11000 up to about 900 K, then a labelled
+  tail falling to the solidus. `f_melt` scales where the tail starts and `sy_scale` scales the whole
+  table. Above about 0.5 of the melting temperature real copper creeps, which this rate-independent
+  model ignores. The plastic strains below are therefore a LOWER bound.
+- Results (examples/rocket/results/plastic_*.json; driver run_plastic.py):
+
+  | run | local max T | max plastic strain | plastic volume | hot-face mean residual von Mises | max von Mises | wall | peak |
+  |---|---|---|---|---|---|---|---|
+  | base | 1298 K at 1.2 s | 4.97% | 59% | 19.8 MPa | 53.1 MPa (at the end; run before r49) | 27 min | 2.26 GiB |
+  | f_melt 0.5 | 1298 K | 4.96% | 58% | 19.6 MPa | 53.1 MPa (over the run) | 45 min | 2.03 GiB |
+  | sy_scale 0.87 | 1298 K | 4.99% | 62% | 18.1 MPa | 46.2 MPa (over the run) | 40 min | 1.92 GiB |
+  | both | not converged: the plastic tangent PCG stalled (residual 9e-2), and a direct solve needed 2.0 GiB with 1.78 GiB left | | | | | 12 min | |
+
+  The hot-face mean temperature peaks at 831 K in all three runs. A what-if on the yield table
+  does not touch the heat solve. The three runs barely differ in strain: plastic strain here is set by the
+  thermal mismatch, not by the yield level.
+- In the base run 59% of the volume yields. Hot-face mean plastic strain grows from 0.0011 to 0.0023
+  during cool-down: reverse yielding. Isotropic hardening has no Bauschinger effect, so this is
+  approximate.
+- `time_convergence` on this study does not fit in 3 GiB: it holds a second full transient at half the
+  step and was killed at 3.0 GiB after 61 min. Not yet available at this mesh.
+
 ## Time schemes (solver.time_scheme)
 
 `"be"` (backward Euler, the default) or `"bdf2"`. `"theta": 0.5` (Crank–Nicolson) remains for linear
@@ -336,6 +360,54 @@ it: transient PDEs, transient Picard loops, the plasticity driver path, `at`.
   the final scalar values and the final field states (same mesh), with the mesh_convergence thresholds
   (pass below 1 %, warn below 5 %, else fail). It doubles the cost of the solve.
 
+## Generative design: topology optimisation (contract section 39)
+
+A `topology` block on an elasticity equation turns the part into a design domain: the engine finds where
+material carries the load and where it can go, then returns that shape as a new part, solved again as an
+ordinary part.
+
+How it works:
+
+1. **SIMP.** Element densities rho in [0, 1], stiffness E(rho) = Emin + rho^p (E - Emin), p = 3. A cone
+   filter of radius `filter_radius` sets the minimum member size, independent of the mesh. OC updates;
+   one linear elastic solve per iteration.
+2. **Crisp designs** (default `crisp: true`). A Heaviside projection with beta continuation (beta
+   1 -> 16, doubled every 20 iterations; Wang, Lazarov and Sigmund 2011) pushes densities to 0 or 1.
+   `results.topology.grey_fraction` is the share of elements with 0.1 < rho < 0.9.
+3. **Surface.** Threshold at rho >= 0.5, then the outward boundary of that element set.
+   - Manifold repair: elements touching only along an edge or at a single vertex get their neighbours
+     added, because gmsh rejects such a surface. The number of added elements is reported.
+   - Taubin smoothing. Vertices on the domain boundary stay put, so support and load faces keep their
+     positions.
+   - Quadric decimation (fast-simplification). Its error bound is a quarter of the filter radius, the
+     measured error is reported, and decimation is skipped when the library is missing.
+4. **Verification, always.** The design part is swapped for the extracted solid in a throwaway copy of
+   the project. Every region on it is remapped by geometric coincidence, and the study runs as plain
+   linear elasticity. `results.topology.verified` carries max von Mises, max displacement, compliance,
+   limits pass/fail, and the mapped area of each load/support region. The optimiser's own numbers are
+   reported separately and are never the answer.
+5. **Part.** `topology.make_part {study}` writes `exports/<part>.stl` and adds a part with the op
+   `mesh_solid {file}`: sewn triangles, coplanar facets merged into real faces.
+6. **Mass objective (v1).** Bisects the volume fraction. Each probe is a full optimisation plus its
+   verification. The answer is labelled "smallest volume fraction found meeting the verified limits",
+   because v1 does not prove a minimum mass.
+
+Measured (tests/test_e4.py):
+
+| Case | Result |
+|---|---|
+| Cantilever 40x20x2 mm, vf 0.5, filter 3 mm, plain SIMP, c_opt/c_solid | 2.680 (published top88 algorithm, independent 2D reimplementation: 2.686 at 20x10, 2.596 at 40x20) |
+| Same, grey fraction plain / crisp | 0.611 / 0.095 |
+| Same, crisp, load/support faces kept: surface | 916 -> 458 triangles (decimation error 0.06 mm), 198 faces after merging |
+| Verified compliance / optimiser compliance | 0.945 (the part carries 66 repair elements: 855 mm3 vs 800 mm3) |
+| Cost at 1670 elements (10.5k unknowns) | 0.47 s per iteration, 0.66 GiB peak; verification ~10 s; validate estimated 59 s for ~66 s measured |
+| Mass objective, displacement limit 2 mm, 3 probes | 0.5 pass (1.54 mm), 0.388 fail (2.11 mm), 0.275 fail (831 mm: the design fell apart) -> 0.5 |
+
+Put the load and support faces in `keep`. A per-area load (traction) on a face the optimiser partly
+removed totals less force on the part than it did in the optimiser. Without keep, the slab's verified
+compliance came out at 0.54 of the optimiser's for exactly that reason. The verification reports the
+mapped area of each region and warns below 0.99.
+
 ## Limitations
 
 What works today is listed above. What does not exist yet:
@@ -366,6 +438,19 @@ What works today is listed above. What does not exist yet:
     steps); a failure there is reported with its time.
   - The memory estimate holds the committed state plus one trial copy of the history (10 doubles per
     quadrature point each) and the stress temporaries.
+- **Generative design (v1).**
+  - Organic results are mesh solids: hundreds of planar facets, not B-rep surfaces. Fillets and booleans
+    on them may fail. Editing the shape means changing the study and re-running the design, not
+    pushing faces.
+  - One load case. Real brackets need several (gap 1 in contract section 39).
+  - No stress constraint inside the optimiser (no MMA). The mass objective bisects the volume fraction
+    against verified limits, at (bisection_steps) x (one optimisation + one verification).
+  - No manufacturing constraints beyond the minimum member size and an optional symmetry plane: no
+    overhang angle, no draw direction.
+  - Verification stress is the quadrature-point maximum on a faceted part. Sharp facet corners
+    concentrate stress, so treat it as a screen. Displacement and compliance are the robust numbers.
+  - The cost estimate is calibrated on one measured case.
+  - Densities often still oscillate at 100 iterations (`converged: false` is reported as such).
 - **BDF2 and theta** are separate schemes: setting both is a validation error.
 - **Advection.** Standard Galerkin, no stabilisation. At high Péclet numbers it oscillates, and only mesh_convergence will hint at it.
 - **Time stepping.** Backward Euler is first order: 0.08 K lag on the lumped case with 200 steps. Set `solver.theta = 0.5` for Crank–Nicolson.

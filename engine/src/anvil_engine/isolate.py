@@ -79,7 +79,35 @@ def _rebuild(payload):
     return p
 
 
-def _child(conn, payload, study, budget):
+def _die_with_parent(parent: int):
+    """The solve child must not outlive the engine (a stopped engine left a 2.9 GB orphan): ask the
+    kernel for SIGKILL when the parent goes (Linux prctl PR_SET_PDEATHSIG), and watch the parent pid
+    in a thread for the window before that and for platforms without prctl."""
+    import signal
+    import threading
+    import time
+
+    try:
+        import ctypes
+
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, int(signal.SIGKILL))  # PR_SET_PDEATHSIG = 1
+    except Exception:
+        pass
+    if os.getppid() != parent:
+        os._exit(1)
+
+    def watch():
+        while True:
+            if os.getppid() != parent:
+                os._exit(1)
+            time.sleep(1.0)
+
+    threading.Thread(target=watch, daemon=True, name="parent-watchdog").start()
+
+
+def _child(conn, payload, study, budget, parent=None):
+    if parent:
+        _die_with_parent(parent)
     try:
         project = _rebuild(payload)
         _preload()
@@ -107,7 +135,8 @@ def _child(conn, payload, study, budget):
         os._exit(0)
 
 
-def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | None = None):
+def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | None = None,
+                   handle: dict | None = None):
     """(results, blobs, sections) or raises StudyError (kind budget on a kill)."""
     from . import solver as LS
 
@@ -125,7 +154,7 @@ def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | 
     if overrides:
         # what-if (contract section 29): the child rebuilds geometry from this copy only
         payload["doc"].setdefault("parameters", {}).update(copy.deepcopy(overrides))
-    proc = ctx.Process(target=_child, args=(tx, payload, study, LS.budget()), daemon=True)
+    proc = ctx.Process(target=_child, args=(tx, payload, study, LS.budget(), os.getpid()), daemon=True)
     # the spawned child reads these when its BLAS loads; the parent's BLAS is
     # already loaded, so the temporary change does not pin the parent
     n = str(solve_threads())
@@ -140,6 +169,8 @@ def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | 
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
+    if handle is not None:
+        handle["proc"] = proc  # study.cancel kills it
     tx.close()
     try:
         while True:
@@ -165,6 +196,8 @@ def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | 
         rx.close()
     proc.join(5)
     code = proc.exitcode
+    if handle is not None and handle.get("cancelled"):
+        raise StudyError("the solve was cancelled", "cancelled")
     if code is not None and code < 0:
         # killed by a signal: under RLIMIT_AS that is the memory cap (or the OOM killer)
         raise StudyError(f"the solve process was killed by signal {-code}, most likely at the memory cap "

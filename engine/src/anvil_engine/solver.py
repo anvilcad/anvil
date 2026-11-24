@@ -62,10 +62,41 @@ def total_ram() -> int:
     return 8 * 2 ** 30
 
 
+def cgroup_limit() -> int | None:
+    """memory.max of this process's cgroup (v2), or None when unlimited/unknown. An engine running in a
+    capped scope (the team's eval engines run in 3 GiB cgroups) must size its solves to the cap, not to
+    40 % of the machine: a refined plastic re-solve chose an elastic LU that fit 6.2 GiB of 'budget' and
+    was OOM-killed at its 1.5 GiB scope."""
+    try:
+        with open("/proc/self/cgroup") as f:
+            rel = next((ln.split(":", 2)[2].strip() for ln in f if ln.startswith("0::")), None)
+        if rel is None:
+            return None
+        path = "/sys/fs/cgroup" + rel
+        lim = None
+        while path.startswith("/sys/fs/cgroup"):
+            try:
+                with open(os.path.join(path, "memory.max")) as f:
+                    v = f.read().strip()
+                if v != "max":
+                    lim = int(v) if lim is None else min(lim, int(v))
+            except OSError:
+                pass
+            if path == "/sys/fs/cgroup":
+                break
+            path = os.path.dirname(path)
+        return lim
+    except Exception:
+        return None
+
+
 def budget() -> int:
-    """ANVIL_MEM_BUDGET (e.g. 300M, 6G), default 40% of physical RAM."""
+    """ANVIL_MEM_BUDGET (e.g. 300M, 6G), default 40% of physical RAM, and never above 80 % of this
+    process's cgroup memory.max."""
     s = os.environ.get("ANVIL_MEM_BUDGET")
-    return _parse_bytes(s) if s else int(0.4 * total_ram())
+    b = _parse_bytes(s) if s else int(0.4 * total_ram())
+    lim = cgroup_limit()
+    return min(b, int(0.8 * lim)) if lim else b
 
 
 def rss() -> int:

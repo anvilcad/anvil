@@ -1,0 +1,307 @@
+"""From a topology-optimisation density field to geometry (contract section 39, stage 2).
+
+1. Threshold: elements with density >= 0.5 form the design.
+2. Surface: the faces of that element set that are not shared between two of
+   its elements; closed by construction, oriented outward.
+3. Smoothing: Taubin lambda/mu passes (no net shrinkage). Vertices on the
+   design domain's own boundary stay fixed, so load and support faces keep
+   their exact positions (the verification solve maps BCs by coincidence).
+4. STL out; geometry op `mesh_solid` reads it back as an OCC solid.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+# local face (vertex indices) of a tet, and the opposite vertex (for orientation)
+_FACES = ((1, 2, 3, 0), (0, 3, 2, 1), (0, 1, 3, 2), (0, 2, 1, 3))
+
+
+def boundary_faces(t: np.ndarray, p: np.ndarray) -> np.ndarray:
+    """(m, 3) outward-oriented boundary triangles of the tet set t (4, n) on points p (3, N)."""
+    tris, opp = [], []
+    for a, b, c, o in _FACES:
+        tris.append(np.stack([t[a], t[b], t[c]], axis=1))
+        opp.append(t[o])
+    tri = np.concatenate(tris)
+    op = np.concatenate(opp)
+    key = np.sort(tri, axis=1)
+    _, inv, cnt = np.unique(key, axis=0, return_inverse=True, return_counts=True)
+    once = cnt[inv] == 1
+    tri, op = tri[once], op[once]
+    # orient outward: the opposite vertex must lie behind the face
+    P = p.T
+    n = np.cross(P[tri[:, 1]] - P[tri[:, 0]], P[tri[:, 2]] - P[tri[:, 0]])
+    flip = np.einsum("ij,ij->i", n, P[op] - P[tri[:, 0]]) > 0
+    tri[flip] = tri[flip][:, [0, 2, 1]]
+    return tri
+
+
+def _pinched_vertices(tri: np.ndarray) -> np.ndarray:
+    """Vertices whose surrounding boundary triangles form more than one edge-connected fan (the surface
+    touches itself at a point: gmsh then reports a segment/facet intersection)."""
+    from collections import defaultdict
+
+    by_v = defaultdict(list)
+    for k, (a, b, c) in enumerate(tri):
+        by_v[a].append(k)
+        by_v[b].append(k)
+        by_v[c].append(k)
+    out = []
+    for v, ks in by_v.items():
+        if len(ks) < 2:
+            continue
+        # union-find over the fan: two triangles connect if they share an edge through v
+        parent = {k: k for k in ks}
+
+        def find(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+        other = {}
+        for k in ks:
+            for w in tri[k]:
+                if w != v:
+                    if w in other:
+                        parent[find(k)] = find(other[w])
+                    else:
+                        other[w] = k
+        if len({find(k) for k in ks}) > 1:
+            out.append(v)
+    return np.asarray(out, dtype=np.int64)
+
+
+def threshold_surface(mesh, tets: np.ndarray, density: np.ndarray, thr: float = 0.5,
+                      smooth: int = 10, lam: float = 0.5, mu: float = -0.53):
+    """(points (k, 3), triangles (m, 3), kept-element ids) of the thresholded design, smoothed."""
+    keep = tets[density >= thr]
+    if len(keep) == 0:
+        raise ValueError("no element reached the threshold density")
+    # manifold repair: elements touching only along an edge leave edges shared by 4 boundary triangles,
+    # which do not sew into a valid shell; add the design elements around such edges (a few rounds)
+    added = 0
+    tset = set(int(x) for x in tets)
+    for _ in range(10):
+        tri = boundary_faces(mesh.t[:, keep], mesh.p)
+        e = np.sort(np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), axis=1)
+        ue, cnt = np.unique(e, axis=0, return_counts=True)
+        bad = ue[cnt > 2]
+        badv = _pinched_vertices(tri)  # elements touching at a single vertex: the surface pinches there
+        if len(bad) == 0 and len(badv) == 0:
+            break
+        badset = set(map(tuple, bad))
+        bvs = set(int(v) for v in badv)
+        T4 = mesh.t[:, tets].T
+        cand = []
+        for k_, tt in zip(tets, T4):
+            s4 = set(int(v) for v in tt)
+            if any(a in s4 and b in s4 for a, b in badset) or (s4 & bvs):
+                cand.append(int(k_))
+        new = np.setdiff1d(np.array(cand, dtype=np.int64), keep)
+        if len(new) == 0:
+            break
+        keep = np.union1d(keep, new)
+        added += len(new)
+    threshold_surface.repaired = added
+    t = mesh.t[:, keep]
+    tri = boundary_faces(t, mesh.p)
+    # fixed vertices: those on the design domain's boundary (faces of ALL design elements)
+    dom = boundary_faces(mesh.t[:, tets], mesh.p)
+    fixed_g = np.unique(dom)
+    used = np.unique(tri)
+    remap = -np.ones(mesh.p.shape[1], dtype=np.int64)
+    remap[used] = np.arange(len(used))
+    P = mesh.p[:, used].T.copy()
+    F = remap[tri]
+    fixed = np.isin(used, fixed_g)
+    # vertex adjacency from triangle edges
+    e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    e = np.unique(np.sort(e, axis=1), axis=0)
+    from scipy.sparse import coo_matrix
+
+    nv = len(P)
+    A = coo_matrix((np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), shape=(nv, nv)).tocsr()
+    deg = np.asarray(A.sum(axis=1)).ravel()
+    deg[deg == 0] = 1
+    for _ in range(smooth):
+        for f in (lam, mu):
+            L = (A @ P) / deg[:, None] - P
+            P[~fixed] += f * L[~fixed]
+    return P, F, keep
+
+
+def volume_of(P: np.ndarray, F: np.ndarray) -> float:
+    """Enclosed volume of a closed, outward-oriented triangle surface (divergence theorem)."""
+    a, b, c = P[F[:, 0]], P[F[:, 1]], P[F[:, 2]]
+    return float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6.0)
+
+
+def is_closed(F: np.ndarray) -> bool:
+    """Every edge shared by exactly two triangles (watertight, possibly non-manifold-free check)."""
+    e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    _, cnt = np.unique(np.sort(e, axis=1), axis=0, return_counts=True)
+    return bool(np.all(cnt == 2))
+
+
+def _point_tri_dist(X: np.ndarray, A: np.ndarray, B: np.ndarray, C: np.ndarray) -> np.ndarray:
+    """Exact distance from each point X (n, 3) to the nearest of the triangles (A, B, C) (m, 3);
+    chunked so memory stays at ~chunk * m doubles (Ericson, Real-Time Collision Detection 5.1.5)."""
+    out = np.empty(len(X))
+    ab, ac = B - A, C - A
+    chunk = max(1, int(2e6 // max(len(A), 1)))
+    for s0 in range(0, len(X), chunk):
+        x = X[s0:s0 + chunk, None, :]
+        ap = x - A
+        d1, d2 = (ab * ap).sum(-1), (ac * ap).sum(-1)
+        bp = x - B
+        d3, d4 = (ab * bp).sum(-1), (ac * bp).sum(-1)
+        cp = x - C
+        d5, d6 = (ab * cp).sum(-1), (ac * cp).sum(-1)
+        va, vb, vc = d3 * d6 - d5 * d4, d5 * d2 - d1 * d6, d1 * d4 - d3 * d2
+        den = va + vb + vc
+        den = np.where(np.abs(den) > 0, den, 1e-300)
+        v, w = vb / den, vc / den
+        Q = A + v[..., None] * ab + w[..., None] * ac  # interior projection
+        # region tests, in Ericson's order (the last assignment wins, so assign from general to specific)
+        def seg(P0, P1):
+            d = P1 - P0
+            t = np.clip(((x - P0) * d).sum(-1) / np.maximum((d * d).sum(-1), 1e-300), 0, 1)
+            return P0 + t[..., None] * d
+        m_bc = (va <= 0) & (d4 - d3 >= 0) & (d5 - d6 >= 0)
+        m_ac = (vb <= 0) & (d2 >= 0) & (d6 <= 0)
+        m_ab = (vc <= 0) & (d1 >= 0) & (d3 <= 0)
+        Q = np.where(m_bc[..., None], seg(B, C), Q)
+        Q = np.where(m_ac[..., None], seg(A, C), Q)
+        Q = np.where(m_ab[..., None], seg(A, B), Q)
+        Q = np.where(((d1 <= 0) & (d2 <= 0))[..., None], A, Q)
+        Q = np.where(((d3 >= 0) & (d4 <= d3))[..., None], B, Q)
+        Q = np.where(((d6 >= 0) & (d5 <= d6))[..., None], C, Q)
+        out[s0:s0 + chunk] = np.sqrt(((x - Q) ** 2).sum(-1)).min(axis=1)
+    return out
+
+
+def deviation(P0, F0, P1, F1) -> float:
+    """Symmetric max vertex-to-surface distance between two triangle surfaces (a Hausdorff bound on
+    vertices; mid-face deviations of flat triangles are not larger for a closed decimation)."""
+    d01 = _point_tri_dist(P0, P1[F1[:, 0]], P1[F1[:, 1]], P1[F1[:, 2]]).max()
+    d10 = _point_tri_dist(P1, P0[F0[:, 0]], P0[F0[:, 1]], P0[F0[:, 2]]).max()
+    return float(max(d01, d10))
+
+
+def decimate(P: np.ndarray, F: np.ndarray, max_error: float,
+             reductions=(0.95, 0.9, 0.8, 0.7, 0.5, 0.3)):
+    """Quadric decimation (fast-simplification), the strongest reduction whose result is still closed and
+    within max_error (metres) of the input. Returns (P, F, report). Falls back to the input unchanged when
+    the library is absent or no reduction meets the bound: decimation is a nicety, never a requirement."""
+    rep = {"triangles_in": int(len(F)), "max_error_bound_m": float(max_error)}
+    try:
+        import fast_simplification as fs
+    except ImportError:
+        return P, F, {**rep, "triangles_out": int(len(F)), "error_m": 0.0,
+                      "note": "fast-simplification not installed; not decimated"}
+    scale = float(np.abs(P).max()) or 1.0  # the library works better on O(1) coordinates
+    for r in reductions:
+        try:
+            Pd, Fd = fs.simplify((P / scale).astype(np.float64), F.astype(np.int32), target_reduction=r, agg=7.0)
+        except Exception:
+            continue
+        Pd = Pd * scale
+        Fd = np.asarray(Fd, dtype=np.int64)
+        if len(Fd) == 0 or not is_closed(Fd) or len(_pinched_vertices(Fd)):
+            continue
+        err = deviation(P, F, Pd, Fd)
+        if err <= max_error and abs(volume_of(Pd, Fd) - volume_of(P, F)) <= 0.05 * abs(volume_of(P, F)):
+            return Pd, Fd, {**rep, "triangles_out": int(len(Fd)), "reduction": r, "error_m": err}
+    return P, F, {**rep, "triangles_out": int(len(F)), "error_m": 0.0,
+                  "note": "no reduction met the error bound; not decimated"}
+
+
+def components(F: np.ndarray) -> int:
+    """Edge-connected pieces of a triangle surface (a design in several pieces has floating parts or
+    internal voids; either way the count is worth reporting)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    nv = int(F.max()) + 1
+    e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    A = coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(nv, nv))
+    used = np.unique(F)
+    n, lab = connected_components(A, directed=False)
+    return int(len(np.unique(lab[used])))
+
+
+def write_stl(path, P: np.ndarray, F: np.ndarray, scale: float = 1e3, header: str = "anvil topology"):
+    """Binary STL in mm (engine geometry is in metres)."""
+    import struct
+
+    tri = P[F] * scale
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    ln = np.linalg.norm(n, axis=1)
+    n = n / np.where(ln > 0, ln, 1.0)[:, None]
+    rec = np.zeros(len(tri), dtype=[("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")])
+    rec["n"], rec["v"] = n, tri
+    with open(path, "wb") as f:
+        f.write(header.encode()[:80].ljust(80, b" ") + struct.pack("<I", len(tri)) + rec.tobytes())
+
+
+def read_stl(path) -> tuple[np.ndarray, np.ndarray]:
+    """Binary STL (mm) -> (points in metres (k, 3), triangles (m, 3)), vertices merged."""
+    data = open(path, "rb").read()
+    import struct
+
+    n = struct.unpack("<I", data[80:84])[0]
+    rec = np.frombuffer(data[84:84 + 50 * n], dtype=[("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")])
+    V = rec["v"].reshape(-1, 3).astype(float) * 1e-3
+    key = np.round(V / 1e-9).astype(np.int64)
+    uniq, inv = np.unique(key, axis=0, return_inverse=True)
+    P = np.zeros((len(uniq), 3))
+    P[inv] = V
+    return P, inv.reshape(-1, 3)
+
+
+def solid_from_triangles(P: np.ndarray, F: np.ndarray):
+    """Sewn triangles -> an OCC solid (build123d Solid)."""
+    from build123d import Solid
+    from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeFace,
+                                    BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing)
+    from OCP.gp import gp_Pnt
+    from OCP.ShapeFix import ShapeFix_Solid
+    from OCP.TopAbs import TopAbs_SHELL, TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    sew = BRepBuilderAPI_Sewing(1e-9)
+    for a, b, c in F:
+        poly = BRepBuilderAPI_MakePolygon(gp_Pnt(*P[a]), gp_Pnt(*P[b]), gp_Pnt(*P[c]), True)
+        sew.Add(BRepBuilderAPI_MakeFace(poly.Wire()).Face())
+    sew.Perform()
+    sh = sew.SewedShape()
+    exp = TopExp_Explorer(sh, TopAbs_SHELL)
+    shells = []
+    while exp.More():
+        shells.append(TopoDS.Shell(exp.Current()))  # this OCP build has no Shell_s
+        exp.Next()
+    if not shells:
+        raise ValueError("sewing produced no shell")
+    mk = BRepBuilderAPI_MakeSolid()
+    for s in shells:
+        mk.Add(s)
+    fix = ShapeFix_Solid(mk.Solid())
+    fix.Perform()
+    sol = fix.Solid()
+    # coplanar triangles -> one planar face each (support and load faces come back as real faces)
+    try:
+        from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+
+        u = ShapeUpgrade_UnifySameDomain(sol, True, True, False)
+        u.SetLinearTolerance(1e-7)
+        u.SetAngularTolerance(1e-4)
+        u.Build()
+        sh = u.Shape()
+        exp = TopExp_Explorer(sh, TopAbs_SOLID)
+        if exp.More():
+            sol = TopoDS.Solid(exp.Current())
+    except Exception:
+        pass  # unmerged triangles are still a valid solid
+    return Solid(sol)

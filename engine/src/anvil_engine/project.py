@@ -127,8 +127,14 @@ class Project:
                 raise StudyError("project has no path; pass one", "validation")
             doc = copy.deepcopy(self.doc)
             refs = []
+            # studies live in a directory of THIS project (<stem>.studies/): a shared studies/ next to
+            # several projects in one folder made their studies collide and go stale across projects.
+            # A save-as to another path re-homes every study, so it cannot overwrite another project's.
+            stem = p.name[:-len(".anvil.json")] if p.name.endswith(".anvil.json") else p.stem
+            if self.path is None or p != self.path:
+                self.study_files = {}
             for sid, sd in self.studies.items():
-                rel = self.study_files.get(sid) or f"studies/{sid}.json"
+                rel = self.study_files.get(sid) or f"{stem}.studies/{sid}.json"
                 f = p.parent / rel
                 f.parent.mkdir(parents=True, exist_ok=True)
                 f.write_text(json.dumps(sd, indent=2) + "\n")
@@ -184,7 +190,30 @@ class Project:
             raise G.GeometryError(f"parameter {n!r} = {pending[n]!r} cannot be evaluated")
         return out
 
+    def _touch_owned(self, kind: str, name: str, deleted: bool = False):
+        """Section 40: an ordinary edit of an item a link owns marks it overridden."""
+        if self.doc.get("links"):
+            from . import links
+
+            links.touch(self.doc, kind, name, deleted)
+
+    def param_set_label(self, name: str, label: str, group: str | None = None) -> dict:
+        """Section 43: a display label (and optional group) for a parameter, kept beside the value in
+        "parameter_labels" so parameter values stay plain quantities. Display only: no rebuild."""
+        if name not in self.doc.get("parameters", {}):
+            raise StudyError(f"no parameter {name!r}")
+        if not isinstance(label, str) or not label.strip():
+            raise StudyError("label must be a non-empty string")
+        with self.lock:
+            meta = {"label": label.strip()}
+            if group:
+                meta["group"] = str(group)
+            self.doc.setdefault("parameter_labels", {})[name] = meta
+            self._bump()
+        return {"name": name, **meta}
+
     def param_set(self, name: str, value) -> dict:
+        self._touch_owned("param", name)
         with self.lock:
             old = copy.deepcopy(self.doc)
             self.doc.setdefault("parameters", {})[name] = value
@@ -200,6 +229,7 @@ class Project:
     def built_all(self) -> dict[str, G.Built]:
         with self.lock:
             if self._built is None:
+                G.BASE_DIR = str(self.path.parent) if self.path else None
                 self._built = G.build_all(self.doc, self.param_quantities())
             return self._built
 
@@ -258,6 +288,7 @@ class Project:
         return out
 
     def feature_add(self, part: str, feature: dict, after: str | None = None) -> dict:
+        self._touch_owned("part", part)
         if feature.get("op") == "extrude" and feature.get("mode") == "new_part":
             return self._extrude_new_part(part, feature)
         with self.lock:
@@ -365,6 +396,7 @@ class Project:
             return {"id": ext["id"], "part": pid}
 
     def feature_update(self, part: str, fid: str, patch: dict) -> dict:
+        self._touch_owned("part", part)
         with self.lock:
             new = copy.deepcopy(self.doc)
             pd = next((p for p in new["parts"] if p["id"] == part), None)
@@ -382,6 +414,7 @@ class Project:
             return {"id": fid}
 
     def feature_delete(self, part: str, fid: str) -> dict:
+        self._touch_owned("part", part)
         with self.lock:
             pd = self.part_doc(part)
             before = len(pd.get("features", []))
@@ -396,6 +429,7 @@ class Project:
         old_doc, old_built = self.doc, self._built
         self.doc = new_doc
         try:
+            G.BASE_DIR = str(self.path.parent) if self.path else None
             self._built = G.build_all(new_doc, self.param_quantities(), strict=(part, fid))
         except Exception:
             self.doc, self._built = old_doc, old_built
@@ -412,6 +446,7 @@ class Project:
             return {"id": pid}
 
     def part_delete(self, pid: str) -> dict:
+        self._touch_owned("part", pid, deleted=True)
         with self.lock:
             self.part_doc(pid)
             self.doc["parts"] = [p for p in self.doc["parts"] if p["id"] != pid]
@@ -420,6 +455,7 @@ class Project:
             return {"id": pid}
 
     def part_set_color(self, pid: str, color) -> dict:
+        self._touch_owned("part", pid)
         with self.lock:
             pd = self.part_doc(pid)
             if color is None:
@@ -555,6 +591,7 @@ class Project:
         return {"ok": True}
 
     def part_set_material(self, pid: str, material: str) -> dict:
+        self._touch_owned("part", pid)
         with self.lock:
             self.part_doc(pid)["material"] = material
             self.stale |= set(self.results)

@@ -1696,6 +1696,8 @@ class TopoSpec:
     keep: np.ndarray  # element ids fixed at 1
     void: np.ndarray  # element ids fixed at 0
     symmetry: str | None = None
+    crisp: bool = True      # Heaviside projection with beta continuation (Wang, Lazarov, Sigmund 2011)
+    beta_max: float = 16.0
 
 
 def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
@@ -1773,10 +1775,31 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
     x[fixed1], x[fixed0] = 1.0, 0.0
     Vtot = vol_e.sum()
 
+    eta = 0.5
+    state = {"beta": 1.0 if spec.crisp else 0.0}
+
+    def proj(xt):
+        b = state["beta"]
+        if b <= 0:
+            return xt
+        return (np.tanh(b * eta) + np.tanh(b * (xt - eta))) / (np.tanh(b * eta) + np.tanh(b * (1 - eta)))
+
+    def dproj(xt):
+        b = state["beta"]
+        if b <= 0:
+            return np.ones_like(xt)
+        return b * (1 - np.tanh(b * (xt - eta)) ** 2) / (np.tanh(b * eta) + np.tanh(b * (1 - eta)))
+
+    def filt_raw(xx):
+        return np.asarray(HV @ xx).ravel() / Hs
+
     def filt(xx):
-        xp = np.asarray(HV @ xx).ravel() / Hs
+        xp = proj(filt_raw(xx))
         xp[fixed1], xp[fixed0] = 1.0, 0.0
         return xp
+
+    def grey(xp):
+        return float(((xp > 0.1) & (xp < 0.9)).mean())
 
     def solve_u(xp):
         s_e = Emin + xp ** p * (1 - Emin)
@@ -1803,9 +1826,10 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
         t0 = time.time()
         c, dc, U = comp_and_sens(xPhys)
         dv = vol_e.copy()
-        # chain rule through the filter: d xPhys_i / d x_j = HV_ij / Hs_i
-        dc = np.asarray(HV.T @ (dc / Hs)).ravel()
-        dv = np.asarray(HV.T @ (dv / Hs)).ravel()
+        # chain rule through the projection and the filter: d xPhys_i / d x_j = H'(xt_i) HV_ij / Hs_i
+        dp = dproj(filt_raw(x))
+        dc = np.asarray(HV.T @ (dc * dp / Hs)).ravel()
+        dv = np.asarray(HV.T @ (dv * dp / Hs)).ravel()
         if mirror is not None:
             dc = 0.5 * (dc + dc[mirror])
             dv = 0.5 * (dv + dv[mirror])
@@ -1823,10 +1847,14 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
                 l2 = lm
         change = float(np.abs(xn[free_e] - x[free_e]).max()) if free_e.any() else 0.0
         x, xPhys = xn, xp_
+        if spec.crisp and state["beta"] < spec.beta_max and ((it + 1) % 20 == 0 or change < spec.tol):
+            state["beta"] = min(2.0 * state["beta"], spec.beta_max)  # continuation: sharpen, then settle
+            xPhys = filt(x)
+            change = 1.0  # not converged at a new beta
         dt_ = time.time() - t0
         times_it.append(dt_)
         hist.append({"iteration": it + 1, "compliance": c, "volume_fraction": float(vol_e @ xPhys) / Vtot,
-                     "change": change, "seconds": round(dt_, 3)})
+                     "change": change, "seconds": round(dt_, 3), "beta": state["beta"], "grey": grey(xPhys)})
         if history_cb:
             history_cb(hist[-1])
         prog(0.1 + 0.8 * (it + 1) / spec.iterations, f"topology iteration {it + 1}: compliance {c:.4g}, change {change:.3g}")
@@ -1840,6 +1868,8 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
               "history": hist, "seconds_per_iteration": float(np.mean(times_it)) if times_it else 0.0,
               "peak_rss_GiB": round(peak / 2**20, 3), "peak_rss_growth_GiB": round((peak - peak0) / 2**20, 3),
               "elements": nel, "dofs": N, "filter_radius_m": spec.rmin, "penal": p,
+              "grey_fraction": grey(xPhys), "grey_fraction_first": hist[0]["grey"] if hist else None,
+              "projection": {"crisp": spec.crisp, "beta_final": state["beta"]},
               "note": "the optimiser's own numbers on the density field; the verified answer is a normal "
                       "solve on the extracted shape (section 39)"}
     return Solution(asm, [0.0], [U]), report, {"tets": tets, "density": xPhys, "basis": pb}
