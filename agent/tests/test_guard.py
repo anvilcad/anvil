@@ -103,3 +103,17 @@ def test_link_writes_are_not_agent_tools_and_service_calls_are_dropped() -> None
               "calls": [{"method": "link.mark_stale", "params": {"id": "pcb"}}]}]
     kept, errors = drop_service_calls(props)
     assert [p["title"] for p in kept] == ["Update the PCB link"] and "mark_stale" in errors[0]
+
+
+def test_user_context_is_stated_up_front() -> None:
+    from anvil_agent.ask import where_text
+
+    t = where_text({"workspace": "electronics", "stage": "run",
+                    "selection": [{"service": "anvil-circuits", "kind": "symbol", "id": "U1"}],
+                    "link": "pcb"})
+    assert "Electronics workspace, run stage" in t and "U1 (anvil-circuits symbol)" in t
+    assert "link pcb" in t and "cannot act on the circuit yet" in t
+    assert where_text(None) == "" and where_text("free text") == ""
+    stale = where_text({"workspace": "model", "link": "pcb"}, "stale")
+    assert stale.startswith("Link pcb is stale") and "first line" in stale
+    assert "overrides ui_state" in where_text({"selection": [{"id": "e1.top", "kind": "face"}]})

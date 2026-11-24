@@ -5,13 +5,14 @@ It is a separate process from the engine on purpose: the engine stays free of
 claude, subprocesses and LLM failure modes, and the agent layer stays a client.
 
 Methods:
-  agent.ask      {question, project?, model?, snapshot?: bool}  -> {run_id}
+  agent.ask      {question, project?, model?, snapshot?: bool, where?: {...}}  -> {run_id}
+                 where (contract 41): {workspace, stage?, selection?, link?}
                  snapshot: true points the agent at the stored annotations snapshot
   agent.research {question, study?, model?}    -> {run_id}
   agent.sweep    {study, params: ["NAME=low:high[:n]"], outputs?} -> {run_id}
                  progress events {type: "sweep_point", k, param, value, status, outputs};
                  final {type: "sweep", study, params, points, summary}
-  agent.advise   {need, context?, model?}      -> {run_id}   tool-gap advisor (contract 37)
+  agent.advise   {need, context?, where?, model?} -> {run_id}   tool-gap advisor (contract 37)
   agent.cancel   {run_id}                      -> {cancelled: bool}
   agent.runs     {}                            -> [{run_id, kind, question, state, rejected?}]
   agent.reject   {run_id, id}                  -> {ok}  log that the user rejected proposal id
@@ -69,11 +70,16 @@ class Service:
                 if kind == "ask":
                     return ask(question, url=self.engine_url, project=p.get("project"),
                                model=p.get("model"), on_event=on_event, on_proc=on_proc,
-                               snapshot=bool(p.get("snapshot")))
+                               snapshot=bool(p.get("snapshot")),
+                               where=p.get("where") if isinstance(p.get("where"), dict)
+                               else None)
                 if kind == "advise":
                     from .ask import advise
 
-                    return advise(question, url=self.engine_url, context=p.get("context"),
+                    ctx_text = p.get("context") if isinstance(p.get("context"), str) else None
+                    return advise(question, url=self.engine_url, context=ctx_text,
+                                  where=p.get("where") if isinstance(p.get("where"), dict)
+                                  else None,
                                   model=p.get("model"), on_event=on_event, on_proc=on_proc)
                 return research(question, url=self.engine_url, study=p.get("study"),
                                 model=p.get("model"), on_event=on_event, on_proc=on_proc)

@@ -196,10 +196,10 @@ def _console(json_out: bool, log: Callable[[str], None]) -> OnEvent:
     return on_event
 
 
-def _optional(c: EngineClient, method: str) -> Any:
+def _optional(c: EngineClient, method: str, params: dict[str, Any] | None = None) -> Any:
     """A call an older engine may not have yet: None instead of an error."""
     try:
-        return c.call(method)
+        return c.call(method, params) if params is not None else c.call(method)
     except EngineError as exc:
         if exc.code == -32601 or "not found" in str(exc).lower():
             return None
@@ -225,6 +225,47 @@ def _preflight(url: str | None, project: str | None) -> dict[str, Any]:
             "requirements": reqs or doc.get("requirements") or [],
             "locks": locks or doc.get("locks") or [],
             "workshop": (shop or {}).get("profile") if isinstance(shop, dict) else None}
+
+
+def _link_status(url: str | None, where: Any) -> str | None:
+    if not isinstance(where, dict) or not where.get("link"):
+        return None
+    try:
+        with EngineClient(url, client_name="agent") as c:
+            got = _optional(c, "link.get", {"id": where["link"]})
+    except EngineError:
+        return None
+    link = (got or {}).get("link") if isinstance(got, dict) else None
+    return str(link.get("status")) if isinstance(link, dict) and link.get("status") else None
+
+
+def where_text(uc: Any, link_status: str | None = None) -> str:
+    """Where the user is (contract 41 `where`) as an up-front note; "" when absent.
+
+    A stale or broken link comes first, and a selection here overrides ui.state.
+    """
+    if not isinstance(uc, dict) or not uc:
+        return ""
+    ws = uc.get("workspace") or "model"
+    parts = [f"The user is in the {ws.capitalize()} workspace"]
+    if uc.get("stage"):
+        parts[0] += f", {uc['stage']} stage"
+    sel = [f"{x.get('label') or x.get('id')} ({x.get('service', 'engine')} {x.get('kind', '')})"
+           for x in uc.get("selection") or [] if isinstance(x, dict)]
+    if sel:
+        parts.append("with " + ", ".join(sel) + " selected (this is what they saw when asking; "
+                     "it overrides ui_state)")
+    if uc.get("link"):
+        parts.append(f"working on link {uc['link']} (check link_get for its status; never update "
+                     "it yourself, propose link.update)")
+    out = " ".join(parts) + "."
+    if uc.get("link") and link_status in ("stale", "broken"):
+        out = (f"Link {uc['link']} is {link_status}: say so in the first line of your answer; "
+               "answer on the current state with that caveat.\n" + out)
+    if ws == "electronics":
+        out += (" Electronics questions go to the anvil-circuits tools; if none are available in "
+                "this session, say you cannot act on the circuit yet rather than guessing.")
+    return out
 
 
 def _context(ctx: dict[str, Any], snapshot: bool) -> str:
@@ -272,10 +313,12 @@ def _context(ctx: dict[str, Any], snapshot: bool) -> str:
 def ask(question: str, *, url: str | None = None, project: str | None = None,
         model: str | None = None, max_turns: int = 60, transcript: str | None = None,
         on_event: OnEvent, on_proc: Callable[[Any], None] | None = None,
-        hide_studies: list[str] | None = None, snapshot: bool = False) -> Event:
+        hide_studies: list[str] | None = None, snapshot: bool = False,
+        where: dict[str, Any] | None = None) -> Event:
     ctx = _preflight(url, project)
     ctx["url"] = url
-    extra = _context(ctx, snapshot)
+    extra = "\n\n".join(x for x in (where_text(where, _link_status(url, where)),
+                                     _context(ctx, snapshot)) if x)
     if extra:
         question = f"{question}\n\n---\n{extra}"
     system = prompt("ask.md").replace("{contract}", contract_text())
@@ -476,6 +519,7 @@ class SourceAudit:
 
 
 def advise(need: str, *, url: str | None = None, context: str | None = None,
+           where: dict[str, Any] | None = None,
            model: str | None = None, max_turns: int = 80, transcript: str | None = None,
            on_event: OnEvent, on_proc: Callable[[Any], None] | None = None) -> Event:
     """The tool-gap advisor (contract 37): web tools + anvil MCP, guarded in code."""
@@ -503,7 +547,9 @@ def advise(need: str, *, url: str | None = None, context: str | None = None,
                 on_event({"type": "error", "message": "advisor gave no structured options"})
         on_event(ev)
 
-    q = need if not context else f"{need}\n\nContext: {context}"
+    # `context` is free text (section 37); `where` is the user's location (section 41).
+    q = "\n\n".join(x for x in (need, f"Context: {context}" if context else "",
+                                 where_text(where, _link_status(url, where))) if x)
     return run_claude(q, prompt("advise.md"), url=url, tools="WebSearch,WebFetch", model=model,
                       max_turns=max_turns, on_event=tee, transcript=transcript, on_proc=on_proc)
 
