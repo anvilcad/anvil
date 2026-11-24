@@ -83,6 +83,15 @@ ipcMain.handle('anvil:confirm-discard', async (e, name) => {
   });
   return ['save', 'discard', 'cancel'][r.response];
 });
+// exports (contract section 38): show a written file, or save bytes the engine returned inline
+ipcMain.handle('anvil:reveal', (_e, file) => { if (typeof file === 'string' && path.isAbsolute(file) && fs.existsSync(file)) { shell.showItemInFolder(file); return true; } return false; });
+ipcMain.handle('anvil:save-bytes', async (e, suggested, b64) => {
+  const ext = path.extname(String(suggested)).slice(1) || 'bin';
+  const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender), { title: 'Save export', defaultPath: suggested, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+  if (r.canceled || !r.filePath) return null;
+  fs.writeFileSync(r.filePath, Buffer.from(String(b64), 'base64'));
+  return r.filePath;
+});
 ipcMain.handle('anvil:set-title', (e, title) => { BrowserWindow.fromWebContents(e.sender)?.setTitle(title); });
 
 ipcMain.handle('anvil:capture', async (e, file) => {

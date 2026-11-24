@@ -6,6 +6,7 @@
 
 import { WebSocketServer } from 'ws';
 import fs from 'node:fs';
+import path from 'node:path';
 import { rebuild, tessellate, volume, selectorMatches, GeomError } from './geometry.mjs';
 import { ExprError, evaluate } from './units.mjs';
 import { encodeFieldBlob, fakeField, fakeSection } from './fakefield.mjs';
@@ -371,6 +372,53 @@ export function createEngine({ log = () => {} } = {}) {
     'materials.put': () => { throw new RpcError('mock: materials DB not implemented', 'not_supported'); },
     'ui.report': (p) => { uiState = p; return { ok: true }; },
     'ui.state': () => uiState,
+  };
+  // contract section 38 (r51): export and BOM facts. The mock writes a labelled placeholder file, not
+  // real geometry, and measures from the tessellation's bounding box (volume = box volume, said so).
+  const DENSITY = { 'aluminium-6061': 2700, 'al-6061-t6': 2700, 'brass-c360': 8500, 'steel-304': 8000, 'copper-c110': 8910 };
+  methods['geometry.export'] = ({ target, format, tolerance = '0.05 mm', split = false }) => {
+    if (!['stl', 'step', '3mf'].includes(format)) throw new RpcError(`format must be stl, step or 3mf, not ${format}`, 'invalid');
+    const ids = target === 'all' ? project.parts.map((p) => p.id) : target?.part ? [target.part] : target?.parts ?? [];
+    for (const id of ids) part(id);
+    if (!ids.length) throw new RpcError('nothing to export', 'invalid');
+    const body = `MOCK anvil export (app/dev/mock-engine): no geometry, ${format}, parts ${ids.join(', ')}, tolerance ${tolerance}\n`;
+    if (!projectPath) return { data_b64: Buffer.from(body).toString('base64') };
+    const dir = path.join(path.dirname(projectPath), 'exports');
+    fs.mkdirSync(dir, { recursive: true });
+    const groups = format === 'step' && split ? ids.map((i) => [i]) : [ids];
+    const files = groups.map((g) => {
+      const stem = g.length === 1 ? g[0] : (project.name || 'model').replace(/\W+/g, '-').replace(/^-+|-+$/g, '');
+      let f = path.join(dir, `${stem}.${format}`), n = 0;
+      while (fs.existsSync(f)) f = path.join(dir, `${stem}-${++n}.${format}`);
+      fs.writeFileSync(f, body);
+      return { path: f, parts: g, format, bytes: body.length, ...(format !== 'step' ? { triangles: g.reduce((a, id) => a + (tessellate(id, built(part(id)), project.regions).indices.length / 3), 0), tolerance } : {}) };
+    });
+    return { files };
+  };
+  methods['geometry.bom'] = () => ({
+    parts: project.parts.map((p) => {
+      const t = tessellate(p.id, built(p), project.regions);
+      const d = t.bbox[1].map((x, i) => x - t.bbox[0][i]);
+      const vol = d[0] * d[1] * d[2];
+      const rho = DENSITY[p.material];
+      const caps = { extrude: 'milling_2_5d', revolve: 'turning', fillet: 'edge_radius', chamfer: 'edge_chamfer', shell: 'thin_wall', sweep: 'multi_axis_or_printing', loft: 'multi_axis_or_printing' };
+      return { id: p.id, name: p.id, colour: p.color ?? null, material: p.material ? { id: p.material, name: p.material } : null,
+        volume: vol, mass: rho ? vol * rho : null, ...(rho ? {} : { mass_reason: p.material ? `no density for ${p.material} in the mock` : 'no material set' }),
+        area: 2 * (d[0] * d[1] + d[1] * d[2] + d[0] * d[2]), aabb: d.map((x) => x * 1000), obb: d.map((x) => x * 1000),
+        features: p.features.filter((f) => caps[f.op]).map((f) => ({ id: f.id, op: f.op, capability: f.distance && String(f.distance).startsWith('-') && f.op === 'extrude' ? 'pocket' : caps[f.op], params: {} })),
+        min_wall_estimate: { value: Math.min(...d) * 1000, unit: 'mm', spacing: '2 mm', note: 'mock: smallest box side' } };
+    }),
+    purchased: project.purchased ?? [],
+  });
+  methods['purchased.get'] = () => ({ items: project.purchased ?? [] });
+  methods['purchased.set'] = ({ items }) => {
+    if (!Array.isArray(items)) throw new RpcError('items must be a list', 'invalid');
+    for (const [i, x] of items.entries()) {
+      if (!x?.name || typeof x.name !== 'string') throw new RpcError(`items[${i}]: name is required`, 'invalid');
+      if (!(Number(x.qty) > 0)) throw new RpcError(`items[${i}]: qty must be a positive number`, 'invalid');
+    }
+    project.purchased = items.map((x) => ({ name: x.name, spec: x.spec ?? '', qty: Number(x.qty), ...(x.url ? { url: x.url } : {}) }));
+    return { ok: true };
   };
   // contract r50 section 37: the user-level workshop profile. The mock validates what the engine says it
   // validates (units parse, envelopes positive, ids unique) and applies one RFC 6902 op per patch.

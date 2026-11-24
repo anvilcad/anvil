@@ -623,3 +623,26 @@ button.part-swatch { border: 0; padding: 0; }
 .advice-src { margin: 4px 0 0; }
 .proj-row { display: flex; align-items: center; gap: 6px; }
 .ws-kinds { left: auto; top: calc(100% + 4px); }
+
+/* ---- export and bill of materials (contract section 38) ---- */
+.keysheet.export-sheet { width: min(980px, 100%); }
+.ex-body { display: flex; flex-direction: column; gap: 12px; }
+.ex-row { display: grid; grid-template-columns: 90px 1fr; gap: 10px; align-items: start; }
+.ex-label { color: var(--muted); font-size: 13px; padding-top: 4px; }
+.ex-parts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip-check { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 13px; cursor: pointer; }
+.chip-check input { margin: 0; }
+.chip-check.is-on { border-color: rgb(60 123 255 / .6); background: var(--accent-soft); }
+.ex-for { margin: 4px 0 0; color: var(--faint); font-size: 12.5px; max-width: 60ch; }
+.ex-check { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+.ex-actions { display: flex; gap: 10px; align-items: center; }
+.ex-files { list-style: none; margin: 0; padding: 0; }
+.ex-files li { display: flex; gap: 8px; align-items: center; padding: 4px 0; font-size: 13px; color: var(--pass); }
+.ex-files li .mono, .ex-files li .muted { color: var(--text); }
+.ex-files li .muted { color: var(--muted); }
+.ex-note { color: var(--faint); font-size: 12.5px; margin: 0; }
+.bom-table { border-collapse: collapse; font-size: 13px; width: 100%; }
+.bom-table th { text-align: left; color: var(--faint); font-weight: 500; font-size: 12px; padding: 0 8px 6px 0; border-bottom: 1px solid var(--line); }
+.bom-table td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.bom-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
+.cap-chip { display: inline-block; font-size: 11.5px; background: var(--raise); color: var(--muted); border-radius: 999px; padding: 1px 7px; margin: 0 4px 2px 0; }

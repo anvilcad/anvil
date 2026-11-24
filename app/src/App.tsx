@@ -19,6 +19,8 @@ import { toggleKeySheet, keySheetCapturing, useSheet } from './panels/keySheetSt
 const KeySheet = lazy(() => import('./panels/KeySheet').then((m) => ({ default: m.KeySheet })));
 const WorkshopSheet = lazy(() => import('./panels/WorkshopSheet').then((m) => ({ default: m.WorkshopSheet })));
 import { useWorkshop, toggleWorkshop } from './state/workshop';
+const ExportSheet = lazy(() => import('./panels/ExportSheet').then((m) => ({ default: m.ExportSheet })));
+import { useExportOpen, openExport } from './state/exportOpen';
 import { viewFrom, cyclePick, fmtMeasureQty, newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
 
 export function App() {
@@ -26,6 +28,7 @@ export function App() {
   useEffect(() => mark('react-mounted'), []);
   const sheetOpen = useSheet((s) => s.open);
   const workshopOpen = useWorkshop((s) => s.open);
+  const exportOpen = useExportOpen((s) => s.open);
   const status = useStore((s) => s.status);
   const client = useStore((s) => s.client);
   const sketch = useStore((s) => s.sketch);
@@ -43,6 +46,7 @@ export function App() {
       <EmptyStart />
       {sheetOpen && <Suspense fallback={null}><KeySheet /></Suspense>}
       {workshopOpen && <Suspense fallback={null}><WorkshopSheet /></Suspense>}
+      {exportOpen && <Suspense fallback={null}><ExportSheet /></Suspense>}
       <MarkupBar />
       <Boundary name={askDrawer ? 'answer' : drawer ? 'result details' : 'model panel'}>{askDrawer ? <AskDrawer /> : drawer ? <ResultsDrawer /> : <ModelPanel />}</Boundary>
       <Boundary name="results bar"><ResultsPanel /></Boundary>
@@ -151,6 +155,7 @@ function useKeys() {
       'file.saveAs': () => void saveProject(true),
       'help.keys': () => toggleKeySheet(),
       'workshop.open': () => toggleWorkshop(),
+      'file.export': () => openExport(),
     };
     const h = (e: KeyboardEvent) => {
       if (e.defaultPrevented || keySheetCapturing()) return;

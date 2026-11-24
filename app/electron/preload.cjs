@@ -8,5 +8,7 @@ contextBridge.exposeInMainWorld('anvil', {
   example: (name) => ipcRenderer.invoke('anvil:example', name),
   hasExample: (name) => ipcRenderer.invoke('anvil:has-example', name),
   setTitle: (t) => ipcRenderer.invoke('anvil:set-title', t),
+  reveal: (file) => ipcRenderer.invoke('anvil:reveal', file),
+  saveBytes: (suggested, b64) => ipcRenderer.invoke('anvil:save-bytes', suggested, b64),
   timing: (name, t) => ipcRenderer.send('anvil:timing', name, t ?? Date.now()),
 });

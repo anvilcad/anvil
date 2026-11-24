@@ -9,6 +9,7 @@ import { useView, cyclePartMode, usePartColor, setPartColor, setColorMode } from
 import { materialLook, SWATCHES } from '../lib/colors';
 import { useWorkshop, toggleWorkshop, loadWorkshop } from '../state/workshop';
 import { workshopSummary } from '../lib/workshop';
+import { openExport } from '../state/exportOpen';
 
 const NO_ERRORS = {} as Record<string, { kind: string; message: string }>;
 const valueText = (v: Value) => (typeof v === 'string' ? v : `${v.value} ${v.unit === '1' ? '' : v.unit}`.trim());
@@ -37,6 +38,8 @@ export function ModelPanel() {
               <button role="menuitem" onClick={() => { setMenu(false); void openProject(); }}>Open…<kbd>Ctrl+O</kbd></button>
               <button role="menuitem" onClick={() => { setMenu(false); void saveProject(); }}>Save<kbd>Ctrl+S</kbd></button>
               <button role="menuitem" onClick={() => { setMenu(false); void saveProject(true); }}>Save as…<kbd>Ctrl+Shift+S</kbd></button>
+              <button role="menuitem" onClick={() => { setMenu(false); openExport('export'); }}>Export…<kbd>Ctrl+E</kbd></button>
+              <button role="menuitem" onClick={() => { setMenu(false); openExport('bom'); }}>Bill of materials</button>
               <p className="popover-note">{path ? path : 'Not saved yet'}</p>
             </div>
           )}
