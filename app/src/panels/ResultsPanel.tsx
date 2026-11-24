@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, Suspense } from 'react';
 import { lazyPart } from '../lib/lazyPart';
+import { startRun } from './AskBox';
 import { useStore, selectStudy, solveStudy, cancelSolve, deleteStudy, setSection, fetchSection, clearProbes, backToModelResult, parentStudy, type SectionState } from '../state/store';
 import type { PlotSeries } from './Plot';
 import { ResourcesSection } from './Resources';
@@ -24,6 +25,7 @@ export function ResultsPanel() {
   const studies = useStore((s) => s.studies);
   const active = useStore((s) => s.activeStudy);
   const result = useStore((s) => s.result);
+  const invalid = useStore((s) => s.invalid);
   const study = useStore((s) => s.study);
   const progress = useStore((s) => (active ? s.progress[active] : undefined));
   const fields = useStore((s) => s.fields);
@@ -104,6 +106,16 @@ export function ResultsPanel() {
       </div>
       {field && <SectionBar blob={field.blob} />}
       {stale && result && <p className="results-line stale">The model changed since this was solved. Solve again to update it.</p>}
+      {invalid && invalid.study === active && (
+        <div className="results-invalid" role="alert">
+          <b>This check can't run yet:</b>
+          <ul>{invalid.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
+          <span className="results-invalid-actions">
+            <button className="ghost-btn" onClick={() => { useStore.setState({ invalid: null }); startRun('ask', `The study ${invalid.study} does not validate: ${invalid.errors.join('; ')}. Please fix it, and say in plain words what was wrong.`); }}>Ask the agent to fix it</button>
+            <button className="link" onClick={() => useStore.setState({ invalid: null })}>Dismiss</button>
+          </span>
+        </div>
+      )}
     </section>
   );
 }

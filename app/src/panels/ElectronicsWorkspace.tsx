@@ -58,14 +58,14 @@ export function ElectronicsWorkspace() {
             <li key={s.id}><button role="tab" aria-selected={stage === s.id} className={stage === s.id ? 'is-on' : ''} onClick={() => setStage(s.id)}><span className="elx-n">{s.n}</span>{s.label}</button></li>
           ))}
         </ol>
-        <span className={`conn conn-${cstatus} elx-conn`} title={circuitsUrl()}><span className="conn-dot" />{cstatus === 'open' ? 'Circuits connected' : cstatus === 'connecting' ? 'Connecting to circuits…' : `Circuits service offline (${circuitsUrl()})`}</span>
+        <span className={`conn conn-${cstatus} elx-conn`} title={circuitsUrl()}><span className="conn-dot" />{cstatus === 'open' ? 'Electronics ready' : cstatus === 'connecting' ? 'Starting electronics…' : 'Electronics is not available yet'}</span>
         {live ? <div className="elx-canvas is-live"><Suspense fallback={<p className="empty">Loading the parts…</p>}><RunCanvas /></Suspense></div> : <div className="elx-canvas">
           <div className="elx-placeholder">
             <h2>{label}</h2>
             <p>{plan.centre}</p>
-            <p className="elx-source">Comes from: {plan.source}.</p>
-            {plan.action && <button className="solid-btn" disabled title="Needs the anvil-circuits service, which is not built yet">{plan.action}</button>}
-            <p className="elx-not-yet">{stage === 'run' ? `Needs the anvil-circuits service at ${circuitsUrl()}; it is not reachable.` : 'Not built yet. The anvil-circuits service (KiCad files, simulation, firmware) is in its Phase 1 plan; this stage fills in when it runs.'}</p>
+            {plan.action && <button className="solid-btn" disabled title="Not available yet">{plan.action}</button>}
+            <p className="elx-not-yet">{stage === 'run' ? 'The electronics part of anvil is not running on this computer, so the breadboard cannot start.' : cstatus === 'open' ? 'Coming soon. Today you can wire and run a breadboard in step 4, Run.' : 'Coming soon: the electronics part of anvil is not running on this computer yet.'}</p>
+            <details className="elx-tech"><summary>Technical details</summary><p>Comes from: {plan.source}. Service address: {circuitsUrl()}.</p></details>
           </div>
         </div>}
       </div>

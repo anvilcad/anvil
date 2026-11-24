@@ -15,6 +15,7 @@ import { PreviewGhost } from './PreviewGhost';
 import { MarkupLayer } from './MarkupLayer';
 import { useView } from '../state/view';
 import { useMarkup } from '../state/markup';
+import { useWorkspace } from '../state/workspace';
 import { palette } from '../theme';
 import { mark } from '../lib/timing';
 
@@ -53,6 +54,7 @@ function Scene() {
   // the Markup layer's eye hides the marks, except while marking (then you need to see them)
   const markupVisible = useView((v) => v.layers.markup.visible);
   const markTool = useMarkup((s) => !!s.tool);
+  const inModel = useWorkspace((s) => s.active === 'model');
   // the field's region is a part id or a region name; that part is drawn as the heatmap instead
   // a field's region is a part, a named region, or a list of either (multi-part domains, contract r15)
   const fieldParts = new Set<string>();
@@ -77,7 +79,8 @@ function Scene() {
       <EdgeLayer />
       <MeasureLayer />
       <PreviewGhost />
-      {(markupVisible || markTool) && <MarkupLayer />}
+      {/* its pin labels are HTML over everything: off outside the Model workspace */}
+      {inModel && (markupVisible || markTool) && <MarkupLayer />}
       {tool === 'move' && activePart && meshes[activePart] && !field && <TransformGizmo part={activePart} />}
     </>
   );

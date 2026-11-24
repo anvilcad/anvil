@@ -85,6 +85,8 @@ interface State {
   sectionStatus: 'idle' | 'loading' | 'unsupported' | 'error';
   vectorView: VectorView;
   showResult: boolean;
+  /** the last Solve was refused by validation: shown under the results bar until the next solve (ux review: a toast was missed) */
+  invalid: { study: string; errors: string[] } | null;
   toasts: Toast[];
   ask: AskEntry[];
 }
@@ -93,7 +95,7 @@ const initial: State = {
   client: null, status: 'closed', project: null, meshes: {}, scrub: {}, activePart: null,
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, activeStudy: null, resultId: null, study: null, result: null, fields: {}, activeField: null,
-  timeIndex: 0, showResult: true, toasts: [], ask: [],
+  timeIndex: 0, showResult: true, invalid: null, toasts: [], ask: [],
   probes: [], resultsDrawer: false, askDrawer: false, preview: { part: '', supported: true }, facePickHook: null, sweeps: {}, pickCycle: 0, edgeCandidate: null, measure: null, hoverEdge: null, edgeSel: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
@@ -245,9 +247,16 @@ function restoreCamera() {
   if (preSketchCamera) wishCamera({ ...preSketchCamera, up: [0, 0, 1] });
   preSketchCamera = null;
 }
+/** part1, part2, ... the first id not taken. */
+export function freePartId(taken: string[]): string { let n = 1; while (taken.includes(`part${n}`)) n++; return `part${n}`; }
 export function startSketch(plane: string, frameMetres: Frame) {
   const part = get().activePart ?? get().project?.parts[0]?.id;
-  if (!part) { toast('Create a part first', 'error'); return; }
+  if (!part) {
+    // an empty project: make the part the sketch will belong to, then sketch (ux review: "Create a part first")
+    const id = freePartId([]);
+    void addPart(id).then(() => { if (get().activePart === id) { toast(`Made ${id} for this sketch; pick its material in the panel when you like.`); startSketch(plane, frameMetres); } });
+    return;
+  }
   preSketchCamera = lastCamera;
   const sel = get().selection;
   set({ sketch: { part, plane, frame: frameMetres, shapes: [] }, tool: 'rect', selection: null });
@@ -404,13 +413,13 @@ export async function selectStudy(id: string) {
   if (s?.has_result) await loadResult(id);
 }
 export async function solveStudy(id: string) {
-  set((s) => ({ progress: { ...s.progress, [id]: { fraction: 0, message: 'validating' } } }));
+  set((s) => ({ progress: { ...s.progress, [id]: { fraction: 0, message: 'validating' } }, invalid: null }));
   const clear = () => set((s) => { const p = { ...s.progress }; delete p[id]; return { progress: p }; });
   try {
     const v = await rpc<{ valid?: boolean; ok?: boolean; errors?: { where?: string; message: string; hint?: string }[]; warnings?: string[] }>('study.validate', { id });
     if (v && (v.valid === false || v.ok === false)) {
       const errs = (v.errors ?? []).map((e) => `${e.where ? `${e.where}: ` : ''}${e.message}${e.hint ? ` (${e.hint})` : ''}`);
-      toast(`Study ${id} is not valid: ${errs.join('; ') || 'no detail given'}`, 'error');
+      set({ invalid: { study: id, errors: errs.length ? errs : ['the engine gave no detail'] } });
       clear(); return;
     }
     for (const w of v?.warnings ?? []) toast(w);
@@ -478,7 +487,8 @@ export function askStep(id: number, step: string) { set((s) => ({ ask: s.ask.map
 
 // One conversation per project, kept on this computer (text only: no pictures, no live handles).
 const THREADS = 'anvil.threads.v1';
-const threadKey = () => { const s = get(); return s.projectPath ?? (s.project ? `unsaved:${s.project.name}` : null); };
+// only a saved project has a thread to come back to: two unsaved "untitled" projects must not share one
+const threadKey = () => get().projectPath;
 let threadOf: string | null = null;
 const memThreads: Record<string, AskEntry[]> = {}; // this session; localStorage carries them across launches when it works
 function readThreads(): Record<string, AskEntry[]> { try { return JSON.parse(globalThis.localStorage?.getItem(THREADS) ?? '{}'); } catch { return {}; } }
@@ -488,6 +498,8 @@ function saveThread() {
   memThreads[k] = keep;
   try { const all = readThreads(); all[k] = keep; globalThis.localStorage?.setItem(THREADS, JSON.stringify(all)); } catch { /* storage full or blocked: the thread lasts this session */ }
 }
+/** A new project starts an empty conversation, whatever the last one was. */
+function parkThread() { if (threadOf) saveThread(); threadOf = null; set({ ask: [], askDrawer: false }); }
 /** Called when the open project may have changed: park this thread, bring back that project's. */
 export function switchThread() {
   const k = threadKey();
@@ -600,6 +612,11 @@ const bridge = () => (globalThis as any).window?.anvil;
  * that was never saved (saved_revision null) only counts once it has edits in
  * its history, so a fresh "New" does not nag.
  */
+/** What to call the project: its file's name once saved ("bracket"), else the document's name. */
+export function projectTitle(s: { project: Project | null; projectPath: string | null }): string {
+  const file = s.projectPath?.split('/').pop()?.replace(/\.anvil\.json$|\.json$/, '');
+  return file || s.project?.name || 'untitled';
+}
 export const isDirtyState = (s: State) => (s.revision === null ? false : s.savedRevision === null ? (s.history?.cursor ?? 0) > 0 : s.revision !== s.savedRevision);
 const isDirty = () => isDirtyState(get());
 /** Before replacing the open project: ask to save unsaved changes. Returns false to abort. */
@@ -617,7 +634,7 @@ function resetView() {
 }
 export async function newProject() {
   if (!(await settleUnsaved())) return;
-  try { await rpc('project.new', {}); resetView(); await refreshAll(); toast('New project'); } catch (e) { fail(e, 'new project'); }
+  try { await rpc('project.new', {}); resetView(); parkThread(); await refreshAll(); toast('New project'); } catch (e) { fail(e, 'new project'); }
 }
 export async function openProject() {
   if (!(await settleUnsaved())) return;

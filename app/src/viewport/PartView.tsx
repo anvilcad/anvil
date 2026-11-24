@@ -137,7 +137,7 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
           transparent={ghost || xray || faded} opacity={ghost ? 0.12 : xray ? 0.3 : faded ? fade : 1} depthWrite={!ghost && !xray && !faded}
           polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1}
         />
-        <meshBasicMaterial attach="material-1" clippingPlanes={clip} color={palette.sketchFill} transparent opacity={ghost ? 0.05 : 0.28} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
+        <meshBasicMaterial attach="material-1" clippingPlanes={clip} color={palette.sketchFill} transparent opacity={ghost ? 0.05 : 0.28} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-4} polygonOffsetUnits={-4} />
       </mesh>
       <lineSegments geometry={edges}>
         <lineBasicMaterial color={palette.edge} transparent opacity={ghost ? 0.25 : 0.9} clippingPlanes={clip} />

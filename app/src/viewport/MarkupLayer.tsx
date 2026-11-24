@@ -47,9 +47,11 @@ export function MarkupLayer() {
     let down: { x: number; y: number } | null = null;
     let last = { x: 0, y: 0 };
     const kind = tool as MarkKind;
+    // corner to corner, like a selection box: the ellipse fills the dragged rectangle (ux review: centre-out
+    // circles started on a feature grew to cover the whole part)
     const circlePts = (x0: number, y0: number, x1: number, y1: number) => {
-      const r = Math.hypot(x1 - x0, y1 - y0);
-      return Array.from({ length: 49 }, (_, i) => { const a = (i / 48) * Math.PI * 2; return cast(x0 + r * Math.cos(a), y0 + r * Math.sin(a)); });
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = Math.abs(x1 - x0) / 2, ry = Math.abs(y1 - y0) / 2;
+      return Array.from({ length: 49 }, (_, i) => { const a = (i / 48) * Math.PI * 2; return cast(cx + rx * Math.cos(a), cy + ry * Math.sin(a)); });
     };
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0) return;

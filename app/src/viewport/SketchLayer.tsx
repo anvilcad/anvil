@@ -48,6 +48,9 @@ export function SketchLayer() {
   const tool = useStore((s) => s.tool);
   const [start, setStart] = useState<P2 | null>(null);
   const [cur, setCur] = useState<Snap | null>(null);
+  // the snap marker belongs to the pointer: when a typed value moves the shape, or the pointer goes to a label,
+  // it must not stay behind as a stray handle (ux review)
+  useEffect(() => { setCur(null); }, [sk?.shapes]);
   useEffect(() => { setStart(null); }, [tool]);
   const m = useMemo(() => (sk ? frameMatrix(sk.frame.origin, sk.frame.x_dir, sk.frame.normal) : new THREE.Matrix4()), [sk?.frame]);
   const inv = useMemo(() => m.clone().invert(), [m]);
@@ -60,7 +63,9 @@ export function SketchLayer() {
     <group matrixAutoUpdate={false} matrix={m}>
       <group position={[0, 0, 0.05]}>
       {/* drei Grid lies in its XZ plane; rotate it into the sketch's XY */}
-      <Grid rotation={[Math.PI / 2, 0, 0]} args={[400, 400]} cellSize={1} sectionSize={10} cellColor={palette.grid} sectionColor={palette.accent} sectionThickness={0.6} cellThickness={0.4} fadeDistance={260} fadeStrength={1.5} infiniteGrid />
+      {/* no depth test: 0.05 mm above a face, depth precision fought the face and drew moire (ux review). Parts are
+          see-through while sketching, so a grid drawn over them hides nothing */}
+      <Grid renderOrder={5} onUpdate={(g: THREE.Mesh) => { const m = g.material as THREE.Material; m.depthTest = false; m.depthWrite = false; }} rotation={[Math.PI / 2, 0, 0]} args={[400, 400]} cellSize={1} sectionSize={10} cellColor={palette.grid} sectionColor={palette.accent} sectionThickness={0.6} cellThickness={0.4} fadeDistance={260} fadeStrength={1.5} infiniteGrid />
       <mesh
         onPointerDown={(e) => {
           if (tool === 'select') return;
@@ -81,6 +86,7 @@ export function SketchLayer() {
           if (s && isReal(s)) addSketchShape(s);
           setStart(null);
         }}
+        onPointerOut={() => { if (!start) setCur(null); }}
         onDoubleClick={() => { if (tool === 'line') setStart(null); }}
         onContextMenu={() => setStart(null)}
       >
@@ -109,13 +115,13 @@ function Dims({ i, s }: { i: number; s: SketchShape }) {
   if (s.type === 'rect') {
     const [cx, cy] = s.c;
     return (<>
-      <Dim i={i} s={s} field="w" value={s.w} at={[cx, cy - s.h / 2]} label="w" />
-      <Dim i={i} s={s} field="h" value={s.h} at={[cx + s.w / 2, cy]} label="h" />
+      <Dim i={i} s={s} field="w" value={s.w} at={[cx, cy - s.h / 2]} label="width" />
+      <Dim i={i} s={s} field="h" value={s.h} at={[cx + s.w / 2, cy]} label="height" />
     </>);
   }
   if (s.type === 'circle') return <Dim i={i} s={s} field="r" value={s.r * 2} at={[s.c[0] + s.r * 0.7, s.c[1] + s.r * 0.7]} label="⌀" diameter />;
   const L = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]);
-  return <Dim i={i} s={s} field="len" value={L} at={[(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2]} label="L" />;
+  return <Dim i={i} s={s} field="len" value={L} at={[(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2]} label="length" />;
 }
 
 let paramSeq = 1;
@@ -141,11 +147,15 @@ function Dim({ i, s, field, value, at, label, diameter }: { i: number; s: Sketch
     updateSketchShape(i, resize(s, field, want, expr));
     return true;
   };
-  // bind to a new parameter carrying the current value
-  const toParam = async () => {
+  // bind to a new parameter carrying the value being typed (ux review: it used the old value, so typing 3.2 and
+  // pressing "+ parameter" made d1 = 2 mm); an empty or unreadable entry falls back to the current value
+  const toParam = async (typed: string | null) => {
     let name = '';
     do { name = `${s.type === 'circle' ? 'd' : field === 'len' ? 'L' : field}${paramSeq++}`; } while (name in params);
-    const v = `${Number(value.toFixed(3))} mm`;
+    const t = (typed ?? '').trim();
+    const fresh = useStore.getState().project?.parameters ?? {};
+    const mm = !t ? null : /^-?\d*\.?\d+(\s*mm)?$/.test(t) ? parseFloat(t) : evalLength(t, fresh);
+    const v = `${Number((mm !== null && mm > 0 ? mm : value).toFixed(3))} mm`;
     const ok = await setParam(name, v);
     if (ok && apply(name, { [name]: v })) toast(`New parameter ${name} = ${v}, bound to this dimension`);
   };
@@ -156,13 +166,13 @@ function Dim({ i, s, field, value, at, label, diameter }: { i: number; s: Sketch
       <span onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()}>
       {edit === null ? (
         <button className={`sdim ${bound ? 'is-bound' : ''}`} onClick={() => setEdit(bound ?? String(Number(value.toFixed(3))))} title="Click to type a value, a parameter name or an expression">
-          {label} {Number(value.toFixed(2))}{bound ? <em> = {shown}</em> : null}
+          <small className="sdim-label">{label}</small>{Number(value.toFixed(2))} mm{bound ? <em> = {shown}</em> : null}
         </button>
       ) : (
         <form onSubmit={(e) => { e.preventDefault(); if (apply(edit)) setEdit(null); }} onPointerDown={(e) => e.stopPropagation()}>
           <span>{label}</span>
           <input autoFocus value={edit} onChange={(e) => setEdit(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setEdit(null); e.stopPropagation(); }} aria-label={`${label} in mm, a parameter or an expression`} />
-          <button type="button" className="ghost-btn" title="Make a new parameter from this value and bind to it" onClick={() => { void toParam(); setEdit(null); }}>+ parameter</button>
+          <button type="button" className="ghost-btn" title="Make a new parameter from this value and bind to it" onClick={() => { void toParam(edit); setEdit(null); }}>+ parameter</button>
         </form>
       )}
       </span>

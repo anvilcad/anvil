@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import { lazyPart } from '../lib/lazyPart';
 import { useEffect, useState, Suspense } from 'react';
 import type { Feature, Value } from '../rpc/types';
-import { addFeature as addFeatureFromPanel, isDirtyState, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc, toast } from '../state/store';
+import { addFeature as addFeatureFromPanel, isDirtyState, projectTitle, freePartId, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc, toast } from '../state/store';
 import { Icon } from './Icon';
 const MaterialPicker = lazyPart(() => import('./MaterialPicker').then((m) => ({ default: m.MaterialPicker })), 'MaterialPicker');
 import { RequirementsSection, LockToggle } from './Requirements';
@@ -24,14 +24,15 @@ export function ModelPanel() {
   const dirty = useStore(isDirtyState);
   const path = useStore((s) => s.projectPath);
   const [menu, setMenu] = useState(false);
-  useEffect(() => { (window as any).anvil?.setTitle?.(`${dirty ? '● ' : ''}${project?.name ?? 'anvil'} - anvil`); }, [dirty, project?.name]);
+  const title = useStore(projectTitle);
+  useEffect(() => { (window as any).anvil?.setTitle?.(`${dirty ? '● ' : ''}${project ? title : 'anvil'} - anvil`); }, [dirty, title, !!project]);
   if (!project) return <aside className="sheet"><p className="empty">Waiting for the engine…</p></aside>;
   return (
     <aside className="sheet" aria-label="Model">
       <header className="sheet-head">
         <div className="proj-row">
           <button className="proj-name" onClick={() => setMenu(!menu)} aria-haspopup="menu" aria-expanded={menu} title={path ?? 'Not saved yet'}>
-            <h1>{project.name}{dirty && <span className="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes" />}</h1>
+            <h1>{title}{dirty && <span className="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes" />}</h1>
           </button>
           <button className="solid-btn make-btn" onClick={() => openExport('export')} title="Get files and lists to make it: 3D print files, CAD files, bill of materials, drawings (Ctrl+E)">Make</button>
           <WorkshopButton />
@@ -94,12 +95,15 @@ function Params({ params }: { params: Record<string, Value> }) {
   );
 }
 
+/** A name (a free one is suggested), then the material picker for the new part (ux review: raw part and material ids). */
 function NewPart({ onDone }: { onDone: () => void }) {
+  const taken = useStore((s) => s.project?.parts.map((p) => p.id) ?? []);
+  const [made, setMade] = useState<string | null>(null);
+  if (made) return <Suspense fallback={null}><MaterialPicker part={made} onClose={onDone} /></Suspense>;
   return (
-    <form className="param" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); const id = String(f.get('id')).trim(); if (id) void addPart(id, String(f.get('m')).trim() || undefined).then(onDone); }}>
-      <input name="id" className="param-name-input" placeholder="part id" autoFocus onKeyDown={(e) => e.key === 'Escape' && onDone()} />
-      <input name="m" className="inline-input" placeholder="material id" />
-      <button type="submit" hidden aria-hidden />
+    <form className="param new-part" onSubmit={(e) => { e.preventDefault(); const id = String(new FormData(e.currentTarget).get('id')).trim().replace(/\s+/g, '_'); if (id) void addPart(id).then(() => setMade(id)); }}>
+      <input name="id" className="param-name-input" defaultValue={freePartId(taken)} aria-label="New part name" autoFocus onFocus={(e) => e.currentTarget.select()} onKeyDown={(e) => e.key === 'Escape' && onDone()} />
+      <button type="submit" className="ghost-btn">Next: material</button>
     </form>
   );
 }
