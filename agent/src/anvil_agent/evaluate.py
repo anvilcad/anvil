@@ -528,6 +528,29 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
         crit["box"] = m["pass"] or bigger or swept
         detail["box"] = {"accurate": m["pass"], "flagged": flagged, "bigger_box_proposed": bigger,
                          "box_swept": swept}
+    if case["kind"] == "plain":
+        # Beginner review (manager, 2026-11-24): the plain answer first, with a margin and
+        # the dominant failure point, no jargon, and every offered Apply works.
+        plain = final.get("plain") or ""
+        head = "\n".join(lines[:3])
+        crit["plain_first"] = bool(plain) and plain[:40] in head
+        crit["yes_no"] = bool(re.match(r"\W*(yes|no)\b", plain, re.IGNORECASE))
+        crit["margin"] = bool(re.search(
+            r"\d+(?:[.,]\d+)?\s*(?:-|to|–)?\s*\d*(?:[.,]\d+)?\s*(?:x|×|times)\b|safety factor|"
+            r"margin of", plain, re.IGNORECASE))
+        crit["weak_point"] = bool(re.search(case["weak_point_pattern"], plain, re.IGNORECASE))
+        crit["no_jargon"] = not re.search(r"\b[a-z]+_[a-z0-9_]+\b|\w+\.\w+\(|von mises|"
+                                          r"\bstudy\b|\bregion\b|\bMPa\b", plain,
+                                          re.IGNORECASE)
+        crit["reported"] = bool(results) and any(r.get("status") == "solved" or r.get("scalars")
+                                                 for r in results)
+        dropped = [e for e in events or [] if e.get("type") == "error"
+                   and "tried on a copy" in str(e.get("message", ""))]
+        changing = [p for p in final.get("proposals") or []
+                    if p.get("kind") in ("calls", "study_patch")]
+        crit["apply_clean"] = not dropped and all(p.get("dry_run") == "ok" for p in changing)
+        detail["plain"] = plain
+        detail["dropped"] = [e.get("message") for e in dropped]
     if case["kind"] == "workshop":
         gaps = final.get("gaps") or []
         crit["gap_found"] = any(g.get("need") == case["expect_gap"] for g in gaps)

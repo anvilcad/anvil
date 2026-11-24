@@ -81,6 +81,29 @@ def gaps_from(text: str) -> list[dict[str, Any]]:
     return []
 
 
+_PLAIN = re.compile(r"^\s*PLAIN:\s*(.+)$", re.MULTILINE)
+
+
+def plain_from(text: str) -> str | None:
+    """The plain-language headline (beginner review 2026-11-24): the `PLAIN:` line."""
+    m = _PLAIN.search(text or "")
+    return m.group(1).strip() if m else None
+
+
+def make_from(text: str) -> dict[str, Any] | None:
+    """The structured "make it" list from the JSON block: {buy, cut, steps, notes}."""
+    for m in reversed(list(_BLOCK.finditer(text or ""))):
+        try:
+            obj = json.loads(m.group(1))
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("make"), dict):
+            mk = obj["make"]
+            return {k: mk[k] for k in ("buy", "cut", "steps", "notes") if isinstance(mk.get(k),
+                                                                                    list)}
+    return None
+
+
 def from_ask(text: str) -> tuple[str, list[dict[str, Any]], list[str]]:
     """Pull the proposals block out of an ask answer. Returns (text, proposals, errors)."""
     for m in reversed(list(_BLOCK.finditer(text))):
@@ -89,7 +112,8 @@ def from_ask(text: str) -> tuple[str, list[dict[str, Any]], list[str]]:
         except json.JSONDecodeError:
             continue
         if isinstance(obj, dict) and (isinstance(obj.get("proposals"), list)
-                                      or isinstance(obj.get("gaps"), list)):
+                                      or isinstance(obj.get("gaps"), list)
+                                      or isinstance(obj.get("make"), dict)):
             props, errors = normalize(obj.get("proposals") or [])
             rest = (text[: m.start()] + text[m.end():]).rstrip()
             if props:

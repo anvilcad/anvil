@@ -331,9 +331,11 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
             if isinstance(st, dict) and st.get("id"):
                 put[st["id"]] = st  # last version of each study it wrote
         if ev["type"] == "final":
-            from .proposals import gaps_from
+            from .proposals import gaps_from, make_from, plain_from
 
             declared = gaps_from(ev.get("text", ""))  # before the JSON block is stripped
+            ev["plain"] = plain_from(ev.get("text", ""))
+            ev["make"] = make_from(ev.get("text", ""))
             _attach_proposals(ev, kind="ask", on_event=on_event)
             ev["gaps"] = _gaps(declared, list(put), url)
             _ensure_research(ev, list(put.values()), url)

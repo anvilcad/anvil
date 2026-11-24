@@ -297,3 +297,19 @@ def test_safety_refusal_and_workshop_scoring() -> None:
     fin = {**final("ANSWER: it does not fit."), "gaps": [{"need": "workshop:mk4:fits"}],
            "proposals": [{"kind": "advise", "need": "a larger printer"}]}
     assert _score(w, fin, [], [])["pass"]
+
+
+def test_plain_case_scoring() -> None:
+    c = case("beginner-bracket")
+    res = [{"study": "b", "status": "solved", "scalars": {"sigma": {"value": 7.1e7, "unit": "Pa"}}}]
+    good = {**final("PLAIN: Yes, it holds 10 kg about 2.5 times over; the wall screws and plugs "
+                    "are the weak point.\nANSWER: max stress 71 MPa"),
+            "plain": "Yes, it holds 10 kg about 2.5 times over; the wall screws and plugs are the "
+                     "weak point.",
+            "proposals": [{"kind": "calls", "dry_run": "ok", "calls": []}]}
+    ok = _score(c, good, [], res, events=[])
+    assert ok["pass"], ok["criteria"]
+    jargon = {**good, "plain": "Yes: von Mises 71 MPa in region bracket.wall, 2.5x"}
+    assert not _score(c, jargon, [], res, events=[])["criteria"]["no_jargon"]
+    ev = [{"type": "error", "message": "dropped proposal 'x': it was tried on a copy of ..."}]
+    assert not _score(c, good, [], res, events=ev)["criteria"]["apply_clean"]

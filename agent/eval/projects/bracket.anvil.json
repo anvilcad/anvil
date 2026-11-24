@@ -1,0 +1,60 @@
+{
+  "contract_version": 0,
+  "name": "bracket",
+  "parameters": {
+    "leg": "150 mm",
+    "arm": "150 mm",
+    "t": "5 mm",
+    "width": "25 mm"
+  },
+  "parts": [
+    {
+      "id": "bracket",
+      "material": "steel-304",
+      "features": [
+        {
+          "op": "sketch",
+          "id": "s1",
+          "plane": "XZ",
+          "shapes": [
+            {
+              "type": "rect",
+              "c": [
+                "t/2",
+                "leg/2"
+              ],
+              "w": "t",
+              "h": "leg"
+            },
+            {
+              "type": "rect",
+              "c": [
+                "t + (arm - t)/2",
+                "leg - t/2"
+              ],
+              "w": "arm - t",
+              "h": "t"
+            }
+          ]
+        },
+        {
+          "op": "extrude",
+          "id": "e1",
+          "sketch": "s1",
+          "distance": "width"
+        }
+      ]
+    }
+  ],
+  "regions": {
+    "bracket.wall": {
+      "part": "bracket",
+      "select": "face:0"
+    },
+    "bracket.shelf": {
+      "part": "bracket",
+      "select": "face:5"
+    }
+  },
+  "studies": []
+}
