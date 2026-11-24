@@ -1243,6 +1243,97 @@ bounding box (`geometry.measure`). The project document gains
 stock size covering its bounding box plus an allowance, matched against the
 profile's stock and parts: `have`, `short by …`, or `buy`.
 
+## 38. Export and bill-of-materials facts (CR-25, accepted 2026-11-24)
+
+**Export.**
+`geometry.export {target: {"part": id} | {"parts": [..]} | "all", format: "stl" | "step" | "3mf",
+tolerance?: "0.05 mm", units?: "mm", split?: false, inline?: false}`
+-> `{files: [{path, parts, format, bytes, triangles?, tolerance}]}`, or `{data_b64}` when `inline`
+(always inline for an unsaved project).
+- **STL:** binary, in mm by default. The tolerance is the absolute chordal deviation (default
+  0.05 mm), plus an angular deflection of 0.35 rad. Both, and the triangle count, are in the reply
+  and in the STL header text.
+- **STEP:** AP214 from the B-rep, exact, in mm. Several parts give one file with solids named by
+  part id; `split` gives one file per part.
+- **3MF:** a mesh with units and one object per part (named). Material name, colour and the
+  tessellation settings go in metadata.
+- **Files.** They go to `<project dir>/exports/<name>.<ext>`, and an existing file is never
+  overwritten (a numbered suffix is added).
+- **Locks.** Export is read-only, so agent connections may use it.
+
+**BOM facts.** `geometry.bom {}` -> `{parts: [...], purchased: [...]}`.
+- **Per part:**
+  - id, name, colour, material `{id, name}`;
+  - volume (m3); mass (kg, or null with the reason when there is no density); surface area (m2);
+  - the axis-aligned bounding box and the oriented bounding box (stock size), in mm;
+  - `features: [{id, op, capability, params}]`.
+- **Capabilities:**
+
+  | op | capability | params |
+  |---|---|---|
+  | extrude, cut profile | `milling_2_5d` | depth, profile size |
+  | revolve | `turning` | axis, max diameter |
+  | hole | `drilling` | diameter, depth, through |
+  | fillet / chamfer | `edge_radius` / `edge_chamfer` | r / d |
+  | shell | `thin_wall` | thickness |
+  | sweep / loft | `multi_axis_or_printing` | |
+  | boolean cut | `pocket` | |
+  | mesh_solid | `printing_or_casting` | |
+
+- **`min_wall_estimate`:** rays cast inward along the normals from points sampled on the
+  tessellated surface. It is approximate: a feature thinner than the sampling spacing (stated in the
+  reply) between samples can be missed. It feeds `workshop:<machine>:min_wall`.
+- **Purchased parts:** the project's `purchased` list (section 37) is returned as is.
+- Threads are not modelled (gap). Matching against the workshop profile is the agent layer's job
+  (section 37).
+
+## 39. Generative design: topology optimisation (CR-26, accepted 2026-11-24)
+
+A block on an elasticity pde, following the plasticity pattern (the named stress may appear only as
+the whole argument of `div()`):
+
+```json
+{"topology": {"stress": "sig", "E": "E", "nu": "nu",
+              "objective": "compliance" | "mass",
+              "volume_fraction": 0.3,
+              "limits": {"displacement": "0.2 mm", "stress": "200 MPa"},
+              "keep": ["bracket.bolt_faces"], "void": [],
+              "filter_radius": "3 mm", "penal": 3, "iterations": 100, "tol": 0.01,
+              "symmetry": {"plane": "YZ"}}}
+```
+
+- **Method.** SIMP on element densities: E(rho) = Emin + rho^p (E - Emin), Emin = 1e-9 E.
+  - A conic density filter of radius `filter_radius`; the radius is the minimum member size and is
+    mesh-independent.
+  - OC updates for the compliance objective.
+  - Each iteration is one linear elastic solve under the memory budget.
+  - `keep` and `void` regions fix the density at 1 and 0.
+- **Mass objective (v1, stated honestly).** Stress-constrained minimum mass needs aggregated stress
+  constraints (MMA) and is not in v1. v1 bisects the volume fraction: compliance-optimise, verify,
+  adjust, until the VERIFIED displacement and stress meet the limits. The result is labelled
+  "smallest volume fraction found meeting the verified limits", not "minimum mass".
+- **Output.**
+  - The density field.
+  - An iso-surface at rho = 0.5 (smoothed), exported as STL.
+  - A new part with the geometry op `mesh_solid` (sewn triangles -> a solid, decimated first), so
+    the shape can be edited further (booleans and fillets on mesh solids may fail; that is stated)
+    and re-solved.
+- **Verification, always.** The original study's load and BC regions are mapped onto the new part
+  by geometric coincidence (keep regions guarantee material there), and a normal elasticity solve
+  runs on it. `results.topology.verified {max_von_mises, max_displacement, compliance,
+  limits: pass/fail}`. The optimiser's own numbers are reported as such and are never the answer.
+- **Cost.** `results.topology` carries the history (objective, volume, max density change per
+  iteration), the wall time and peak memory per iteration. Validate gives an estimate of both before
+  the run.
+- **Gaps** (v1, in order of priority):
+  1. multiple load cases (v1 uses one study's loads; real brackets need several);
+  2. stress-constrained MMA;
+  3. overhang angle and print direction (from the workshop profile);
+  4. casting/draw direction and extrusion constraints.
+
+  In v1, the only manufacturing constraints are the minimum member size (filter radius) and an
+  optional symmetry plane.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -1296,3 +1387,5 @@ profile's stock and parts: `have`, `short by …`, or `buy`.
 - v0 r48 (2026-11-24): section 32: time-grid steps cut back with linearly interpolated drivers, reported per step; iterative tangent tolerance tied to newton tol.
 - v0 r49 (2026-11-24): section 36, max/min over time in requirements; final()/max_t()/min_t(); time of extremum reported.
 - v0 r50 (2026-11-24): section 37: workshop profile (engine store, workshop.get/put/patch), soft workshop:<machine>:<rule> requirements, gaps on ask answers, tool-gap advisor mode with enforced cost sourcing (as_of, prices change), safety drops and blocks, BOM with purchased parts (CR-ba-6).
+- v0 r51 (2026-11-24): section 38: geometry.export (stl/step/3mf) and geometry.bom facts incl. capabilities, min_wall estimate, purchased (CR-25).
+- v0 r52 (2026-11-24): section 39: topology optimisation (SIMP, filter, OC; volume-fraction bisection for mass), mesh_solid parts, mandatory verification, cost reporting (CR-26).
