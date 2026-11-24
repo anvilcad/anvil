@@ -1,14 +1,15 @@
 import { useLocks } from '../state/reqs';
+import { lazyPart } from '../lib/lazyPart';
 import { touches, isLocked, lockLabel } from '../lib/locks';
 import { useMarkup, syncMarks, setMarkTool, toggleMarkup } from '../state/markup';
 import { keyHint } from '../lib/keymap';
-import { useEffect, useState, lazy, Suspense } from 'react';
+import { useEffect, useState, Suspense } from 'react';
 import { rpc, useStore, toast, askStart, askAppend, askStep, applyProposal, dismissProposal, type AskEntry, type ProposalCard } from '../state/store';
 import { ask, research, advise, agentCall, type AskEvent } from '../ask/transport';
 import { GapsList, AdviceView } from './Advice';
 import { Icon } from './Icon';
 import { describeStudyOp, describeCall } from '../lib/describe';
-const Markdown = lazy(() => import('../lib/markdown').then((m) => ({ default: m.Markdown })));
+const Markdown = lazyPart(() => import('../lib/markdown').then((m) => ({ default: m.Markdown })), 'Markdown');
 
 // The agent's final reply uses fixed section keywords (agent/README): ANSWER,
 // STUDY, CHECKS, ASSUMPTIONS, SOURCES, CAVEATS, PROPOSAL. Split on them so the

@@ -7,7 +7,7 @@ import '@fontsource/barlow/500.css';
 import '@fontsource/barlow/600.css';
 import './styles.css';
 import { App } from './App';
-import { connect, useStore, applyUiCommand, askStart, askAppend } from './state/store';
+import { connect, useStore, applyUiCommand, askStart, askAppend, refreshAll, toast } from './state/store';
 import { setAgentUrl } from './ask/transport';
 import { setCircuitsUrl } from './state/circuits';
 
@@ -33,5 +33,9 @@ async function boot() {
     useStore.setState((s) => ({ sweeps: { ...s.sweeps, [w.study]: { study: w.study, params: [], total: w.final.points.length, points: w.final.points, final: w.final, state: 'done' } } }));
   }
   createRoot(document.getElementById('root')!).render(<App />);
+  // Ctrl+R / F5 (main process): re-read everything from the engine instead of reloading the page
+  (window as any).anvil?.onRefresh?.(() => { void refreshAll().then(() => toast('Refreshed from the engine.')); });
+  const crashed = qs.get('recovered');
+  if (crashed) toast(`The window crashed (${crashed === 'oom' ? 'out of memory' : crashed}) and was reopened. Your project is intact in the engine; unsent questions and the last answer were lost.`, 'error');
 }
 void boot();

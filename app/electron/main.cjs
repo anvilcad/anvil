@@ -3,8 +3,51 @@ const T0 = Date.now(); // launch reference for [timing] marks
 const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 
 const DEV_URL = process.env.ANVIL_DEV_URL; // e.g. http://127.0.0.1:5173 while developing
+
+// The window loads the app from its own copy of the build, never from app/dist itself.
+// Reason (ux review, 2026-11-24): a rebuild of app/dist deletes the hash-named lazy chunks a
+// running window still needs, so dev rebuilds killed a reviewer's window four times. Each build
+// is copied once to <userData>/builds/<hash of index.html>/; the newest few are kept.
+function servedDist() {
+  const src = path.join(__dirname, '..', 'dist');
+  const root = path.join(app.getPath('userData'), 'builds');
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      const index = fs.readFileSync(path.join(src, 'index.html'));
+      // a build in progress: index.html may name chunks that are not written yet; wait for them
+      const refs = [...String(index).matchAll(/(?:src|href)="\.?\/?(assets\/[^"]+)"/g)].map((m) => m[1]);
+      if (!refs.every((r) => fs.existsSync(path.join(src, r)))) throw new Error('build incomplete');
+      const id = crypto.createHash('sha256').update(index).digest('hex').slice(0, 12);
+      const dst = path.join(root, id);
+      if (!fs.existsSync(path.join(dst, 'index.html'))) {
+        const tmp = `${dst}.tmp-${process.pid}`;
+        fs.rmSync(tmp, { recursive: true, force: true });
+        fs.cpSync(src, tmp, { recursive: true });
+        try { fs.renameSync(tmp, dst); } catch { fs.rmSync(tmp, { recursive: true, force: true }); } // another launch won the race
+      }
+      const now = new Date(); fs.utimesSync(dst, now, now);
+      // keep the 5 most recently used builds; an older one may still serve a long-running window,
+      // which already holds its chunks in memory or keeps them on disk until the next prune
+      const dirs = fs.readdirSync(root).filter((d) => !d.includes('.tmp-')).map((d) => ({ d, t: fs.statSync(path.join(root, d)).mtimeMs })).sort((a, b) => b.t - a.t);
+      for (const { d } of dirs.slice(5)) fs.rmSync(path.join(root, d), { recursive: true, force: true });
+      return dst;
+    } catch (e) {
+      if (attempt === 19) { console.log(`[builds] could not copy the build (${e.message}); serving app/dist directly`); return src; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    }
+  }
+  return src;
+}
+
+let DIST = null;
+function load(win, query = {}) {
+  if (DEV_URL) { const u = new URL(DEV_URL); for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v); return win.loadURL(u.toString()); }
+  DIST ??= servedDist();
+  return win.loadFile(path.join(DIST, 'index.html'), { query });
+}
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -15,7 +58,24 @@ function createWindow() {
   });
   // renderer console and crashes go to stdout, so a headless run is debuggable
   win.webContents.on('console-message', (e) => console.log(`[renderer:${e.level}] ${e.message}`));
-  win.webContents.on('render-process-gone', (_e, d) => console.log(`[renderer gone] ${d.reason}`));
+  // A dead renderer leaves a black window. Reopen it (the project lives in the engine, so nothing
+  // is lost) and say why; give up after 3 crashes in 10 minutes rather than loop.
+  const crashes = [];
+  win.webContents.on('render-process-gone', (_e, d) => {
+    console.log(`[renderer gone] ${d.reason}`);
+    if (d.reason === 'clean-exit' || win.isDestroyed()) return;
+    const now = Date.now(); crashes.push(now);
+    while (crashes.length && now - crashes[0] > 600000) crashes.shift();
+    if (crashes.length > 3) { console.log('[renderer gone] 3 crashes in 10 minutes; not reopening'); return; }
+    setTimeout(() => { if (!win.isDestroyed()) load(win, { recovered: d.reason }); }, 500);
+  });
+  // Ctrl+R / F5 would reload the page; that closed the app and its engine in the ux review. Here
+  // they mean "refresh from the engine": the renderer re-reads the project, nothing is torn down.
+  win.webContents.on('before-input-event', (e, input) => {
+    if (input.type !== 'keyDown') return;
+    const k = input.key.toLowerCase();
+    if (k === 'f5' || ((input.control || input.meta) && k === 'r')) { e.preventDefault(); win.webContents.send('anvil:refresh'); }
+  });
   win.webContents.on('did-fail-load', (_e, code, desc, url) => console.log(`[load failed] ${code} ${desc} ${url}`));
   // links (proposal sources) open in the system browser, never inside the app
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
@@ -25,8 +85,7 @@ function createWindow() {
   // GNOME virtual desktop: the first click after every launch did nothing). Take focus
   // as soon as there is something to click.
   win.webContents.once('did-finish-load', () => { win.show(); win.focus(); win.webContents.focus(); });
-  if (DEV_URL) win.loadURL(DEV_URL);
-  else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  load(win);
   // ANVIL_CAPTURE=path.png: write a screenshot of the window after load, for reports and tests
   if (process.env.ANVIL_CAPTURE) {
     win.webContents.once('did-finish-load', () => setTimeout(async () => {

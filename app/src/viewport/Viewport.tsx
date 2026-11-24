@@ -1,4 +1,5 @@
-import { useEffect, useRef, lazy, Suspense } from 'react';
+import { useEffect, useRef, Suspense } from 'react';
+import { lazyPart } from '../lib/lazyPart';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, GizmoHelper, GizmoViewport } from '@react-three/drei';
@@ -6,7 +7,7 @@ import { useStore, reportCamera, selectFace } from '../state/store';
 import type { Vec3 } from '../rpc/types';
 import { PartView } from './PartView';
 import { SketchLayer } from './SketchLayer';
-const ResultView = lazy(() => import('./ResultView').then((m) => ({ default: m.ResultView })));
+const ResultView = lazyPart(() => import('./ResultView').then((m) => ({ default: m.ResultView })), 'ResultView');
 import { TransformGizmo } from './TransformGizmo';
 import { EdgeLayer } from './EdgeLayer';
 import { MeasureLayer } from './MeasureLayer';

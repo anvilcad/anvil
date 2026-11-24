@@ -717,3 +717,5 @@ button.part-swatch { border: 0; padding: 0; }
 .run-wires { z-index: 1; }
 .pin-dot { z-index: 3; }
 .run-part-id { z-index: 2; }
+.md-pre { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 10px; font: 12px/1.35 ui-monospace, monospace; overflow-x: auto; white-space: pre; }
+.lazy-failed { margin: 12px; padding: 10px 12px; border-radius: var(--r-md); background: var(--fail-soft); color: #ffb3b5; font-size: 13px; }

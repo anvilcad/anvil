@@ -1,4 +1,5 @@
-import { useEffect, lazy, Suspense } from 'react';
+import { useEffect, Suspense } from 'react';
+import { lazyPart } from './lib/lazyPart';
 import { mark } from './lib/timing';
 import { Viewport } from './viewport/Viewport';
 import { useView, toggleXray, toggleCut, toggleIsolate } from './state/view';
@@ -16,14 +17,14 @@ import { Icon } from './panels/Icon';
 import { ACTIONS, actionFor, comboOf, keyHint } from './lib/keymap';
 import { toggleKeySheet, keySheetCapturing, useSheet } from './panels/keySheetState';
 // loaded on first use: none of these is needed for the first frame
-const KeySheet = lazy(() => import('./panels/KeySheet').then((m) => ({ default: m.KeySheet })));
-const WorkshopSheet = lazy(() => import('./panels/WorkshopSheet').then((m) => ({ default: m.WorkshopSheet })));
+const KeySheet = lazyPart(() => import('./panels/KeySheet').then((m) => ({ default: m.KeySheet })), 'KeySheet');
+const WorkshopSheet = lazyPart(() => import('./panels/WorkshopSheet').then((m) => ({ default: m.WorkshopSheet })), 'WorkshopSheet');
 import { useWorkshop, toggleWorkshop } from './state/workshop';
-const ExportSheet = lazy(() => import('./panels/ExportSheet').then((m) => ({ default: m.ExportSheet })));
+const ExportSheet = lazyPart(() => import('./panels/ExportSheet').then((m) => ({ default: m.ExportSheet })), 'ExportSheet');
 import { useExportOpen, openExport } from './state/exportOpen';
 import { useWorkspace, nextWorkspace } from './state/workspace';
 import { WorkspaceTabs } from './panels/Workspaces';
-const ElectronicsWorkspace = lazy(() => import('./panels/ElectronicsWorkspace').then((m) => ({ default: m.ElectronicsWorkspace })));
+const ElectronicsWorkspace = lazyPart(() => import('./panels/ElectronicsWorkspace').then((m) => ({ default: m.ElectronicsWorkspace })), 'ElectronicsWorkspace');
 import { viewFrom, cyclePick, fmtMeasureQty, newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
 
 export function App() {

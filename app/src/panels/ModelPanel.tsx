@@ -1,9 +1,10 @@
 import { createPortal } from 'react-dom';
-import { useEffect, useState, lazy, Suspense } from 'react';
+import { lazyPart } from '../lib/lazyPart';
+import { useEffect, useState, Suspense } from 'react';
 import type { Feature, Value } from '../rpc/types';
 import { addFeature as addFeatureFromPanel, isDirtyState, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc, toast } from '../state/store';
 import { Icon } from './Icon';
-const MaterialPicker = lazy(() => import('./MaterialPicker').then((m) => ({ default: m.MaterialPicker })));
+const MaterialPicker = lazyPart(() => import('./MaterialPicker').then((m) => ({ default: m.MaterialPicker })), 'MaterialPicker');
 import { RequirementsSection, LockToggle } from './Requirements';
 import { useView, cyclePartMode, usePartColor, setPartColor, setColorMode } from '../state/view';
 import { materialLook, SWATCHES } from '../lib/colors';

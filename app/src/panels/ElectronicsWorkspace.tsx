@@ -1,10 +1,11 @@
 import { useWorkspace, setStage, setWorkspace, STAGES, type StageId } from '../state/workspace';
+import { lazyPart } from '../lib/lazyPart';
 import { useStore } from '../state/store';
 import { LinkBadge } from './Layers';
 import type { Link } from '../rpc/types';
-import { useEffect, useRef, useState, lazy, Suspense } from 'react';
+import { useEffect, useRef, useState, Suspense } from 'react';
 import { useCircuits, connectCircuits, circuitsUrl, simStart, simPause, simReset, simSpeed, serialWrite, wiringOp, select } from '../state/circuits';
-const RunCanvas = lazy(() => import('./RunStage').then((m) => ({ default: m.RunCanvas })));
+const RunCanvas = lazyPart(() => import('./RunStage').then((m) => ({ default: m.RunCanvas })), 'RunCanvas');
 const NO_LINKS: Link[] = [];
 
 // The Electronics workspace shell (app/docs/workspaces-plan.md). The

@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, lazy, Suspense } from 'react';
+import { useEffect, useRef, useState, Suspense } from 'react';
+import { lazyPart } from '../lib/lazyPart';
 import { useStore, selectStudy, solveStudy, deleteStudy, setSection, fetchSection, clearProbes, backToModelResult, parentStudy, type SectionState } from '../state/store';
 import type { PlotSeries } from './Plot';
 import { ResourcesSection } from './Resources';
 import { FieldPicker, ModePicker, ModesSection, CouplingSection } from './ModalView';
 import { isModes, isComplexScalar, scalarText, whatIfText } from '../lib/results';
-const Plot = lazy(() => import('./Plot').then((m) => ({ default: m.Plot })));
+const Plot = lazyPart(() => import('./Plot').then((m) => ({ default: m.Plot })), 'Plot');
 import { rangeText } from './sweepText';
-const Sensitivity = lazy(() => import('./Sensitivity').then((m) => ({ default: m.Sensitivity })));
+const Sensitivity = lazyPart(() => import('./Sensitivity').then((m) => ({ default: m.Sensitivity })), 'Sensitivity');
 import { probeValue, autoDeformScale } from '../viewport/resultMath';
 import type { FieldBlob } from '../lib/fieldBlob';
 import { cssGradient, viridis, cyclic } from '../lib/colormap';
