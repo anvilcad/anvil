@@ -123,6 +123,7 @@ ipcMain.handle('anvil:config', () => ({
   engineUrl: process.env.ANVIL_ENGINE_URL || 'ws://127.0.0.1:7878',
   agentUrl: process.env.ANVIL_AGENT_URL || 'ws://127.0.0.1:7879',
   circuitsUrl: process.env.ANVIL_CIRCUITS_URL || 'ws://127.0.0.1:7880',
+  motionUrl: process.env.ANVIL_MOTION_URL || 'ws://127.0.0.1:7881',
   // ANVIL_MODE=plain|engineer presets the words (tests, screenshots) and skips the first-run question
   mode: process.env.ANVIL_MODE || null,
   // ANVIL_CIRCUITS_DIR: the electronics folder to open when the project names none (tests, demos)

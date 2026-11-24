@@ -27,6 +27,7 @@ import { word, planeName, useMode, setMode } from './lib/words';
 import { WorkspaceTabs } from './panels/Workspaces';
 import { SelectionBar } from './panels/SelectionBar';
 import { HolePanel } from './panels/HolePanel';
+const AssemblySheet = lazyPart(() => import('./panels/AssemblyWorkspace').then((m) => ({ default: m.AssemblySheet })), 'AssemblySheet');
 const ElectronicsWorkspace = lazyPart(() => import('./panels/ElectronicsWorkspace').then((m) => ({ default: m.ElectronicsWorkspace })), 'ElectronicsWorkspace');
 import { viewFrom, cyclePick, fmtMeasureQty, newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
 
@@ -62,7 +63,8 @@ export function App() {
       {model && <MarkupBar />}
       {model && !sketch && <SelectionBar />}
       {model && <HolePanel />}
-      {!model && <Boundary name="electronics"><Suspense fallback={null}><ElectronicsWorkspace /></Suspense></Boundary>}
+      {workspace === 'electronics' && <Boundary name="electronics"><Suspense fallback={null}><ElectronicsWorkspace /></Suspense></Boundary>}
+      {workspace === 'assembly' && !askDrawer && <Boundary name="assembly"><Suspense fallback={null}><AssemblySheet /></Suspense></Boundary>}
       {(model || askDrawer) && <Boundary name={askDrawer ? 'answer' : drawer ? 'result details' : 'model panel'}>{askDrawer ? <AskDrawer /> : drawer ? <ResultsDrawer /> : <ModelPanel />}</Boundary>}
       {model && <Boundary name="results bar"><ResultsPanel /></Boundary>}
       <AskBox />

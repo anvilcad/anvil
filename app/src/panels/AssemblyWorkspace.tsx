@@ -1,0 +1,118 @@
+import { useEffect, useState, Suspense } from 'react';
+import { lazyPart } from '../lib/lazyPart';
+import { useStore } from '../state/store';
+import { useMotion, connectMotion, motionUrl, addInstance, deleteInstance, setGrounded, setSurface, startRun, pauseRun, resumeRun, stopRun, seekRun, clearLive, loadAssembly } from '../state/motion';
+import { fmtNum, fmtUnit } from '../lib/format';
+import { Icon } from './Icon';
+const Plot = lazyPart(() => import('./Plot').then((m) => ({ default: m.Plot })), 'Plot');
+
+/** Assembly (CR-motion-1, section 7): put parts in or around each other, grease them, press Play. No joint tool. */
+export function AssemblySheet() {
+  useEffect(() => { connectMotion(); }, []);
+  const status = useMotion((s) => s.status);
+  const asm = useMotion((s) => s.assembly);
+  const seats = useMotion((s) => s.seats);
+  const surfaces = useMotion((s) => s.surfaces);
+  const warnings = useMotion((s) => s.warnings);
+  const selected = useMotion((s) => s.selected);
+  const parts = useStore((s) => s.project?.parts ?? NO_PARTS);
+  const [adding, setAdding] = useState(false);
+  // a seat with no face refs (a service that does not name them) keeps its condition under "*" for the instance
+  const condOf = (instance: string, faces: string[]) => asm?.surfaces.find((x) => x.instance === instance && (faces.length ? faces.includes(x.face) : x.face === '*'))?.condition ?? 'dry';
+  return (
+    <aside className="sheet asm-sheet" aria-label="Assembly">
+      <header className="sheet-head"><h1>Assembly</h1>
+        <span className={`conn-mini conn-${status}`} title={motionUrl()}>{status === 'open' ? 'motion ready' : status === 'connecting' ? 'connecting…' : 'motion not running'}</span>
+      </header>
+      {warnings.map((w) => <p key={w} className="asm-warn">{w}</p>)}
+      <section className="sheet-section">
+        <div className="section-row"><h2>Parts in the assembly</h2><button className="ghost-btn" onClick={() => setAdding(!adding)}><Icon name="plus" size={14} />Place</button></div>
+        {adding && (
+          <ul className="asm-pick">{parts.map((p) => <li key={p.id}><button className="link" onClick={() => { setAdding(false); void addInstance(p.id); }}>{p.id}</button></li>)}</ul>
+        )}
+        {!asm?.instances.length && <p className="muted">Nothing placed yet. Place a part, then move another part onto or into it: it seats where it fits.</p>}
+        <ul className="asm-list">
+          {asm?.instances.map((i) => (
+            <li key={i.id} className={i.id === selected ? 'is-sel' : ''} onClick={() => useMotion.setState({ selected: i.id })}>
+              <span className="asm-name">{i.id}{i.part !== i.id && <small> ({i.part})</small>}</span>
+              {i.grounded ? <span className="asm-ground" title="Held in place: the rest moves relative to it">grounded</span> : null}
+              <button className="link" onClick={(e) => { e.stopPropagation(); void setGrounded(i.id, !i.grounded); }}>{i.grounded ? 'free it' : 'hold in place'}</button>
+              <button className="icon-btn" aria-label={`Remove ${i.id}`} onClick={(e) => { e.stopPropagation(); void deleteInstance(i.id); }}><Icon name="trash" size={13} /></button>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="sheet-section">
+        <h2>How it fits together</h2>
+        {!seats.length && <p className="muted">Nothing is seated yet: move a part onto a pin, into a hole or against a face.</p>}
+        {seats.map((s) => {
+          const faces = (s.faces as any[]).map((f) => (typeof f === 'string' ? f : f.face));
+          const cond = condOf(s.a, faces);
+          return (
+            <div key={s.id} className="asm-seat">
+              <p><b>{s.a}</b> sits on <b>{s.b}</b>: {s.freedoms.map((f) => (f.kind === 'rot' ? 'turns' : 'slides')).join(' and ') || 'held'}{s.fit === 'press' ? ', pressed in (no play)' : s.clearance !== undefined ? `, ${fmtNum(s.clearance * 1000, 2)} mm play` : ''}.</p>
+              <span className="seg seg-sm" role="group" aria-label={`Surfaces of ${s.a} on ${s.b}`}>
+                {(surfaces.length ? surfaces : [{ id: 'dry', label: 'Dry', source: '' }]).map((c) => (
+                  <button key={c.id} className={cond === c.id ? 'is-on' : ''} title={`${c.label}${c.mu_kinetic !== undefined ? `: friction ${c.mu_kinetic}` : ''}. ${c.source}`}
+                    onClick={() => void setSurface(s.a, faces.length ? faces : ['*'], c.id)}>{c.label}</button>
+                ))}
+              </span>
+            </div>
+          );
+        })}
+      </section>
+      <RunSection />
+      <section className="sheet-section"><button className="ghost-btn" onClick={() => void loadAssembly()}>Reload</button></section>
+    </aside>
+  );
+}
+const NO_PARTS: { id: string }[] = [];
+
+function RunSection() {
+  const run = useMotion((s) => s.run);
+  const status = useMotion((s) => s.status);
+  const [studies, setStudies] = useState<string[]>([]);
+  const [study, setStudy] = useState('');
+  const list = useStore((s) => s.studies);
+  useEffect(() => {
+    // motion studies are study documents with kind "motion" (CR section 4); study.list may not carry kind, so ask
+    void (async () => {
+      const { rpc } = await import('../state/store');
+      const out: string[] = [];
+      for (const s of list) { const k = (s as any).kind ?? (await rpc<any>('study.get', { id: s.id }).catch(() => null))?.kind; if (k === 'motion') out.push(s.id); }
+      setStudies(out); if (!study && out[0]) setStudy(out[0]);
+    })();
+  }, [list]);
+  const playing = run?.state === 'running';
+  return (
+    <section className="sheet-section sheet-grow">
+      <h2>Play</h2>
+      {!studies.length ? <p className="muted">No motion study in this project. Ask the agent for one, e.g. "push the arm and let it swing".</p> : (
+        <div className="run-controls">
+          <select value={study} onChange={(e) => setStudy(e.target.value)} aria-label="Motion study">{studies.map((s) => <option key={s}>{s}</option>)}</select>
+          {playing ? <button className="solid-btn" onClick={() => void pauseRun()}>Pause</button>
+            : run?.state === 'paused' ? <button className="solid-btn" onClick={() => void resumeRun()}>Resume</button>
+              : <button className="solid-btn" disabled={status !== 'open' || !study} onClick={() => void startRun(study)}>Play</button>}
+          {run && run.state !== 'done' && <button className="ghost-btn" onClick={() => void stopRun()}>Stop</button>}
+          {run && run.state === 'done' && <button className="ghost-btn" onClick={() => { clearLive(); useMotion.setState({ run: null }); }}>Back to rest</button>}
+        </div>
+      )}
+      {run && (
+        <>
+          <div className="asm-scrub">
+            <input type="range" min={0} max={run.duration ?? Math.max(run.t, 0.001)} step={0.001} value={run.t} disabled={run.state === 'running'} aria-label="Time"
+              onChange={(e) => void seekRun(Number(e.target.value))} />
+            <output>{fmtNum(run.t, 3)} s{run.duration ? ` of ${fmtNum(run.duration, 3)} s` : ''}</output>
+          </div>
+          <Suspense fallback={null}>
+            {run.series.map((s) => run.values[s.name] && (
+              <Plot key={s.name} title={s.label ?? s.name} unit={fmtUnit(s.unit)} width={284} height={90}
+                series={[{ name: s.label ?? s.name, color: '#9bbcff', times: run.values[s.name].t, values: run.values[s.name].v }]} cursor={run.t} />
+            ))}
+          </Suspense>
+          {run.checks.length > 0 && <ul className="asm-checks">{run.checks.map((c) => <li key={c.name} className={`check-${c.status}`}><b>{c.name}</b> {c.status}{c.detail ? `: ${c.detail}` : ''}</li>)}</ul>}
+        </>
+      )}
+    </section>
+  );
+}

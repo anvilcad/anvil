@@ -1,0 +1,141 @@
+import { create } from 'zustand';
+import { EngineClient } from '../rpc/client';
+import { rpc, toast, useStore } from './store';
+
+// The Assembly workspace's state (CR-motion-1, CONTRACT section 51). The assembly itself is project data owned by the
+// engine (assembly.*); the motion service (ws 7881) recognises seats, previews placements, drags within seats and runs
+// motion studies. State there is per connection: hello, then assembly.load, on every (re)connect.
+export type Pose = { pos: [number, number, number]; quat: [number, number, number, number] }; // metres; quat w,x,y,z
+export interface Instance { id: string; part: string; pose: Pose; grounded?: boolean; link?: string }
+export interface Assembly { revision: number; instances: Instance[]; surfaces: { instance: string; face: string; condition: string; record?: string }[] }
+export interface Freedom { kind: 'rot' | 'trans'; axis: [number, number, number]; origin: [number, number, number]; range?: [number, number] }
+export interface Seat { id: string; a: string; b: string; kind: string; frame?: unknown; freedoms: Freedom[]; clearance?: number; faces: { instance: string; face: string }[] | string[]; fit?: 'clearance' | 'press' }
+export interface Surface { id: string; label: string; mu_static?: number; mu_kinetic?: number; viscous?: number; source: string }
+export interface Series { name: string; unit: string; label?: string }
+
+interface MotionState {
+  status: 'closed' | 'connecting' | 'open';
+  assembly: Assembly | null;
+  seats: Seat[];
+  surfaces: Surface[];
+  warnings: string[];
+  selected: string | null;
+  /** poses from a drag or a run, drawn instead of the stored ones */
+  live: Record<string, Pose>;
+  /** a placement being previewed: where the moved instance would sit */
+  ghost: { instance: string; pose: Pose; seatedOn: string[]; freedoms: Freedom[] } | null;
+  run: { id: string; state: 'running' | 'paused' | 'done' | 'failed'; t: number; duration: number | null; frames: number; lastFrame: number; series: Series[]; values: Record<string, { t: number[]; v: number[] }>; checks: { name: string; status: string; detail?: string }[] } | null;
+}
+export const useMotion = create<MotionState>(() => ({ status: 'closed', assembly: null, seats: [], surfaces: [], warnings: [], selected: null, live: {}, ghost: null, run: null }));
+
+let url = 'ws://127.0.0.1:7881';
+let client: EngineClient | null = null;
+export function setMotionUrl(u: string) { url = u; }
+export const motionUrl = () => url;
+export function mrpc<T = any>(method: string, params?: unknown): Promise<T> {
+  if (!client || client.status !== 'open') return Promise.reject(new Error(`the motion service is not connected (${url})`));
+  return client.call<T>(method, params);
+}
+
+const MAX_POINTS = 20000;
+/** One pushed frame: newer than the last applied one, from the current run; poses and values merged. */
+export function applyMotionFrame(s: MotionState, f: { run_id: string; frame: number; t_sim: number; poses?: Record<string, Pose>; values?: Record<string, number> }): Partial<MotionState> | null {
+  if (!s.run || f.run_id !== s.run.id || f.frame <= s.run.lastFrame && s.run.state !== 'done') return null;
+  // a seek in a finished run moves the parts and the cursor; the recorded curves stay whole
+  if (s.run.state === 'done') return { live: { ...s.live, ...(f.poses ?? {}) }, run: { ...s.run, t: f.t_sim } };
+  const values = { ...s.run.values };
+  for (const [k, v] of Object.entries(f.values ?? {})) {
+    const cur = values[k] ?? { t: [], v: [] };
+    // a seek during or after the run replays an earlier time: keep the series monotonic by dropping the tail
+    let i = cur.t.length; while (i > 0 && cur.t[i - 1] >= f.t_sim) i--;
+    values[k] = { t: [...cur.t.slice(Math.max(0, i - MAX_POINTS), i), f.t_sim], v: [...cur.v.slice(Math.max(0, i - MAX_POINTS), i), v] };
+  }
+  return { live: { ...s.live, ...(f.poses ?? {}) }, run: { ...s.run, t: f.t_sim, lastFrame: Math.max(s.run.lastFrame, f.frame), values } };
+}
+
+export function connectMotion() {
+  if (client) return;
+  client = new EngineClient(url);
+  useMotion.setState({ status: 'connecting' });
+  client.onStatus((st) => { useMotion.setState({ status: st === 'open' ? 'open' : st === 'connecting' ? 'connecting' : 'closed' }); if (st === 'open') void loadAssembly(); });
+  client.on('motion.frame', (f: any) => { const p = applyMotionFrame(useMotion.getState(), f); if (p) useMotion.setState(p); });
+  client.on('motion.done', (d: { run_id: string; status: string; checks?: any[]; duration_s?: number; frames?: number }) => {
+    useMotion.setState((s) => (s.run?.id === d.run_id ? { run: { ...s.run, state: d.status === 'ok' ? 'done' : 'failed', duration: d.duration_s ?? s.run.duration, frames: d.frames ?? s.run.frames, checks: d.checks ?? [] } } : {}));
+  });
+  client.connect();
+  // the engine says when the assembly changed (another client, undo): reload it and the seats
+  useStore.getState().client?.on('assembly.changed', () => void loadAssembly());
+}
+
+export async function loadAssembly() {
+  try {
+    const a = await rpc<Assembly>('assembly.get', {});
+    useMotion.setState({ assembly: { revision: a.revision ?? 0, instances: a.instances ?? [], surfaces: a.surfaces ?? [] }, live: {} });
+  } catch (e) { useMotion.setState({ assembly: null }); toast(`The engine has no assembly yet: ${(e as Error).message}`, 'error'); return; }
+  if (!client || client.status !== 'open') return;
+  try {
+    await mrpc('motion.hello', { client: 'ui' }).catch(() => {});
+    const r = await mrpc<{ revision: number; seats: Seat[]; warnings?: string[] }>('assembly.load', { engine: useStore.getState().client?.url });
+    const surfaces = await mrpc<Surface[]>('surfaces.list', {}).catch(() => [] as Surface[]);
+    useMotion.setState({ seats: r.seats ?? [], warnings: r.warnings ?? [], surfaces });
+  } catch (e) { toast(`The motion service could not load the assembly: ${(e as Error).message}`, 'error'); }
+}
+
+// ---- edits: the engine owns them (one history entry each) ----
+export async function addInstance(part: string, pose?: Pose) {
+  try { const r = await rpc<{ id: string }>('assembly.instance_add', { part, ...(pose ? { pose } : {}) }); useMotion.setState({ selected: r.id }); await loadAssembly(); return r.id; }
+  catch (e) { toast(`Could not place ${part}: ${(e as Error).message}`, 'error'); return null; }
+}
+export async function setPose(id: string, pose: Pose) {
+  try { await rpc('assembly.instance_set_pose', { id, pose }); await loadAssembly(); return true; }
+  catch (e) { toast(`Could not move ${id}: ${(e as Error).message}`, 'error'); await loadAssembly(); return false; }
+}
+export async function deleteInstance(id: string) { try { await rpc('assembly.instance_delete', { id }); useMotion.setState({ selected: null }); await loadAssembly(); } catch (e) { toast((e as Error).message, 'error'); } }
+export async function setGrounded(id: string, grounded: boolean) { try { await rpc('assembly.set_grounded', { id, grounded }); await loadAssembly(); } catch (e) { toast((e as Error).message, 'error'); } }
+/** "They grease it": the condition goes on the faces of a seat (or any faces), as a cited surface record. */
+export async function setSurface(instance: string, faces: string[], condition: string) {
+  try { await rpc('assembly.surface_set', { instance, faces, condition }); await loadAssembly(); } catch (e) { toast((e as Error).message, 'error'); }
+}
+
+// ---- preview and drag: one request in flight, the latest pose only ----
+function latestOnly<A, R>(f: (a: A) => Promise<R>, onResult: (r: R, a: A) => void) {
+  let busy = false; let next: A | null = null;
+  const go = async (a: A) => {
+    busy = true;
+    try { onResult(await f(a), a); } catch { /* a refused preview just draws nothing */ }
+    busy = false;
+    if (next) { const n = next; next = null; void go(n); }
+  };
+  return (a: A) => { if (busy) next = a; else void go(a); };
+}
+export const previewPlace = latestOnly(
+  (a: { instance: string; pose: Pose }) => mrpc<{ snapped_pose: Pose | null; seated_on: { instance: string }[]; freedoms: Freedom[]; stale?: boolean }>('place.preview', { ...a, revision: useMotion.getState().assembly?.revision }),
+  (r, a) => useMotion.setState({ ghost: r.snapped_pose && !r.stale ? { instance: a.instance, pose: r.snapped_pose, seatedOn: r.seated_on.map((x) => x.instance), freedoms: r.freedoms } : null, live: { ...useMotion.getState().live, [a.instance]: a.pose } }),
+);
+export const dragTo = latestOnly(
+  (a: { instance: string; target_pose: Pose }) => mrpc<{ poses: Record<string, Pose>; at_limit: string[]; stale?: boolean }>('drag', { ...a, revision: useMotion.getState().assembly?.revision }),
+  (r) => { if (!r.stale) useMotion.setState((s) => ({ live: { ...s.live, ...r.poses } })); },
+);
+/** End of a drag or placement: commit every pose that moved (one engine call each), then forget the live ones. */
+export async function commitLive() {
+  const { live, ghost, assembly } = useMotion.getState();
+  const moved = Object.entries(ghost ? { ...live, [ghost.instance]: ghost.pose } : live)
+    .filter(([id, p]) => { const cur = assembly?.instances.find((x) => x.id === id)?.pose; return cur && JSON.stringify(cur) !== JSON.stringify(p); });
+  useMotion.setState({ ghost: null });
+  for (const [id, p] of moved) await setPose(id, p);
+  useMotion.setState({ live: {} });
+}
+
+// ---- runs ----
+export async function startRun(study: string) {
+  try {
+    const r = await mrpc<{ run_id: string; series: Series[] }>('run.start', { study, realtime: true });
+    useMotion.setState({ run: { id: r.run_id, state: 'running', t: 0, duration: null, frames: 0, lastFrame: 0, series: r.series ?? [], values: {}, checks: [] } });
+  } catch (e) { toast(`Could not play: ${(e as Error).message}`, 'error'); }
+}
+export async function pauseRun() { const r = useMotion.getState().run; if (!r) return; await mrpc('run.pause', { run_id: r.id }).catch(() => {}); useMotion.setState({ run: { ...r, state: 'paused' } }); }
+export async function resumeRun() { const r = useMotion.getState().run; if (!r) return; await mrpc('run.resume', { run_id: r.id }).catch(() => {}); useMotion.setState({ run: { ...r, state: 'running' } }); }
+export async function stopRun() { const r = useMotion.getState().run; if (!r) return; await mrpc('run.stop', { run_id: r.id }).catch(() => {}); }
+export async function seekRun(t: number) { const r = useMotion.getState().run; if (!r) return; await mrpc('run.seek', { run_id: r.id, t }).catch((e) => toast((e as Error).message, 'error')); }
+/** Back to the stored poses (after a run). */
+export function clearLive() { useMotion.setState({ live: {}, ghost: null }); }

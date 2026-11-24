@@ -801,3 +801,22 @@ button.part-swatch { border: 0; padding: 0; }
 .proj-caret { font-size: 11px; color: var(--muted); margin-left: 6px; }
 .file-btn { border-color: var(--line); padding: 3px 9px; font-size: 13px; }
 .proj-menu { left: 0; top: calc(100% + 4px); z-index: 9; }
+
+/* ---- Assembly (CR-motion-1) ---- */
+.asm-sheet { overflow-y: auto; }
+.asm-sheet .sheet-head { display: flex; align-items: center; justify-content: space-between; }
+.conn-mini { font-size: 11.5px; color: var(--faint); }
+.conn-mini.conn-open { color: #7ee08a; }
+.asm-warn { margin: 6px 16px 0; font-size: 12px; color: #f0c674; }
+.asm-pick { margin: 0 0 6px; padding-left: 16px; font-size: 13px; }
+.asm-list { list-style: none; margin: 0; padding: 0; }
+.asm-list li { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: var(--r-sm); font-size: 13.5px; cursor: pointer; }
+.asm-list li.is-sel { background: var(--accent-soft); }
+.asm-name { flex: 1; } .asm-name small { color: var(--faint); }
+.asm-ground { font-size: 11px; background: var(--raise); color: var(--muted); border-radius: 999px; padding: 0 7px; }
+.asm-seat { padding: 6px 0; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
+.asm-seat p { margin: 0 0 5px; }
+.asm-scrub { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.asm-scrub input { flex: 1; accent-color: var(--accent); }
+.asm-scrub output { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.asm-checks { list-style: none; padding: 0; font-size: 12.5px; }

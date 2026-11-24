@@ -70,6 +70,8 @@ export function seedProject() {
 
 function seedStudies() {
   return {
+    // CR-motion-1 section 4: a motion study is opaque to the engine; the mock motion service runs a fixture for it
+    'swing': { id: 'swing', kind: 'motion', question: 'MOCK: how does the nozzle swing on the body after a push?', quantities: [], equations: [], time: { end: '3 s', dt: '1 ms' } },
     'mock-heat': {
       id: 'mock-heat',
       question: 'MOCK study: exercises heatmap, scrubber, scalars and checks. The numbers are fake.',
@@ -344,7 +346,7 @@ export function createEngine({ log = () => {} } = {}) {
       return { part: pid, bbox_size: size.map((x) => `${(x * 1000).toFixed(3)} mm`), volume: `${(volume(b) * 1e9).toPrecision(5)} mm**3`, note: 'mock: overlapping prisms are summed' };
     },
     'study.put': ({ study }) => { studies[study.id] = study; if (!project.studies.includes(study.id)) project.studies.push(study.id); changed([], 'study'); return { id: study.id }; },
-    'study.list': () => ({ studies: Object.values(studies).map((s) => ({ id: s.id, question: s.question, has_result: !!results[s.id], stale: !!results[s.id]?.stale })) }),
+    'study.list': () => ({ studies: Object.values(studies).map((s) => ({ id: s.id, question: s.question, kind: s.kind, has_result: !!results[s.id], stale: !!results[s.id]?.stale })) }),
     'study.get': ({ id }) => { const s = studies[id]; if (!s) throw new RpcError(`no study "${id}"`); return s; },
     'study.validate': ({ id }) => { if (!studies[id]) throw new RpcError(`no study "${id}"`); return { id, valid: true, errors: [], warnings: ['mock engine: nothing was validated'] }; },
     // contract section 10: reply at start, finish with study.done
@@ -463,6 +465,28 @@ export function createEngine({ log = () => {} } = {}) {
   };
   // contract r50 section 37: the user-level workshop profile. The mock validates what the engine says it
   // validates (units parse, envelopes positive, ids unique) and applies one RFC 6902 op per patch.
+  // CR-motion-1 section 2: the assembly in the project document (E owns it). One history entry per call in
+  // the real engine; the mock keeps the data and notifies assembly.changed.
+  const asm = () => (project.assembly ??= { revision: 0, instances: [], surfaces: [] });
+  const asmChanged = () => { asm().revision++; notify('assembly.changed', { revision: asm().revision }); };
+  const inst = (id) => { const i = asm().instances.find((x) => x.id === id); if (!i) throw new RpcError(`no instance ${id}`, 'invalid'); return i; };
+  methods['assembly.get'] = () => asm();
+  methods['assembly.instance_add'] = ({ part: pid, pose, grounded }) => {
+    part(pid);
+    const n = asm().instances.filter((x) => x.part === pid).length;
+    const id = n ? `${pid}${n + 1}` : pid;
+    asm().instances.push({ id, part: pid, pose: pose ?? { pos: [0, 0, 0], quat: [1, 0, 0, 0] }, ...(grounded ?? asm().instances.length === 0 ? { grounded: true } : {}) });
+    asmChanged(); return { id, revision: asm().revision };
+  };
+  methods['assembly.instance_set_pose'] = ({ id, pose }) => { inst(id).pose = pose; asmChanged(); return { revision: asm().revision }; };
+  methods['assembly.instance_delete'] = ({ id }) => { inst(id); asm().instances = asm().instances.filter((x) => x.id !== id); asmChanged(); return { revision: asm().revision }; };
+  methods['assembly.set_grounded'] = ({ id, grounded }) => { const i = inst(id); if (grounded) i.grounded = true; else delete i.grounded; asmChanged(); return { revision: asm().revision }; };
+  methods['assembly.surface_set'] = ({ instance, faces, condition, record }) => {
+    inst(instance);
+    asm().surfaces = asm().surfaces.filter((x) => !(x.instance === instance && faces.includes(x.face)));
+    for (const f of faces) asm().surfaces.push({ instance, face: f, condition: condition ?? 'record', ...(record ? { record } : {}) });
+    asmChanged(); return { revision: asm().revision };
+  };
   methods['workshop.get'] = () => ({ profile: structuredClone(workshop), revision: workshopRev });
   methods['workshop.put'] = ({ profile }) => { checkWorkshop(profile); workshop = structuredClone(profile); return { revision: ++workshopRev }; };
   methods['workshop.patch'] = ({ op, path, value }) => {

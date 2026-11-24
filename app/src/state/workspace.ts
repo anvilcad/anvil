@@ -2,10 +2,11 @@ import { create } from 'zustand';
 
 // Workspaces (app/docs/workspaces-plan.md): the 3D model, and electronics from
 // the anvil-circuits service. Each keeps its own state while the other is shown.
-export type WorkspaceId = 'model' | 'electronics';
+export type WorkspaceId = 'model' | 'electronics' | 'assembly';
 export const WORKSPACES: { id: WorkspaceId; label: string }[] = [
   { id: 'model', label: 'Model' },
   { id: 'electronics', label: 'Electronics' },
+  { id: 'assembly', label: 'Assembly' },
 ];
 /** Electronics stages, in the order a board gets made; every one stays reachable. */
 export const STAGES = [

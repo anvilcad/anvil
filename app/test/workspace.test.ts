@@ -3,9 +3,10 @@ import { linkText, overrideCount, nextWorkspace, useWorkspace } from '../src/sta
 import { actionFor } from '../src/lib/keymap';
 
 describe('workspaces', () => {
-  it('Ctrl+Tab cycles Model and Electronics', () => {
+  it('Ctrl+Tab cycles Model, Electronics and Assembly', () => {
     expect(useWorkspace.getState().active).toBe('model');
     nextWorkspace(); expect(useWorkspace.getState().active).toBe('electronics');
+    nextWorkspace(); expect(useWorkspace.getState().active).toBe('assembly');
     nextWorkspace(); expect(useWorkspace.getState().active).toBe('model');
   });
   it('model keys do not act in another workspace; project keys do', () => {

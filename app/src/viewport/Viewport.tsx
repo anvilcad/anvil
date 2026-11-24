@@ -17,6 +17,7 @@ import { useView } from '../state/view';
 import { useMarkup } from '../state/markup';
 import { useWorkspace } from '../state/workspace';
 import { BcGlyphs } from './BcGlyphs';
+import { AssemblyLayer } from './AssemblyLayer';
 import { palette } from '../theme';
 import { mark } from '../lib/timing';
 
@@ -56,6 +57,7 @@ function Scene() {
   const markupVisible = useView((v) => v.layers.markup.visible);
   const markTool = useMarkup((s) => !!s.tool);
   const inModel = useWorkspace((s) => s.active === 'model');
+  const inAssembly = useWorkspace((s) => s.active === 'assembly');
   const loadsVisible = useView((v) => v.layers.loads.visible);
   // the field's region is a part id or a region name; that part is drawn as the heatmap instead
   // a field's region is a part, a named region, or a list of either (multi-part domains, contract r15)
@@ -75,8 +77,9 @@ function Scene() {
       <directionalLight position={[-250, 200, 80]} intensity={0.45} />
       <FloorGrid />
       <FrameMarks />
-      {Object.values(meshes).map((t) => <PartView key={t.part} tess={t} ghost={!!field && fieldParts.has(t.part)} />)}
-      {field && <Suspense fallback={null}><ResultView field={field} failed={failed} /></Suspense>}
+      {/* Assembly draws placed instances instead of the model's parts (and no result overlay) */}
+      {inAssembly ? <AssemblyLayer /> : Object.values(meshes).map((t) => <PartView key={t.part} tess={t} ghost={!!field && fieldParts.has(t.part)} />)}
+      {field && !inAssembly && <Suspense fallback={null}><ResultView field={field} failed={failed} /></Suspense>}
       <SketchLayer />
       <EdgeLayer />
       <MeasureLayer />

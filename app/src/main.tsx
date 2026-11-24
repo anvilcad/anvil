@@ -10,6 +10,7 @@ import { App } from './App';
 import { connect, useStore, applyUiCommand, askStart, askAppend, refreshAll, toast } from './state/store';
 import { setAgentUrl } from './ask/transport';
 import { setCircuitsUrl, setCircuitsDir } from './state/circuits';
+import { setMotionUrl } from './state/motion';
 import { setMode } from './lib/words';
 import { Boundary } from './panels/Boundary';
 
@@ -20,6 +21,7 @@ async function boot() {
   setAgentUrl(qs.get('agent') || cfg?.agentUrl || 'ws://127.0.0.1:7879');
   setCircuitsUrl(qs.get('circuits') || cfg?.circuitsUrl || 'ws://127.0.0.1:7880');
   setCircuitsDir(qs.get('circuitsDir') || cfg?.circuitsDir || null);
+  setMotionUrl(qs.get('motion') || cfg?.motionUrl || 'ws://127.0.0.1:7881');
   const presetMode = qs.get('mode') || cfg?.mode;
   if (presetMode === 'plain' || presetMode === 'engineer') setMode(presetMode);
   await connect(url);
