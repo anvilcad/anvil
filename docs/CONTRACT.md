@@ -1147,6 +1147,17 @@ then a hold, or a ramp then a dwell:
   re-solves with every segment's step count doubled and compares the
   study's scalar outputs. The engine builder reports whether it is built.
 
+## 36. Reductions over time in requirements (2026-11-24)
+
+- For a transient field, `max()` and `min()` range over all saved steps as
+  well as over space. A limit is about the worst moment; reading only the
+  final step turned a melt check on a heat-then-cool study into a false
+  pass.
+- `mean_v()` is the final step.
+- Explicit forms: `final(expr)` evaluates at the last step, and
+  `max_t(expr)` / `min_t(expr)` range over time for a scalar series.
+- The check detail names the time at which the max or min occurred.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -1198,3 +1209,4 @@ then a hold, or a ramp then a dwell:
 - v0 r46 (2026-11-23): section 34: interp() tables with clamp reporting (interp_range check) and sources (CR-23).
 - v0 r47 (2026-11-23): section 35: segmented time grids, BE restart at boundaries, step-jump warning, optional time_convergence check (CR-24).
 - v0 r48 (2026-11-24): section 32: time-grid steps cut back with linearly interpolated drivers, reported per step; iterative tangent tolerance tied to newton tol.
+- v0 r49 (2026-11-24): section 36, max/min over time in requirements; final()/max_t()/min_t(); time of extremum reported.
