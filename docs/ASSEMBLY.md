@@ -161,7 +161,7 @@ A third workspace, **Assembly**, next to Model and Electronics.
 anvil-motion is a peer service, like anvil-circuits: its own repo
 (BogdanStamenovic/anvil-motion, private), its own ownbox manifest, a JSON-RPC
 WebSocket server on 127.0.0.1:7881, offered during anvil's install the same way
-electronics is (install/electronics.sh is the worked example).
+electronics is (install/companion.sh does both).
 
 ## Milestones
 

@@ -16,9 +16,10 @@ install:
       - mkdir -p "${ANVIL_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/anvil}"
       # App-menu entry. Exec points into this checkout, which is where ownbox
       # keeps the tool; rerunning setup rewrites it, so it follows a move.
-      # App-menu entry plus icon, then the offer to add electronics (anvil-circuits).
+      # App-menu entry plus icon, then the offers to add electronics (anvil-circuits) and motion (anvil-motion).
       - install/desktop.sh install
-      - install/electronics.sh
+      - install/companion.sh anvil-circuits ANVIL_ELECTRONICS "electronics (schematics, circuit simulation, microcontroller emulation)" "several GB and 10+ minutes (less if KiCad is already installed)"
+      - install/companion.sh anvil-motion ANVIL_MOTION "motion (assemblies that move, with fits, friction and servos driven by firmware)" "about 360 MB and a minute"
   update:
     linux:
       - |
@@ -35,7 +36,8 @@ install:
       - cd app && npm run setup
       # Also here so existing installs get the icon and are offered electronics once.
       - install/desktop.sh install
-      - install/electronics.sh
+      - install/companion.sh anvil-circuits ANVIL_ELECTRONICS "electronics (schematics, circuit simulation, microcontroller emulation)" "several GB and 10+ minutes (less if KiCad is already installed)"
+      - install/companion.sh anvil-motion ANVIL_MOTION "motion (assemblies that move, with fits, friction and servos driven by firmware)" "about 360 MB and a minute"
       # No service restart step: installed, nothing runs persistently.
       # `anvil desktop` starts the engine and agent service on demand and stops
       # them when the window closes, so the next launch runs the new code.
@@ -54,7 +56,7 @@ install:
       - install/desktop.sh remove
       # Block scalar on purpose: a plain "- echo anvil: ..." line parses as a YAML mapping.
       - |
-        echo "anvil: electronics (anvil-circuits) is a separate tool and stays installed; remove it with ownbox remove anvil-circuits"
+        echo "anvil: electronics (anvil-circuits) and motion (anvil-motion) are separate tools and stay installed; remove them with ownbox remove"
       - |
         data="${ANVIL_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/anvil}"
         if [ -d "$data" ] && [ -t 0 ]; then
