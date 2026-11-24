@@ -32,7 +32,7 @@ export interface FeatureError { kind: string; message: string }
 export interface Tessellation {
   part: string; unit: 'm';
   positions: number[]; normals: number[]; indices: number[];
-  face_ids: number[]; edges: number[]; bbox: [Vec3, Vec3];
+  face_ids: number[]; edges: number[]; bbox: [Vec3, Vec3] | null; // null for a part with no geometry yet (a new part, or a mesh solid still building)
   regions?: Record<string, number[]>;
   sketch_faces?: number[];
   edge_ids?: number[];

@@ -1,4 +1,4 @@
-import { useEffect, Suspense } from 'react';
+import { useEffect, useState, Suspense } from 'react';
 import { lazyPart } from './lib/lazyPart';
 import { mark } from './lib/timing';
 import { Viewport } from './viewport/Viewport';
@@ -29,7 +29,7 @@ import { SelectionBar } from './panels/SelectionBar';
 import { HolePanel } from './panels/HolePanel';
 const AssemblySheet = lazyPart(() => import('./panels/AssemblyWorkspace').then((m) => ({ default: m.AssemblySheet })), 'AssemblySheet');
 const ElectronicsWorkspace = lazyPart(() => import('./panels/ElectronicsWorkspace').then((m) => ({ default: m.ElectronicsWorkspace })), 'ElectronicsWorkspace');
-import { viewFrom, cyclePick, fmtMeasureQty, newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
+import { viewFrom, cyclePick, fmtMeasureQty, newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES, engineWaitText } from './state/store';
 
 export function App() {
   useKeys();
@@ -70,6 +70,7 @@ export function App() {
       <AskBox />
       {mode === null && <FirstRun />}
       {model && <HistoryButtons />}
+      <EngineWaits />
       <div className={`conn conn-${status}`} title={client?.url}>
         <span className="conn-dot" />{status === 'open' ? 'Engine connected' : status === 'connecting' ? 'Connecting to engine…' : `Engine offline · retrying ${client?.url ?? ''}`}
       </div>
@@ -228,4 +229,14 @@ function FirstRun() {
       </section>
     </div>
   );
+}
+
+/** Long engine operations other than solves (CONTRACT 53): shown from the start, elapsed against the measured typical. */
+function EngineWaits() {
+  const waits = useStore((s) => s.engineWaits);
+  const list = Object.values(waits);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { if (!list.length) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [list.length]);
+  if (!list.length) return null;
+  return <div className="engine-waits" role="status">{list.map((w) => <p key={`${w.op}${w.started}`}><span className="ask-spin" aria-hidden />{engineWaitText(w, now)}</p>)}</div>;
 }

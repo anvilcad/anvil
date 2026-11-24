@@ -19,7 +19,7 @@ export function BcGlyphs() {
   const plain = (useMode((s) => s.mode) ?? 'plain') === 'plain';
   const size = useMemo(() => {
     let r = 0;
-    for (const t of Object.values(meshes)) r = Math.max(r, ...[0, 1, 2].map((j) => (t.bbox[1][j] - t.bbox[0][j]) * 1000));
+    for (const t of Object.values(meshes)) if (t.bbox) r = Math.max(r, ...[0, 1, 2].map((j) => (t.bbox![1][j] - t.bbox![0][j]) * 1000));
     return r || 100;
   }, [meshes]);
   const items = useMemo(() => {

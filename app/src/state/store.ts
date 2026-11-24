@@ -28,6 +28,19 @@ export interface LoadedField { name: string; blob: FieldBlob; info: Result['fiel
 export interface Probe { id: number; field: string; source: 'surface' | 'section'; tri: [number, number, number]; w: [number, number, number]; pos: Vec3 }
 export interface SectionState { axis: 'x' | 'y' | 'z'; offset: number; flip: boolean }
 export interface VectorView { arrows: boolean; deform: boolean; scale: number; /** mode shapes: oscillate the deformation */ animate?: boolean }
+export interface EngineProgress { op: string; phase: 'start' | 'done'; message?: string; typical_s?: number; elapsed_s?: number; part?: string; [k: string]: unknown }
+export interface EngineWait { op: string; message: string; typical_s?: number; started: number }
+export function applyEngineProgress(waits: Record<string, EngineWait>, p: EngineProgress, now: number): Record<string, EngineWait> {
+  const key = `${p.op}:${p.part ?? ''}`;
+  const out = { ...waits };
+  if (p.phase === 'done') delete out[key];
+  else out[key] = { op: p.op, message: p.message ?? p.op, typical_s: p.typical_s, started: now };
+  return out;
+}
+export function engineWaitText(w: EngineWait, now: number): string {
+  const s = Math.max(0, Math.floor((now - w.started) / 1000));
+  return `${w.message}: ${s} s${w.typical_s !== undefined && !/typically/i.test(w.message) ? ` (typically ${w.typical_s < 10 ? w.typical_s.toFixed(1) : Math.round(w.typical_s)} s)` : ''}`;
+}
 export interface SweepRun { study: string; params: string[]; total: number; current?: { k: number; n: number; param: string; value: unknown; eta_s?: number | null }; points: import('../ask/transport').SweepPoint[]; final?: import('../ask/transport').SweepFinal; state: 'running' | 'done' | 'error' | 'unavailable'; error?: string; cancel?: () => void; stale?: boolean }
 export interface Toast { id: number; text: string; tone: 'info' | 'error' }
 export interface ProposalCard { p: import('../ask/transport').Proposal; state: 'open' | 'applying' | 'applied' | 'dismissed' | 'failed'; message?: string }
@@ -55,6 +68,8 @@ interface State {
   cameraWish: CameraWish | null;
   studies: StudySummary[];
   progress: Record<string, { fraction: number; message?: string }>;
+  /** engine.progress (CONTRACT 53): long non-solve waits in flight, keyed by op and part */
+  engineWaits: Record<string, EngineWait>;
   activeStudy: string | null;
   /** the result id actually loaded: the study's own, or a what-if scratch id <study>~whatif-<k> (r37) */
   resultId: string | null;
@@ -101,7 +116,7 @@ interface State {
 const initial: State = {
   client: null, status: 'closed', project: null, meshes: {}, scrub: {}, activePart: null,
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
-  studies: [], progress: {}, activeStudy: null, resultId: null, study: null, result: null, fields: {}, activeField: null,
+  studies: [], progress: {}, engineWaits: {}, activeStudy: null, resultId: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, invalid: null, engineChecksVersion: null, toasts: [], ask: [],
   probes: [], resultsDrawer: false, askDrawer: false, preview: { part: '', supported: true }, facePickHook: null, edgePickHook: null, sweeps: {}, pickCycle: 0, edgeCandidate: null, measure: null, hoverEdge: null, edgeSel: null, faceMulti: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
@@ -142,6 +157,7 @@ export async function connect(url: string) {
     if (status === 'open') { c.call<any>('engine.hello', { client: 'ui' }).then((h) => set({ engineChecksVersion: typeof h?.checks_version === 'number' ? h.checks_version : null })).catch(() => {}); void refreshAll(); void refreshHistory(); }
   });
   c.on('project.changed', (p: { parts?: string[]; reason?: string }) => void onProjectChanged(p));
+  c.on('engine.progress', (p: EngineProgress) => set((s) => ({ engineWaits: applyEngineProgress(s.engineWaits, p, Date.now()) })));
   c.on('study.progress', (p: { id: string; fraction: number; message?: string }) => set((s) => ({ progress: { ...s.progress, [p.id]: { fraction: p.fraction, message: p.message } } })));
   c.on('study.done', (p: { id: string; status?: string }) => {
     set((s) => { const pr = { ...s.progress }; delete pr[p.id]; return { progress: pr }; });

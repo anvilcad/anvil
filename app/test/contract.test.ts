@@ -28,7 +28,7 @@ describe('mock engine via EngineClient', () => {
     expect(t.face_ids.length).toBe(t.indices.length / 3);
     expect(t.positions.length).toBe(t.normals.length);
     expect(t.regions!['body.outer']).toEqual([2]);
-    expect(t.bbox[1][2]).toBeCloseTo(0.12);
+    expect(t.bbox![1][2]).toBeCloseTo(0.12);
   });
 
   it('picks a face, and push/pull on its ref round-trips', async () => {
@@ -39,11 +39,11 @@ describe('mock engine via EngineClient', () => {
     expect(top.frame!.normal).toEqual([0, 0, 1]);
     const { id } = await c.call<{ id: string }>('feature.add', { part: 'body', feature: { op: 'extrude', on: top.ref, distance: '10 mm' } });
     const t2 = await c.call<Tessellation>('geometry.tessellate', { part: 'body' });
-    expect(t2.bbox[1][2]).toBeCloseTo(0.13);
+    expect(t2.bbox![1][2]).toBeCloseTo(0.13);
     expect(notes.some((n) => n.method === 'project.changed' && n.params.parts.includes('body'))).toBe(true);
     // scrubbing back to before the pull shows the old geometry without changing state
     const t3 = await c.call<Tessellation>('geometry.tessellate', { part: 'body', upto: 'e1' });
-    expect(t3.bbox[1][2]).toBeCloseTo(0.12);
+    expect(t3.bbox![1][2]).toBeCloseTo(0.12);
     await c.call('feature.delete', { part: 'body', id });
   });
 
@@ -51,7 +51,7 @@ describe('mock engine via EngineClient', () => {
     const { id: s } = await c.call<{ id: string }>('feature.add', { part: 'body', feature: { op: 'sketch', plane: 'e1.top', shapes: [{ type: 'rect', c: ['0 mm', '0 mm'], w: '8 mm', h: '4 mm' }] } });
     const { id: e } = await c.call<{ id: string }>('feature.add', { part: 'body', feature: { op: 'extrude', sketch: s, distance: '5 mm' } });
     const t = await c.call<Tessellation>('geometry.tessellate', { part: 'body' });
-    expect(t.bbox[1][2]).toBeCloseTo(0.125);
+    expect(t.bbox![1][2]).toBeCloseTo(0.125);
     await c.call('feature.delete', { part: 'body', id: e });
     await c.call('feature.delete', { part: 'body', id: s });
   });
@@ -64,7 +64,7 @@ describe('mock engine via EngineClient', () => {
 
   it('param.set rebuilds; bad units are a validation error', async () => {
     await c.call('param.set', { name: 'body_len', value: '80 mm' });
-    expect((await c.call<Tessellation>('geometry.tessellate', { part: 'body' })).bbox[1][2]).toBeCloseTo(0.08);
+    expect((await c.call<Tessellation>('geometry.tessellate', { part: 'body' })).bbox![1][2]).toBeCloseTo(0.08);
     await expect(c.call('param.set', { name: 'body_len', value: '80 mm + 2' })).rejects.toBeInstanceOf(RpcError);
     await c.call('param.set', { name: 'body_len', value: '120 mm' });
   });
@@ -100,9 +100,9 @@ describe('feature.preview (r23)', () => {
   it('shows the result without committing anything', async () => {
     const before = (await c.call<any>('project.get')).document.parts[0].features.length;
     const t = await c.call<Tessellation>('feature.preview', { part: 'body', feature: { op: 'extrude', on: 'e1.top', distance: '7 mm' } });
-    expect(t.bbox[1][2]).toBeCloseTo(0.127);
+    expect(t.bbox![1][2]).toBeCloseTo(0.127);
     expect((await c.call<any>('project.get')).document.parts[0].features.length).toBe(before);
-    expect((await c.call<Tessellation>('geometry.tessellate', { part: 'body' })).bbox[1][2]).toBeCloseTo(0.12);
+    expect((await c.call<Tessellation>('geometry.tessellate', { part: 'body' })).bbox![1][2]).toBeCloseTo(0.12);
   });
   it('a failing preview errors like feature.add', async () => {
     await expect(c.call('feature.preview', { part: 'body', feature: { op: 'extrude', on: 'e1.side', distance: '5 mm' } })).rejects.toMatchObject({ kind: 'not_supported' });
@@ -186,11 +186,11 @@ describe('requirements and locks (23.2, mock)', () => {
 describe('extrude options (23.4, mock)', () => {
   const pv = (f: Record<string, unknown>) => c.call<Tessellation>('feature.preview', { part: 'body', feature: { op: 'extrude', on: 'e1.top', ...f } });
   it('symmetric and both extend around the face', async () => {
-    expect((await pv({ distance: '10 mm', direction: 'symmetric' })).bbox[1][2]).toBeCloseTo(0.125);
-    expect((await pv({ distance: '10 mm', direction: 'both', distance2: '4 mm' })).bbox[1][2]).toBeCloseTo(0.13);
+    expect((await pv({ distance: '10 mm', direction: 'symmetric' })).bbox![1][2]).toBeCloseTo(0.125);
+    expect((await pv({ distance: '10 mm', direction: 'both', distance2: '4 mm' })).bbox![1][2]).toBeCloseTo(0.13);
   });
   it('cut takes a positive depth into the face', async () => {
-    expect((await pv({ distance: '20 mm', mode: 'cut' })).bbox[1][2]).toBeCloseTo(0.1);
+    expect((await pv({ distance: '20 mm', mode: 'cut' })).bbox![1][2]).toBeCloseTo(0.1);
     await expect(pv({ distance: '-20 mm', mode: 'cut' })).rejects.toMatchObject({ kind: 'validation' }); // r30
   });
   it('up to a face that is not parallel is an error', async () => {

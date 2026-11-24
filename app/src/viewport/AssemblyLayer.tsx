@@ -81,7 +81,7 @@ function FreedomHandle({ inst, pose, f }: { inst: Instance; pose: Pose; f: Freed
   const axis = new THREE.Vector3(...f.axis).normalize();
   const origin = new THREE.Vector3(...f.origin).multiplyScalar(M2MM);
   const tess = useStore((s) => s.meshes[inst.part]);
-  const r = tess ? Math.max(...[0, 1, 2].map((j) => (tess.bbox[1][j] - tess.bbox[0][j]) * M2MM)) * 0.7 : 30;
+  const r = tess?.bbox ? Math.max(...[0, 1, 2].map((j) => (tess.bbox![1][j] - tess.bbox![0][j]) * M2MM)) * 0.7 : 30;
   const start = useRef(pose);
   const begin = useHandleDrag((hit, s0) => {
     const p0 = start.current;
@@ -133,7 +133,7 @@ function FreedomHandle({ inst, pose, f }: { inst: Instance; pose: Pose; f: Freed
 function FreeMove({ inst, pose }: { inst: Instance; pose: Pose }) {
   const { camera } = useThree();
   const tess = useStore((s) => s.meshes[inst.part]);
-  const r = tess ? Math.max(...[0, 1, 2].map((j) => (tess.bbox[1][j] - tess.bbox[0][j]) * M2MM)) * 0.6 : 30;
+  const r = tess?.bbox ? Math.max(...[0, 1, 2].map((j) => (tess.bbox![1][j] - tess.bbox![0][j]) * M2MM)) * 0.6 : 30;
   const at = new THREE.Vector3(...pose.pos).multiplyScalar(M2MM);
   const start = useRef(pose);
   const axisRef = useRef(new THREE.Vector3(1, 0, 0));

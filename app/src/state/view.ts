@@ -92,7 +92,7 @@ export function modelBox(): THREE.Box3 {
   const b = new THREE.Box3();
   const v = useView.getState();
   for (const t of Object.values(useStore.getState().meshes)) {
-    if (lookOf(v, t.part) === 'hidden') continue;
+    if (lookOf(v, t.part) === 'hidden' || !t.bbox) continue;
     const [lo, hi] = t.bbox;
     b.expandByPoint(new THREE.Vector3(lo[0] * 1000, lo[1] * 1000, lo[2] * 1000));
     b.expandByPoint(new THREE.Vector3(hi[0] * 1000, hi[1] * 1000, hi[2] * 1000));

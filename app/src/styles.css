@@ -822,3 +822,4 @@ button.part-swatch { border: 0; padding: 0; }
 .asm-checks { list-style: none; padding: 0; font-size: 12.5px; }
 .asm-unverified { font-size: 11px; margin: 3px 0 0; }
 .asm-remedy { margin-left: 6px; } .asm-progress { margin: 6px 0; } .asm-checks .check-error, .asm-checks .check-fail { color: #ffb3b5; } .asm-checks .check-not_run, .asm-checks .check-info { color: var(--muted); }
+.engine-waits { position: absolute; left: 50%; transform: translateX(-50%); top: 52px; z-index: 6; font-size: 12px; color: var(--muted); } .engine-waits p { display: flex; gap: 6px; align-items: center; margin: 2px 0; background: var(--panel); padding: 3px 8px; border-radius: 6px; }
