@@ -58,14 +58,49 @@ The servo, motor and constants material in "Borrowed from rev-vscode" below
 remains good input for the **datasheet records and example studies**, not for
 built-in models.
 
+## Joints come from geometry, not from a joint tool
+
+Bogdan, 15:49 UTC: "you dont have to have a joint code. The person selects a
+part which encapsulates another part and boom a joint. Then friction aplies
+like normal. And they they greese it excetera. thats it. No need for fancy
+naming."
+
+So the user never picks, names or types a joint. They put a part into or
+around another (a ball into a socket, a pin into a hole, a slider into a
+channel), and the motion follows from the shapes in contact. Friction comes
+from the two surfaces' materials. Greasing is a surface condition on faces
+(dry, greased, oiled) that changes the friction law, and it is a cited record
+like a material property. The friction law itself is a study, so Coulomb,
+viscous or Stribeck are all expressible.
+
+How it is simulated is a measured choice, not a belief. There are two
+candidates, run head to head on identical cases:
+
+- **A. Pure contact.** Both parts collide as real shapes (MuJoCo SDF or
+  convex-decomposed meshes), so a joint is whatever the contact allows. This is
+  fully general, and backlash and wobble from clearance come out on their own.
+  The risks are speed (SDF contact is much slower than a joint constraint),
+  jitter, and exact-fit CAD parts (zero clearance) that start interpenetrating.
+- **B. Recognised from geometry.** When the mating faces form a known pair
+  (sphere in spherical cavity, cylinder in coaxial hole, prism in channel), the
+  engine recognises it and motion uses the matching constraint, with friction
+  applied at the real contact surfaces. Anything unrecognised falls back to A.
+  The user sees no difference: still no joint tool, no names.
+
+Cases: a ball in a socket, a pin in a hole (exact fit, and with 0.1 mm
+clearance), a slider in a channel, and the pendulum and four-bar from M2.
+Measure the accuracy against the analytic answers, the real-time factor, and
+the jitter (RMS of the off-axis motion). Then promote the winner per case and
+write the numbers here.
+
 ## What the user gets
 
 A third workspace, **Assembly**, next to Model and Electronics.
 
 1. Bring in parts of the project and boards from Electronics.
-2. Join two parts by clicking a face on each. The joint type is inferred where
-   possible and can be changed: fixed, hinge (revolute), slider (prismatic),
-   ball (spherical), cylindrical, planar. Limits are optional.
+2. Put one part into or around another (see "Joints come from geometry");
+   the motion follows from the shapes, friction from the surfaces and their
+   grease or oil. Nothing is named or picked.
 3. Drag a part: it moves only the way its joints allow (kinematics, no physics).
 4. Play: rigid-body dynamics with gravity, joint limits, friction and contacts.
 5. Actuators: a hobby servo or DC motor on a joint, driven by the firmware that
