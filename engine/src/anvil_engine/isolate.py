@@ -136,7 +136,7 @@ def _child(conn, payload, study, budget, parent=None):
 
 
 def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | None = None,
-                   handle: dict | None = None):
+                   handle: dict | None = None, budget: float | None = None):
     """(results, blobs, sections) or raises StudyError (kind budget on a kill)."""
     from . import solver as LS
 
@@ -154,7 +154,9 @@ def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | 
     if overrides:
         # what-if (contract section 29): the child rebuilds geometry from this copy only
         payload["doc"].setdefault("parameters", {}).update(copy.deepcopy(overrides))
-    proc = ctx.Process(target=_child, args=(tx, payload, study, LS.budget(), os.getpid()), daemon=True)
+    # a sweep running N children in parallel passes budget/N: each child must not think it owns it all
+    proc = ctx.Process(target=_child, args=(tx, payload, study, int(budget) if budget else LS.budget(), os.getpid()),
+                       daemon=True)
     # the spawned child reads these when its BLAS loads; the parent's BLAS is
     # already loaded, so the temporary change does not pin the parent
     n = str(solve_threads())

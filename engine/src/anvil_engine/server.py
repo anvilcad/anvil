@@ -457,6 +457,53 @@ class Engine:
         return {"id": id, "result_id": rid, "started": True, "what_if": True, "overrides": ov,
                 "overridden_locks": locked}
 
+    # contract section 56 (CR-33): the engine runs a sweep as one request
+    def m_study_sweep(self, id: str, points: list, outputs: list | None = None, parallel="auto"):
+        from .sweep import Sweep
+
+        if id not in self.p.studies:
+            raise RpcError(f"no study {id!r}")
+        self._not_motion(id, "solve")
+        if not isinstance(points, list) or not points or not all(isinstance(q, dict) for q in points):
+            raise RpcError("points is a non-empty list of {overrides}", "validation")
+        if parallel != "auto" and not (isinstance(parallel, int) and parallel >= 1):
+            raise RpcError('parallel is "auto" or a positive integer', "validation")
+        sw = Sweep(self, id, points, outputs, parallel)
+        self.__dict__.setdefault("sweeps", {})[sw.id] = sw
+
+        def work():
+            try:
+                sw.run()
+            except Exception as e:  # the runner reports per point; this is a bug in the runner itself
+                log.exception("sweep %s", sw.id)
+                sw.status = "error"
+                self.notify("study.sweep_done", {"sweep_id": sw.id, "status": "error",
+                                                 "error": f"{type(e).__name__}: {e}", "points": []})
+
+        threading.Thread(target=work, name=f"sweep-{sw.id}", daemon=True).start()
+        return {"sweep_id": sw.id, "points": len(points)}
+
+    def _sweep(self, sweep_id: str):
+        sw = self.__dict__.get("sweeps", {}).get(sweep_id)
+        if sw is None:
+            raise RpcError(f"no sweep {sweep_id!r}", "validation")
+        return sw
+
+    def m_study_sweep_cancel(self, sweep_id: str):
+        sw = self._sweep(sweep_id)
+        sw.cancel()
+        return {"sweep_id": sweep_id, "cancelling": True}
+
+    def m_study_sweep_check(self, sweep_id: str, points: list):
+        sw = self._sweep(sweep_id)
+        if sw.expired():
+            raise RpcError(f"sweep {sweep_id!r} expired (the project changed or 30 minutes passed); re-run it",
+                           "validation")
+        if sw.status == "running":
+            raise RpcError(f"sweep {sweep_id!r} is still running; check after study.sweep_done", "validation")
+        threading.Thread(target=lambda: sw.check(list(points)), name=f"sweepcheck-{sweep_id}", daemon=True).start()
+        return {"sweep_id": sweep_id, "checking": list(points)}
+
     def m_study_cancel(self, id: str):
         """Kill a running solve's child process; the study reports status "cancelled"."""
         h = self.handles.get(id) or {}
