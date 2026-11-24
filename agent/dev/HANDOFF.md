@@ -57,6 +57,12 @@
    user unit). Not done yet: an eval case with a circuit question. It needs
    circuitsd in the eval or a fake, so decide which first.
 
+4. Coming: anvil-motion-dd will send a CR for "motion studies" (docs/ASSEMBLY.md
+   at 950aa1b): servo from firmware pins, motor, elastic band, gas pushing a
+   piston, written in the same study language. Once it is accepted, ask authors
+   them like FEM studies: add the prompt rules and eval cases, with the cases
+   frozen in the same commit as the agent change.
+
 ## Limitations
 
 - Electronics answers are measured only by unit tests against a fake
