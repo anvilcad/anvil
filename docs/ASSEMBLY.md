@@ -107,6 +107,26 @@ Measure the accuracy against the analytic answers, the real-time factor, and
 the jitter (RMS of the off-axis motion). Then promote the winner per case and
 write the numbers here.
 
+**Measured 2026-11-24 (anvil-motion ba09a1e, docs/AB.md; manager re-ran pin,
+pin_mu and fourbar for B and got the same numbers): B wins every case.**
+
+| Case | A1 SDF | A2 CoACD | B recognised |
+|---|---|---|---|
+| Pin in hole, 0.1 mm: period error | +0.77 % | -0.67 % | +0.008 % |
+| Pin in hole, exact fit | +0.40 % | -50.5 % (hulls bind) | +0.008 % |
+| Pin, mu 0.3: decay per cycle | +49 % | no clean decay | -0.09 % |
+| Ball in socket | -0.90 % | -30.7 % | +0.005 % |
+| Slider, mu 0.2: acceleration | -2.2 % | jammed | ~0 % |
+| Four-bar: worst angle error | 20.7 deg | 56 deg | 0.024 deg |
+| 20 parts: real-time factor (bar 1x) | 0.10x | 0.35x | 101x |
+
+Promoted: B for recognised pairs (pin or shaft in a bore, ball in a socket,
+prism in a channel). A2 with cached CoACD is the fallback for unrecognised contact
+(impacts, resting, end stops). A1 SDF is opt-in only. What B loses: backlash
+and wobble from clearance (reported as a fact on the seat, with A1 as an
+opt-in), press-fit binding (recognition flags interference fits), and rolling
+in a loose bore. Loops of slider joints are not supported yet.
+
 ## What the user gets
 
 A third workspace, **Assembly**, next to Model and Electronics.
