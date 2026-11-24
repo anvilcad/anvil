@@ -1437,10 +1437,14 @@ updates.
 ## 41. User context on agent calls (2026-11-24)
 
 `agent.ask` and `agent.advise` accept an optional
-`context: {workspace: "model" | "electronics", stage?: "schematic" | "board" | "firmware" | "run" | "case", selection?: [{service: "engine" | "anvil-circuits", kind, id, label?}], link?}`.
+`where: {workspace: "model" | "electronics", stage?: "schematic" | "board" | "firmware" | "run" | "case", selection?: [{service: "engine" | "anvil-circuits", kind, id, label?}], link?}`.
 - `kind` is one of `part | face | symbol | footprint | net | pin | diagram_part | wire`.
-- When `context` is absent, behaviour is as before (model workspace, no
+- When `where` is absent, behaviour is as before (model workspace, no
   selection).
+- It is named `where`, not `context`, because `agent.advise` already has a
+  free-text `context` field (section 37).
+- When `where.selection` and `ui.state` both exist, `where` wins for that
+  call. A stale link named in `where.link` is mentioned first.
 - The app fills it on every call.
 - The agent states the context up front, like annotations and locks, and
   routes electronics questions to anvil-circuits tools once they exist.
@@ -1503,3 +1507,4 @@ updates.
 - v0 r52 (2026-11-24): section 39: topology optimisation (SIMP, filter, OC; volume-fraction bisection for mass), mesh_solid parts, mandatory verification, cost reporting (CR-26).
 - v0 r53 (2026-11-24): section 40, links to external services: links[], origin/override on owned items, link.* methods, stale propagation, service parameter sources (CR-circuits-1).
 - v0 r54 (2026-11-24): section 41, optional user context (workspace, stage, selection, link) on agent.ask/advise.
+- v0 r55 (2026-11-24): section 41, the field is renamed `where` (agent.advise already has `context`); where wins over ui.state (CR-ba-7).
