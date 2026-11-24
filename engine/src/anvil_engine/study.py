@@ -818,8 +818,14 @@ class StudyRun:
                 S = info["sol"]
                 if comp.shape != () or comp.nonlinear or getattr(S.asm, "nonlinear", False):
                     continue
-                if any(sp.sympify(v) != 0 for v in comp.vol.const.flat):
+                # every part's compiled form: a source written P/volume(part)*inside(part) is zero on the
+                # other parts (inside() is a per-part constant), so the first part alone can look sourceless
+                subs = getattr(getattr(S.asm, "P", None), "subs", None) or []
+                forms = [x.comp for x in subs] or [comp]
+                if any(sp.sympify(v) != 0 for c_ in forms for v in c_.vol.const.flat):
                     continue  # a volume source: no upper (or lower) bound from the data alone
+                if any(getattr(c_, "vol_fields", None) for c_ in forms):
+                    continue  # a source read from another field (Joule heat, a coupled term): no bound
                 vals = []
                 ok = True
                 for b in info["bcs"]:
@@ -835,6 +841,12 @@ class StudyRun:
                         g1 = sp.sympify((b.g.coef.get(("u", 0)) if b.g.coef else np.array(0)).flat[0]) \
                             if b.g.coef else sp.Integer(0)
                         if g0.free_symbols or g1.free_symbols:
+                            # h(x) (T_ref - T) with a spatially varying h >= 0 (Bartz on the rocket wall):
+                            # the bound is still T_ref when the ratio is a constant
+                            r_ = sp.simplify(-g0 / g1) if g1 != 0 else None
+                            if r_ is not None and not r_.free_symbols and r_.is_real:
+                                vals.append(float(r_))
+                                continue
                             ok = False
                             break
                         if float(g1) != 0.0:

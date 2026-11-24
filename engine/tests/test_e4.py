@@ -1478,3 +1478,25 @@ def test_exports_after_tessellation_every_example(tmp_path):
         for q in p.doc["parts"]:
             assert p.built(q["id"]).shape.parent is None, (proj.name, q["id"])
     assert n >= 6
+
+
+def test_field_bounds_sees_inside_sources_on_any_part(tmp_path):
+    """A heater written P/volume(chip)*inside(chip) is zero on the board's own form (inside() is a
+    per-part constant); field_bounds read only the first part's form and called the real heating an
+    overshoot of 129 K (anvil-circuits). Every part's form is checked now."""
+    from helpers import box_project
+    p = box_project(tmp_path, w="20 mm", h="20 mm", L="2 mm")
+    p.doc["parts"].append({"id": "chip", "material": "steel-304", "features": [
+        {"op": "sketch", "id": "s1", "plane": "XY", "shapes": [{"type": "rect", "w": "4 mm", "h": "4 mm"}]},
+        {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "1 mm"},
+        {"op": "transform", "id": "t1", "translate": ["0 mm", "0 mm", "2 mm"]}]})
+    p._invalidate()
+    s = {"id": "h", "parameters": {"P": "0.5 W", "h_air": "10 W/(m**2*K)", "T_amb": "293.15 K"},
+         "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": ["bar", "chip"]}],
+         "equations": [{"id": "heat", "kind": "pde", "region": ["bar", "chip"],
+                        "expr": "0 = div(k*grad(T)) + P/volume(chip)*inside(chip)"}],
+         "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "flux", "expr": "h_air*(T_amb - T)"}],
+         "solver": {"mesh_size": "1.5 mm"}}
+    r, res = run(p, s)
+    assert res["fields"]["T"]["range"][0] > 400                     # really heated
+    assert not any(c["name"] == "field_bounds" and c["status"] != "pass" for c in res["checks"]), res["checks"]
