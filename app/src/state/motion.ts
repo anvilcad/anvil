@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { EngineClient } from '../rpc/client';
 import { rpc, toast, useStore } from './store';
 import { beginLive, liveFrame, liveSlow, useLive } from './live';
+import { currentConditions, onSweepDone, onSweepProgress } from './conditions';
 
 // The Assembly workspace's state (CR-motion-1, CONTRACT section 51). The assembly itself is project data owned by the
 // engine (assembly.*); the motion service (ws 7881) recognises seats, previews placements, drags within seats and runs
@@ -32,7 +33,9 @@ interface MotionState {
     computing?: { rate: number; eta_s?: number | null; detail?: string };
     playing?: boolean;
     /** motion.done's status: ok, failed_checks, stopped, error */
-    status?: string } | null;
+    status?: string;
+    /** a sweep point re-run for viewing: play it back when it is done */
+    autoplay?: boolean } | null;
   /** playback speed for run.play: 1 = true time, 0.01 = 100x slow motion, 0 = auto (a short run stretched to about 4 s) */
   speed: number;
 }
@@ -79,7 +82,7 @@ export function connectMotion() {
     const recorded = d.status === 'ok' || d.status === 'failed_checks' || d.status === 'stopped';
     useMotion.setState((s) => (s.run?.id === d.run_id ? { run: { ...s.run, state: recorded ? 'done' : 'failed', status: d.status, duration: d.duration_s ?? s.run.duration, frames: d.frames ?? s.run.frames, checks: d.checks ?? [] } } : {}));
     // a run computed ahead plays back as soon as it is ready (51.10)
-    if (before?.id === d.run_id && before.computing && d.status === 'ok') void playRun();
+    if (before?.id === d.run_id && (before.computing || before.autoplay) && d.status !== 'error') void playRun();
   });
   client.on('motion.mode', (m: { run_id: string; mode: string; rate: number; eta_s?: number | null; detail?: string }) => {
     // 55.2 (fbdb901): re-judged every 0.25 s; a run that catches up says mode 'live'
@@ -94,6 +97,8 @@ export function connectMotion() {
     toast(c.ok === false ? `Exact collision shapes for ${who} failed: ${c.detail ?? 'no detail'}; they keep colliding as their hull` : `Exact collision shapes for ${who} are ready; the next Play uses them`, c.ok === false ? 'error' : 'info');
     useMotion.setState((s) => ({ warnings: s.warnings.filter((w) => !/convex hull/i.test(w)) }));
   });
+  client.on('sweep.progress', (p: any) => onSweepProgress(p));
+  client.on('sweep.done', (d: any) => void onSweepDone(d));
   client.on('motion.played', (p: { run_id: string }) => {
     useMotion.setState((s) => (s.run?.id === p.run_id ? { run: { ...s.run, playing: false } } : {}));
   });
@@ -168,14 +173,15 @@ export async function commitLive() {
 // ---- runs ----
 /** With a motion study, run it; without one, plain Play: gravity, contact and default friction for a few seconds. */
 export async function startRun(study: string, duration = 5, extra: Record<string, unknown> = {}) {
-  const params: Record<string, unknown> = { ...(study ? { study } : { duration }), realtime: true, ...extra };
+  const { autoplay, ...sendExtra } = extra;
+  const params: Record<string, unknown> = { ...(study ? { study } : { duration }), realtime: true, ...sendExtra };
   try {
     // motion on the engine path does not look studies up by id ("pass the document", e035515): send the engine's copy
     let doc: unknown = study;
     if (study) { const g = await rpc<any>('study.get', { id: study }).catch(() => null); doc = g?.study ?? g ?? study; }
     const r = await mrpc<{ run_id: string; series: Series[]; t_end?: number; board_inputs?: any[]; controls?: any[] }>('run.start', { ...params, ...(study ? { study: doc } : {}) });
     beginLive(r, !!params.interactive);
-    useMotion.setState({ run: { id: r.run_id, state: 'running', t: 0, duration: r.t_end ?? null, frames: 0, lastFrame: 0, series: r.series ?? [], values: {}, checks: [], params } });
+    useMotion.setState({ run: { id: r.run_id, state: 'running', t: 0, duration: r.t_end ?? null, frames: 0, lastFrame: 0, series: r.series ?? [], values: {}, checks: [], params, autoplay: !!autoplay } });
   } catch (e) { toast(`Could not play: ${(e as Error).message}`, 'error'); }
 }
 export async function pauseRun() { const r = useMotion.getState().run; if (!r) return; await mrpc('run.pause', { run_id: r.id }).catch(() => {}); useMotion.setState({ run: { ...r, state: 'paused' } }); }
@@ -223,7 +229,11 @@ export function playSpeed(speed: number, duration: number | null): number {
 /** Play with the Live box ticked: the run takes inputs while it plays. */
 // a live run lasts until Stop, up to a minute: a study's own few seconds are over before anyone has pressed anything
 export const LIVE_END = '60 s';
-export function startPlay(study: string) { return startRun(study, 60, useLive.getState().wanted ? { interactive: true, ...(study ? { time: { end: LIVE_END } } : {}) } : {}); }
+export function startPlay(study: string) {
+  const conditions = currentConditions();
+  // plain Play stays the 5 s the menu promises; only a live run gets the minute
+  return startRun(study, useLive.getState().wanted ? 60 : 5, { ...(useLive.getState().wanted ? { interactive: true, ...(study ? { time: { end: LIVE_END } } : {}) } : {}), ...(conditions.length ? { conditions } : {}) });
+}
 /** While paused: one exchange (5 ms when nothing is coupled), then paused again. */
 export async function stepRun() {
   const r = useMotion.getState().run;

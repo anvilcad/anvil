@@ -852,3 +852,36 @@ button.part-swatch { border: 0; padding: 0; }
 .live-slow, .live-none { font-size: 12px; margin: 4px 0; }
 .live-replay { margin: 6px 0; }
 .asm-sheet .run-controls { flex-wrap: wrap; }
+/* conditions and sweeps (CONTRACT 54) */
+.cond-section { margin: 8px 0; font-size: 12px; }
+.cond-section > summary { cursor: pointer; color: var(--muted); padding: 2px 0; }
+.cond-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 5px 0; }
+.cond-sub { margin-top: -2px; padding-left: 18px; }
+.cond-slider { display: flex; gap: 6px; align-items: center; }
+.cond-slider input { width: 100px; }
+.cond-slider output { font-variant-numeric: tabular-nums; min-width: 48px; }
+.cond-num { width: 52px; font-size: 12px; }
+.cond-note { margin: 4px 0 0; font-size: 11px; }
+.cond-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.sweep-view { margin-top: 6px; }
+.sweep-answers { margin: 4px 0 6px; padding-left: 16px; }
+.sweep-answers li { margin: 2px 0; }
+.sweep-plot { width: 100%; height: auto; overflow: visible; }
+.sweep-line { fill: none; stroke: #9bbcff; stroke-width: 1.2; }
+.sweep-dot { fill: #9bbcff; cursor: pointer; }
+.sweep-dot.is-untrusted { fill: none; stroke: #ffb3b5; stroke-width: 1; }
+.sweep-dot.is-checked { stroke: #fff; stroke-width: 0.8; }
+.sweep-boundary rect { fill: rgba(255, 200, 80, 0.25); }
+.sweep-boundary line { stroke: #ffc850; stroke-width: 1; }
+.sweep-unresolved rect { fill: rgba(255, 120, 120, 0.18); stroke: #ffb3b5; stroke-dasharray: 2 2; }
+.sweep-tick { font-size: 7px; fill: var(--muted, #888); }
+.band-pass { fill: #3fb950; } .band-fail { fill: #e5484d; } .band-untrusted { fill: #6b6f78; } .band-none { fill: transparent; }
+.sweep-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 11px; }
+.sweep-table th, .sweep-table td { padding: 2px 4px; text-align: left; border-bottom: 1px solid var(--line, #2d313a); white-space: nowrap; }
+.sweep-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.sweep-table tbody tr { cursor: pointer; }
+.sweep-table tbody tr:hover { background: rgba(255, 255, 255, 0.04); }
+.sweep-table tr.is-picked { background: rgba(60, 123, 255, 0.18); }
+.sweep-table tr.is-untrusted td { opacity: 0.6; }
+.sweep-table .req-pass { color: #3fb950; } .sweep-table .req-fail { color: #ffb3b5; }
+.sweep-view { overflow-x: auto; }

@@ -5,6 +5,7 @@ import { useMotion, connectMotion, motionUrl, addInstance, deleteInstance, setGr
 import { useLive } from '../state/live';
 import { isTypingTarget } from '../lib/bindings';
 import { LiveControls, LiveWatch } from './LivePanel';
+import { ConditionsSection, ConditionChips, SweepSection } from './MotionConditions';
 import { fmtNum, fmtUnit } from '../lib/format';
 import { Icon } from './Icon';
 const Plot = lazyPart(() => import('./Plot').then((m) => ({ default: m.Plot })), 'Plot');
@@ -132,6 +133,7 @@ function RunSection() {
           {run && run.state === 'done' && <button className="ghost-btn" onClick={() => { clearLive(); useMotion.setState({ run: null }); }}>Back to rest</button>}
         </div>
       )}
+      <ConditionsSection study={study} />
       <label className="live-toggle" title="Press the board's buttons, turn its knobs and move the study's controls while it plays">
         <input type="checkbox" checked={wanted} disabled={playing} onChange={(e) => useLive.setState({ wanted: e.target.checked })} /> Live: let me press things while it plays (up to a minute; Stop ends it)
       </label>
@@ -155,6 +157,7 @@ function RunSection() {
           {run.state === 'running' && run.progress !== undefined && (
             <div className="progress asm-progress" role="progressbar" aria-valuenow={Math.round(run.progress * 100)} title={run.eta_s != null ? `about ${Math.round(run.eta_s)} s left` : undefined}><span style={{ width: `${run.progress * 100}%` }} /></div>
           )}
+          <ConditionChips />
           <div className="asm-scrub">
             <input type="range" min={0} max={run.duration ?? Math.max(run.t, 0.001)} step={0.001} value={run.t} disabled={run.state === 'running'} aria-label="Time"
               onChange={(e) => void seekRun(Number(e.target.value))} />
@@ -172,6 +175,7 @@ function RunSection() {
             </li>))}</ul>}
         </>
       )}
+      <SweepSection study={study} />
     </section>
   );
 }
