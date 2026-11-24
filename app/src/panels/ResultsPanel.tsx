@@ -46,14 +46,15 @@ export function ResultsPanel() {
   const field = activeField ? fields[activeField] : null;
 
   const errText = result?.error ? (typeof result.error === 'string' ? result.error : `${result.error.message ?? 'unknown error'}${result.error.kind ? ` (${result.error.kind})` : ''}`) : '';
-  const notRun = result ? result.checks.filter((c) => c.status === 'not_run').length : 0;
+  const notRunChecks = result ? result.checks.filter((c) => c.status === 'not_run') : [];
+  const notRun = notRunChecks.length;
   const warned = result ? result.checks.filter((c) => c.status === 'warn') : [];
   // Only an all-pass result may say "passed": warn and not_run are named, never folded into a pass.
   const status = !result ? null
     : result.status === 'error' ? { tone: 'fail', text: `Solve failed${errText ? `: ${errText}` : ''}` }
     : failing.length ? { tone: 'fail', text: `Failed: ${namesText(failing)}` }
-    : warned.length ? { tone: 'warn', text: `Warning: ${namesText(warned)}${notRun ? `, ${notRun} not run` : ''}` }
-    : notRun ? { tone: 'warn', text: `${notRun} ${notRun === 1 ? 'check' : 'checks'} not run` }
+    : warned.length ? { tone: 'warn', text: `Warning: ${namesText(warned)}${notRun ? `; not run: ${namesText(notRunChecks)}` : ''}` }
+    : notRun ? { tone: 'warn', text: `Not run: ${namesText(notRunChecks)}` }
     : result.checks.length ? { tone: 'pass', text: passText(result.checks.map((c) => c.name)) }
     : { tone: 'warn', text: 'No checks ran' };
   const scalars = Object.entries(result?.scalars ?? {});
