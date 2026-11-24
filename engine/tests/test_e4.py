@@ -1978,3 +1978,117 @@ def test_build_cache_survives_a_new_base_dir_for_absolute_mesh_paths(tmp_path):
     G.BASE_DIR = str(d2); r2 = G.build_all(relative, {})
     assert r2["r"] is not r1["r"]                          # relative path: a different file, rebuilt
     G.BASE_DIR = None
+
+
+def test_sweep_baseline_counts_toward_the_extremes(tmp_path):
+    """anvil-ba's case B: with the baseline at L = 30 mm and points at 10/20/25 mm, the extremes on L are
+    10 mm and the baseline itself, so 20 and 25 mm are interior (inherited), not a second upper extreme."""
+    from helpers import box_project
+    from anvil_engine.server import Engine
+    from anvil_engine.sweep import Sweep
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="30 mm")
+    p.studies["h"] = {"id": "h", "checks": ["mesh_convergence"]}
+    sw = Sweep(Engine(p), "h", [{"overrides": {}}, {"overrides": {"L": "10 mm"}}, {"overrides": {"L": "20 mm"}},
+                                {"overrides": {"L": "25 mm"}}], None, 1)
+    assert sw.checked_indices() == {0, 1}
+
+
+def test_study_sweep_convergence_rule_outputs_check_and_expiry(tmp_path):
+    """Contract section 56: the extremes are convergence-checked, the middle point inherits; outputs carry
+    units; the study's own result is untouched; sweep_check turns an inherited point into a checked one;
+    a project edit expires the sweep."""
+    import asyncio
+    import time
+
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="20 mm")
+    p.studies["h"] = {"id": "h", "parameters": {"q": "1e5 W/m**3"},
+                      "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"},
+                                     {"name": "Tm", "kind": "scalar", "unit": "K"}],
+                      "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T)) + q"},
+                                    {"id": "m", "kind": "algebraic", "expr": "Tm = mean(T, bar)"}],
+                      "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet",
+                                               "expr": "300 K"}],
+                      "solver": {"mesh_size": "5 mm"}, "checks": ["units", "mesh_convergence"]}
+    eng = Engine(p)
+    sent = []
+    eng.notify = lambda m, prm: sent.append((m, prm))
+
+    class WS:
+        anvil_client = "ui"
+
+    def call(method, **params):
+        r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
+        return r.get("result", r.get("error"))
+
+    def wait_done(n):
+        t0 = time.time()
+        while time.time() - t0 < 300:
+            done = [prm for m, prm in sent if m == "study.sweep_done"]
+            if len(done) >= n:
+                return done[-1]
+            time.sleep(0.5)
+        raise AssertionError("sweep did not finish")
+
+    pts = [{"overrides": {"L": f"{v} mm"}} for v in (10, 20, 30)] + [{"overrides": {"q": "2e5 W/m**3"}}]
+    r = call("study.sweep", id="h", points=pts, outputs=["Tm"], parallel="auto")
+    done = wait_done(1)
+    assert done["status"] == "ok" and done["sweep_id"] == r["sweep_id"]
+    conv = {pt["index"]: pt["convergence"] for pt in done["points"]}
+    assert conv[0] == "checked" and conv[2] == "checked" and conv[3] == "checked"   # extremes of L, q's only value
+    assert conv[1] == "inherited" and set(done["points"][1]["inherits_from"]) >= {0, 2}
+    tm = [pt["outputs"]["Tm"] for pt in done["points"]]
+    assert all(x["unit"] == "K" for x in tm) and tm[0]["value"] < tm[2]["value"]    # a longer bar runs hotter
+    assert "h" not in p.results                                                       # never the study's result
+    assert any(m == "study.sweep_progress" for m, _ in sent)
+    call("study.sweep_check", sweep_id=r["sweep_id"], points=[1])
+    done2 = wait_done(2)
+    assert done2["points"][1]["convergence"] == "checked"
+    p.param_set("w", "11 mm")
+    e = call("study.sweep_check", sweep_id=r["sweep_id"], points=[1])
+    assert "expired" in e["message"]
+
+
+def test_study_sweep_failed_point_is_partial_and_cancel_stops(tmp_path):
+    """Section 56: a point whose override cannot apply errors on its own (status partial, the others still
+    solve); study.sweep_cancel ends a running sweep as cancelled."""
+    import asyncio
+    import time
+
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="20 mm")
+    p.studies["h"] = {"id": "h", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"}],
+                      "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T))"}],
+                      "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "300 K"},
+                                              {"equation": "heat", "on": "bar.top", "type": "dirichlet", "expr": "310 K"}],
+                      "solver": {"mesh_size": "5 mm"}, "checks": ["units"]}
+    eng = Engine(p)
+    sent = []
+    eng.notify = lambda m, prm: sent.append((m, prm))
+
+    class WS:
+        anvil_client = "ui"
+
+    def call(method, **params):
+        r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
+        return r.get("result", r.get("error"))
+
+    def wait_done(sid):
+        t0 = time.time()
+        while time.time() - t0 < 300:
+            d = [prm for m, prm in sent if m == "study.sweep_done" and prm.get("sweep_id") == sid]
+            if d:
+                return d[-1]
+            time.sleep(0.3)
+        raise AssertionError("no sweep_done")
+    r = call("study.sweep", id="h", points=[{"overrides": {"L": "30 mm"}}, {"overrides": {"L": "5 K"}}], parallel=1)
+    d = wait_done(r["sweep_id"])
+    assert d["status"] == "partial" and d["points"][0]["status"] == "ok" and d["points"][1]["status"] == "error"
+    r2 = call("study.sweep", id="h", points=[{"overrides": {"L": f"{v} mm"}} for v in range(10, 60, 5)], parallel=1)
+    time.sleep(1.0)
+    call("study.sweep_cancel", sweep_id=r2["sweep_id"])
+    d2 = wait_done(r2["sweep_id"])
+    assert d2["status"] == "cancelled"
+    assert sum(1 for pt in d2["points"] if pt.get("status") == "ok") < 10

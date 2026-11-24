@@ -92,10 +92,19 @@ class Sweep:
     def checked_indices(self) -> set[int]:
         """Rule 1 before any result: the baseline and each swept parameter's two extremes."""
         params = self.e.p.param_quantities()
-        out = {p["index"] for p in self.points if not p["overrides"]}
+        baselines = [p["index"] for p in self.points if not p["overrides"]]
+        out = set(baselines)
         names = {n for p in self.points for n in p["overrides"]}
+        st = self.e.p.studies[self.sid]
+        current = {**{k: v for k, v in (st.get("parameters") or {}).items()},
+                   **{c.get("name"): c.get("value") for c in st.get("constants") or [] if "value" in c},
+                   **dict(self.e.p.doc.get("parameters") or {})}
         for n in names:
             vals = [(_si(p["overrides"][n], params), p["index"]) for p in self.points if n in p["overrides"]]
+            # the baseline sits on every axis at the parameter's current value: it counts toward the extremes,
+            # so a point just inside it is interior, not a second "extreme" (anvil-ba's case B)
+            if baselines and n in current:
+                vals += [(_si(current[n], params), b) for b in baselines]
             vals = [(v, i) for v, i in vals if v is not None]
             if vals:
                 lo, hi = min(v for v, _ in vals), max(v for v, _ in vals)
