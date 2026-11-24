@@ -72,7 +72,7 @@ export function batchOf(pending: Record<string, number | boolean>, inputs: LiveI
 /** A new run: what it declares it can be driven by. */
 export function beginLive(reply: { board_inputs?: BoardInput[]; controls?: StudyControl[] } | null, interactive: boolean) {
   const inputs = interactive ? flattenInputs(reply?.board_inputs, reply?.controls) : [];
-  pending = {};
+  queue = [];
   useLive.setState({ on: interactive, inputs, values: Object.fromEntries(inputs.map((i) => [i.key, i.def])), serial: [], partial: '', firmware: {}, timeline: [], slow: null });
 }
 
@@ -90,30 +90,42 @@ export function liveFrame(f: { firmware?: Firmware; inputs_applied?: AppliedInpu
 export function liveSlow(rate: number, detail?: string) { useLive.setState({ slow: { rate, detail } }); }
 
 // ---- sending: the latest value per input, at most one batch per frame ----
-let pending: Record<string, number | boolean> = {};
+// Batches queue in order. A boolean that flips back before its batch goes (a tap shorter than a frame) starts a new
+// batch instead of overwriting: latest-only would send just the release and the board would never see the press.
+let queue: Record<string, number | boolean>[] = [];
 let timer: ReturnType<typeof setTimeout> | null = null;
 let inFlight = false;
 const FRAME_MS = 16;
 
+/** Pure: where a new value goes in the queue of unsent batches. */
+export function enqueue(q: Record<string, number | boolean>[], key: string, value: number | boolean): Record<string, number | boolean>[] {
+  const last = q[q.length - 1];
+  if (!last) return [{ [key]: value }];
+  if (typeof value === 'boolean' && key in last && last[key] !== value) return [...q, { [key]: value }];
+  return [...q.slice(0, -1), { ...last, [key]: value }];
+}
+
 export function setInput(key: string, value: number | boolean) {
   useLive.setState((s) => ({ values: { ...s.values, [key]: value } }));
-  pending[key] = value;
-  if (!timer) timer = setTimeout(flush, FRAME_MS);
+  queue = enqueue(queue, key, value);
+  if (!timer && !inFlight) timer = setTimeout(flush, FRAME_MS);
 }
 async function flush() {
   timer = null;
   const run = useMotion.getState().run;
-  if (!run || (run.state !== 'running' && run.state !== 'paused') || !useLive.getState().on) { pending = {}; return; }
-  if (inFlight) { timer = setTimeout(flush, FRAME_MS); return; }
-  const inputs = batchOf(pending, useLive.getState().inputs);
-  pending = {};
-  if (!inputs.length) return;
-  inFlight = true;
-  try {
-    const r = await mrpc<{ queued?: boolean; clamped?: unknown[] }>('run.input', { run_id: run.id, inputs });
-    if (r?.clamped?.length) toast(`Clamped to its range: ${(r.clamped as any[]).map((c) => (typeof c === 'string' ? c : c?.control ?? c?.name ?? JSON.stringify(c))).join(', ')}`, 'info');
-  } catch (e) { toast(`Input not sent: ${(e as Error).message}`, 'error'); }
-  inFlight = false;
+  if (!run || (run.state !== 'running' && run.state !== 'paused') || !useLive.getState().on) { queue = []; return; }
+  const next = queue.shift();
+  if (!next) return;
+  const inputs = batchOf(next, useLive.getState().inputs);
+  if (inputs.length) {
+    inFlight = true;
+    try {
+      const r = await mrpc<{ queued?: boolean; clamped?: unknown[] }>('run.input', { run_id: run.id, inputs });
+      if (r?.clamped?.length) toast(`Clamped to its range: ${(r.clamped as any[]).map((c) => (typeof c === 'string' ? c : c?.control ?? c?.name ?? JSON.stringify(c))).join(', ')}`, 'info');
+    } catch (e) { toast(`Input not sent: ${(e as Error).message}`, 'error'); }
+    inFlight = false;
+  }
+  if (queue.length) timer = setTimeout(flush, FRAME_MS);
 }
 
 /** Text into the board's serial port at the next exchange. */

@@ -219,7 +219,9 @@ export function playSpeed(speed: number, duration: number | null): number {
 
 // ---- live control (CONTRACT 55) ----
 /** Play with the Live box ticked: the run takes inputs while it plays. */
-export function startPlay(study: string) { return startRun(study, 5, useLive.getState().wanted ? { interactive: true } : {}); }
+// a live run lasts until Stop, up to a minute: a study's own few seconds are over before anyone has pressed anything
+export const LIVE_END = '60 s';
+export function startPlay(study: string) { return startRun(study, 60, useLive.getState().wanted ? { interactive: true, ...(study ? { time: { end: LIVE_END } } : {}) } : {}); }
 /** While paused: one exchange (5 ms when nothing is coupled), then paused again. */
 export async function stepRun() {
   const r = useMotion.getState().run;

@@ -133,7 +133,7 @@ function RunSection() {
         </div>
       )}
       <label className="live-toggle" title="Press the board's buttons, turn its knobs and move the study's controls while it plays">
-        <input type="checkbox" checked={wanted} disabled={playing} onChange={(e) => useLive.setState({ wanted: e.target.checked })} /> Live: let me press things while it plays
+        <input type="checkbox" checked={wanted} disabled={playing} onChange={(e) => useLive.setState({ wanted: e.target.checked })} /> Live: let me press things while it plays (up to a minute; Stop ends it)
       </label>
       {liveOn && run && <><LiveControls /><LiveWatch /></>}
       {run?.state === 'done' && liveOn && timeline.length > 0 && (
@@ -158,7 +158,7 @@ function RunSection() {
           <div className="asm-scrub">
             <input type="range" min={0} max={run.duration ?? Math.max(run.t, 0.001)} step={0.001} value={run.t} disabled={run.state === 'running'} aria-label="Time"
               onChange={(e) => void seekRun(Number(e.target.value))} />
-            <output>{fmtNum(run.t, 3)} s{run.duration ? ` of ${fmtNum(run.duration, 3)} s` : ''}{run.state === 'running' && run.eta_s != null && run.eta_s > 1 ? `, ${Math.round(run.eta_s)} s left` : ''}</output>
+            <output>{run.state === 'paused' ? run.t.toFixed(3) : fmtNum(run.t, 3)} s{run.duration ? ` of ${fmtNum(run.duration, 3)} s` : ''}{run.state === 'running' && run.eta_s != null && run.eta_s > 1 ? `, ${Math.round(run.eta_s)} s left` : ''}</output>
           </div>
           <Suspense fallback={null}>
             {run.series.map((s) => run.values[s.name] && (

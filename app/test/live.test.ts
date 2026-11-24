@@ -51,3 +51,18 @@ describe('bindings', () => {
     expect(isTypingTarget({ tagName: 'CANVAS' } as any)).toBe(false);
   });
 });
+
+import { enqueue } from '../src/state/live';
+describe('input queue', () => {
+  it('a tap within one frame keeps both the press and the release, in order', () => {
+    let q = enqueue([], 'board:btn.pressed', true);
+    q = enqueue(q, 'board:btn.pressed', false);
+    expect(q).toEqual([{ 'board:btn.pressed': true }, { 'board:btn.pressed': false }]);
+  });
+  it('a slider keeps only its latest value, alongside other inputs in the same batch', () => {
+    let q = enqueue([], 'board:joy.x', 0.1);
+    q = enqueue(q, 'board:joy.y', 0.2);
+    q = enqueue(q, 'board:joy.x', 0.3);
+    expect(q).toEqual([{ 'board:joy.x': 0.3, 'board:joy.y': 0.2 }]);
+  });
+});
