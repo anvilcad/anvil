@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
 import { Html, Line } from '@react-three/drei';
-import { useStore, selectEdge, applyEdgeOp, measurePick, requestPreview } from '../state/store';
+import { useStore, selectEdge, applyEdgeOp, measurePick, requestPreview , rpc, toast} from '../state/store';
+import type { EdgePick } from '../rpc/types';
 import type { Tessellation } from '../rpc/types';
 import { M2MM } from './meshes';
 import { palette } from '../theme';
@@ -93,6 +94,8 @@ export function EdgeLayer() {
         void measurePick({ part: h.part, edge_index: h.edge_index, point: mid.toArray() as [number, number, number] });
         return;
       }
+      const hook = useStore.getState().edgePickHook;
+      if (hook) { void rpc<EdgePick>('geometry.pick_edge', { part: h.part, edge_index: h.edge_index }).then(hook).catch((err) => toast(String(err.message ?? err), 'error')); return; }
       void selectEdge(h.part, h.edge_index, ev.shiftKey || ev.ctrlKey || ev.metaKey);
     };
     el.addEventListener('pointermove', move);

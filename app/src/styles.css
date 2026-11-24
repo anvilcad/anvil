@@ -787,3 +787,13 @@ button.part-swatch { border: 0; padding: 0; }
 .link-plan code, .link-temps code { font-size: 11.5px; color: var(--muted); }
 .couple { border-top: 1px solid var(--line-soft); margin-top: 8px; padding-top: 6px; }
 .elx-sheet { overflow-y: auto; } .elx-sheet .sheet-grow { flex: none; } /* the Run sheet grew past the screen; it was clipped, not scrollable */
+.hole-panel { position: absolute; left: 76px; top: 110px; z-index: 8; width: 300px; background: var(--panel-solid); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow); padding: 10px 12px; font-size: 13px; }
+.hole-panel form { display: flex; flex-direction: column; gap: 7px; }
+.hole-panel label { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--muted); }
+.hole-panel input:not([type=checkbox]), .hole-panel select { width: 110px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 3px 6px; font-size: 13px; }
+.hole-panel .hp-row { justify-content: flex-start; }
+.hp-edge { display: grid; grid-template-columns: 52px 1fr auto; gap: 6px; align-items: center; }
+.hp-edge code { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hp-edge input { width: 70px !important; grid-column: 2; }
+.hp-k { color: var(--muted); }
+.hp-xyz { display: flex; gap: 3px; } .hp-xyz input { width: 58px !important; }

@@ -25,7 +25,7 @@ describe('results bar renders on a real-shaped result', () => {
   it('survives hidden -> shown -> result -> stamped engine without a render error', async () => {
     const errors: unknown[] = [];
     const host = document.createElement('div'); document.body.appendChild(host);
-    const root = createRoot(host, { onUncaughtError: (e) => errors.push(e), onCaughtError: (e) => errors.push(e) } as any);
+    const root = createRoot(host, { onUncaughtError: (e: unknown) => errors.push(e), onCaughtError: (e: unknown) => errors.push(e) } as any);
     useStore.setState({ studies: [], result: null, activeStudy: null, sketch: null, engineChecksVersion: null });
     await act(async () => { root.render(createElement(ResultsPanel)); });
     await act(async () => { useStore.setState({ studies: [{ id: 'rocket-wall', has_result: true, stale: false } as any], activeStudy: 'rocket-wall' }); });

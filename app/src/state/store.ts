@@ -68,6 +68,8 @@ interface State {
   preview: { part: string; tess?: Tessellation; error?: string; supported: boolean };
   /** while set, the next face click goes here instead of selecting (e.g. extrude "up to face") */
   facePickHook: ((p: Pick) => void) | null;
+  /** while a hole is placed from edges, an edge click goes here instead of selecting */
+  edgePickHook: ((p: EdgePick) => void) | null;
   sweeps: Record<string, SweepRun>;
   /** Tab cycles what a click under the cursor takes: 0 edge (if one is near), 1 face, 2 whole part. */
   pickCycle: 0 | 1 | 2;
@@ -101,7 +103,7 @@ const initial: State = {
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, activeStudy: null, resultId: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, invalid: null, engineChecksVersion: null, toasts: [], ask: [],
-  probes: [], resultsDrawer: false, askDrawer: false, preview: { part: '', supported: true }, facePickHook: null, sweeps: {}, pickCycle: 0, edgeCandidate: null, measure: null, hoverEdge: null, edgeSel: null, faceMulti: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
+  probes: [], resultsDrawer: false, askDrawer: false, preview: { part: '', supported: true }, facePickHook: null, edgePickHook: null, sweeps: {}, pickCycle: 0, edgeCandidate: null, measure: null, hoverEdge: null, edgeSel: null, faceMulti: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
 export const useStore = create<State>(() => initial);
@@ -244,7 +246,12 @@ export async function deleteFeature(part: string, id: string) {
   try { await rpc('feature.delete', { part, id }); } catch (e) { fail(e, `deleting ${id}`); }
 }
 export async function setParam(name: string, value: string) {
-  try { await rpc('param.set', { name, value }); return true; } catch (e) { fail(e, `parameter ${name}`); return false; }
+  try {
+    const r = await rpc<{ warnings?: string[] }>('param.set', { name, value });
+    // section 44: a centre-placed hole that moved with its face says so here; the hole's Edit offers the fix
+    for (const w of r?.warnings ?? []) toast(w);
+    return true;
+  } catch (e) { fail(e, `parameter ${name}`); return false; }
 }
 export async function setScrub(part: string, upto: string | null) {
   set((s) => ({ scrub: { ...s.scrub, [part]: upto }, selection: null }));

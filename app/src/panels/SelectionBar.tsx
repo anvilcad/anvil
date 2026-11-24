@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useStore, clearFaceMulti, nameFaces, freeRegionName, addBoundaryCondition } from '../state/store';
 import { fieldOf } from '../lib/bcs';
 import { useMode } from '../lib/words';
+import { openHole, openPattern } from './HolePanel';
 
 // What to do with the selected faces (design notes 1 and 2): name them, hold them fixed, or load them.
 // Loads go in as a total force over the faces' live area, so they stay right when the faces change size.
@@ -51,7 +52,11 @@ export function SelectionBar() {
   const part = multi?.part ?? single?.part;
   const refs = multi ? multi.faces.map((f) => f.ref).filter(Boolean) as string[] : single?.pick ? [single.pick.ref] : [];
   const elastic = (study?.equations ?? []).find((e: any) => fieldOf(study, e.id)?.shape === 'vector' || /sym_grad|sigma/.test(e.expr ?? ''));
-  if (!part || (!multi && !elastic)) return null;
+  // hole tools (sections 44, 48): a flat face takes a new hole; a hole's own face offers edit and repeat
+  const feats = useStore.getState().project?.parts.find((p) => p.id === part)?.features ?? [];
+  const holeOf = !multi && single?.pick ? feats.find((f) => f.id === single.pick!.feature && f.op === 'hole') : undefined;
+  const flat = !multi && !!single?.pick?.frame && !holeOf;
+  if (!part || (!multi && !elastic && !flat && !holeOf)) return null;
   const n = multi?.faces.length ?? 1;
   const ready = refs.length === n;
   const region = async (stem: string) => {
@@ -68,6 +73,9 @@ export function SelectionBar() {
     <div className="sel-bar" role="toolbar" aria-label="Selected faces">
       <span className="sel-count">{n} {n === 1 ? 'face' : 'faces'} on {part}</span>
       {mode === 'idle' && <>
+        {flat && <button className="ghost-btn" onClick={() => openHole(part, single!.pick!)}>{plain ? 'Drill a hole here' : 'Hole here'}</button>}
+        {holeOf && <button className="ghost-btn" onClick={() => openHole(part, single!.pick!, holeOf)}>{(holeOf as any).at ? 'Edit hole' : 'Edit hole (fix to edges)'}</button>}
+        {holeOf && <button className="ghost-btn" onClick={() => openPattern(part, holeOf.id!)}>Repeat or mirror</button>}
         <button className="ghost-btn" disabled={!ready} onClick={() => { setName(freeRegionName(part, 'faces')); setMode('name'); }}>Name them</button>
         {elastic && <button className="ghost-btn" disabled={!ready} onClick={() => void region('fixed').then((r) => { if (r) void addBc({ equation: elastic.id, on: r, type: 'fixed' }); })}>{plain ? 'Hold fixed' : 'Fix (u = 0)'}</button>}
         {elastic && <button className="ghost-btn" disabled={!ready} onClick={() => setMode('load')}>{plain ? 'Push here' : 'Add load'}</button>}
