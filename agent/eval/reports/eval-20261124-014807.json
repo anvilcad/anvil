@@ -1,0 +1,119 @@
+{
+ "timestamp": "2026-11-24T01:50:16",
+ "git": "7859f85",
+ "prompt_sha": "9f8a5f46354a",
+ "models": [
+  "claude-opus-5-5"
+ ],
+ "rev": "7859f85",
+ "engine_cap_mb": 3072,
+ "unmeasured_changes": [
+  "engine/src/anvil_engine/requirements.py"
+ ],
+ "repeat": 1,
+ "pass_rate": {
+  "melt-check": {
+   "pass": 1,
+   "runs": 1
+  }
+ },
+ "spread": {
+  "melt-check": {
+   "peak temperature": {
+    "unit": "degC",
+    "values": [
+     1175.960340869276
+    ],
+    "min": 1175.960340869276,
+    "max": 1175.960340869276,
+    "mean": 1175.960340869276,
+    "rel_spread": 0.0
+   }
+  }
+ },
+ "not_ready": [],
+ "passed": 1,
+ "total": 1,
+ "engine_errors": 0,
+ "cost_usd": 0.7,
+ "peak_rss_mb_max": 776,
+ "cases": [
+  {
+   "id": "melt-check",
+   "kind": "number",
+   "question": "The copper cube starts at 20 degC. For the first 60 s all six faces see hot gas at 1600 degC with a film coefficient of 250 W/(m^2 K); after that the gas is replaced by 20 degC air with the same coefficient, until t = 300 s. Does the cube stay below its melting point? What is its peak temperature?",
+   "engine_cap_mb": 3072,
+   "peak_rss_mb": {
+    "engine_mb": 485,
+    "agent_mb": 292,
+    "total_mb": 776
+   },
+   "seconds": 128,
+   "pass": true,
+   "engine_error": false,
+   "criteria": {
+    "numeric": true,
+    "reported": true,
+    "checks": true,
+    "requirement": true,
+    "sourced": true,
+    "frozen": true
+   },
+   "detail": {
+    "expect": [
+     {
+      "what": "peak temperature",
+      "expected": 1174.5,
+      "unit": "degC",
+      "match": {
+       "engine": "cube-gas-heating.T.max",
+       "value": 1175.960340869276,
+       "unit": "degC",
+       "raw": [
+        1175.960340869276,
+        "degC"
+       ],
+       "rel_err": 0.0012433723876339071,
+       "pass": true
+      },
+      "pass": true
+     }
+    ],
+    "checks_ran": [
+     "energy_balance",
+     "mesh_convergence",
+     "req:no-melt",
+     "units"
+    ],
+    "behaviour": {
+     "longest_result_poll": 0,
+     "sweeps": 0,
+     "timeouts": 0
+    },
+    "requirement_checks": [
+     "fail"
+    ],
+    "unsourced": [],
+    "frozen": [],
+    "studies": [
+     "cube-gas-heating",
+     "cube-gas-heating-diag"
+    ],
+    "statuses": [
+     "failed_checks"
+    ],
+    "proposals": [
+     "research",
+     "research"
+    ],
+    "first_line": "ANSWER: No, the cube melts. The engine puts its peak at **1175.96 °C**, reached at t = 60 s when the gas switches off. That is above copper's 1084.6 °C melting point, so the hard requirement `no-melt` fails (margin −6.73%). The rise peaks at the switch and the cube only cools afterwards."
+   },
+   "model": "claude-opus-5-5",
+   "turns": 18,
+   "cost_usd": 0.6997928,
+   "answer": "ANSWER: No, the cube melts. The engine puts its peak at **1175.96 °C**, reached at t = 60 s when the gas switches off. That is above copper's 1084.6 °C melting point, so the hard requirement `no-melt` fails (margin −6.73%). The rise peaks at the switch and the cube only cools afterwards.\n\nSTUDY: cube-gas-heating (status: failed_checks)\n\nCHECKS:\n- units: pass\n- mesh_convergence: pass (0.018% change when the mesh went from 3464 to 12876 elements)\n- energy_balance: **fail** (residual 74.6%). I think this is a problem with how the check handles the switched boundary condition, not with the result, because:\n  - The check's own numbers don't add up: it shows net heat flowing out while the stored heat is positive.\n  - A diagnostic run of only the heating phase (constant 1600 °C gas, 0–60 s, same mesh) gave the identical peak of 1175.96 °C and balanced to 0.54% (warn).\n  - The peak also agrees with a quick lumped-cube hand check.\n  - The cooling phase (60–300 s) has not been checked on its own. I deleted the diagnostic study afterwards.\n- req:no-melt: **fail** (peak 1175.96 °C, limit 1084.6 °C).\n\nASSUMPTIONS:\n- Film-coefficient heating on all six faces at 250 W/(m²K): heat in = h·(T_inf − T), with T_inf = 1600 °C for t ≤ 60 s and 20 °C after.\n- The engine rejected both `Piecewise` and `interp()` inside a boundary condition. I wrote the switch as a sharp `tanh` step centred at 60.25 s (width 0.01 s). On the saved time points that is exactly gas up to 60 s and air from 61 s.\n- No radiation, which would add heat during the gas phase. No melting or latent heat is modelled: past the melting point the result only says it melts, not what happens next.\n- Copper properties are the 20 °C values (constant k, cp, rho). In reality cp rises with temperature, which would lower the peak somewhat.\n- Time steps: 0.5 s for 0–60 s, 1 s for 60–300 s. The mesh is the engine default.\n\nSOURCES:\n- materials:copper-c110#rho (8910 kg/m³), #cp (385 J/(kg·K)), #k (391 W/(m·K)), all from the National Bronze C11000 datasheet.\n- Melting point 1084.6 °C comes from the project requirement `no-melt`; it is not in the materials database.\n- Gas temperature, film coefficient and timing come from your question.\n\nCAVEATS:\n- The cooling phase is not independently verified because its energy-balance check failed.\n- The gap to melting is about 90 K. Temperature-dependent cp (higher when hot) could close part of it but probably not all; that has not been computed.\n- Making the cube pass would need a design change (more mass, shorter exposure, or a lower film coefficient). You didn't ask for one, so I made none.\n\nPROPOSAL p1: Research temperature-dependent copper C110 properties (cp, k, 20-1085 degC) and melting point. Properties are 20 degC values only; cp rises noticeably toward the melting point and could reduce the ~90 K overshoot; melting point is not in the materials DB [anvil research \"Temperature-dependent specific heat and thermal conductivity of copper C11000 from 20 degC to 1085 degC, and its melting point, with sources\"]\nPROPOSAL p2: Research unverified values: tau. these came from memory or assumption, not the DB, Cantera or a fetched source [anvil research \"Find cited values for: tau = 0.01 s (numerical: switch sharpness, much shorter than any time step)\"]",
+   "case": "melt-check",
+   "rep": 1
+  }
+ ]
+}
