@@ -696,6 +696,7 @@ def _solve(A, b, asm=None, I=None):
     return _factor(asm, A, I).solve(b)
 
 
+TOPO_ITER_TOL = 1e-8  # topology's iterative path (see solve_topology.topo_iterative)
 SPILL_DIR: str | None = None  # set by study's time_convergence: per-step states go to disk (section 47)
 
 
@@ -1894,12 +1895,47 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
     def grey(xp):
         return float(((xp > 0.1) & (xp < 0.9)).mean())
 
+    topo_log = {"path": None, "iterations": []}
+    warm = {"x": None}
+
+    def topo_iterative(A, b):
+        """SIMP spans a 1e9 stiffness contrast; plain AMG-CG stalled on it (bracket, 61k unknowns:
+        residual 4.7e-4 after 501 iterations). Symmetric diagonal scaling D^-1/2 A D^-1/2 removes most of the
+        contrast; the rigid-body near-null space is scaled to match (A B ~ 0 -> (DAD)(B/d) ~ 0); CG starts from
+        the previous design iteration's solution. tol 1e-8: compared head to head with the direct solve."""
+        import pyamg
+        from scipy.sparse import diags
+
+        d = 1.0 / np.sqrt(np.maximum(A.diagonal(), 1e-300))
+        As = (diags(d) @ A @ diags(d)).tocsr()
+        B = _near_null(asm, I)
+        Bs = None if B is None else np.ascontiguousarray(B / d[:, None])
+        ml = pyamg.smoothed_aggregation_solver(As, B=Bs, symmetry="symmetric")
+        res = []
+        x0 = None if warm["x"] is None else warm["x"] / d
+        ys = ml.solve(b * d, x0=x0, tol=TOPO_ITER_TOL, accel="cg", maxiter=3000, residuals=res)
+        x = ys * d
+        rel = float(np.linalg.norm(b - A @ x) / max(np.linalg.norm(b), 1e-300))
+        topo_log["iterations"].append(len(res))
+        if rel > 10 * TOPO_ITER_TOL:
+            raise StudyError(f"topology solve did not converge (relative residual {rel:.2e} after {len(res)} "
+                             "scaled-AMG CG iterations)", "solver")
+        warm["x"] = x
+        return x
+
     def solve_u(xp):
         s_e = Emin + xp ** p * (1 - Emin)
         Kd = coo_matrix((((s_e - 1.0)[:, None, None] * Ke).ravel(), (rows, cols)), shape=(N, N)).tocsr()
         K = Kg + Kd
         U = np.zeros(N)
-        U[I] = _solve(K[I][:, I].tocsr(), F[I], asm, I)
+        A = K[I][:, I].tocsr()
+        if topo_log["path"] is None:
+            import os as _os
+
+            forced = _os.environ.get("ANVIL_SOLVER", "").lower()
+            fits = LS.est_direct(A.shape[0], A.nnz) <= LS.budget() - LS.used()
+            topo_log["path"] = "direct" if (forced == "direct" or (fits and forced != "amg")) else "scaled-amg-cg"
+        U[I] = _solve(A, F[I], asm, I) if topo_log["path"] == "direct" else topo_iterative(A, F[I])
         return U, s_e
 
     def comp_and_sens(xp):
@@ -1962,6 +1998,7 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
               "peak_rss_GiB": round(peak / 2**20, 3), "peak_rss_growth_GiB": round((peak - peak0) / 2**20, 3),
               "elements": nel, "dofs": N, "filter_radius_m": spec.rmin, "penal": p,
               "grey_fraction": grey(xPhys), "grey_fraction_first": hist[0]["grey"] if hist else None,
+              "linear_solver": {"path": topo_log["path"], "cg_iterations": topo_log["iterations"] or None},
               "projection": {"crisp": spec.crisp, "beta_final": state["beta"]},
               "note": "the optimiser's own numbers on the density field; the verified answer is a normal "
                       "solve on the extracted shape (section 39)"}
