@@ -24,3 +24,20 @@ def test_waiting_events_during_silence(tmp_path, monkeypatch) -> None:  # type: 
     assert waits[0]["label"] == "Thinking" and waits[0]["step_s"] >= 5
     assert waits[0]["typical"]["median_s"] == 38
     assert events.index(waits[-1]) < len(events)  # nothing after the stop
+
+
+def test_large_system_prompt_goes_by_file(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Prompt + contract passed 128 KiB (2026-11-24); one argv string that large fails."""
+    from anvil_agent.ask import run_claude
+
+    fake = tmp_path / "claude"
+    res = json.dumps({"type": "result", "result": "ok", "is_error": False})
+    # The fake reports the size of the file it was handed via --system-prompt-file.
+    fake.write_text('#!/bin/sh\nwhile [ "$1" != "--system-prompt-file" ]; do shift; done\n'
+                    f'n=$(wc -c < "$2"); echo \'{res}\' | sed "s/\\"ok\\"/\\"$n\\"/"\n')
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    big = "x" * 200_000
+    final = run_claude("q", big, url="ws://127.0.0.1:1", tools="", model="m", max_turns=1,
+                       on_event=lambda e: None)
+    assert final["text"].strip() == "200000"

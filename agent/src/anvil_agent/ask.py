@@ -94,7 +94,10 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
     allowed = ["mcp__anvil"] + [t for t in tools.split(",") if t]
     cmd = [claude, "-p", user_prompt,
            "--output-format", "stream-json", "--verbose",
-           "--system-prompt", system_prompt,
+           # A file, not an argument: Linux caps one argv string at 128 KiB (MAX_ARG_STRLEN),
+           # and prompt + CONTRACT.md passed it on 2026-11-24 (137.7 KB): every ask failed
+           # with "Argument list too long" before claude started.
+           "--system-prompt-file", "__SYSFILE__",
            "--mcp-config", "__MCP__", "--strict-mcp-config",
            "--tools", tools,
            "--allowedTools", *allowed,
@@ -147,6 +150,9 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
         if ledger:
             Path(ledger).write_text("")
         cmd[cmd.index("__MCP__")] = mcp_config(url, hide_studies, ledger, mcp_env)
+        sysfile = Path(cwd) / ".system-prompt.md"
+        sysfile.write_text(system_prompt)
+        cmd[cmd.index("__SYSFILE__")] = str(sysfile)
         proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, bufsize=1)
         assert proc.stdout is not None
