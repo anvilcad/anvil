@@ -293,6 +293,16 @@ Other limits:
   `annotations.set {snapshot: <base64 PNG>}`, capped at 2 MB (contract r28);
   the app shrinks the picture until it fits.
 - Marks are session state: not saved with the project and not undoable.
+- **Electronics is a shell plus the Run stage, against a mock.** Schematic,
+  Board, Firmware and Case are placeholders until the anvil-circuits service
+  runs. The Run stage (wiring diagram, live LEDs, button and pot input, servo,
+  serial in and out) has run only against `dev/mock-circuits` (port 17881): a
+  fixed fake "firmware" (blink on 13, pot-dimmed PWM on 9, button on 2 lights
+  12, servo on 6 follows the pot), not an emulator. Its field shapes were
+  agreed with anvil-circuits-13 and are not yet in that service's contract.
+  Displays (OLED framebuffers) are not drawn yet.
+- Workspace Update on a link layer is disabled: under contract section 40 only
+  the service writes linked items, and it does not exist yet.
 - The model section is axis-aligned only (X, Y, Z), with a slider; there is
   no drag handle in the viewport. The cap is the solid's back faces painted
   flat, so it lies on the far wall, not on the cut plane: anything coplanar

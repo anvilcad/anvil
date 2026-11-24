@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the anvil desktop app in the foreground; returns when the window closes.
-#   anvil-app [--engine URL] [--agent URL] [--vd NAME] [-- electron args]
+#   anvil-app [--engine URL] [--agent URL] [--circuits URL] [--vd NAME] [-- electron args]
 # Display: the current one ($WAYLAND_DISPLAY or $DISPLAY). With --vd, or
 # when there is no display and use-computer is installed, it runs inside that
 # use-computer virtual desktop (this box boots headless). It does not start
@@ -9,11 +9,13 @@ set -euo pipefail
 here="$(builtin cd -- "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 engine="${ANVIL_ENGINE_URL:-ws://127.0.0.1:7878}"
 agent="${ANVIL_AGENT_URL:-ws://127.0.0.1:7879}"
+circuits="${ANVIL_CIRCUITS_URL:-ws://127.0.0.1:7880}"
 vd=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --engine) engine="$2"; shift 2 ;;
     --agent) agent="$2"; shift 2 ;;
+    --circuits) circuits="$2"; shift 2 ;;
     --vd) vd="$2"; shift 2 ;;
     -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
     --) shift; break ;;
@@ -37,5 +39,5 @@ if [ -n "$vd" ]; then
   set -a; . "$envfile"; set +a
 fi
 [ -n "${WAYLAND_DISPLAY:-}" ] && flags+=(--ozone-platform=wayland)
-export ANVIL_ENGINE_URL="$engine" ANVIL_AGENT_URL="$agent"
+export ANVIL_ENGINE_URL="$engine" ANVIL_AGENT_URL="$agent" ANVIL_CIRCUITS_URL="$circuits"
 exec "$bin" "$here" "${flags[@]}" "$@"

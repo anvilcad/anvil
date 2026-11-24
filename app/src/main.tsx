@@ -9,12 +9,14 @@ import './styles.css';
 import { App } from './App';
 import { connect, useStore, applyUiCommand, askStart, askAppend } from './state/store';
 import { setAgentUrl } from './ask/transport';
+import { setCircuitsUrl } from './state/circuits';
 
 async function boot() {
   const qs = new URLSearchParams(location.search);
   const cfg = await (window as any).anvil?.config?.().catch(() => null);
   const url = qs.get('engine') || cfg?.engineUrl || 'ws://127.0.0.1:7878';
   setAgentUrl(qs.get('agent') || cfg?.agentUrl || 'ws://127.0.0.1:7879');
+  setCircuitsUrl(qs.get('circuits') || cfg?.circuitsUrl || 'ws://127.0.0.1:7880');
   await connect(url);
   // dev/test handle: lets a test harness inspect state and replay ui commands
   (window as any).__anvil = { useStore, applyUiCommand };
