@@ -81,16 +81,20 @@ TOOLS: list[dict[str, Any]] = [
     {"name": "circuits_sim_run",
      "inputSchema": _obj({"firmware": S, "wiring": S, "seconds": N, "inputs": A, "expect": A},
                          ("firmware", "seconds")),
-     "description": "Run firmware on the wiring diagram's board (digital and ideal, like "
-                    "Wokwi: no currents, no LED forward drop). inputs [{at_s, part, control, "
-                    "value}] (only at_s 0 until circuitsd has timed inputs), expect [{serial?, "
-                    "led?, timeout_s}] waits in SIMULATED seconds. Returns serial text (last "
-                    "4 kB), the final part states, each expectation {passed, waited_s}. ESP32: "
+     "description": "Run firmware on the wiring diagram's board for exactly `seconds` of "
+                    "SIMULATED time (digital and ideal, like Wokwi: no currents, no LED forward "
+                    "drop). inputs [{at_s, part, control, value}] land at that simulated time; "
+                    "expect [{serial: regex} | {led: {id, min?, max?}, from_s?, to_s?}] (LED "
+                    "on-time fraction over the window). Returns serial (last 4 kB), final "
+                    "LED/servo/heater state, each expectation with passed, and overall passed. ESP32: "
                     "runs in real time; RTC pins 0, 2, 4, 12-15, 25-27, 32-39 get no internal "
                     "pull-ups in the emulator; I2C reads return 0xFF; no Wi-Fi."},
     {"name": "circuits_power",
-     "inputSchema": _obj({"source": {"enum": ["spice", "run", "estimate"]}}, ("source",)),
-     "description": "Power per part {ref: {P_W, basis, window, notes}}. RULE: basis "
+     "inputSchema": _obj({"source": {"enum": ["run", "estimate"]}, "supplies": O,
+                          "board_supply_net": S, "duty": O}, ("source",)),
+     "description": "Power per part: {components: {ref: {P_W, basis, notes, source?}}, duty, "
+                    "states}. supplies e.g. {\"+12V\": 12}. 'run' uses the pin duties of the "
+                    "last circuits_sim_run; 'estimate' assumes every MCU pin low. RULE: basis "
                     "'estimate' comes from datasheet modes, not the emulator: say so whenever "
                     "you quote it."},
 ]
@@ -118,6 +122,40 @@ def _trim_spice(res: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def trim_sheet(r: dict[str, Any]) -> dict[str, Any]:
+    """view.sheet -> what the model needs: no coordinates, wires or UUIDs (21 kB -> a few kB
+    on the heater example), unconnected pins folded into one list per symbol."""
+    h: dict[str, Any] = r["hitmap"] if isinstance(r.get("hitmap"), dict) else r
+    syms = []
+    for sym in h.get("symbols") or []:
+        pins, nc = [], []
+        for p in sym.get("pins") or []:
+            net = str(p.get("net") or "")
+            if not net or net.startswith("unconnected-"):
+                nc.append(p.get("num"))
+            else:
+                pins.append({"num": p.get("num"), "name": p.get("name"), "net": net})
+        syms.append({k: sym.get(k) for k in ("id", "value", "lib_id", "footprint") if sym.get(k)}
+                    | {"pins": pins, **({"unconnected_pins": nc} if nc else {})})
+    labels = [{"text": lb.get("text"), "net": lb.get("net")} for lb in h.get("labels") or []]
+    return {"sheet": r.get("sheet"), "symbols": syms, "labels": labels,
+            "no_connects": len(h.get("no_connects") or [])}
+
+
+def trim_board(r: dict[str, Any]) -> dict[str, Any]:
+    """view.board -> outline bbox, footprints {id, value, side, bbox} with pad nets, net list
+    (12 kB -> ~3 kB on the heater example)."""
+    h: dict[str, Any] = r["hitmap"] if isinstance(r.get("hitmap"), dict) else r
+    fps = [{k: f.get(k) for k in ("id", "value", "footprint", "side", "bbox") if f.get(k)}
+           | {"pad_nets": sorted({str(p.get("net")) for p in f.get("pads") or []
+                                  if p.get("net")})}
+           for f in h.get("footprints") or []]
+    return {"unit": (h.get("frame") or {}).get("unit", "mm"), "bbox": h.get("bbox"),
+            "outline": h.get("outline"), "layers": r.get("layers"), "footprints": fps,
+            "nets": h.get("nets"), "tracks": len(h.get("tracks") or []),
+            "vias": len(h.get("vias") or []), "zones": len(h.get("zones") or [])}
+
+
 def call_tool(c: EngineClient, name: str, a: dict[str, Any]) -> Any:
     if name == "circuits_project_open":
         return c.call("project.open", {"path": a["path"]})
@@ -126,10 +164,9 @@ def call_tool(c: EngineClient, name: str, a: dict[str, Any]) -> Any:
     if name == "circuits_sheet":
         r = c.call("view.sheet", {"svg": False, **({"sheet": a["sheet"]} if a.get("sheet")
                                                    else {})})
-        return {k: v for k, v in (r or {}).items() if k not in ("svg", "coords")}
+        return trim_sheet(r or {})
     if name == "circuits_board":
-        r = c.call("view.board", {"svg": False})
-        return {k: v for k, v in (r or {}).items() if k not in ("svg", "tracks")}
+        return trim_board(c.call("view.board", {"svg": False}) or {})
     if name == "circuits_check":
         r = c.call(f"check.{a['kind']}") or {}
         vs = r.get("violations") or []
@@ -153,47 +190,19 @@ def call_tool(c: EngineClient, name: str, a: dict[str, Any]) -> Any:
     if name == "circuits_sim_run":
         return sim_run(c, a)
     if name == "circuits_power":
-        return c.call("power.table", {"source": a["source"]})
+        return c.call("power.table", {k: a[k] for k in ("source", "supplies",
+                                                        "board_supply_net", "duty") if k in a})
     raise EngineError(f"unknown circuits tool {name}", kind="validation")
 
 
 def sim_run(c: EngineClient, a: dict[str, Any]) -> dict[str, Any]:
-    timed = [i for i in a.get("inputs") or [] if float(i.get("at_s", 0) or 0) > 0]
-    if timed:
-        # sim.input acts immediately and sim.start runs freely: there is no way to place an
-        # input at a simulated time from here. Refuse rather than fake the timing.
-        raise EngineError("timed inputs (at_s > 0) are not supported yet: circuitsd has no "
-                          "timed input; use at_s 0 and expectations, or ask the user",
-                          kind="not_supported")
-    serial: list[str] = []
-    state: dict[str, Any] = {}
-
-    def keep(method: str, params: dict[str, Any]) -> None:
-        if "serial" in method and isinstance(params.get("text"), str):
-            serial.append(params["text"])
-        elif method.startswith("sim."):
-            state[method] = params
-
-    prev = c.on_notify
-    c.on_notify = keep
-    started = c.call("sim.start", {"firmware": a["firmware"],
-                                   **({"wiring": a["wiring"]} if a.get("wiring") else {})})
-    results = []
-    try:
-        for i in a.get("inputs") or []:
-            c.call("sim.input", {"part": i["part"], "control": i["control"], "value": i["value"]})
-        for e in a.get("expect") or []:
-            r = c.call("sim.expect", {k: e[k] for k in ("serial", "led", "timeout_s") if k in e})
-            results.append({"expect": e, **(r or {})})
-        if not a.get("expect"):
-            c.call("sim.expect", {"serial": "\u0000never\u0000",
-                                  "timeout_s": float(a.get("seconds", 1))})
-    except EngineError as exc:
-        if exc.kind != "timeout" and "timeout" not in str(exc).lower():
-            raise
-    finally:
-        c.call("sim.stop")
-        c.on_notify = prev
-    text = "".join(serial)
-    return {"run": started, "serial": text[-4096:], "final_state": state,
-            "expectations": results}
+    """One sim.script call: exactly `seconds` of simulated time, inputs applied at their
+    simulated at_s, expectations judged by circuitsd."""
+    params = {"firmware": a["firmware"], "seconds": float(a["seconds"]),
+              "inputs": a.get("inputs") or [], "expect": a.get("expect") or []}
+    if a.get("wiring"):
+        params["wiring"] = a["wiring"]
+    r = c.call("sim.script", params) or {}
+    if isinstance(r.get("serial"), str):
+        r["serial"] = r["serial"][-4096:]
+    return r

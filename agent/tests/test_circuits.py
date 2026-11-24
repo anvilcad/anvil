@@ -32,12 +32,10 @@ def _fake(ws) -> None:  # type: ignore[no-untyped-def]
         elif meth == "spice.result":
             res = {"balance": {"ok": False}, "vectors": {"v(out)": {
                 "unit": "V", "values": [i / 999 for i in range(1000)]}}}
-        elif meth == "sim.start":
-            res = {"run_id": "sim-0001", "board": "uno"}
-        elif meth == "sim.expect":
-            ws.send(json.dumps({"jsonrpc": "2.0", "method": "sim.serial",
-                                "params": {"text": "temp 21.5\n"}}))
-            res = {"passed": True, "waited_s": 0.4}
+        elif meth == "sim.script":
+            res = {"t_sim": p["seconds"], "serial": "x" * 5000 + "temp 21.5\n",
+                   "expect": [{**e, "passed": True} for e in p["expect"]], "passed": True,
+                   "inputs_seen": p["inputs"]}
         ws.send(json.dumps({"jsonrpc": "2.0", "id": rid, "result": res}))
 
 
@@ -68,12 +66,10 @@ def test_tools(cc) -> None:  # type: ignore[no-untyped-def]
 def test_sim_run(cc) -> None:  # type: ignore[no-untyped-def]
     r = circuits.call_tool(cc, "circuits_sim_run", {
         "firmware": "heater", "seconds": 2,
-        "inputs": [{"at_s": 0, "part": "btn1", "control": "pressed", "value": 1}],
-        "expect": [{"serial": "temp", "timeout_s": 2}]})
-    assert r["serial"] == "temp 21.5\n" and r["expectations"][0]["passed"]
-    with pytest.raises(EngineError, match="timed inputs"):
-        circuits.call_tool(cc, "circuits_sim_run", {"firmware": "h", "seconds": 2, "inputs": [
-            {"at_s": 1.0, "part": "b", "control": "pressed", "value": 1}]})
+        "inputs": [{"at_s": 1.0, "part": "btn1", "control": "pressed", "value": 1}],
+        "expect": [{"serial": "temp"}]})
+    assert r["serial"].endswith("temp 21.5\n") and len(r["serial"]) == 4096
+    assert r["passed"] and r["inputs_seen"][0]["at_s"] == 1.0 and r["t_sim"] == 2.0
 
 
 def test_circuits_calls_proposals() -> None:
@@ -84,3 +80,21 @@ def test_circuits_calls_proposals() -> None:
            "calls": [{"method": "kicad.write", "params": {}}]}
     props, errors = normalize([ok, bad])
     assert [p["title"] for p in props] == ["Fix debounce"] and "kicad.write" in errors[0]
+
+
+def test_trim_sheet_and_board() -> None:
+    from anvil_agent.circuits import trim_board, trim_sheet
+
+    sheet = {"sheet": "s", "hitmap": {"symbols": [{"id": "R1", "value": "4.7k", "xy": [1, 2],
+              "uuid": "u", "pins": [{"num": "1", "net": "/A", "xy": [0, 0]},
+                                    {"num": "2", "net": "unconnected-(R1-Pad2)"}]}],
+              "labels": [{"text": "A", "net": "/A", "xy": [0, 0]}], "wires": [{"pts": []}]}}
+    t = trim_sheet(sheet)
+    assert t["symbols"] == [{"id": "R1", "value": "4.7k", "pins": [{"num": "1", "name": None,
+                                                                    "net": "/A"}],
+                             "unconnected_pins": ["2"]}] and "wires" not in t
+    b = trim_board({"layers": ["F.Cu"], "hitmap": {"bbox": [0, 0, 1, 1], "footprints": [
+        {"id": "R1", "value": "47", "xy": [1, 1], "pads": [{"net": "+12V"}, {"net": "GND"}]}],
+        "tracks": [1, 2], "nets": ["+12V", "GND"]}})
+    assert b["footprints"][0] == {"id": "R1", "value": "47", "pad_nets": ["+12V", "GND"]}
+    assert b["tracks"] == 2
