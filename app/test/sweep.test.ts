@@ -73,3 +73,11 @@ describe('axis names', () => {
     expect(qty({ value: 0.075, unit: 'kg', text: '0.075 kg' }).text).toBe('75 g');
   });
 });
+
+describe('axis label (a83d528)', () => {
+  it('uses the service label when there is one', () => {
+    const m = fromMotionSweep({ axes: [{ label: 'Supply voltage', kind: 'parameter', condition: 'parameter V_supply', values: [{ value: 4.8, unit: 'V' }] }], points: [], boundaries: [] });
+    expect(m.axes[0].name).toBe('Supply voltage');
+    expect(shortAxis(m.axes[0].name)).toBe('Supply voltage');
+  });
+});

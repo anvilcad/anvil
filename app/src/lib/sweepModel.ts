@@ -51,7 +51,8 @@ export function fmtQty(v: number, unit: string): string {
 
 /** Motion's sweep.result (54.3). */
 export function fromMotionSweep(r: any): SweepModel {
-  const axes: SweepAxis[] = (r?.axes ?? []).map((a: any) => ({ name: a.condition ?? a.name ?? 'axis', values: (a.values ?? []).map((v: unknown) => qty(v)) }));
+  // a83d528: axes carry a plain label ('tilt about y', 'Supply voltage'); older services only the condition string
+  const axes: SweepAxis[] = (r?.axes ?? []).map((a: any) => ({ name: a.label ?? a.condition ?? a.name ?? 'axis', values: (a.values ?? []).map((v: unknown) => qty(v)) }));
   const points: SweepPoint[] = (r?.points ?? []).map((p: any, index: number) => ({
     index,
     at: (p.values ?? []).map((v: unknown) => qty(v)),
