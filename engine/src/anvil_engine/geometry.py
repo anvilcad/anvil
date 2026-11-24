@@ -236,6 +236,25 @@ class Built:
 
 # ---------------------------------------------------------------- builder
 
+# engine.progress hook (Bogdan, 2026-11-24: never a silent wait over about 5 s). The server sets it to a
+# notifier: PROGRESS(op, phase, message, **extra); None outside a server.
+PROGRESS = None
+
+
+def _progress(op: str, phase: str, message: str, **extra):
+    if PROGRESS is not None:
+        try:
+            PROGRESS(op, phase, message, **extra)
+        except Exception:  # a progress line must never break a build
+            pass
+
+
+def mesh_solid_typical_s(n_triangles: int) -> float:
+    """Measured on archserver 2026-11-24 (whole part build, after the face-ref speedup): 1280 triangles
+    3.0 s, 5120 triangles 17.6 s, so t ~ 3.0 (n/1280)^1.25. Rough; it scales with the machine."""
+    return 3.0 * (max(n_triangles, 1) / 1280.0) ** 1.25
+
+
 BASE_DIR = None  # the open project's directory (relative mesh_solid files); set by Project before builds
 _MESH_SOLIDS: dict = {}  # (path, mtime) -> Solid: sewing thousands of triangles on every rebuild is slow
 
@@ -960,6 +979,15 @@ class PartBuilder:
         key = (path, os.path.getmtime(path))
         if key not in _MESH_SOLIDS:
             P, F = TX.read_stl(path)
+            typ = mesh_solid_typical_s(len(F))
+            if typ > 2.0:
+                import time as _time
+
+                self.__dict__["_progress_t0"] = _time.time()
+                self.__dict__["_progress_op"] = f"build {self.part['id']}"
+                _progress(f"build {self.part['id']}", "start",
+                          f"building part {self.part['id']!r} from {len(F)} triangles (typically "
+                          f"{typ:.0f} s on archserver)", typical_s=round(typ, 1), triangles=int(len(F)))
             try:
                 _MESH_SOLIDS[key] = TX.solid_from_triangles(P, F)
             except Exception as e:
@@ -1119,6 +1147,11 @@ def build_part(part: dict, params: dict, other: dict[str, Any], upto: str | None
             break
     faces = _faces(b.body)
     refs = attribute(faces, b.candidates) if faces else []
+    if b.__dict__.get("_progress_t0") is not None:
+        import time as _time
+
+        _progress(b.__dict__["_progress_op"], "done", f"built part {part['id']!r}",
+                  elapsed_s=round(_time.time() - b.__dict__["_progress_t0"], 1))
     return Built(part["id"], b.body, faces, refs, errors=errors, sketches=b.sketches, feature_ids=b.feature_ids,
                  profiles=b.profiles(), open_wires=[e for w in b.open_wires.values() for e in w], hole_positions=getattr(b, "hole_pos", {}))
 

@@ -31,6 +31,9 @@ class RpcError(Exception):
 class Engine:
     def __init__(self, project: Project):
         self.p = project
+        # long geometry waits (mesh-solid builds) announce themselves: engine.progress (section 53)
+        G.PROGRESS = lambda op, phase, message, **extra: self.notify(
+            "engine.progress", {"op": op, "phase": phase, "message": message, **extra})
         self.clients: set = set()
         self.loop: asyncio.AbstractEventLoop | None = None
         self.ui_state: dict = {"selection": [], "camera": None}

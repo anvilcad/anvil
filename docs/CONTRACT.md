@@ -2016,6 +2016,22 @@ What changed between the CR and the running service (anvil-motion 99e11ca and la
   `system` (a compiled `evaluate`/`rhs`, with per-call cost measured for motion's 1 ms loop) move into
   anvil-lang.
 
+## 53. Long waits announce themselves: engine.progress (r71)
+
+Bogdan, 2026-11-24 (verified): no wait of more than about 5 s may be silent. Solves already stream
+`study.progress`. Other engine operations that can run long send:
+
+`engine.progress {op, phase: "start" | "done", message, typical_s?, elapsed_s?, ...}`
+
+- `start` carries `typical_s`, a measured typical duration. A client shows elapsed time against it and
+  never a frozen screen. `done` carries the real `elapsed_s`.
+- First user: building a part from a mesh solid (topology.make_part, opening a project with such a part)
+  when its expected time is over 2 s. The expectation comes from measurements on archserver
+  (2026-11-24): 3.0 s at 1280 triangles, 17.6 s at 5120, t ~ 3.0 (n/1280)^1.25. Extra field:
+  `triangles`.
+- The same day, face-ref matching became about 10x faster (32.4 s -> 3.0 s at 1280 triangles), so most
+  mesh-solid parts no longer reach the threshold.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -2095,3 +2111,4 @@ What changed between the CR and the running service (anvil-motion 99e11ca and la
 - v0 r69 (2026-11-24): section 52, the study language split into anvil-lang (step 1); abs/sign/clamp; pinned commit named.
 - v0 r70 (2026-11-24): section 51.2a, the engine side of CR-motion-1 as built (assembly.get reply shape, op details, revisions never reused, faces fields, mass properties, cited surface records); section 52 pin moves to 3197c2d over SSH.
 - v0 r68b (2026-11-24): section 51.10, motion as built: coupling modes (one-way chunked; two-way with couple.exchange, default 5 ms), time_convergence and exchange_convergence with remedies, sustained vs impact penetration, progress on frames, run.start couple/time overrides.
+- v0 r71 (2026-11-24): section 53, engine.progress for long non-solve waits (mesh-solid builds), with measured typical durations.

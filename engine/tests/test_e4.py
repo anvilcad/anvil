@@ -1809,3 +1809,48 @@ def test_surface_record_resolves_in_the_materials_db(tmp_path):
     assert "message" in call("assembly.surface_set", instance="bar", faces=["h1.wall"], record="surfaces:unobtainium#mu")
     mu = p.db.prop("steel-on-steel-greased", "mu_static")
     assert mu["value"] == 0.16 and "engineeringtoolbox" in mu["source"]
+
+
+def test_long_mesh_solid_build_announces_progress(tmp_path):
+    """Bogdan (2026-11-24): never a silent wait over about 5 s. A mesh-solid part expected to take over
+    2 s sends engine.progress start (with the measured typical duration) and done (with the elapsed time)."""
+    import numpy as np
+    from anvil_engine import geometry as G
+    from anvil_engine import topo_extract as TX
+    from anvil_engine.server import Engine
+    from helpers import box_project
+    # an icosphere with 1280 triangles: typically 3 s
+    t = (1 + 5 ** 0.5) / 2
+    V = [np.array(v, float) / np.linalg.norm(v) for v in [(-1, t, 0), (1, t, 0), (-1, -t, 0), (1, -t, 0),
+         (0, -1, t), (0, 1, t), (0, -1, -t), (0, 1, -t), (t, 0, -1), (t, 0, 1), (-t, 0, -1), (-t, 0, 1)]]
+    F = [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2),
+         (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11),
+         (6, 2, 10), (8, 6, 7), (9, 8, 1)]
+    for _ in range(3):
+        cache, F2 = {}, []
+
+        def mid(a, b):
+            key = tuple(sorted((a, b)))
+            if key not in cache:
+                m = (V[a] + V[b]) / 2
+                V.append(m / np.linalg.norm(m))
+                cache[key] = len(V) - 1
+            return cache[key]
+        for a, b, c in F:
+            ab, bc, ca = mid(a, b), mid(b, c), mid(c, a)
+            F2 += [(a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca)]
+        F = F2
+    f = tmp_path / "ball.stl"
+    TX.write_stl(str(f), np.array(V) * 0.01, np.array(F))
+    p = box_project(tmp_path)
+    eng = Engine(p)
+    sent = []
+    eng.notify = lambda m, prm: sent.append((m, prm))
+    G._MESH_SOLIDS.clear()
+    p.doc["parts"].append({"id": "ball", "material": "steel-304",
+                           "features": [{"op": "mesh_solid", "id": "m1", "file": str(f)}]})
+    p._invalidate()
+    assert p.built("ball").shape is not None
+    prog = [prm for m, prm in sent if m == "engine.progress"]
+    assert [x["phase"] for x in prog] == ["start", "done"], prog
+    assert prog[0]["typical_s"] > 2 and prog[0]["triangles"] == 1280 and prog[1]["elapsed_s"] >= 0
