@@ -2023,7 +2023,7 @@ What changed between the CR and the running service (anvil-motion 99e11ca and la
   the package `anvil-lang` (repo BogdanStamenovic/anvil-lang, private): modules `anvil_lang.units`,
   `.expr`, `.chem`, `.mechanisms`, `.materials`. The engine and anvil-motion both depend on it.
 - **Pinned revision.** The engine pins one exact commit in `engine/pyproject.toml` and `engine/uv.lock`:
-  currently **3197c2d401d7c82dc8733a9b6f95941fb16a3073** (over SSH: `ssh://git@github.com/BogdanStamenovic/anvil-lang.git`). anvil-motion pins the same commit. A grammar
+  currently **1d8fd1f1c774ef0ca2cfe161cd79aa9e8c58897c** (over SSH: `ssh://git@github.com/BogdanStamenovic/anvil-lang.git`). anvil-motion pins the same commit. A grammar
   change is a change to anvil-lang plus a CR here naming the new commit.
 - **Runtime truth.** `engine.hello` reports `lang_rev`: the commit of the `anvil_lang` actually imported,
   or `path:<dir>` when it comes from a source tree (an eval snapshot). A harness asserts it.
@@ -2044,9 +2044,16 @@ What changed between the CR and the running service (anvil-motion 99e11ca and la
   added test checks the aliases and lang_rev). Of the 356 recorded result values, 349 were bit-identical.
   The other 7 are the measured run-to-run noise class: eigensolver starts (7.4e-10 relative), a
   near-zero rigid-mode eigenvalue, a process id, and iterative tolerances.
-- **Next (step 2, not done).** `symbols` (symbol resolution with a provider hook for domain symbols) and
-  `system` (a compiled `evaluate`/`rhs`, with per-call cost measured for motion's 1 ms loop) move into
-  anvil-lang.
+- **Step 2a (done):** `anvil_lang.system` compiles a study's scalar equations into one per-step function. It
+  was generalised from anvil-motion's working compiler, and motion runs on it since 824bc92. Measured per
+  call (archserver, 2026-11-24): 0.17 us for the servo law, 0.36 us for a 20-equation chain.
+- **Step 2b (done for values):** `anvil_lang.symbols` resolves parameters, constants (values, vectors,
+  ranges, `materials:`/`species:` lookups), the predefined unit vectors and project parameters, and the
+  engine uses it.
+  - Oracle: the full engine suite before (129 passed) and after (129 passed). 349/356 recorded values
+    are bit-identical; the other 7 are the pre-declared noise fields.
+  - Still in the engine: definitions, the per-part material overlay, chemistry symbols, fields, geometry
+    and fluxes.
 
 ## 53. Long waits announce themselves: engine.progress (r71)
 
@@ -2408,3 +2415,4 @@ The bar is 100 ms.
 - v0 r72a (2026-11-24): section 51.10, motion.mode/run.play (compute ahead, play back at any speed), declared free parts, requirement value and unit, metrics.
 - v0 r73 (2026-11-24): preamble, CR-ba-8: the agents' copy of the contract leaves out the change log and sections marked `<!-- audience: not-agent -->` (default include; listed by heading); sections 47 and 52 marked (11 and 20 stay in: the guard test found they name methods the agents call, e.g. the study_patch apply steps in 11).
 - v0 r74 (2026-11-24): section 55, live control during Play (CR-motion-3): study controls and board inputs (batched, serial), run.step, firmware outputs, line trace and watched globals, input timelines replayed by simulated time, the slow live mode.
+- v0 r72 (2026-11-24): section 52, anvil-lang steps 2a (system) and 2b (symbols for values) done; pin 1d8fd1f.

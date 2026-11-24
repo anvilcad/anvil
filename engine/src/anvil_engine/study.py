@@ -93,28 +93,9 @@ GAP_WARN = 0.05
 
 # ------------------------------------------------------------------ values
 
-def _vector_value(v) -> tuple[np.ndarray, str] | None:
-    """'[0, 0, 1] m/s' or {'value':[...], 'unit':..} -> (SI array, si unit)."""
-    if isinstance(v, dict) and isinstance(v.get("value"), (list, tuple)):
-        u = v.get("unit", "")
-        arr = np.array([Q_(float(c), u).to_base_units().magnitude for c in v["value"]])
-        return arr, str(si_unit(u)) if u else ""
-    if isinstance(v, str) and v.strip().startswith("["):
-        j = v.index("]")
-        comps = [float(c) for c in v[1:j].split(",")]
-        u = v[j + 1:].strip()
-        arr = np.array([Q_(c, u).to_base_units().magnitude for c in comps])
-        return arr, str(si_unit(u)) if u else ""
-    return None
-
-
-def _si_value(v, pparams) -> tuple[Any, str]:
-    vec = _vector_value(v)
-    if vec is not None:
-        return vec
-    q = quantity(v, pparams)
-    b = q.to_base_units()
-    return float(b.magnitude), str(b.units)
+# Moved to anvil_lang.symbols (contract section 52, step 2b); the old names stay for the call sites.
+from anvil_lang.symbols import Issues, si_value as _si_value, unit_for as _unit_for, vector_value as _vector_value  # noqa: E402,F401
+from anvil_lang import symbols as _LS  # noqa: E402
 
 
 # ------------------------------------------------------------------ data
@@ -131,26 +112,6 @@ class Eq:
     doc: dict = field(default_factory=dict)
     parts: list = field(default_factory=list)
     symtabs: dict = field(default_factory=dict)  # part -> symbol table (materials differ per part)
-
-
-@dataclass
-class Issues:
-    errors: list = field(default_factory=list)
-    warnings: list = field(default_factory=list)
-
-    def err(self, where, message, kind="validation", hint=None):
-        d = {"where": where, "kind": kind, "message": message}
-        if hint:
-            d["hint"] = hint
-        self.errors.append(d)
-
-    def warn(self, where, message):
-        if any(w["message"] == message for w in self.warnings):
-            return  # the same material row warns once, not once per equation
-        self.warnings.append({"where": where, "message": message})
-
-    def add(self, e: StudyError, where):
-        self.err(e.where or where, str(e), e.kind)
 
 
 def probe(info: dict, points: np.ndarray, step: int = -1) -> np.ndarray:
@@ -308,77 +269,23 @@ class StudyRun:
                 q = {"name": n, "kind": "field", "unit": unit, "region": e.get("region"), "derived": key}
                 self.base[n] = Sym(n, "field", unit, (), region=e.get("region"))
                 self.quantities[n] = q
-        for n, v in list((st.get("parameters") or {}).items()) + [(c.get("name"), None) for c in st.get("constants", [])]:
-            if n == "j":
-                I.err(f"parameters.{n}", "'j' is reserved: it is the imaginary unit of complex fields")
-        for n, v in (st.get("parameters") or {}).items():
-            if n in self.base or n == "j":
-                continue  # quantities first
-            try:
-                val, u = _si_value(v, pp)
-            except Exception as e:
-                I.err(f"parameters.{n}", f"cannot read {v!r}: {e}")
-                continue
-            self.base[n] = Sym(n, "parameter", u, np.shape(val), val)
-            if isinstance(v, dict) and "range" in v:
-                self._check_range(f"parameters.{n}", v["range"], val, u, pp)
-        for c in st.get("constants", []):
-            n = c.get("name")
-            where = f"constants.{n}"
-            if not n or n in self.base or n == "j":
-                continue
-            src = c.get("source")
-            try:
-                if "value" in c:
-                    val, u = _si_value(c["value"], pp)
-                elif src and (src.startswith("materials:") or src.startswith("species:")):
-                    val, u = self._lookup_source(src)
-                else:
-                    I.err(where, "constant needs a value or a materials:<id>#<prop> source")
-                    continue
-            except StudyError as e:
-                I.add(e, where)
-                continue
-            except Exception as e:
-                I.err(where, f"cannot read {c.get('value')!r}: {e}")
-                continue
-            if not src:
-                I.warn(where, f"constant {n!r} has no source; every physical value should carry one")
-            if "range" in c:
-                self._check_range(where, c["range"], val, u, pp)
-            self.base[n] = Sym(n, "constant", u, np.shape(val), val, source=src)
-        self._mixtures(pp)
-        for k, n in enumerate(("e_x", "e_y", "e_z")):  # r31: predefined unit vectors (a study may redefine them)
-            if n not in self.base and n not in pp:
-                v = np.zeros(3)
-                v[k] = 1.0
-                self.base[n] = Sym(n, "parameter", "", (3,), v, source="predefined unit vector")
-        for n, q in pp.items():
-            if n not in self.base and n not in RESERVED:
-                b = q.to_base_units()
-                self.base[n] = Sym(n, "parameter", str(b.units), (), float(b.magnitude), source="project parameter")
+        # parameters, constants, unit vectors and project parameters: anvil_lang.symbols (step 2b), in the
+        # same order; the mixtures run where they always did, between constants and the unit vectors
+        taken = set(self.base)
+
+        def mixtures_here(declared):
+            self.base.update(declared)
+            self._mixtures(pp)
+            taken.update(self.base)
+            declared.clear()
+
+        rest = _LS.declare_values(st, pp, I, taken, db=self.project.db,
+                                  warned=self.__dict__.setdefault("_warned_rows", set()), between=mixtures_here)
+        self.base.update(rest)
 
     def _check_range(self, where, rng, val, unit, pp):
         """Section 21: a declared estimate range; checked, never used by the solve."""
-        if not (isinstance(rng, list) and len(rng) == 2):
-            self.issues.err(where, "range must be [low, high]")
-            return
-        try:
-            lo, hi = (quantity(b_, pp) for b_ in rng)
-        except Exception as err:
-            self.issues.err(where, f"range bound does not parse: {err}")
-            return
-        want = dim(unit) if unit else DIMENSIONLESS
-        for b_ in (lo, hi):
-            if b_.dimensionality != want:
-                self.issues.err(where, f"range bound {b_} has dimension [{fmt_dim(b_.dimensionality)}], "
-                                       f"the value has [{fmt_dim(want)}]")
-                return
-        a, b2 = float(lo.to_base_units().magnitude), float(hi.to_base_units().magnitude)
-        if a > b2:
-            self.issues.err(where, "range low is above high")
-        elif np.ndim(val) == 0 and not (a <= float(val) <= b2):
-            self.issues.warn(where, f"value lies outside its declared range {rng}")
+        _LS.check_range(self.issues, where, rng, val, unit, pp)
 
     def _mixtures(self, pp):
         """Build mixture states from parameters; register reactor outputs."""
@@ -543,30 +450,8 @@ class StudyRun:
         return st
 
     def _lookup_source(self, src: str):
-        ref = src
-        if ref.startswith("materials:"):
-            ref = ref[len("materials:"):]
-        if "#" not in ref:
-            raise StudyError(f"source {src!r} must be <material>#<property>")
-        mid, prop = ref.split("#", 1)
-        row_id = None
-        if "@" in prop:
-            prop, rid = prop.split("@", 1)
-            try:
-                row_id = int(rid)
-            except ValueError as e:
-                raise StudyError(f"row id in {src!r} must be an integer") from e
-        try:
-            rec = self.project.db.prop(mid, prop, row_id, self.study.get("conditions"))
-        except LookupError as e:
-            raise StudyError(str(e)) from e
-        if rec is None:
-            raise StudyError(f"materials database has no {prop!r} for {mid!r}"
-                             + (f" with row id {row_id}" if row_id is not None else ""))
-        if row_id is None:
-            self._warn_rows(mid, prop, rec, f"constants ({src})")
-        q = Q_(rec["value"], rec["unit"] or "").to_base_units()
-        return float(q.magnitude), str(q.units)
+        return _LS.lookup_source(self.project.db, src, self.study.get("conditions"), self.issues,
+                                 self.__dict__.setdefault("_warned_rows", set()))
 
     def _geo_value(self, fn: str, region: str) -> float:
         from build123d import Compound
@@ -621,19 +506,8 @@ class StudyRun:
 
     def _warn_rows(self, mid: str, prop: str, rec: dict, where: str):
         """Section 17: a property with several rows resolves to one; say which."""
-        rows = self.project.db.prop_rows(mid, prop)
-        if len(rows) <= 1:
-            return
-        key = (mid, prop)
-        if key in getattr(self, "_warned_rows", set()):
-            return
-        self._warned_rows = getattr(self, "_warned_rows", set()) | {key}
-        others = [f"@{r['row_id']}: {r['value']} {r['unit']} {r['conditions'] or ''}".strip()
-                  for r in rows if r["row_id"] != rec.get("row_id")]
-        self.issues.warn(where, f"{mid}#{prop} has {len(rows)} rows; used row {rec.get('row_id')} "
-                                f"({rec['value']} {rec['unit']}, {rec['conditions'] or 'no conditions'}, "
-                                f"{rec['added_by']}). Others: {'; '.join(others)}. Pin one with a constant "
-                                f"sourced materials:{mid}#{prop}@<row_id>.")
+        _LS.warn_rows(self.project.db, self.issues, self.__dict__.setdefault("_warned_rows", set()), mid, prop,
+                      rec, where)
 
     def _material_overlay(self, names: set[str], part: str | None, where: str) -> dict:
         st = dict(self.base)
@@ -3779,12 +3653,7 @@ def _field_at(S, t: float):
     return (1 - a) * S.U[j - 1] + a * S.U[j]
 
 
-def _unit_for(d) -> str:
-    """An SI unit string for a dimensionality (for checking only)."""
-    base = {"[length]": "m", "[mass]": "kg", "[time]": "s", "[temperature]": "K", "[current]": "A",
-            "[substance]": "mol", "[luminosity]": "cd"}
-    parts = [f"{base[k]}**{v:g}" for k, v in dict(d).items() if k in base]
-    return "*".join(parts) if parts else ""
+_unit_for = _unit_for  # from anvil_lang.symbols (kept: requirements imports it from here)
 
 
 def consistent_flux(info: dict, facets: np.ndarray) -> np.ndarray:
