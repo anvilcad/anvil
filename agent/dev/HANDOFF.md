@@ -46,7 +46,9 @@
      then merge.
 2. Engine finding with anvil-f8: in the beginner-bracket plasticity case,
    mesh_convergence hit a MemoryError allocating 14 to 42 MiB (cap 3 GiB,
-   budget 2048M).
+   budget 2048M). Since 6f2503e the engine reports a MemoryError inside a solve
+   as kind "budget", which the ask prompt already handles (use the mesh_size it
+   names). Check in the v9 run that the bracket case now shows "budget".
 3. circuits: sim.script, power.table and the link.* calls are live (circuitsd
    user unit). Not done yet: an eval case with a circuit question. It needs
    circuitsd in the eval or a fake, so decide which first.
