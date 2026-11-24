@@ -23,6 +23,35 @@ from .post import integrate
 from .expr import LEN
 from .units import DIMENSIONLESS, Q_, UnitError, dim, fmt_dim, from_si, quantity, si, si_unit, ureg
 
+# Bumped whenever what a check reports changes meaning: results stamped with an older value were checked
+# by rules since corrected (2: not_run instead of silent skips and of a vacuous balance PASS, 2026-11-24).
+CHECKS_VERSION = 2
+
+
+def engine_rev() -> str:
+    """The engine's git revision (short), or the package version when not run from a checkout."""
+    global _ENGINE_REV
+    if _ENGINE_REV is None:
+        import subprocess
+        from pathlib import Path
+
+        try:
+            _ENGINE_REV = subprocess.run(["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "--short",
+                                          "HEAD"], capture_output=True, text=True, timeout=5).stdout.strip()
+        except Exception:
+            _ENGINE_REV = ""
+        if not _ENGINE_REV:
+            try:
+                from importlib.metadata import version
+
+                _ENGINE_REV = "v" + version("anvil-engine")
+            except Exception:
+                _ENGINE_REV = "unknown"
+    return _ENGINE_REV
+
+
+_ENGINE_REV = None
+
 BALANCE_CHECKS = {"energy_balance", "mass_balance", "force_balance", "balance", "conservation"}
 KNOWN_CHECKS = {"units", "mesh_convergence", "time_convergence"} | BALANCE_CHECKS
 CONV_FAIL, CONV_WARN = 0.05, 0.01
@@ -1706,6 +1735,8 @@ class StudyRun:
         res = self._results(base, checks, status)
         res["warnings"] = v["warnings"]
         res["solve_seconds"] = round(_time.time() - t0, 3)
+        res["checks_version"] = CHECKS_VERSION
+        res["engine_rev"] = engine_rev()
         sampler.stop()
         per = [{"equation": i["eq"].id, "elements": int(i["nelem"]), **i["sol"].asm.slog.as_dict(),
                 **({"gauge_eps": i["sol"].asm.gauge_eps} if getattr(i["sol"].asm, "gauge_eps", None) else {})}

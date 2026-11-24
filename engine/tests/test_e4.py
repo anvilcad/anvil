@@ -1516,3 +1516,54 @@ def test_automatic_checks_never_skip_silently(tmp_path):
     r, res = run(p, s)
     fb = [c for c in res["checks"] if c["name"] == "field_bounds"]
     assert fb and fb[0]["status"] == "not_run" and "volume source" in fb[0]["detail"]
+
+
+def test_pattern_and_mirror_copy_feature_tools():
+    """Contract section 48: linear and circular patterns and a mirror re-apply the seed's tool; the
+    volume removed is exact; copies carry refs <fid>.<k>.<seed>.<role>; editing the seed edits every
+    copy; a cut copy entirely outside the body is an error."""
+    from anvil_engine import geometry as G
+    box = [{"op": "sketch", "id": "s1", "shapes": [{"type": "rect", "w": "40 mm", "h": "20 mm"}]},
+           {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "5 mm"},
+           {"op": "hole", "id": "h1", "on": "e1.top", "d": "d_h", "through": True, "c": ["-15 mm", "5 mm"]}]
+    hole = math.pi * 1.5e-3 ** 2 * 5e-3
+    solid = 40e-3 * 20e-3 * 5e-3
+
+    def build(extra, d="3 mm"):
+        return G.build_part({"id": "p", "features": box + extra}, {"d_h": d}, {}, strict=extra[-1]["id"])
+    b = build([{"op": "pattern", "id": "p1", "of": ["h1"], "kind": "linear", "count": 4, "spacing": "10 mm",
+                "direction": [1, 0, 0]}])
+    assert abs(b.shape.volume - (solid - 4 * hole)) < 1e-12
+    assert any(r.startswith("p1.3.h1") for r in b.refs), b.refs
+    b = build([{"op": "pattern", "id": "p1", "of": ["h1"], "kind": "linear", "count": 4, "spacing": "10 mm",
+                "direction": [1, 0, 0]}], d="2 mm")           # the seed's diameter drives every copy
+    assert abs(b.shape.volume - (solid - 4 * math.pi * 1e-3 ** 2 * 5e-3)) < 1e-12
+    b = build([{"op": "mirror", "id": "m1", "of": ["h1"], "plane": "XZ"}])
+    assert abs(b.shape.volume - (solid - 2 * hole)) < 1e-12 and any(r.startswith("m1.1.h1") for r in b.refs)
+    b = build([{"op": "pattern", "id": "c1", "of": ["h1"], "kind": "circular", "count": 2, "angle": "360 deg",
+                "axis": {"origin": [0, 0, 0], "direction": [0, 0, 1]}}])
+    assert abs(b.shape.volume - (solid - 2 * hole)) < 1e-12
+    with pytest.raises(Exception) as ei:
+        build([{"op": "pattern", "id": "p1", "of": ["h1"], "kind": "linear", "count": 3, "spacing": "40 mm",
+                "direction": [1, 0, 0]}])
+    assert "cuts nothing" in str(ei.value)
+
+
+def test_results_and_hello_carry_checks_version(tmp_path):
+    """Results checked by older rules must be recognisable: every result and engine.hello carry
+    checks_version (an integer) and engine_rev."""
+    import asyncio
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    from anvil_engine.study import CHECKS_VERSION
+    p = box_project(tmp_path)
+    s = {"id": "s", "parameters": {"a": "2 m"}, "quantities": [{"name": "b", "kind": "scalar", "unit": "m"}],
+         "equations": [{"id": "e", "kind": "algebraic", "expr": "b = 2*a"}]}
+    r, res = run(p, s)
+    assert res["checks_version"] == CHECKS_VERSION >= 2 and res["engine_rev"]
+
+    class WS:
+        anvil_client = None
+    h = asyncio.run(dispatch(Engine(p), {"jsonrpc": "2.0", "id": 1, "method": "engine.hello",
+                                         "params": {"client": "ui"}}, WS()))["result"]
+    assert h["checks_version"] == CHECKS_VERSION and h["engine_rev"]

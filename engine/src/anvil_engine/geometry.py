@@ -257,6 +257,7 @@ class PartBuilder:
         # the sketch plane's normal: extrusion follows it, not the profile's winding (a clockwise polygon
         # used to extrude along -Z: a circuits board landed below z = 0 and its parts floated above it)
         self.sketch_normals: dict[str, Any] = {}
+        self.tools: dict[str, list] = {}  # feature id -> [(tool solid, mode)]: pattern/mirror re-apply these
         self.consumed: set[tuple[str, int]] = set()
 
     def profiles(self) -> list[tuple[str, Face]]:
@@ -328,7 +329,7 @@ class PartBuilder:
         new = []
         for f in _faces(self.body):
             s = face_sample_point(f)
-            if any(c.feature == fid and _on(c, f, s) for c in self.candidates):
+            if any((c.feature == fid or c.feature.startswith(fid + ".")) and _on(c, f, s) for c in self.candidates):
                 continue
             if any(_on_face(p, f, s, _bbox(p)) for p in prev):
                 continue
@@ -437,6 +438,7 @@ class PartBuilder:
         self.sketch_edges[fid] = [e for f in faces for e in f.edges()]
 
     def _combine(self, tool, mode, fid):
+        self.tools.setdefault(fid, []).append((tool, mode))
         if mode == "new" or self.body is None:
             if mode == "cut":
                 raise GeometryError(f"{fid}: nothing to cut from")
@@ -782,6 +784,71 @@ class PartBuilder:
             raise GeometryError(f"{fid}: the two edges in at.from are parallel; pick two that meet")
         t = ((x2 - x1) * v2 - (y2 - y1) * u2) / den
         return x1 + t * u1, y1 + t * v1
+
+    def _copy_features(self, feat, fid, xforms):
+        """Section 48: re-apply the tools of the listed features through each transform (copy k = 1..),
+        in each feature's own mode; the seeds' face candidates are copied as <fid>.<k>.<seed>[.<role>]."""
+        from build123d import Vertex
+
+        of = feat.get("of")
+        if not isinstance(of, list) or not of:
+            raise GeometryError(f"{fid}: 'of' lists the feature ids to copy")
+        for sid in of:
+            if sid not in self.tools:
+                raise GeometryError(f"{fid}: feature {sid!r} is not an earlier feature that made a solid")
+        for k, xf in enumerate(xforms, start=1):
+            for sid in of:
+                for tool, mode in self.tools[sid]:
+                    moved = xf(tool)
+                    v0 = self.body.volume if (mode == "cut" and self.body is not None) else None
+                    self._combine(moved, mode, fid)
+                    if v0 is not None and v0 - self.body.volume <= 1e-12 * max(v0, 1e-30):
+                        raise GeometryError(f"{fid}: copy {k} of {sid!r} cuts nothing (it lies outside the body)")
+                for c in [c for c in self.candidates if c.feature == sid]:
+                    if c.sample is None:
+                        smp = None
+                    else:
+                        v_ = Vector(c.sample) if not isinstance(c.sample, Vector) else c.sample
+                        smp = xf(Vertex(v_.X, v_.Y, v_.Z)).center()
+                    self.candidates.append(Candidate(f"{fid}.{k}.{sid}", c.role, xf(c.face), smp))
+
+    def op_pattern(self, feat, fid):
+        from build123d import Axis
+
+        kind = feat.get("kind", "linear")
+        n = feat.get("count")
+        if not isinstance(n, int) or n < 2:
+            raise GeometryError(f"{fid}: count is an integer of at least 2 (the seed is copy 0)")
+        if kind == "linear":
+            dv = Vector(*[float(x) for x in feat.get("direction", [1, 0, 0])])
+            if dv.length == 0:
+                raise GeometryError(f"{fid}: direction is a non-zero vector")
+            dv = dv.normalized() * _len(feat["spacing"], self.params)
+            xforms = [(lambda sh, k=k: sh.translate(dv * k)) for k in range(1, n)]
+        elif kind == "circular":
+            ax = feat.get("axis") or {}
+            org = [_len(x, self.params) if isinstance(x, str) else float(x) for x in ax.get("origin", [0, 0, 0])]
+            dr = [float(x) for x in ax.get("direction", [0, 0, 1])]
+            axis = Axis(tuple(org), tuple(dr))
+            total = _angle(feat.get("angle", "360 deg"), self.params, 360.0)  # degrees
+            full = abs(abs(total) - 360.0) < 1e-9
+            step = total / (n if full else n - 1)
+            xforms = [(lambda sh, k=k: sh.rotate(axis, step * k)) for k in range(1, n)]
+        else:
+            raise GeometryError(f"{fid}: kind is linear or circular")
+        self._copy_features(feat, fid, xforms)
+
+    def op_mirror(self, feat, fid):
+        pl_ = feat.get("plane")
+        if pl_ in ("XY", "YZ", "XZ"):
+            plane = {"XY": Plane.XY, "YZ": Plane.YZ, "XZ": Plane.XZ}[pl_]
+        else:
+            faces = self.resolve_faces(str(pl_))
+            fr = face_frame(faces[0]) if len(faces) == 1 else None
+            if fr is None:
+                raise GeometryError(f"{fid}: plane is XY, YZ, XZ or one planar face ref")
+            plane = Plane(origin=tuple(fr["origin"]), x_dir=tuple(fr["x_dir"]), z_dir=tuple(fr["normal"]))
+        self._copy_features(feat, fid, [lambda sh: sh.mirror(plane)])
 
     def _edges_for(self, sel, fid):
         if sel in (None, "all"):
