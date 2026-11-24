@@ -1,7 +1,7 @@
 import { useEffect, useState, Suspense } from 'react';
 import { lazyPart } from '../lib/lazyPart';
 import { useStore } from '../state/store';
-import { useMotion, connectMotion, motionUrl, addInstance, deleteInstance, setGrounded, setSurface, startRun, pauseRun, resumeRun, stopRun, seekRun, clearLive, loadAssembly, applyRemedy } from '../state/motion';
+import { useMotion, connectMotion, motionUrl, addInstance, deleteInstance, setGrounded, setSurface, startRun, pauseRun, resumeRun, stopRun, seekRun, clearLive, loadAssembly, applyRemedy, playRun } from '../state/motion';
 import { fmtNum, fmtUnit } from '../lib/format';
 import { Icon } from './Icon';
 const Plot = lazyPart(() => import('./Plot').then((m) => ({ default: m.Plot })), 'Plot');
@@ -51,12 +51,21 @@ export function AssemblySheet() {
           return (
             <div key={s.id} className="asm-seat">
               <p><b>{s.b}</b> sits on <b>{s.a}</b>: {s.freedoms.map((f) => (f.kind === 'rot' ? 'turns' : 'slides')).join(' and ') || 'held'}{s.fit === 'press' ? ', pressed in (no play)' : s.clearance !== undefined ? `, ${fmtNum(s.clearance * 1000, 2)} mm play` : ''}.</p>
+              {surfaces.length > 3 ? (
+                // cited surface records make the list long (anvil-lang 3197c2d): a menu, not a row of buttons
+                <select className="asm-surface" value={cond} aria-label={`Surfaces of ${s.b} on ${s.a}`}
+                  title={(() => { const c = surfaces.find((x) => x.id === cond); return c ? `${c.mu_kinetic != null ? `friction ${c.mu_kinetic}. ` : ''}${c.source}` : ''; })()}
+                  onChange={(e) => void setSurface(s.b, faces.length ? faces : ['*'], e.target.value)}>
+                  {surfaces.map((c) => <option key={c.id} value={c.id}>{c.label}{c.verified === false ? ' *' : ''}{c.mu_kinetic != null ? ` (friction ${c.mu_kinetic})` : ''}</option>)}
+                </select>
+              ) : (
               <span className="seg seg-sm" role="group" aria-label={`Surfaces of ${s.b} on ${s.a}`}>
                 {(surfaces.length ? surfaces : [{ id: 'dry', label: 'Dry', source: '' }]).map((c) => (
                   <button key={c.id} className={cond === c.id ? 'is-on' : ''} title={`${c.label}${c.mu_kinetic != null ? `: friction ${c.mu_kinetic}` : ''}. ${c.verified === false ? 'Not a verified value yet. ' : ''}${c.source}`}
                     onClick={() => void setSurface(s.b, faces.length ? faces : ['*'], c.id)}>{c.label}{c.verified === false ? '*' : ''}</button>
                 ))}
               </span>
+              )}
               {surfaces.some((c) => c.verified === false) && <p className="muted asm-unverified">* a placeholder value, not yet a cited record</p>}
             </div>
           );
@@ -80,11 +89,14 @@ function RunSection() {
     void (async () => {
       const { rpc } = await import('../state/store');
       const out: string[] = [];
-      for (const s of list) { const k = (s as any).kind ?? (await rpc<any>('study.get', { id: s.id }).catch(() => null))?.kind; if (k === 'motion') out.push(s.id); }
+      for (const s of list) { // study.get answers {study: {...}} (the engine's wrapped getter form); accept bare too
+        const g = (s as any).kind ? null : await rpc<any>('study.get', { id: s.id }).catch(() => null);
+        const k = (s as any).kind ?? (g?.study ?? g)?.kind; if (k === 'motion') out.push(s.id); }
       setStudies(out);
     })();
   }, [list]);
   const playing = run?.state === 'running';
+  const speed = useMotion((s) => s.speed);
   return (
     <section className="sheet-section sheet-grow">
       <h2>Play</h2>
@@ -101,8 +113,19 @@ function RunSection() {
           {run && run.state === 'done' && <button className="ghost-btn" onClick={() => { clearLive(); useMotion.setState({ run: null }); }}>Back to rest</button>}
         </div>
       )}
+      {run?.state === 'done' && (
+        <div className="run-controls asm-replay">
+          <button className="ghost-btn" disabled={!!run.playing} onClick={() => void playRun()}>{run.playing ? 'Playing…' : 'Replay'}</button>
+          <select value={speed} onChange={(e) => useMotion.setState({ speed: Number(e.target.value) })} aria-label="Playback speed" title="How fast the recorded run plays back">
+            {[[0, 'slow enough to see'], [1, 'true speed'], [0.5, 'half speed'], [0.1, '10x slower'], [0.01, '100x slower']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </div>
+      )}
       {run && (
         <>
+          {run.state === 'running' && run.computing && (
+            <p className="muted asm-computing">Too slow to compute live, so it is computed first, at {run.computing.rate < 0.1 ? run.computing.rate.toFixed(2) : run.computing.rate.toFixed(1)}x real time{run.eta_s != null ? `, about ${Math.round(run.eta_s)} s left` : run.computing.eta_s != null ? `, about ${Math.round(run.computing.eta_s)} s left` : ''}. It plays back {speed === 0 ? 'slowed down to watch' : speed === 1 ? 'at true speed' : `at ${speed}x`} when ready.</p>
+          )}
           {run.state === 'running' && run.progress !== undefined && (
             <div className="progress asm-progress" role="progressbar" aria-valuenow={Math.round(run.progress * 100)} title={run.eta_s != null ? `about ${Math.round(run.eta_s)} s left` : undefined}><span style={{ width: `${run.progress * 100}%` }} /></div>
           )}

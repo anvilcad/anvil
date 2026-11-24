@@ -26,9 +26,14 @@ interface MotionState {
   live: Record<string, Pose>;
   /** a placement being previewed: where the moved instance would sit */
   ghost: { instance: string; pose: Pose; seatedOn: string[]; freedoms: Freedom[] } | null;
-  run: { id: string; state: 'running' | 'paused' | 'done' | 'failed'; t: number; duration: number | null; frames: number; lastFrame: number; series: Series[]; values: Record<string, { t: number[]; v: number[] }>; checks: MotionCheck[]; progress?: number; eta_s?: number | null; params?: Record<string, unknown> } | null;
+  run: { id: string; state: 'running' | 'paused' | 'done' | 'failed'; t: number; duration: number | null; frames: number; lastFrame: number; series: Series[]; values: Record<string, { t: number[]; v: number[] }>; checks: MotionCheck[]; progress?: number; eta_s?: number | null; params?: Record<string, unknown>;
+    /** 51.10: too slow to play live, so the service computes ahead and the app replays it */
+    computing?: { rate: number; eta_s?: number | null; detail?: string };
+    playing?: boolean } | null;
+  /** playback speed for run.play: 1 = true time, 0.01 = 100x slow motion, 0 = auto (a short run stretched to about 4 s) */
+  speed: number;
 }
-export const useMotion = create<MotionState>(() => ({ status: 'closed', assembly: null, seats: [], surfaces: [], warnings: [], selected: null, live: {}, ghost: null, run: null }));
+export const useMotion = create<MotionState>(() => ({ status: 'closed', assembly: null, seats: [], surfaces: [], warnings: [], selected: null, live: {}, ghost: null, run: null, speed: 0 }));
 
 let url = 'ws://127.0.0.1:7881';
 let client: EngineClient | null = null;
@@ -62,7 +67,17 @@ export function connectMotion() {
   client.onStatus((st) => { useMotion.setState({ status: st === 'open' ? 'open' : st === 'connecting' ? 'connecting' : 'closed' }); if (st === 'open') void loadAssembly(); });
   client.on('motion.frame', (f: any) => { const p = applyMotionFrame(useMotion.getState(), f); if (p) useMotion.setState(p); });
   client.on('motion.done', (d: { run_id: string; status: string; checks?: any[]; duration_s?: number; frames?: number }) => {
+    const before = useMotion.getState().run;
     useMotion.setState((s) => (s.run?.id === d.run_id ? { run: { ...s.run, state: d.status === 'ok' ? 'done' : 'failed', duration: d.duration_s ?? s.run.duration, frames: d.frames ?? s.run.frames, checks: d.checks ?? [] } } : {}));
+    // a run computed ahead plays back as soon as it is ready (51.10)
+    if (before?.id === d.run_id && before.computing && d.status === 'ok') void playRun();
+  });
+  client.on('motion.mode', (m: { run_id: string; mode: string; rate: number; eta_s?: number | null; detail?: string }) => {
+    if (m.mode !== 'computing') return;
+    useMotion.setState((s) => (s.run?.id === m.run_id ? { run: { ...s.run, computing: { rate: m.rate, eta_s: m.eta_s, detail: m.detail } } } : {}));
+  });
+  client.on('motion.played', (p: { run_id: string }) => {
+    useMotion.setState((s) => (s.run?.id === p.run_id ? { run: { ...s.run, playing: false } } : {}));
   });
   client.connect();
   // the engine says when the assembly changed (another client, undo): reload it and the seats
@@ -137,7 +152,10 @@ export async function commitLive() {
 export async function startRun(study: string, duration = 5, extra: Record<string, unknown> = {}) {
   const params = { ...(study ? { study } : { duration }), realtime: true, ...extra };
   try {
-    const r = await mrpc<{ run_id: string; series: Series[]; t_end?: number }>('run.start', params);
+    // motion on the engine path does not look studies up by id ("pass the document", e035515): send the engine's copy
+    let doc: unknown = study;
+    if (study) { const g = await rpc<any>('study.get', { id: study }).catch(() => null); doc = g?.study ?? g ?? study; }
+    const r = await mrpc<{ run_id: string; series: Series[]; t_end?: number }>('run.start', { ...params, ...(study ? { study: doc } : {}) });
     useMotion.setState({ run: { id: r.run_id, state: 'running', t: 0, duration: r.t_end ?? null, frames: 0, lastFrame: 0, series: r.series ?? [], values: {}, checks: [], params } });
   } catch (e) { toast(`Could not play: ${(e as Error).message}`, 'error'); }
 }
@@ -161,4 +179,23 @@ export async function applyRemedy(remedy: { run_start: Record<string, unknown> }
   const merged = remedyParams(useMotion.getState().run?.params ?? { realtime: true, duration: 5 }, remedy.run_start);
   const { study, duration, ...extra } = merged as { study?: string; duration?: number } & Record<string, unknown>;
   await startRun(study ?? '', duration ?? 5, extra);
+}
+
+/** Replay a finished run paced to the wall clock at the chosen speed (51.10 run.play). */
+export async function playRun(from_t?: number) {
+  const { run, speed } = useMotion.getState();
+  if (!run || run.state !== 'done') return;
+  try {
+    useMotion.setState((s) => ({ run: s.run && { ...s.run, playing: true } }));
+    await mrpc('run.play', { run_id: run.id, speed: playSpeed(speed, run.duration), ...(from_t !== undefined ? { from_t } : {}) });
+  } catch (e) {
+    useMotion.setState((s) => ({ run: s.run && { ...s.run, playing: false } }));
+    toast(`Could not play the run back: ${(e as Error).message}`, 'error');
+  }
+}
+
+/** Auto: a 20 ms burn at true speed is over before it is seen, so runs under 4 s play back stretched to about 4 s. */
+export function playSpeed(speed: number, duration: number | null): number {
+  if (speed > 0) return speed;
+  return duration && duration < 4 ? Math.max(duration / 4, 0.001) : 1;
 }

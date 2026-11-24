@@ -31,3 +31,22 @@ describe('remedies (51.10)', () => {
     expect(remedyParams(prev, { couple: { exchange: '1 ms' } })).toEqual({ ...prev, couple: { exchange: '1 ms' } });
   });
 });
+
+describe('playback of a run computed ahead (51.10)', () => {
+  it('replayed frames restart their numbering and still move the parts of a finished run', () => {
+    const s = { ...base(), run: { ...base().run, state: 'done' as const, lastFrame: 90, t: 3 } } as any;
+    const p = applyMotionFrame(s, { run_id: s.run.id, frame: 1, t_sim: 0.033, poses: { arm: { pos: [0, 0, 0], quat: [1, 0, 0, 0] } } } as any);
+    expect(p?.run?.t).toBe(0.033);
+    expect(p?.live?.arm).toBeDefined();
+    expect(p?.run?.values).toEqual(s.run.values); // the recorded curves stay whole
+  });
+});
+
+import { playSpeed } from '../src/state/motion';
+describe('playback speed', () => {
+  it('auto stretches a short run to about 4 s, leaves long runs at true speed, keeps a chosen speed', () => {
+    expect(playSpeed(0, 0.02)).toBeCloseTo(0.005);
+    expect(playSpeed(0, 10)).toBe(1);
+    expect(playSpeed(0.1, 0.02)).toBe(0.1);
+  });
+});

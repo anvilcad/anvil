@@ -82,13 +82,27 @@ wss.on('connection', (ws) => {
       sess.recorded[run_id] = { study, frames, state: 'running' };
       let k = 0;
       clearInterval(sess.timer);
+      // MOCK_SLOW=1 stands in for a run too slow for live (51.10): announce computing, then the app plays it back
+      const slow = process.env.MOCK_SLOW === '1';
+      if (slow) setTimeout(() => note('motion.mode', { run_id, mode: 'computing', rate: 0.03, eta_s: frames.length * 0.1, detail: 'MOCK: pretending to be chemistry' }), 50);
       sess.timer = setInterval(() => {
         const r = sess.recorded[run_id];
         if (r.state === 'paused') return;
         if (r.state === 'stopped' || k >= frames.length) { clearInterval(sess.timer); r.state = 'done'; note('motion.done', { run_id, status: 'ok', checks: [{ name: 'realtime', status: 'pass', detail: 'MOCK: 1.00x (no physics ran)' }], duration_s: dur, frames: frames.length }); return; }
-        note('motion.frame', frames[k++]);
-      }, realtime ? dt * 1000 : 1);
+        const f = frames[k++]; note('motion.frame', { ...f, progress: k / frames.length, eta_s: slow ? (frames.length - k) * 0.1 : (frames.length - k) * dt });
+      }, slow ? 100 : realtime ? dt * 1000 : 1);
       return { run_id, series: [{ name: 'angle', unit: 'rad', label: `${seat.b} angle` }, { name: 'omega', unit: 'rad/s', label: `${seat.b} speed` }] };
+    },
+    'run.play': ({ run_id, speed = 1, from_t = 0 }) => {
+      const r = run(run_id), dt = 1 / 30;
+      const list = r.frames.filter((f) => f.t_sim >= from_t);
+      let k = 0;
+      clearInterval(sess.timer);
+      sess.timer = setInterval(() => {
+        if (k >= list.length) { clearInterval(sess.timer); note('motion.played', { run_id, frames: list.length }); return; }
+        note('motion.frame', { ...list[k++], playback: true });
+      }, (dt * 1000) / speed);
+      return { ok: true };
     },
     'run.pause': ({ run_id }) => { run(run_id).state = 'paused'; return { ok: true }; },
     'run.resume': ({ run_id }) => { run(run_id).state = 'running'; return { ok: true }; },
