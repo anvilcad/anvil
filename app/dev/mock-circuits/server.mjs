@@ -103,6 +103,8 @@ const methods = {
   'circuits.hello': () => ({ service: 'anvil-circuits', mock: true }),
   'project.open': ({ path }) => ({ root: path, name: 'mock', schematic: null, sheets: [], board: null }),
   'fw.list': () => ({ firmware: [{ name: 'blink', files: ['blink.ino'] }] }),
+  // MOCK numbers in the real shape (anvil-circuits power.table): fixed values per LED, labelled as estimates
+  'power.table': ({ source }) => ({ components: Object.fromEntries(wiring.parts.filter((x) => x.type === 'wokwi-led').map((x) => [x.id, { P_W: source === 'run' ? 0.02 * (sim.last.leds?.[x.id] ?? 0) : 0, basis: source === 'run' ? 'run' : 'estimate', notes: 'mock: 20 mW at full brightness' }]).concat([['uno', { P_W: 0.25, basis: 'estimate', notes: 'mock: board estimate' }]])), duty: {}, states: {} }),
   'wiring.get': () => wiring,
   'wiring.op': (p) => {
     switch (p.op) {

@@ -762,3 +762,13 @@ button.part-swatch { border: 0; padding: 0; }
 .heater-box.is-on { border-color: #ff7a45; box-shadow: 0 0 12px rgb(255 122 69 / .45); }
 .heater-zigzag { font: 11px ui-monospace, monospace; color: #c9a66b; letter-spacing: -1px; }
 .heater-t { font-variant-numeric: tabular-nums; font-weight: 600; }
+.power-in { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin: 0 0 6px; }
+.power-in input, .power-in select { width: 150px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 3px 6px; font-size: 13px; }
+.power-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+.power-table td { padding: 3px 4px; border-bottom: 1px solid var(--line-soft); }
+.power-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.power-total td { font-weight: 600; border-bottom: 0; }
+.basis { font-size: 11px; border-radius: 999px; padding: 0 6px; background: var(--raise); color: var(--muted); }
+.basis-run { background: rgb(63 185 80 / .15); color: #7ee08a; }
+.basis-spice { background: var(--accent-soft); color: #9bbcff; }
+.basis-estimate { background: rgb(245 184 61 / .15); color: #f0c674; }

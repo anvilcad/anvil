@@ -4,7 +4,8 @@ import { useStore } from '../state/store';
 import { LinkBadge } from './Layers';
 import type { Link } from '../rpc/types';
 import { useEffect, useRef, useState, Suspense } from 'react';
-import { useCircuits, connectCircuits, circuitsUrl, simStart, simPause, simReset, simSpeed, serialWrite, wiringOp, select, openSession, rememberCircuitsDir } from '../state/circuits';
+import { parseSupplies, wattText, powerRows, type PowerTable } from '../lib/power';
+import { useCircuits, crpc, connectCircuits, circuitsUrl, simStart, simPause, simReset, simSpeed, serialWrite, wiringOp, select, openSession, rememberCircuitsDir } from '../state/circuits';
 const RunCanvas = lazyPart(() => import('./RunStage').then((m) => ({ default: m.RunCanvas })), 'RunCanvas');
 const NO_LINKS: Link[] = [];
 
@@ -152,6 +153,7 @@ function RunSheet() {
         {selPart && <p className="run-sel"><b>{selPart.id}</b> {selPart.type.replace(/^wokwi-/, '')}{wiring?.board === selPart.id ? ' (runs the firmware)' : ''}</p>}
         {selWire && <p className="run-sel"><b>wire</b> {selWire.from} → {selWire.to}</p>}
       </section>
+      <PowerSection />
       <section className="sheet-section sheet-grow run-serial">
         <h2>Serial</h2>
         <pre ref={log} aria-live="polite">{serial || (running ? '' : 'Output from the board shows here.')}</pre>
@@ -160,5 +162,61 @@ function RunSheet() {
         </form>
       </section>
     </>
+  );
+}
+
+const SUPPLIES_KEY = 'anvil.circuits.supplies.v1';
+/** Power per component (circuits power.table): what the heat link to a 3D study will carry. */
+function PowerSection() {
+  const path = useCircuits((s) => s.project.path ?? '');
+  const ran = useCircuits((s) => s.sim.state !== 'stopped');
+  const saved = (() => { try { return JSON.parse(globalThis.localStorage?.getItem(SUPPLIES_KEY) ?? '{}')[path] ?? {}; } catch { return {}; } })();
+  const [text, setText] = useState<string>(saved.text ?? '');
+  const [board, setBoard] = useState<string>(saved.board ?? '');
+  const [table, setTable] = useState<PowerTable | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const parsed = parseSupplies(text);
+  const run = async (source: 'run' | 'estimate') => {
+    if (!parsed.ok) { setErr(`"${parsed.bad}" is not "name = volts"`); return; }
+    setBusy(true); setErr(null);
+    try {
+      const all = (() => { try { return JSON.parse(globalThis.localStorage?.getItem(SUPPLIES_KEY) ?? '{}'); } catch { return {}; } })();
+      all[path] = { text, board };
+      try { globalThis.localStorage?.setItem(SUPPLIES_KEY, JSON.stringify(all)); } catch { /* this session only */ }
+      setTable(await crpc<PowerTable>('power.table', { source, supplies: parsed.supplies, ...(board ? { board_supply_net: board } : {}) }));
+    } catch (e) { setErr((e as Error).message); setTable(null); }
+    setBusy(false);
+  };
+  const { rows, total } = table ? powerRows(table) : { rows: [], total: 0 };
+  return (
+    <section className="sheet-section power">
+      <h2>Power</h2>
+      <label className="power-in">Supplies<input value={text} onChange={(e) => setText(e.target.value)} placeholder="+12V = 12" aria-label="External supplies, name = volts" spellCheck={false} /></label>
+      <label className="power-in">Board fed from
+        <select value={board} onChange={(e) => setBoard(e.target.value)}>
+          <option value="">USB (5 V)</option>
+          {parsed.ok && Object.keys(parsed.supplies).map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+      </label>
+      <div className="run-controls">
+        <button className="ghost-btn" disabled={busy || !ran} title={ran ? 'From the pin duties of the last run' : 'Run the firmware first'} onClick={() => void run('run')}>From the last run</button>
+        <button className="ghost-btn" disabled={busy} title="Every MCU pin low; no run needed" onClick={() => void run('estimate')}>Estimate (pins low)</button>
+      </div>
+      {err && <p className="ws-error">{err}</p>}
+      {table && (
+        <table className="power-table">
+          <tbody>
+            {rows.map(([ref, r]) => (
+              <tr key={ref} title={[r.notes, ...(Array.isArray(r.source) ? r.source : r.source ? [r.source] : [])].filter(Boolean).join('\n')}>
+                <td>{ref}</td><td className="num">{wattText(r.P_W)}</td><td><span className={`basis basis-${r.basis}`}>{r.basis}</span></td>
+              </tr>
+            ))}
+            <tr className="power-total"><td>Total</td><td className="num">{wattText(total)}</td><td /></tr>
+          </tbody>
+        </table>
+      )}
+      {table && <p className="muted">This is what a link to a 3D study will carry as heat. Hover a row for its notes and sources.</p>}
+    </section>
   );
 }
