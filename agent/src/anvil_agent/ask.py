@@ -462,6 +462,39 @@ class SourceAudit:
                 "text_urls": urls, "text_unopened": [x["url"] for x in urls if not x["fetched"]]}
 
 
+def advise(need: str, *, url: str | None = None, context: str | None = None,
+           model: str | None = None, max_turns: int = 80, transcript: str | None = None,
+           on_event: OnEvent, on_proc: Callable[[Any], None] | None = None) -> Event:
+    """The tool-gap advisor (contract 37): web tools + anvil MCP, guarded in code."""
+    from .advise import extract, guard
+
+    fetched: set[str] = set()
+    with EngineClient(url, client_name="agent") as c:
+        shop = _optional(c, "workshop.get")
+    profile = shop.get("profile") if isinstance(shop, dict) else None
+
+    def tee(ev: Event) -> None:
+        if ev["type"] == "tool_call" and ev.get("tool") == "WebFetch":
+            u = str((ev.get("input") or {}).get("url", ""))
+            if u:
+                fetched.add(u.split("#")[0].strip().rstrip("/").removeprefix("https://")
+                            .removeprefix("http://").removeprefix("www."))
+        if ev["type"] == "final":
+            ans = extract(ev.get("text", ""))
+            if ans is not None:
+                ans, notes = guard(ans, fetched, profile)
+                ev["advice"] = ans
+                for n in notes:
+                    on_event({"type": "error", "message": n})
+            else:
+                on_event({"type": "error", "message": "advisor gave no structured options"})
+        on_event(ev)
+
+    q = need if not context else f"{need}\n\nContext: {context}"
+    return run_claude(q, prompt("advise.md"), url=url, tools="WebSearch,WebFetch", model=model,
+                      max_turns=max_turns, on_event=tee, transcript=transcript, on_proc=on_proc)
+
+
 def extract_json_block(text: str) -> Any:
     blocks = re.findall(r"```json\s*(.*?)```", text, re.DOTALL)
     for b in reversed(blocks):
@@ -492,6 +525,18 @@ def run_ask(question: str, *, url: str | None, project: str | None, model: str |
                     hide_studies=hide_studies)
     except (EngineError, AskError) as exc:
         print(f"anvil: ask: {exc}", file=sys.stderr)
+        return 1
+    return _finish(final, json_out)
+
+
+def run_advise(need: str, *, url: str | None, model: str | None, max_turns: int,
+               transcript: str | None, context: str | None, json_out: bool,
+               log: Callable[[str], None]) -> int:
+    try:
+        final = advise(need, url=url, context=context, model=model, max_turns=max_turns,
+                       transcript=transcript, on_event=_console(json_out, log))
+    except (EngineError, AskError) as exc:
+        print(f"anvil: advise: {exc}", file=sys.stderr)
         return 1
     return _finish(final, json_out)
 

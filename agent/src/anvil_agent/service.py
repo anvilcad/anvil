@@ -11,6 +11,7 @@ Methods:
   agent.sweep    {study, params: ["NAME=low:high[:n]"], outputs?} -> {run_id}
                  progress events {type: "sweep_point", k, param, value, status, outputs};
                  final {type: "sweep", study, params, points, summary}
+  agent.advise   {need, context?, model?}      -> {run_id}   tool-gap advisor (contract 37)
   agent.cancel   {run_id}                      -> {cancelled: bool}
   agent.runs     {}                            -> [{run_id, kind, question, state, rejected?}]
   agent.reject   {run_id, id}                  -> {ok}  log that the user rejected proposal id
@@ -69,6 +70,11 @@ class Service:
                     return ask(question, url=self.engine_url, project=p.get("project"),
                                model=p.get("model"), on_event=on_event, on_proc=on_proc,
                                snapshot=bool(p.get("snapshot")))
+                if kind == "advise":
+                    from .ask import advise
+
+                    return advise(question, url=self.engine_url, context=p.get("context"),
+                                  model=p.get("model"), on_event=on_event, on_proc=on_proc)
                 return research(question, url=self.engine_url, study=p.get("study"),
                                 model=p.get("model"), on_event=on_event, on_proc=on_proc)
             except (EngineError, AskError) as exc:
@@ -148,6 +154,10 @@ class Service:
                     result: Any = await self.start(ws, "ask", p)
                 elif method == "agent.research":
                     result = await self.start(ws, "research", p)
+                elif method == "agent.advise":
+                    if not p.get("question") and p.get("need"):
+                        p = {**p, "question": p["need"]}
+                    result = await self.start(ws, "advise", p)
                 elif method == "agent.sweep":
                     result = await self.start_sweep(ws, p)
                 elif method == "agent.cancel":

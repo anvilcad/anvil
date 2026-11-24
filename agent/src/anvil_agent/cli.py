@@ -194,6 +194,14 @@ def _build_parser() -> argparse.ArgumentParser:
     dp.add_argument("--engine-port", type=int, default=7878)
     dp.add_argument("--agent-port", type=int, default=7879)
 
+    adp = sub.add_parser("advise", parents=leaf,
+                         help="tool-gap advisor: cheapest credible way to get a missing capability")
+    adp.add_argument("need")
+    adp.add_argument("--context", help="extra context, e.g. the part or project")
+    adp.add_argument("--model", default=None)
+    adp.add_argument("--max-turns", type=int, default=80)
+    adp.add_argument("--transcript")
+
     sp = sub.add_parser("serve", help="run the agent service for the UI (agent.ask over WebSocket)", parents=leaf)
     sp.add_argument("--host", default="127.0.0.1")
     sp.add_argument("--port", type=int, default=7879)
@@ -344,6 +352,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         except DesktopError as exc:
             print(f"anvil: desktop: {exc}", file=sys.stderr)
             return 1
+    if args.group == "advise":
+        from .ask import run_advise
+
+        return run_advise(args.need, url=args.url, model=args.model, max_turns=args.max_turns,
+                          transcript=args.transcript, context=args.context, json_out=args.json,
+                          log=log)
     if args.group == "serve":
         from .service import serve
 
