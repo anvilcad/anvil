@@ -1567,3 +1567,23 @@ def test_results_and_hello_carry_checks_version(tmp_path):
     h = asyncio.run(dispatch(Engine(p), {"jsonrpc": "2.0", "id": 1, "method": "engine.hello",
                                          "params": {"client": "ui"}}, WS()))["result"]
     assert h["checks_version"] == CHECKS_VERSION and h["engine_rev"]
+
+
+def test_workshop_contract_example_verbatim(tmp_path, monkeypatch):
+    """The section 37 example profile, read from the contract itself, must be accepted: "budget": "300 EUR"
+    was rejected because EUR is not a pint unit (anvil-ba's eval). Money parses as money."""
+    import re as _re
+    from anvil_engine import workshop as W
+    monkeypatch.setenv("ANVIL_DATA", str(tmp_path))
+    doc = (pathlib.Path(__file__).resolve().parents[2] / "docs" / "CONTRACT.md").read_text()
+    block = _re.search(r'```json\n(\{"currency": "EUR", "budget": "300 EUR",.*?)\n```', doc, _re.S).group(1)
+    prof = json.loads(block)
+    W.validate(prof)
+    assert W.money("300 EUR") == {"amount": 300.0, "currency": "EUR"}
+    assert W.money({"amount": 12.5, "currency": "USD"})["currency"] == "USD"
+    assert W.money(40, "EUR") == {"amount": 40.0, "currency": "EUR"}
+    for bad in ("300 euros", "-5 EUR", {"amount": 3, "currency": "eur"}):
+        with pytest.raises(Exception):
+            W.money(bad)
+    with pytest.raises(Exception):
+        W.money("300 USD", "EUR")

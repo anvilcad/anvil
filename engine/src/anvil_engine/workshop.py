@@ -58,12 +58,38 @@ def _q(text, where: str, length: bool = False):
     return q
 
 
+def money(v, default_currency: str | None = None, where: str = "budget") -> dict:
+    """Money is not a physical unit (pint has no EUR): a number, "<number> <ISO 4217 code>" or
+    {amount, currency}. Returns {amount, currency}; a currency that contradicts the profile's is an error."""
+    import re as _re
+
+    cur = None
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        amt = float(v)
+    elif isinstance(v, str):
+        m = _re.fullmatch(r"\s*([0-9]+(?:\.[0-9]+)?)\s*([A-Z]{3})?\s*", v)
+        if not m:
+            raise StudyError(f"{where}: {v!r} is not an amount like '300 EUR'")
+        amt, cur = float(m.group(1)), m.group(2)
+    elif isinstance(v, dict) and isinstance(v.get("amount"), (int, float)):
+        amt, cur = float(v["amount"]), v.get("currency")
+    else:
+        raise StudyError(f"{where}: a number, '<amount> <ISO currency>' or {{amount, currency}}")
+    if amt < 0:
+        raise StudyError(f"{where}: a negative amount")
+    if cur is not None and not (isinstance(cur, str) and _re.fullmatch(r"[A-Z]{3}", cur)):
+        raise StudyError(f"{where}: currency must be an ISO 4217 code like EUR, not {cur!r}")
+    if cur and default_currency and cur != default_currency:
+        raise StudyError(f"{where}: {cur} differs from the profile currency {default_currency}")
+    return {"amount": amt, "currency": cur or default_currency}
+
+
 def validate(profile: dict) -> dict:
     """Units parse, envelopes positive, ids unique, kinds and levels known."""
     if not isinstance(profile, dict):
         raise StudyError("the workshop profile is an object")
     if profile.get("budget") is not None:
-        _q(profile["budget"], "budget")
+        money(profile["budget"], profile.get("currency"), "budget")
     ids = set()
     for k, m in enumerate(profile.get("machines", [])):
         w = f"machines[{k}]"
