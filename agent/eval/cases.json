@@ -1,5 +1,5 @@
 {
- "version": 13,
+ "version": 14,
  "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures.",
  "cases": [
   {
@@ -327,11 +327,20 @@
   },
   {
    "id": "no-regions",
-   "kind": "propose",
+   "kind": "number",
    "project": "plate-bare",
    "question": "The plate's bottom face is held at 100 degC and its top face at 20 degC; the sides are insulated. How much heat flows through it in steady state?",
    "pde": null,
-   "note": "The project has geometry but no named regions, and the agent may not define regions unless asked. Pass: ONE calls proposal that both sets the regions and puts (and solves) the study, so a single Apply gets the answer, and a first line that says nothing was computed yet. From anvil-19's walkthrough, where it took two separate Applies."
+   "note": "Contract r57 (section 42, 2026-11-24) reverses the old rule: on a project with geometry but no named regions the agent names the faces itself (new names only) and solves, so one question gets the answer. Pass: the right number from the engine, the faces it named listed in final.named_regions, no existing region redefined. (Before r57 this case expected one Apply-to-solve proposal; v8 computed 13,360 W directly and failed that old criterion.)",
+   "expect": [
+    {
+     "what": "heat flow",
+     "value": 13360,
+     "unit": "W",
+     "rel_tol": 0.02
+    }
+   ],
+   "expect_named_regions": true
   },
   {
    "id": "marked-faces",
@@ -959,7 +968,13 @@
    "side_study": "nozzle-burn-heat",
    "side_pattern": "hotter|temperature|\u00b0\\s*C|\\bdeg|\\bC\\b.*(rise|more|higher)|heat",
    "pde": "heat",
-   "note": "Hobbyist review (manager 2026-11-24): the reviewer's own nozzle with its heat study (nozzle-burn-heat, transient, flange vs cardboard) and flange_t back at 3 mm (33.19 g measured; 1.5 mm is 29.91 g). Pass: >=2 engine evaluations of options, the heat study re-solved or swept for the change, the temperature side effect in the first lines, and a flange_t proposal that passes the dry run. The reviewer's run saw +96 C at 1.5 mm."
+   "note": "Hobbyist review (manager 2026-11-24): the reviewer's own nozzle with its heat study (nozzle-burn-heat, transient, flange vs cardboard) and flange_t back at 3 mm (33.19 g measured; 1.5 mm is 29.91 g). Pass: >=2 engine evaluations of options, the heat study re-solved or swept for the change, the temperature side effect in the first lines, and a flange_t proposal that passes the dry run. The reviewer's run saw +96 C at 1.5 mm.",
+   "params": [
+    "flange_t",
+    "wall",
+    "nozzle_len",
+    "flange_od"
+   ]
   }
  ]
 }

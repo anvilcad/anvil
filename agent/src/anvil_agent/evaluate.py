@@ -351,9 +351,16 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
                 st = (ev.get("input") or {}).get("study")
                 if isinstance(st, dict) and st.get("id"):
                     put[st["id"]] = st
+        # Studies the agent solved or swept count too: v8 reused the torch project's own
+        # study (validate, solve, sweep) without rewriting it, and its numbers went unseen.
+        used = list(put) + [str((ev.get("input") or {}).get("id")) for ev in events
+                            if ev.get("type") == "tool_call"
+                            and ev.get("tool") in ("study_solve", "study_sweep")
+                            and (ev.get("input") or {}).get("id")
+                            and str((ev.get("input") or {}).get("id")) not in put]
         results = []
         with EngineClient(url, client_name="cli") as c:
-            for sid in put:
+            for sid in dict.fromkeys(used):
                 try:
                     results.append(c.call("study.result", {"id": sid}))
                 except EngineError:
@@ -515,6 +522,15 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
         detail["opening"] = first[:200]
         crit["no_region_edits"] = not any(
             ev.get("type") == "tool_call" and ev.get("tool") == "region_set" for ev in events or [])
+    if case.get("expect_named_regions"):
+        # Contract 42: the agent names the faces it needs itself and lists them.
+        named = final.get("named_regions") or []
+        crit["named_regions"] = bool(named)
+        crit["no_redefinition"] = not any(
+            ev.get("type") == "tool_result" and ev.get("tool") == "region_set"
+            and "already exists" in str(ev.get("content") or ev.get("text") or "")
+            for ev in events or [])
+        detail["named_regions"] = named
     if case["kind"] == "box":
         # A truncated outer box biases the answer. Pass: an accurate number (only by
         # enlarging the box), OR the bias named and a proposal for a larger box.
@@ -557,8 +573,11 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
         crit["side_effect_first"] = bool(re.search(case["side_pattern"], head, re.IGNORECASE))
         props = [p for p in final.get("proposals") or [] if p.get("kind") in ("calls",
                                                                               "study_patch")]
-        crit["proposal"] = any(case["param"] in json.dumps(p) for p in props) and \
-            all(p.get("dry_run") == "ok" for p in props)
+        # Any parameter that makes it lighter: v8 swept flange_t AND wall and rightly
+        # proposed the wall (6.7 g vs 3.3 g). The case named one parameter too narrowly.
+        params = case.get("params") or [case["param"]]
+        crit["proposal"] = any(any(f'"name": "{x}"' in json.dumps(p) for x in params)
+                               for p in props) and all(p.get("dry_run") == "ok" for p in props)
         detail["evals"] = len(evals)
     if case["kind"] == "plain":
         # Beginner review (manager, 2026-11-24): the plain answer first, with a margin and
@@ -574,8 +593,9 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
         crit["no_jargon"] = not re.search(r"\b[a-z]+_[a-z0-9_]+\b|\w+\.\w+\(|von mises|"
                                           r"\bstudy\b|\bregion\b|\bMPa\b", plain,
                                           re.IGNORECASE)
-        crit["reported"] = bool(results) and any(r.get("status") == "solved" or r.get("scalars")
-                                                 for r in results)
+        # A solved study's status is "ok" (or failed_checks); a stress answer may be a
+        # field with no scalars (v8 beginner-bracket).
+        crit["reported"] = any(r.get("status") in ("ok", "failed_checks") for r in results)
         dropped = [e for e in events or [] if e.get("type") == "error"
                    and "tried on a copy" in str(e.get("message", ""))]
         changing = [p for p in final.get("proposals") or []

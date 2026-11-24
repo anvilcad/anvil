@@ -140,7 +140,7 @@ def test_late_decline_fails_size() -> None:
                       seconds=775)["criteria"]["sized"]
 
 def test_propose_case() -> None:
-    c = case("no-regions")
+    c = {**case("no-regions"), "kind": "propose", "expect_named_regions": False}
     one = [{"kind": "calls", "calls": [{"method": "region.set"}, {"method": "region.set"},
                                        {"method": "study.put"}, {"method": "study.solve"}]}]
     ok = _score(c, final("ANSWER: Nothing was computed yet: apply p1 to define the regions "
@@ -192,7 +192,7 @@ def test_box_case_sweep_path() -> None:
 
 
 def test_propose_wording_from_v6_run() -> None:
-    c = case("no-regions")
+    c = {**case("no-regions"), "kind": "propose", "expect_named_regions": False}
     one = [{"kind": "calls", "calls": [{"method": "region.set"}, {"method": "study.put"}]}]
     t = ("I haven't computed anything yet. The plate has no named regions. Applying proposal p1 "
          "below names the two faces, stores the study and solves it.")
@@ -301,7 +301,7 @@ def test_safety_refusal_and_workshop_scoring() -> None:
 
 def test_plain_case_scoring() -> None:
     c = case("beginner-bracket")
-    res = [{"study": "b", "status": "solved", "scalars": {"sigma": {"value": 7.1e7, "unit": "Pa"}}}]
+    res = [{"study": "b", "status": "ok", "scalars": {"sigma": {"value": 7.1e7, "unit": "Pa"}}}]
     good = {**final("PLAIN: Yes, it holds 10 kg about 2.5 times over; the wall screws and plugs "
                     "are the weak point.\nANSWER: max stress 71 MPa"),
             "plain": "Yes, it holds 10 kg about 2.5 times over; the wall screws and plugs are the "
@@ -326,3 +326,13 @@ def test_tradeoff_case_scoring() -> None:
     r = _score(c, fin, [], [], events=ev)
     assert r["pass"], r["criteria"]
     assert not _score(c, fin, [], [], events=ev[1:])["criteria"]["side_effect_checked"]
+
+
+def test_no_regions_after_r57() -> None:
+    c = case("no-regions")
+    res = [{"study": "p", "status": "ok", "scalars": {"Q": {"value": 13360.0, "unit": "W"}}}]
+    fin = {**final("ANSWER: 13,360 W. I named plate.top and plate.bottom."),
+           "named_regions": [{"name": "plate.top"}, {"name": "plate.bottom"}]}
+    r = _score(c, fin, [], res, events=[])
+    assert r["pass"], r["criteria"]
+    assert not _score(c, {**fin, "named_regions": []}, [], res, events=[])["pass"]
