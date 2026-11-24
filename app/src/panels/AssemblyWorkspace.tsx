@@ -1,7 +1,10 @@
 import { useEffect, useState, Suspense } from 'react';
 import { lazyPart } from '../lib/lazyPart';
 import { useStore } from '../state/store';
-import { useMotion, connectMotion, motionUrl, addInstance, deleteInstance, setGrounded, setSurface, startRun, pauseRun, resumeRun, stopRun, seekRun, clearLive, loadAssembly, applyRemedy, playRun } from '../state/motion';
+import { useMotion, connectMotion, motionUrl, addInstance, deleteInstance, setGrounded, setSurface, startRun, pauseRun, resumeRun, stopRun, seekRun, clearLive, loadAssembly, applyRemedy, playRun, startPlay, stepRun, restartRun, replayWithInputs } from '../state/motion';
+import { useLive } from '../state/live';
+import { isTypingTarget } from '../lib/bindings';
+import { LiveControls, LiveWatch } from './LivePanel';
 import { fmtNum, fmtUnit } from '../lib/format';
 import { Icon } from './Icon';
 const Plot = lazyPart(() => import('./Plot').then((m) => ({ default: m.Plot })), 'Plot');
@@ -97,6 +100,20 @@ function RunSection() {
   }, [list]);
   const playing = run?.state === 'running';
   const speed = useMotion((s) => s.speed);
+  const wanted = useLive((s) => s.wanted);
+  const liveOn = useLive((s) => s.on);
+  const timeline = useLive((s) => s.timeline);
+  // Space: Play / Pause / Resume, in this workspace only, never from a text field or a focused button (55.4)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat || isTypingTarget(e.target) || e.defaultPrevented) return;
+      e.preventDefault();
+      const r = useMotion.getState().run;
+      if (r?.state === 'running') void pauseRun(); else if (r?.state === 'paused') void resumeRun(); else if (useMotion.getState().status === 'open') void startPlay(study);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [study]);
   return (
     <section className="sheet-section sheet-grow">
       <h2>Play</h2>
@@ -108,10 +125,19 @@ function RunSection() {
           </select>
           {playing ? <button className="solid-btn" onClick={() => void pauseRun()}>Pause</button>
             : run?.state === 'paused' ? <button className="solid-btn" onClick={() => void resumeRun()}>Resume</button>
-              : <button className="solid-btn" disabled={status !== 'open'} onClick={() => void startRun(study)}>Play</button>}
+              : <button className="solid-btn" disabled={status !== 'open'} onClick={() => void startPlay(study)} title="Space">Play</button>}
+          {run?.state === 'paused' && <button className="ghost-btn" onClick={() => void stepRun()} title="One exchange with the board (5 ms), then paused again">Step</button>}
           {run && run.state !== 'done' && <button className="ghost-btn" onClick={() => void stopRun()}>Stop</button>}
+          {run && <button className="ghost-btn" onClick={() => void restartRun()} title="The same run again from the start">Restart</button>}
           {run && run.state === 'done' && <button className="ghost-btn" onClick={() => { clearLive(); useMotion.setState({ run: null }); }}>Back to rest</button>}
         </div>
+      )}
+      <label className="live-toggle" title="Press the board's buttons, turn its knobs and move the study's controls while it plays">
+        <input type="checkbox" checked={wanted} disabled={playing} onChange={(e) => useLive.setState({ wanted: e.target.checked })} /> Live: let me press things while it plays
+      </label>
+      {liveOn && run && <><LiveControls /><LiveWatch /></>}
+      {run?.state === 'done' && liveOn && timeline.length > 0 && (
+        <button className="ghost-btn live-replay" onClick={() => void replayWithInputs()} title="The same inputs at the same simulated times: did the change work for the same presses?">Replay with the same {timeline.length === 1 ? 'input' : `${timeline.length} inputs`}</button>
       )}
       {run?.state === 'done' && (
         <div className="run-controls asm-replay">

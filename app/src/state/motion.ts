@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { EngineClient } from '../rpc/client';
 import { rpc, toast, useStore } from './store';
+import { beginLive, liveFrame, liveSlow, useLive } from './live';
 
 // The Assembly workspace's state (CR-motion-1, CONTRACT section 51). The assembly itself is project data owned by the
 // engine (assembly.*); the motion service (ws 7881) recognises seats, previews placements, drags within seats and runs
@@ -29,7 +30,9 @@ interface MotionState {
   run: { id: string; state: 'running' | 'paused' | 'done' | 'failed'; t: number; duration: number | null; frames: number; lastFrame: number; series: Series[]; values: Record<string, { t: number[]; v: number[] }>; checks: MotionCheck[]; progress?: number; eta_s?: number | null; params?: Record<string, unknown>;
     /** 51.10: too slow to play live, so the service computes ahead and the app replays it */
     computing?: { rate: number; eta_s?: number | null; detail?: string };
-    playing?: boolean } | null;
+    playing?: boolean;
+    /** motion.done's status: ok, failed_checks, stopped, error */
+    status?: string } | null;
   /** playback speed for run.play: 1 = true time, 0.01 = 100x slow motion, 0 = auto (a short run stretched to about 4 s) */
   speed: number;
 }
@@ -65,14 +68,21 @@ export function connectMotion() {
   client = new EngineClient(url);
   useMotion.setState({ status: 'connecting' });
   client.onStatus((st) => { useMotion.setState({ status: st === 'open' ? 'open' : st === 'connecting' ? 'connecting' : 'closed' }); if (st === 'open') void loadAssembly(); });
-  client.on('motion.frame', (f: any) => { const p = applyMotionFrame(useMotion.getState(), f); if (p) useMotion.setState(p); });
+  client.on('motion.frame', (f: any) => {
+    const p = applyMotionFrame(useMotion.getState(), f);
+    if (p) useMotion.setState(p);
+    if (f.run_id === useMotion.getState().run?.id) liveFrame(f);
+  });
   client.on('motion.done', (d: { run_id: string; status: string; checks?: any[]; duration_s?: number; frames?: number }) => {
     const before = useMotion.getState().run;
-    useMotion.setState((s) => (s.run?.id === d.run_id ? { run: { ...s.run, state: d.status === 'ok' ? 'done' : 'failed', duration: d.duration_s ?? s.run.duration, frames: d.frames ?? s.run.frames, checks: d.checks ?? [] } } : {}));
+    // ok, failed_checks and stopped all leave a whole recording behind (replayable); only an error does not
+    const recorded = d.status === 'ok' || d.status === 'failed_checks' || d.status === 'stopped';
+    useMotion.setState((s) => (s.run?.id === d.run_id ? { run: { ...s.run, state: recorded ? 'done' : 'failed', status: d.status, duration: d.duration_s ?? s.run.duration, frames: d.frames ?? s.run.frames, checks: d.checks ?? [] } } : {}));
     // a run computed ahead plays back as soon as it is ready (51.10)
     if (before?.id === d.run_id && before.computing && d.status === 'ok') void playRun();
   });
   client.on('motion.mode', (m: { run_id: string; mode: string; rate: number; eta_s?: number | null; detail?: string }) => {
+    if (m.run_id === useMotion.getState().run?.id && m.mode === 'slow') { liveSlow(m.rate, m.detail); return; }
     if (m.mode !== 'computing') return;
     useMotion.setState((s) => (s.run?.id === m.run_id ? { run: { ...s.run, computing: { rate: m.rate, eta_s: m.eta_s, detail: m.detail } } } : {}));
   });
@@ -156,12 +166,13 @@ export async function commitLive() {
 // ---- runs ----
 /** With a motion study, run it; without one, plain Play: gravity, contact and default friction for a few seconds. */
 export async function startRun(study: string, duration = 5, extra: Record<string, unknown> = {}) {
-  const params = { ...(study ? { study } : { duration }), realtime: true, ...extra };
+  const params: Record<string, unknown> = { ...(study ? { study } : { duration }), realtime: true, ...extra };
   try {
     // motion on the engine path does not look studies up by id ("pass the document", e035515): send the engine's copy
     let doc: unknown = study;
     if (study) { const g = await rpc<any>('study.get', { id: study }).catch(() => null); doc = g?.study ?? g ?? study; }
-    const r = await mrpc<{ run_id: string; series: Series[]; t_end?: number }>('run.start', { ...params, ...(study ? { study: doc } : {}) });
+    const r = await mrpc<{ run_id: string; series: Series[]; t_end?: number; board_inputs?: any[]; controls?: any[] }>('run.start', { ...params, ...(study ? { study: doc } : {}) });
+    beginLive(r, !!params.interactive);
     useMotion.setState({ run: { id: r.run_id, state: 'running', t: 0, duration: r.t_end ?? null, frames: 0, lastFrame: 0, series: r.series ?? [], values: {}, checks: [], params } });
   } catch (e) { toast(`Could not play: ${(e as Error).message}`, 'error'); }
 }
@@ -204,4 +215,32 @@ export async function playRun(from_t?: number) {
 export function playSpeed(speed: number, duration: number | null): number {
   if (speed > 0) return speed;
   return duration && duration < 4 ? Math.max(duration / 4, 0.001) : 1;
+}
+
+// ---- live control (CONTRACT 55) ----
+/** Play with the Live box ticked: the run takes inputs while it plays. */
+export function startPlay(study: string) { return startRun(study, 5, useLive.getState().wanted ? { interactive: true } : {}); }
+/** While paused: one exchange (5 ms when nothing is coupled), then paused again. */
+export async function stepRun() {
+  const r = useMotion.getState().run;
+  if (!r || r.state !== 'paused') return;
+  await mrpc('run.step', { run_id: r.id, exchanges: 1 }).catch((e) => toast(`Could not step: ${(e as Error).message}`, 'error'));
+}
+function rerun(extra: Record<string, unknown> = {}) {
+  const p = useMotion.getState().run?.params ?? { realtime: true, duration: 5 };
+  const { study, duration, ...rest } = { ...p, ...extra } as { study?: string; duration?: number } & Record<string, unknown>;
+  delete rest.replay_inputs;
+  return startRun(study ?? '', duration ?? 5, { ...rest, ...('replay_inputs' in extra ? { replay_inputs: extra.replay_inputs } : {}) });
+}
+/** Stop, then the same run again from the start (55.2: restart is client-side). */
+export async function restartRun() {
+  const r = useMotion.getState().run;
+  if (r && (r.state === 'running' || r.state === 'paused')) await stopRun();
+  await rerun();
+}
+/** The same presses at the same simulated times: "did my fix work for the same button presses?" */
+export async function replayWithInputs() {
+  const r = useMotion.getState().run;
+  if (!r) return;
+  await rerun({ replay_inputs: r.id });
 }
