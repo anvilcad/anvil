@@ -1,0 +1,89 @@
+# Engine handoff, 2026-11-24 (anvil-f8)
+
+What the anvil engine session of the night of 2026-11-23/24 left behind: what is done, what is not,
+and the exact next steps in priority order. Every hash is from `git log`.
+
+## State at handoff
+
+- `main` carries all engine work. The engine tree has no uncommitted changes.
+- The last full plain suite ran at 05:23-05:34 on the then-uncommitted tree that became `76c6516`:
+  109 passed, 1 failed (a test that picked a check by position; fixed, file re-run 21/21). Peak
+  1.54 GiB under a 3 GiB cap.
+- **Everything after `76c6516` was tested only with light subsets under a 1.5 GiB cap** (last count:
+  85 passed). Two E3 solenoid tests cannot run under that cap: they need 1.5 GiB and the engine's budget
+  refuses them. A full suite is the first heavy job of the next session.
+- Shared test engine: `anvil-engine serve --port 7878`, started by
+  `/tmp/claude-1000/-mnt-anvil-anvil/757ebaa6-8144-4d49-97b7-460a55b88e57/scratchpad/restart7878.sh`. It
+  stops only the pid recorded in `srv7878.pid`. It runs `1de37aa` (`engine.hello` reports it). The
+  scratchpad does not survive the power-off; recreate the script from this description if needed.
+
+## Done tonight (after the 76c6516 commit)
+
+| Commit | What |
+|---|---|
+| f009faf | hole.at: holes positioned from two edges; param.set warns when a centre-placed hole moved |
+| 92e98a5 | study.eval (stored scalars, parameters, geometry; no field reductions, r61a) |
+| 687f5dc | extrude.on lists; multi-match faces move along their own normals |
+| 3dad32d | time_convergence keeps its re-solve on disk (value bit-identical; rocket saving NOT measured) |
+| b6003f8 | Empty STEP after any tessellation, for every part (build123d Compound(children=) reparenting) |
+| 941b379 | Extrusion follows the sketch plane normal, not polygon winding |
+| 3cccb85 | Validate warns when a multi-part equation's parts do not touch |
+| be140ad | field_bounds: sources on every part; spatially varying Robin terms bounded |
+| 6a8afee | Checks report not_run with a reason instead of skipping (a balance over nothing was a pass) |
+| bcd9402 | pattern and mirror ops; checks_version and engine_rev on results and engine.hello |
+| cad0ed7 | Workshop budget parses as money ("300 EUR") |
+| 520afaa | max/min of a field over a region in study equations; vertex gap measured |
+| 9df7a74 | Default feature ids p/m for pattern/mirror |
+| 05548a4 | mesh_convergence sizes the refined re-solve from the base solve's measured growth |
+| f0fe242, 1de37aa | engine_rev = last engine commit, +dirty only for source edits |
+| 2172021 | Topology: scaled-AMG CG path when the direct solve does not fit |
+
+Contract: r59 to r64, r61a, r62a, r66, r67 (sections 39.1 and 44 to 50).
+
+## Next steps, in order
+
+1. **Full plain suite** (heavy slot, about 11 min, 1.6 GiB). Nothing after `76c6516` has had one.
+2. **Re-run anvil-ba's beginner-bracket eval case** to confirm `05548a4`: mesh_convergence must either
+   refine at a smaller factor or report not_run, never die with MemoryError. Transcript:
+   `agent/dev/data/eval/20261124-060347/beginner-bracket.jsonl`.
+3. **Bracket manifold repair inflates material** (result below: 2728 of 11059 elements added). Replace
+   "add the elements around a pinch" with splitting pinched vertices and edges in the surface, then
+   re-run the bracket. After that the 4-probe mass search (about 2 h; schedule it early in a session).
+4. **Measure time_convergence memory on the rocket wall plastic study.** It was OOM-killed at 3 GiB
+   before `3dad32d`. The saving is the point of CR-31 and is unmeasured.
+5. **The "both" rocket variant** (f_melt 0.5 and sy_scale 0.87) stalls in the plastic tangent PCG.
+   Try a line-searched direct solve when the budget allows (manager's note). Do not loosen the
+   tolerance.
+6. **Install smoke test**: STEP read-back after tessellation goes into the ownbox install check.
+
+## Bracket topology result
+
+Reviewer L-bracket (ux-review2 session), compliance, vf 0.4, filter 6 mm, mesh 3.8 mm, 80 iterations,
+wall and shelf kept automatically. The run took 2172021's scaled-AMG CG path; the direct solve did not fit
+the 3 GiB cap.
+
+| Quantity | Value |
+|---|---|
+| Elements / unknowns | 11059 / 66750 |
+| Wall / peak | 1085 s (11.5 s per iteration) / 1.37 GiB |
+| Volume fraction / c_opt over c_solid | 0.396 / 2.956 |
+| Grey fraction | 0.031 (crisp projection); not converged by the 0.01 change criterion |
+| Surface | 4950 -> 2474 triangles, decimation error 0.32 mm (bound 1.5 mm), closed, 1 piece |
+| Manifold repair | **2728 elements added** (about a quarter of the design: the part is heavier than the optimum) |
+| Verification | 14392 elements; max von Mises 6.26 MPa; max displacement 9.8 um; 113 s |
+| Mapped regions | bracket.wall area ratio 0.998 (12 faces), bracket.shelf 1.0 (1 face) |
+
+Not available: the verified-to-optimiser compliance ratio. The driver did not print the optimiser's
+absolute compliance. The validate estimate (460 s) was 2.4x low here, because the scaled-AMG path is
+slower per iteration than the direct path it was calibrated on.
+
+Earlier attempts, same night: plain AMG-CG stalled at 3.8 mm (residual 4.7e-4) and at 4.6 mm (8.6e-7).
+That led to 2172021.
+
+## Limitations found tonight and not fixed
+
+- The topology validate estimate is calibrated on one case and says nothing about solver path or
+  convergence risk.
+- study.eval cannot reduce fields: the server keeps no solution fields after a solve.
+- The vertex extreme of a P2 field is 0.080 K low on the heater board (exact for P1, the default).
+- Organic topology parts are mesh solids; fillets and booleans on them may fail.
