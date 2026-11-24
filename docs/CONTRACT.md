@@ -1535,6 +1535,75 @@ handshake.
   parameters they create.
 - `param.set_label {name, label, group?}` is undoable.
 
+## 44. Holes placed from edges (CR-29, r60)
+
+`hole` gains `at`, an alternative to `c`:
+
+```json
+{"op": "hole", "id": "h1", "on": "e1.top", "d": "6 mm", "through": true,
+ "at": {"from": [{"edge": "e1.top.edge.0", "distance": "edge_off"},
+                 {"edge": "e1.top.edge.1", "distance": "12 mm"}]}}
+```
+
+- The centre is the intersection of the two lines offset by `distance` from the two named edges, toward
+  the inside of the face. Distances are expressions and bind to parameters.
+- The two edges must be straight, lie on the hole face, and not be parallel; otherwise the feature fails
+  with a named error.
+- An edge ref that no longer resolves makes the feature fail rebuild with a named error. The hole does
+  not move to a guessed position.
+- `c` stays valid (measured from the face frame origin, the face centre). When a rebuild moves a
+  `c`-positioned hole relative to its face's edges, the rebuild returns a warning:
+  "hole h1 is placed from the face centre and moved with it; use 'at' to fix it to the edges". The app
+  may offer a one-click conversion to `at`.
+- `at` and `c` together are an error.
+
+## 45. study.eval (CR-27, r61)
+
+`study.eval {id, expr, region?, time_index?}` -> `{value, unit, kind: "scalar"|"vector", stale?}`.
+Read-only, not a history entry.
+- `expr` uses the study's grammar and symbols against its current result, the same lowering as
+  requirements. Examples: `p_shelf`, `mean(dot(sig, n), bracket.shelf)`, `flux(u, bracket.wall)`.
+- `region` is required when `expr` needs an integration region it does not name itself.
+- A study with no result fails with `validation` ("not solved"). A result older than the project's
+  last change is answered with `stale: true`.
+- `time_index` selects a step of a transient result (default: the last).
+
+## 46. extrude.on as a list (CR-28, r62)
+
+- `on` may be a list of face refs. Each face moves along its own normal. Faces that share a plane and
+  direction are pushed together as one operation.
+- One feature id. Result refs are `<fid>.top.<k>` and `<fid>.side.<k>.<j>`, with k the input face's
+  position in the list.
+- A list mixing sketch profiles and faces is a validation error.
+- A single string that matches several faces gets the same per-normal behaviour. That replaces the
+  interim rule (a clean error when the matched faces are not coplanar and same-direction).
+
+## 47. time_convergence at about 1x memory (CR-31, r63)
+
+The halved-step re-solve no longer keeps a second full transient. It streams, keeping only the series of
+the requested outputs and quantities read by requirements, plus the end state, and compares them on the
+fly. The reported check is unchanged in shape. Reason: on the rocket wall plastic study, the old method
+was killed at its 3.0 GiB cap, against 2.26 GiB for the plain run.
+
+## 48. pattern and mirror (CR-30, r64)
+
+```json
+{"op": "pattern", "id": "p1", "of": ["h1"], "kind": "linear", "count": 4,
+ "spacing": "15 mm", "direction": [1, 0, 0]}
+{"op": "pattern", "id": "p2", "of": ["h1"], "kind": "circular", "count": 6, "angle": "360 deg",
+ "axis": {"origin": [0, 0, 0], "direction": [0, 0, 1]}}
+{"op": "mirror", "id": "m1", "of": ["e2", "h1"], "plane": "XZ" | "<planar face ref>"}
+```
+
+- They re-apply the tool shapes of the listed features (not the whole body) at each copy, in the mode
+  each feature had (add or cut). Editing a seed edits every copy.
+- Copy 0 is the seed itself. Refs are `<fid>.<k>.<seed ref>` for copy k >= 1. They stay stable while
+  `count` does not drop.
+- A circular `angle` of 360 deg spaces the copies evenly without duplicating the seed.
+- Previewable through the normal feature.add dry run.
+- A listed feature that comes after the pattern, or a copy entirely outside the body for a cut, is an
+  error. Copies that miss the body for an add are allowed.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -1599,3 +1668,8 @@ handshake.
 - v0 r59 (2026-11-24): section 39.1, generative design stages 2-3: crisp projection, grey fraction,
   surface extraction with decimation, mandatory verification, mass bisection, automatic keep of
   load/support regions, validate estimates, topology.make_part, mesh_solid.
+- v0 r60 (2026-11-24): section 44, hole.at from two edges; rebuild warning for centre-positioned holes.
+- v0 r61 (2026-11-24): section 45, study.eval.
+- v0 r62 (2026-11-24): section 46, extrude.on lists with per-normal pushes.
+- v0 r63 (2026-11-24): section 47, time_convergence streams at about 1x memory.
+- v0 r64 (2026-11-24): section 48, pattern and mirror ops.
