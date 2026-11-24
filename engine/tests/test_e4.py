@@ -1306,26 +1306,31 @@ def test_topology_bc_regions_kept_automatically(tmp_path):
     assert ver["regions_mapped"]["bar.right"]["area_ratio"] < 0.99 and "put these regions in keep" in ver["warning"]
 
 
-def test_extrude_on_multi_match_needs_one_plane():
-    """A ref matching several faces pushes them all along ONE direction: allowed when they are coplanar and
-    face the same way (two separate tops), a clean error otherwise (four side faces), never silently wrong.
-    A list for "on" is refused with a message until the per-normal list arrives."""
+def test_extrude_on_lists_and_multi_match_per_normal():
+    """Contract section 46: coplanar multi-match pushes together (old refs); a multi-match pointing
+    different ways and a list move each face along its own normal, refs <fid>.<role>.<k>; profiles in a
+    list are refused."""
     from anvil_engine import geometry as G
-    feats = [{"op": "sketch", "id": "s1", "shapes": [{"type": "rect", "w": "10 mm", "h": "10 mm", "c": ["-10 mm", "0 mm"]},
-                                                      {"type": "rect", "w": "10 mm", "h": "10 mm", "c": ["10 mm", "0 mm"]}]},
-             {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "5 mm"}]
+    two = [{"op": "sketch", "id": "s1", "shapes": [{"type": "rect", "w": "10 mm", "h": "10 mm", "c": ["-10 mm", "0 mm"]},
+                                                    {"type": "rect", "w": "10 mm", "h": "10 mm", "c": ["10 mm", "0 mm"]}]},
+           {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "5 mm"}]
+    one = [{"op": "sketch", "id": "s1", "shapes": [{"type": "rect", "w": "10 mm", "h": "10 mm"}]},
+           {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "5 mm"}]
 
-    def with_(on):
+    def with_(feats, on):
         return G.build_part({"id": "p", "features": feats + [{"op": "extrude", "id": "e2", "on": on,
                                                               "distance": "2 mm"}]}, {}, {}, strict="e2")
-    b = with_("e1.top")
+    b = with_(two, "e1.top")
     assert abs(b.shape.volume * 1e9 - 2 * 10 * 10 * 7) < 1e-3      # both tops raised by 2 mm
-    for bad in ("e1.side", ["e1.top"]):
-        with pytest.raises(Exception) as ei:
-            with_(bad)
-        msg = str(ei.value)
-        assert ("different normals" in msg) if isinstance(bad, str) else ("list" in msg)
-
+    b = with_(one, "e1.side")                                          # four sides, four directions
+    assert abs(b.shape.volume * 1e9 - (500 + 4 * 10 * 5 * 2)) < 1e-3
+    b = with_(one, ["e1.top", "e1.side.0"])
+    assert abs(b.shape.volume * 1e9 - (500 + 200 + 100)) < 1e-3
+    assert {"e2.top.0", "e2.top.1"} <= set(b.refs), b.refs
+    with pytest.raises(Exception) as ei:
+        G.build_part({"id": "p", "features": [one[0], {"op": "extrude", "id": "e2", "on": ["s1.profile[0]"],
+                                                       "distance": "2 mm"}]}, {}, {}, strict="e2")
+    assert "profiles" in str(ei.value)
 
 def test_hole_at_follows_edges_and_centre_holes_warn(tmp_path):
     """Contract section 44: a hole placed from two edges stays at its distances from them when the face

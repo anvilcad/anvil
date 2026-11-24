@@ -1579,13 +1579,15 @@ Read-only, not a history entry.
 
 ## 46. extrude.on as a list (CR-28, r62)
 
-- `on` may be a list of face refs. Each face moves along its own normal. Faces that share a plane and
-  direction are pushed together as one operation.
+- `on` may be a list of face refs. Each face moves along its own normal, one operation per input face
+  (fusing coplanar neighbours gives the same solid as one joint push, and keeps one ref set per input
+  face; r62a).
 - One feature id. Result refs are `<fid>.top.<k>` and `<fid>.side.<k>.<j>`, with k the input face's
   position in the list.
 - A list mixing sketch profiles and faces is a validation error.
-- A single string that matches several faces gets the same per-normal behaviour. That replaces the
-  interim rule (a clean error when the matched faces are not coplanar and same-direction).
+- A single string that matches several faces keeps the joint push and its old refs when the faces are
+  coplanar and face the same way. Otherwise each face moves along its own normal, with `.<k>` refs.
+  That replaces the interim rule (a clean error).
 
 ## 47. time_convergence at about 1x memory (CR-31, r63)
 
@@ -1683,3 +1685,4 @@ was killed at its 3.0 GiB cap, against 2.26 GiB for the plain run.
 - v0 r63 (2026-11-24): section 47, time_convergence streams at about 1x memory.
 - v0 r64 (2026-11-24): section 48, pattern and mirror ops.
 - v0 r61a (2026-11-24): section 45 narrowed at implementation: no field reductions (no fields kept after a solve); $region placeholder; named SI units.
+- v0 r62a (2026-11-24): section 46 as built: one operation per listed face; coplanar multi-match strings keep their joint push and refs.

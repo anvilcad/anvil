@@ -152,6 +152,19 @@ def _project(f: Face, p: Vector) -> Vector:
     return Vector(q.X(), q.Y(), q.Z())
 
 
+def _coplanar_same_way(faces) -> bool:
+    """All planar, parallel, facing the same way and in one plane (1e-7 m)."""
+    if not all(f.geom_type == GeomType.PLANE for f in faces):
+        return False
+    o0 = face_sample_point(faces[0])
+    n0 = faces[0].normal_at(o0).normalized()
+    for f in faces[1:]:
+        sp_ = face_sample_point(f)
+        if f.normal_at(sp_).normalized().dot(n0) < 1 - 1e-6 or abs((sp_ - o0).dot(n0)) > 1e-7:
+            return False
+    return True
+
+
 def face_frame(f: Face) -> dict | None:
     if f.geom_type != GeomType.PLANE:
         return None
@@ -481,33 +494,46 @@ class PartBuilder:
             edges = self.sketch_edges[sk]
             normal = base[0].normal_at(base[0].center())
         elif "on" in feat:
-            if not isinstance(feat["on"], str):
-                raise GeometryError(f"{fid}: 'on' takes one face or profile ref; a list of faces is not "
-                                    "supported yet (send one extrude per face)")
-            base = self.resolve_faces(feat["on"])
-            pm = _PROFILE.match(feat["on"])
+            on = feat["on"]
+            if isinstance(on, list):
+                if not on or not all(isinstance(x, str) for x in on):
+                    raise GeometryError(f"{fid}: 'on' as a list takes face refs (strings)")
+                if any(_PROFILE.match(x) for x in on):
+                    raise GeometryError(f"{fid}: a list for 'on' takes faces of the body, not sketch profiles")
+                faces = []
+                for x in on:
+                    got = self.resolve_faces(x)
+                    if not got:
+                        raise GeometryError(f"{fid}: {x!r} matches no face")
+                    faces.extend(got)
+                return self._extrude_per_face(feat, fid, faces)
+            base = self.resolve_faces(on)
+            pm = _PROFILE.match(on)
             if pm:
                 self.consumed.add((pm.group(1), int(pm.group(2))))
+            if len(base) > 1 and not _coplanar_same_way(base):
+                # section 46: a multi-match whose faces point different ways moves each along its own normal
+                return self._extrude_per_face(feat, fid, base)
             edges = [e for f in base for e in f.edges()]
             normal = base[0].normal_at(face_sample_point(base[0]))
-            if len(base) > 1:
-                # every face is pushed along ONE direction: only right when all are coplanar and face the
-                # same way; anything else would be silently wrong geometry
-                n0 = normal.normalized()
-                o0 = face_sample_point(base[0])
-                for f in base[1:]:
-                    if not f.is_planar:
-                        bad = True
-                    else:
-                        sp_ = face_sample_point(f)
-                        nf = f.normal_at(sp_).normalized()
-                        bad = nf.dot(n0) < 1 - 1e-6 or abs((sp_ - o0).dot(n0)) > 1e-7
-                    if bad:
-                        raise GeometryError(
-                            f"{fid}: on {feat['on']!r} matches {len(base)} faces with different normals or "
-                            "planes; pick one face (face:<i> or a numbered ref) or send one extrude per face")
         else:
             raise GeometryError(f"{fid}: extrude needs 'sketch' or 'on'")
+        self._extrude_tail(feat, fid, base, edges, normal)
+
+    def _extrude_per_face(self, feat, fid, faces):
+        """Section 46: each face along its own normal; refs <fid>.<role-head>.<k>[.<rest>] per input face."""
+        for k, f in enumerate(faces):
+            if f.geom_type != GeomType.PLANE:
+                raise GeometryError(f"{fid}: face {k} of 'on' is not planar")
+            n0 = len(self.candidates)
+            self._extrude_tail(feat, fid, [f], list(f.edges()), f.normal_at(face_sample_point(f)))
+            for c in self.candidates[n0:]:
+                if c.feature == fid:
+                    head, _, rest = c.role.partition(".")
+                    c.role = f"{head}.{k}" + (f".{rest}" if rest else "")
+
+    def _extrude_tail(self, feat, fid, base, edges, normal):
+        mode_given = feat.get("mode")
         normal = normal.normalized()
         origin = face_sample_point(base[0])
         through = bool(feat.get("through_all"))
