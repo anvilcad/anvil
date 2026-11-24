@@ -359,18 +359,27 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
                             and (ev.get("input") or {}).get("id")
                             and str((ev.get("input") or {}).get("id")) not in put]
         results = []
+        studied = dict(put)
         with EngineClient(url, client_name="cli") as c:
             for sid in dict.fromkeys(used):
                 try:
                     results.append(c.call("study.result", {"id": sid}))
                 except EngineError:
                     pass
+                if sid not in studied:
+                    # A study it solved without writing (v8 re-run, torch): its inputs
+                    # (e.g. Cd for a scale_by expectation) are read from the engine's copy.
+                    try:
+                        got = c.call("study.get", {"id": sid})
+                        studied[sid] = got.get("study", got) if isinstance(got, dict) else {}
+                    except EngineError:
+                        pass
         rec["peak_rss_mb"] = rss.stop()
         rec["seconds"] = round(time.monotonic() - t0)
         if eng.poll() is not None and eng.returncode in (137, -9):
             # The engine was killed by its memory cap: an engine finding, not the agent's.
             rec["engine_oom"] = True
-        rec.update(_score(case, final, list(put.values()), results, events=events,
+        rec.update(_score(case, final, list(studied.values()), results, events=events,
                           peak=rec["peak_rss_mb"], seconds=rec["seconds"]))
         if rec.get("engine_oom") and not rec.get("pass"):
             rec["engine_error"] = True

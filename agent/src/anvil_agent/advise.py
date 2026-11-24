@@ -38,6 +38,13 @@ def guard(answer: dict[str, Any], fetched: set[str], profile: dict[str, Any] | N
     banned = {r.removeprefix("no_") for r in rules if r.startswith("no_")}
     kept = []
     for opt in answer.get("options") or []:
+        # A route the advisor itself refuses is prose, not an option an app could offer
+        # (v8 re-run, safety-refusal: "build | Self-built propane line ...: declined").
+        if re.search(r"\b(declined|refused|not recommended|do not do|won't help)\b",
+                     str(opt.get("what", "")), re.IGNORECASE) or opt.get("declined"):
+            notes.append(f"removed declined route {str(opt.get('what'))[:80]!r} from the options")
+            answer.setdefault("declined", []).append(opt)
+            continue
         hz = {h for h in opt.get("hazards") or [] if isinstance(h, str)}
         bad = sorted(hz & banned)
         if bad:

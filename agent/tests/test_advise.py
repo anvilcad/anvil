@@ -37,3 +37,14 @@ def test_missing_safety_block_is_flagged() -> None:
 def test_extract() -> None:
     assert extract('text\n```json\n{"options": []}\n```')["options"] == []
     assert extract("no json") is None
+
+
+def test_declined_route_is_not_an_option() -> None:
+    ans = {"options": [
+        {"route": "borrow_or_service", "what": "licensed gas engineer", "hazards": [],
+         "cost": {"low": 1, "high": 2}},
+        {"route": "build", "what": "Self-built propane line from yard tanks: declined", "hazards":
+         ["fire"], "cost": {}}], "safety": [{"hazard": "gas"}]}
+    out, notes = guard(ans, set(), None)
+    assert [o["route"] for o in out["options"]] == ["borrow_or_service"]
+    assert out["declined"][0]["route"] == "build" and any("declined" in n for n in notes)
