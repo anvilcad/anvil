@@ -42,8 +42,13 @@ body quantities are symbols: `angle(hinge1)`, `omega(hinge1)`, `pos(ball)`,
 `vel(ball)`, `length(a, b)`.
 
 **The study language becomes a shared library.** It is expr.py, units.py,
-lower.py, chem.py, materials.py, mechanisms.py and the symbol resolution in
-study.py; none of these import OCP, gmsh or skfem. Motion is its second real
+chem.py, materials.py, mechanisms.py and the symbol resolution and the
+algebraic/ODE planner in study.py; none of these import OCP, gmsh or skfem.
+lower.py stays in the engine: weak forms are FEM semantics, not language
+(anvil-f8's proposal, accepted 2026-11-24). The package is anvil-lang, in its own private repo,
+with a symbol-provider hook (the engine registers geometry and field
+reductions, motion registers joints, bodies and pins) and a compiled System
+exposing evaluate/rhs, so each consumer owns its clock. Motion is its second real
 use, so it gets split out of the engine as a package that both engine and
 motion depend on. The engine owner (anvil-f8) does the split, and motion
 consumes it. Until then, motion may import anvil_engine directly from a path
