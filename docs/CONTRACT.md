@@ -1724,6 +1724,46 @@ A new top-level `assembly` in the project document:
 `inner` means the material is outside the surface (a bore or a socket). It is
 what tells a shaft from a hole.
 
+#### 51.2a As built in the engine (r70)
+
+- **`assembly.get`** replies `{"assembly": {revision, instances, surfaces}, "warnings"?: [...]}`, the
+  wrapped form of every engine getter. The warnings name instances whose part no longer exists. They are
+  kept, so an undo can restore the part.
+- **Ops.**
+  - `instance_add` also takes `id?` and `link?`. The default id is the part id, made unique (`arm`,
+    `arm-2`).
+  - A pose is `{pos: [x, y, z] m, quat: [w, x, y, z]}`. The quaternion is normalised; a zero quaternion
+    or non-finite values are rejected.
+  - `surface_set` checks every face ref against the part. Condition `"dry"` removes the entries (the
+    material pair's own mu applies). A `record` must exist in the materials database.
+  - Each op replies `{..., revision}`. `assembly.changed {revision}` is also sent after a
+    `history.undo`/`redo` that moves the assembly.
+  - **Revision numbers are never reused**: after an undo, the next op takes one more than the highest
+    revision issued in the session, so a cache keyed by revision cannot serve a different state.
+- **`geometry.faces {part}`** replies `{part, revision, faces: [...]}`. Each face has `ref, index, type,
+  area` plus, per type:
+  - plane: `origin, normal, x_dir, extent [umin, vmin, umax, vmax]` (u along x_dir, v along
+    normal x x_dir);
+  - cylinder: `origin, axis, radius, axial_range` (along the axis from origin), `inner`;
+  - cone: `origin, axis, ref_radius, half_angle, apex, axial_range, inner`;
+  - sphere: `centre, radius, inner`;
+  - torus: `origin, axis, major_radius, minor_radius`;
+  - `other` (with a `note` when OCC could not classify it).
+  `inner` is the sign of the oriented normal against the radial direction (verified on a shaft, a bore,
+  a ball and a socket).
+- **`part.mass_properties {part}`** replies `{part, revision, volume, mass, com, inertia, material,
+  density, density_source}`. The inertia is about the centre of mass, in the part frame, in kg m^2.
+- **Surface records** (materials database, `kind: "surface"`, id `<a>-on-<b>-<condition>`), with
+  properties `mu_static`, `mu_kinetic`, and `mu_static_low`/`_high` where the source gives a range. Seeded
+  from The Engineering ToolBox friction table (read 2026-11-24). Each row quotes its source line, and ET
+  cites no test method.
+  - Ids: steel-on-steel-dry, -greased, -oiled, -castor-oil; aluminium-on-mild-steel-dry;
+    brass-on-steel-dry, -greased, -castor-oil; bronze-on-steel-greased; nylon-on-steel-dry;
+    ptfe-on-steel-dry.
+  - Absent where the source is silent (most kinetic values for lubricated pairs). Not found at all: PLA
+    or ABS on steel, viscous coefficients.
+  - A record id is written `surfaces:<id>#<property>`.
+
 ### 51.3 Seats (M)
 
 M recognises a seat between two instances from their faces at the current poses:
@@ -1915,7 +1955,7 @@ arrives at about 30 Hz. `motion.done {run_id, status, checks, duration_s, frames
   the package `anvil-lang` (repo BogdanStamenovic/anvil-lang, private): modules `anvil_lang.units`,
   `.expr`, `.chem`, `.mechanisms`, `.materials`. The engine and anvil-motion both depend on it.
 - **Pinned revision.** The engine pins one exact commit in `engine/pyproject.toml` and `engine/uv.lock`:
-  currently **dfd93f5b1895fd0025d3036957f9657d3327f3bd**. anvil-motion pins the same commit. A grammar
+  currently **3197c2d401d7c82dc8733a9b6f95941fb16a3073** (over SSH: `ssh://git@github.com/BogdanStamenovic/anvil-lang.git`). anvil-motion pins the same commit. A grammar
   change is a change to anvil-lang plus a CR here naming the new commit.
 - **Runtime truth.** `engine.hello` reports `lang_rev`: the commit of the `anvil_lang` actually imported,
   or `path:<dir>` when it comes from a source tree (an eval snapshot). A harness asserts it.
@@ -2017,3 +2057,4 @@ arrives at about 30 Hz. `motion.done {run_id, status, checks, duration_s, frames
 - v0 r68 (2026-11-24): section 51, assembly and motion (CR-motion-1): assembly instances and surface conditions in the project, seats recognised from faces and never stored, motion studies (kind motion) with provider symbols and apply entries, the motion service API on 7881, lockstep co-simulation with circuits.
 - v0 r68a (2026-11-24): section 51.5 drag takes `grab` (the pulled point, default the centre of mass) and returns `grab_pos`; found at implementation.
 - v0 r69 (2026-11-24): section 52, the study language split into anvil-lang (step 1); abs/sign/clamp; pinned commit named.
+- v0 r70 (2026-11-24): section 51.2a, the engine side of CR-motion-1 as built (assembly.get reply shape, op details, revisions never reused, faces fields, mass properties, cited surface records); section 52 pin moves to 3197c2d over SSH.

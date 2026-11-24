@@ -1797,3 +1797,15 @@ def test_motion_studies_are_stored_not_run(tmp_path):
     for m in ("study.validate", "study.solve"):
         e = call(m, id="servo-arm")
         assert e["data"]["kind"] == "not_supported" and "7881" in e["message"], e
+
+
+def test_surface_record_resolves_in_the_materials_db(tmp_path):
+    """Section 51.2: surface_set with a record id checks it against the materials database (kind surface
+    rows, cited friction); an unknown record is refused."""
+    p, call, sent = _asm_engine(tmp_path)
+    call("assembly.instance_add", part="bar")
+    ok = call("assembly.surface_set", instance="bar", faces=["h1.wall"], record="surfaces:steel-on-steel-greased#mu_static")
+    assert "revision" in ok, ok
+    assert "message" in call("assembly.surface_set", instance="bar", faces=["h1.wall"], record="surfaces:unobtainium#mu")
+    mu = p.db.prop("steel-on-steel-greased", "mu_static")
+    assert mu["value"] == 0.16 and "engineeringtoolbox" in mu["source"]
