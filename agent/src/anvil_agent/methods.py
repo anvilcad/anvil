@@ -177,6 +177,19 @@ METHODS: tuple[Method, ...] = (
     Method("purchased.get", "The project's bought parts: {items: [{name, spec, qty, url?}]}"),
     Method("purchased.set", "Replace the project's bought parts list", (Arg("items", "json"),),
            mcp=False),
+    # Links to external services (contract 40). Agents may read them and PROPOSE an
+    # update (a calls proposal the user applies); every write is CLI/service-only, so an
+    # agent can never update, re-point or detach a link silently.
+    Method("link.list", "Links to external services (e.g. anvil-circuits) and their status"),
+    Method("link.get", "One link: source, owned items, status fresh|stale|broken", (Arg("id"),)),
+    Method("link.put", "Create or replace a link record", (Arg("link", "json"),), mcp=False),
+    Method("link.update", "Apply a link's new source state (user's Update)", open_params=True,
+           mcp=False),
+    Method("link.mark_stale", "Mark a link stale/broken", open_params=True, mcp=False),
+    Method("link.delete", "Remove a link (keep_items to detach)",
+           (Arg("id"), Arg("keep_items", "bool")), mcp=False),
+    Method("link.reset_override", "Clear an item's override flag", (Arg("id"), Arg("item")),
+           mcp=False),
     Method("history.list", "Edit history: entries {revision, label, source} and cursor"),
     Method("history.undo", "Undo the last edit", mcp=False),
     Method("history.redo", "Redo the last undone edit", mcp=False),

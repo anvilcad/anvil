@@ -343,6 +343,8 @@ def _guard(final: Event, ctx: dict[str, Any], on_event: OnEvent) -> None:
     from . import proposals as P
 
     kept, errors = P.enforce_locks(final.get("proposals") or [], ctx["locks"])
+    kept, more = P.drop_service_calls(kept)
+    errors += more
     kept = P.mark_requirement_risk(kept, ctx["requirements"])
     if any(r.get("hard") for r in ctx["requirements"]):
         try:

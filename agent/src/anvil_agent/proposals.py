@@ -184,6 +184,25 @@ def _targets(call: dict[str, Any]) -> list[str]:
     return []
 
 
+# Calls a proposal may never contain: these are the external service's own writes
+# (contract 40). An agent asks for a link update with a "calls" proposal of
+# link.update only through the service's Update path, so here the agent may name
+# link.update (the user applies it), but never mark_stale/put, which belong to the service.
+SERVICE_ONLY = {"link.put", "link.mark_stale"}
+
+
+def drop_service_calls(props: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+    kept, errors = [], []
+    for p in props:
+        bad = [c.get("method") for c in p.get("calls") or [] if c.get("method") in SERVICE_ONLY]
+        if bad:
+            errors.append(f"dropped proposal {p.get('title')!r}: {', '.join(bad)} belong to the "
+                          "linked service, not to an agent")
+        else:
+            kept.append(p)
+    return kept, errors
+
+
 def enforce_locks(props: list[dict[str, Any]],
                   locks: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
     """Drop proposals that would change a locked target; checked here, not trusted to the model.

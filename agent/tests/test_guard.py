@@ -88,3 +88,18 @@ def test_requirement_precheck_drops_breaking_param_proposals() -> None:
     kept, errors = precheck_requirements(props, Fake())
     assert [p["id"] for p in kept] == ["p2", "p3"]
     assert kept[0]["requirements_checked"] == "pass" and "len" in errors[0]
+
+
+def test_link_writes_are_not_agent_tools_and_service_calls_are_dropped() -> None:
+    from anvil_agent.mcp_server import tool_list
+    from anvil_agent.proposals import drop_service_calls
+
+    names = {t["name"] for t in tool_list()}
+    assert {"link_list", "link_get"} <= names
+    assert not names & {"link_update", "link_put", "link_delete", "link_mark_stale"}
+    props = [{"title": "Update the PCB link", "kind": "calls",
+              "calls": [{"method": "link.update", "params": {"id": "pcb"}}]},
+             {"title": "Mark it stale", "kind": "calls",
+              "calls": [{"method": "link.mark_stale", "params": {"id": "pcb"}}]}]
+    kept, errors = drop_service_calls(props)
+    assert [p["title"] for p in kept] == ["Update the PCB link"] and "mark_stale" in errors[0]
