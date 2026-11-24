@@ -9,8 +9,8 @@ install:
     linux:
       # Engine and agent are separate uv projects (different dependency weight:
       # the agent must not pull OCP/gmsh/Cantera).
-      - uv sync --project engine --frozen
-      - uv sync --project agent --frozen
+      - install/uv-sync.sh --project engine --frozen
+      - install/uv-sync.sh --project agent --frozen
       - cd app && npm run setup
       # Data lives outside the checkout so update/rollback/remove never touch it.
       - mkdir -p "${ANVIL_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/anvil}"
@@ -31,8 +31,8 @@ install:
           cp -p "$data/materials.db" "$data/materials.db.bak-$(git rev-parse --short HEAD)-$(date +%Y%m%d%H%M%S)"
           ls -1t "$data"/materials.db.bak-* | tail -n +6 | xargs -r rm --
         fi
-      - uv sync --project engine --frozen
-      - uv sync --project agent --frozen
+      - install/uv-sync.sh --project engine --frozen
+      - install/uv-sync.sh --project agent --frozen
       - cd app && npm run setup
       # Also here so existing installs get the icon and are offered electronics once.
       - install/desktop.sh install
