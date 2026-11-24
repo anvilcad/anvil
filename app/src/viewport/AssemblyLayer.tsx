@@ -85,16 +85,19 @@ function FreedomHandle({ inst, pose, f }: { inst: Instance; pose: Pose; f: Freed
   const start = useRef(pose);
   const begin = useHandleDrag((hit, s0) => {
     const p0 = start.current;
+    // the grab point: where the user pressed, in the instance frame (metres)
+    const inv = toThreeQuat(p0.quat).invert();
+    const grab = s0.clone().divideScalar(M2MM).sub(new THREE.Vector3(...p0.pos)).applyQuaternion(inv).toArray() as [number, number, number];
     if (f.kind === 'rot') {
       const a = s0.clone().sub(origin).projectOnPlane(axis), b = hit.clone().sub(origin).projectOnPlane(axis);
       const ang = Math.atan2(a.clone().cross(b).dot(axis), a.dot(b));
       const q = new THREE.Quaternion().setFromAxisAngle(axis, ang);
-      const pos = new THREE.Vector3(...p0.pos).multiplyScalar(M2MM).sub(origin).applyQuaternion(q).add(origin).divideScalar(M2MM);
-      dragTo({ instance: inst.id, target_pose: { pos: pos.toArray() as Pose['pos'], quat: fromThreeQuat(q.multiply(toThreeQuat(p0.quat))) } });
+      const to = s0.clone().sub(origin).applyQuaternion(q).add(origin).divideScalar(M2MM);
+      dragTo({ instance: inst.id, grab, target_pose: { pos: to.toArray() as Pose['pos'], quat: fromThreeQuat(q.multiply(toThreeQuat(p0.quat))) } });
     } else {
-      const d = hit.clone().sub(s0).dot(axis) / M2MM;
-      const pos = new THREE.Vector3(...p0.pos).addScaledVector(axis, d);
-      dragTo({ instance: inst.id, target_pose: { pos: pos.toArray() as Pose['pos'], quat: p0.quat } });
+      const d = hit.clone().sub(s0).dot(axis);
+      const to = s0.clone().addScaledVector(axis, d).divideScalar(M2MM);
+      dragTo({ instance: inst.id, grab, target_pose: { pos: to.toArray() as Pose['pos'], quat: p0.quat } });
     }
   }, () => void commitLive());
   const down = (e: ThreeEvent<PointerEvent>) => {

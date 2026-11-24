@@ -113,8 +113,9 @@ export const previewPlace = latestOnly(
   (r, a) => useMotion.setState({ ghost: r.snapped_pose && !r.stale ? { instance: a.instance, pose: r.snapped_pose, seatedOn: r.seated_on.map((x) => x.instance), freedoms: r.freedoms } : null, live: { ...useMotion.getState().live, [a.instance]: a.pose } }),
 );
 export const dragTo = latestOnly(
-  // grab at the instance origin, so target_pose.pos is where the origin goes, as the handles compute it (51.5)
-  (a: { instance: string; target_pose: Pose }) => mrpc<{ poses: Record<string, Pose>; at_limit: string[]; stale?: boolean }>('drag', { ...a, grab: [0, 0, 0], revision: useMotion.getState().assembly?.revision }),
+  // 51.5: target_pose.pos is where the GRAB point goes. The handles grab where the user pressed (in the instance
+  // frame), not the origin, which often sits on the seat's own axis where a pull moves nothing (anvil-motion-dd)
+  (a: { instance: string; target_pose: Pose; grab: [number, number, number] }) => mrpc<{ poses: Record<string, Pose>; at_limit: string[]; stale?: boolean }>('drag', { ...a, revision: useMotion.getState().assembly?.revision }),
   (r) => { if (!r.stale) useMotion.setState((s) => ({ live: { ...s.live, ...r.poses } })); },
 );
 /** End of a drag or placement: commit every pose that moved (one engine call each), then forget the live ones. */
