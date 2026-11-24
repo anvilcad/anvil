@@ -214,7 +214,8 @@ def snapshot(root: Path, rev: str, dest: Path) -> Path:
 def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
                snap: Path | None, limit_s: float, rss: _PeakRss,
                hide: list[str] | None = None, mode: str = "ask",
-               audience: str | None = None) -> tuple[dict[str, Any],
+               audience: str | None = None,
+               data: Path | None = None) -> tuple[dict[str, Any],
                                                                           list[dict[str, Any]]]:
     """`anvil ask --json` as a subprocess from the snapshot; returns (final, events)."""
     import sys
@@ -222,7 +223,16 @@ def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
 
     env = dict(os.environ)
     if snap is not None:
-        env["PYTHONPATH"] = str(snap / "agent" / "src") + os.pathsep + env.get("PYTHONPATH", "")
+        # The dry-run scratch engine inherits this, so it runs the snapshot's engine too.
+        env["PYTHONPATH"] = os.pathsep.join([str(snap / "agent" / "src"),
+                                             str(snap / "engine" / "src"),
+                                             env.get("PYTHONPATH", "")])
+    if data is not None:
+        # The dry run copies materials from ANVIL_DATA: the case's, not the user's.
+        env["ANVIL_DATA"] = str(data)
+    eng_bin = repo_root() / "engine" / ".venv" / "bin" / "anvil-engine"
+    if eng_bin.exists():
+        env["ANVIL_ENGINE_BIN"] = str(eng_bin)
     cmd = [sys.executable, "-m", "anvil_agent", "--url", url, "--json", mode, question,
            "--transcript", str(transcript)]
     if model:
@@ -331,7 +341,7 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
                                    limit_s=float(case.get("time_limit_s", 1500)), rss=rss,
                                    hide=case.get("hide_studies"),
                                    mode=case.get("mode", "ask"),
-                                   audience=case.get("audience"))
+                                   audience=case.get("audience"), data=data)
         put: dict[str, dict[str, Any]] = {}
         init: dict[str, Any] = {}
         for ev in events:
