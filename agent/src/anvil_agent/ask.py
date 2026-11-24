@@ -322,6 +322,17 @@ def _gaps(declared: list[dict[str, Any]], study_ids: list[str],
                                      "why": str(chk.get("detail", "")),
                                      "severity": "high" if chk["status"] == "fail" else "low",
                                      "from": "engine", "study": sid})
+            # Geometry requirements (e.g. workshop:<m>:fits) hold even when the agent solved
+            # nothing: ask the engine directly.
+            ev = _optional(c, "requirements.eval") or {}
+            seen = {g["need"] for g in gaps}
+            for st in (ev.get("status") or []) if isinstance(ev, dict) else []:
+                rid = str(st.get("id", ""))
+                if rid.startswith("workshop:") and st.get("status") in ("fail", "warn") \
+                        and rid not in seen:
+                    gaps.append({"need": rid, "why": str(st.get("detail", st.get("value", ""))),
+                                 "severity": "high" if st["status"] == "fail" else "low",
+                                 "from": "engine"})
     except EngineError:
         pass
     return gaps

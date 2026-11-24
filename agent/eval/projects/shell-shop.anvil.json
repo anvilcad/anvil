@@ -1,0 +1,42 @@
+{
+  "contract_version": 0,
+  "name": "shell-shop",
+  "parameters": {},
+  "parts": [
+    {
+      "id": "cup",
+      "material": "abs",
+      "features": [
+        {
+          "op": "sketch",
+          "id": "s1",
+          "plane": "XY",
+          "shapes": [
+            {
+              "type": "rect",
+              "w": "40 mm",
+              "h": "40 mm"
+            }
+          ]
+        },
+        {
+          "op": "extrude",
+          "id": "e1",
+          "sketch": "s1",
+          "distance": "40 mm"
+        },
+        {
+          "op": "shell",
+          "id": "sh1",
+          "thickness": "0.5 mm",
+          "open": [
+            "e1.top"
+          ]
+        }
+      ]
+    }
+  ],
+  "regions": {},
+  "studies": [],
+  "workshop": "default"
+}

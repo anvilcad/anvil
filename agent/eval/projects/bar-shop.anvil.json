@@ -1,0 +1,51 @@
+{
+  "contract_version": 0,
+  "name": "bar-shop",
+  "parameters": {
+    "w": "10 mm",
+    "d": "10 mm",
+    "h": "100 mm"
+  },
+  "parts": [
+    {
+      "id": "bar",
+      "material": "steel-304",
+      "features": [
+        {
+          "op": "sketch",
+          "id": "s1",
+          "plane": "XY",
+          "shapes": [
+            {
+              "type": "rect",
+              "w": "w",
+              "h": "d"
+            }
+          ]
+        },
+        {
+          "op": "extrude",
+          "id": "e1",
+          "sketch": "s1",
+          "distance": "h"
+        }
+      ]
+    }
+  ],
+  "regions": {
+    "bar.fixed": {
+      "part": "bar",
+      "select": "faces_of:e1.bottom"
+    },
+    "bar.tip": {
+      "part": "bar",
+      "select": "faces_of:e1.top"
+    },
+    "bar.sides": {
+      "part": "bar",
+      "select": "faces_of:e1.side"
+    }
+  },
+  "studies": [],
+  "workshop": "default"
+}
