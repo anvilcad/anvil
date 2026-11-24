@@ -63,6 +63,12 @@
    them like FEM studies: add the prompt rules and eval cases, with the cases
    frozen in the same commit as the agent change.
 
+5. anvil-lang split (anvil-f8, in progress). The eval snapshot now archives
+   the anvil-lang commit pinned in <rev>:engine/uv.lock from a local clone
+   ($ANVIL_LANG_REPO, else ../anvil-lang) and refuses without a pin or a clone.
+   To do once engine.hello reports lang_rev: assert lang_rev ==
+   "path:<snapshot>/lang/src" for each case engine, so a mixed run fails loudly.
+
 ## Limitations
 
 - Electronics answers are measured only by unit tests against a fake

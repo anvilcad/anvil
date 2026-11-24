@@ -208,7 +208,63 @@ def snapshot(root: Path, rev: str, dest: Path) -> Path:
                            "engine/examples"],
                           capture_output=True, check=True).stdout
     subprocess.run(["tar", "-x", "-C", str(dest)], input=arch, check=True)
+    check_lang_pin(root, rev, dest)
     return dest
+
+
+class SnapshotError(RuntimeError):
+    pass
+
+
+def _lang_repo(root: Path) -> Path:
+    env = os.environ.get("ANVIL_LANG_REPO")
+    return Path(env) if env else root.resolve().parent / "anvil-lang"
+
+
+def check_lang_pin(root: Path, rev: str, dest: Path) -> None:
+    """Put the anvil-lang revision pinned at `rev` into the snapshot, or refuse.
+
+    anvil-lang lives in its own repo (docs/ASSEMBLY.md). Engine code from rev X
+    with whatever anvil-lang is installed now would be a mixed measurement that
+    nothing reports. The pin is the anvil-lang entry in <rev>:engine/uv.lock
+    (anvil-f8, 2026-11-24); its src/anvil_lang is archived from a local clone
+    ($ANVIL_LANG_REPO, else ../anvil-lang) into <snapshot>/lang/src, which goes on
+    PYTHONPATH ahead of the venv. No pin, or no clone holding it: refuse.
+    """
+    uses = any("anvil_lang" in f.read_text(errors="ignore")
+               for f in (dest / "engine" / "src").rglob("*.py"))
+    if not uses:
+        return
+    lock = subprocess.run(["git", "-C", str(root), "show", f"{rev}:engine/uv.lock"],
+                          capture_output=True, text=True).stdout
+    pin = re.search(r'name = "anvil-lang".*?source = \{ git = "[^"]*#([0-9a-f]{7,40})"',
+                    lock, re.S)
+    if not pin:
+        raise SnapshotError(f"engine at {rev} imports anvil_lang but engine/uv.lock pins no "
+                            "anvil-lang revision. Refusing to run a mixed engine (snapshot "
+                            "engine + currently installed anvil-lang).")
+    sha, repo = pin.group(1), _lang_repo(root)
+    if not (repo / ".git").exists():
+        raise SnapshotError(f"anvil-lang is pinned at {sha} but there is no clone at {repo} "
+                            "(set ANVIL_LANG_REPO). Refusing to run a mixed engine.")
+    have = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"],
+                          capture_output=True).returncode == 0
+    if not have:
+        subprocess.run(["git", "-C", str(repo), "fetch", "-q", "origin"], capture_output=True)
+    arch = subprocess.run(["git", "-C", str(repo), "archive", sha, "src/anvil_lang"],
+                          capture_output=True)
+    if arch.returncode != 0:
+        raise SnapshotError(f"cannot archive anvil-lang {sha} from {repo}: "
+                            f"{arch.stderr.decode(errors='ignore').strip()}")
+    (dest / "lang").mkdir(exist_ok=True)
+    subprocess.run(["tar", "-x", "-C", str(dest / "lang")], input=arch.stdout, check=True)
+    (dest / "lang" / "PIN").write_text(sha + "\n")
+
+
+def snap_pythonpath(snap: Path, *parts: str) -> list[str]:
+    """Snapshot dirs for PYTHONPATH, with the pinned anvil-lang first when there is one."""
+    lang = snap / "lang" / "src"
+    return ([str(lang)] if lang.is_dir() else []) + [str(snap / p) for p in parts]
 
 
 def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
@@ -224,9 +280,8 @@ def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
     env = dict(os.environ)
     if snap is not None:
         # The dry-run scratch engine inherits this, so it runs the snapshot's engine too.
-        env["PYTHONPATH"] = os.pathsep.join([str(snap / "agent" / "src"),
-                                             str(snap / "engine" / "src"),
-                                             env.get("PYTHONPATH", "")])
+        env["PYTHONPATH"] = os.pathsep.join(snap_pythonpath(snap, "agent/src", "engine/src")
+                                            + [env.get("PYTHONPATH", "")])
     if data is not None:
         # The dry run copies materials from ANVIL_DATA: the case's, not the user's.
         env["ANVIL_DATA"] = str(data)
@@ -278,7 +333,8 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
     eng_bin = root / "engine" / ".venv" / "bin" / "anvil-engine"
     env = {**os.environ, "ANVIL_DATA": str(data)}
     if snap is not None:
-        env["PYTHONPATH"] = str(snap / "engine" / "src") + os.pathsep + env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = os.pathsep.join(snap_pythonpath(snap, "engine/src")
+                                            + [env.get("PYTHONPATH", "")])
     # A case that needs engine work not at the measured revision measures the engine,
     # not the agent: skip it and say so (manager, 2026-11-23, uncommitted E4 plasticity).
     missing = [m for m in case.get("requires_engine") or []

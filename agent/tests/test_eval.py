@@ -336,3 +336,51 @@ def test_no_regions_after_r57() -> None:
     r = _score(c, fin, [], res, events=[])
     assert r["pass"], r["criteria"]
     assert not _score(c, {**fin, "named_regions": []}, [], res, events=[])["pass"]
+
+
+def test_snapshot_lang_pin(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import subprocess as sp
+
+    import pytest
+
+    from anvil_agent.evaluate import SnapshotError, check_lang_pin, snap_pythonpath
+
+    def git(d, *a):  # type: ignore[no-untyped-def]
+        return sp.run(["git", "-C", str(d), *a], check=True, capture_output=True,
+                      text=True).stdout.strip()
+
+    lang = tmp_path / "anvil-lang"
+    (lang / "src" / "anvil_lang").mkdir(parents=True)
+    (lang / "src" / "anvil_lang" / "__init__.py").write_text("VERSION = 1\n")
+    git(tmp_path, "init", "-q", str(lang))
+    git(lang, "-c", "user.email=t@t", "-c", "user.name=t", "add", ".")
+    git(lang, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "v1")
+    sha = git(lang, "rev-parse", "HEAD")
+
+    root = tmp_path / "anvil"
+    src = root / "engine" / "src" / "anvil_engine"
+    src.mkdir(parents=True)
+    (src / "study.py").write_text("import json\n")
+    git(tmp_path, "init", "-q", str(root))
+    git(root, "-c", "user.email=t@t", "-c", "user.name=t", "add", ".")
+    git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "a")
+    dest = tmp_path / "snap"
+    (dest / "engine" / "src" / "anvil_engine").mkdir(parents=True)
+    (dest / "engine" / "src" / "anvil_engine" / "study.py").write_text("import json\n")
+    monkeypatch.setenv("ANVIL_LANG_REPO", str(lang))
+    check_lang_pin(root, "HEAD", dest)                      # no anvil_lang: nothing to do
+    assert snap_pythonpath(dest, "engine/src") == [str(dest / "engine/src")]
+
+    (dest / "engine" / "src" / "anvil_engine" / "study.py").write_text("import anvil_lang\n")
+    with pytest.raises(SnapshotError, match="pins no"):
+        check_lang_pin(root, "HEAD", dest)                  # imports it, no pin in uv.lock
+
+    (root / "engine" / "uv.lock").write_text(
+        f'[[package]]\nname = "anvil-lang"\nversion = "0.1.0"\n'
+        f'source = {{ git = "https://github.com/x/anvil-lang?rev={sha}#{sha}" }}\n')
+    git(root, "-c", "user.email=t@t", "-c", "user.name=t", "add", ".")
+    git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "pin")
+    check_lang_pin(root, "HEAD", dest)
+    assert (dest / "lang" / "src" / "anvil_lang" / "__init__.py").read_text() == "VERSION = 1\n"
+    assert (dest / "lang" / "PIN").read_text().strip() == sha
+    assert snap_pythonpath(dest, "engine/src")[0] == str(dest / "lang" / "src")
