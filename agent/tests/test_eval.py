@@ -384,3 +384,18 @@ def test_snapshot_lang_pin(tmp_path, monkeypatch) -> None:  # type: ignore[no-un
     assert (dest / "lang" / "src" / "anvil_lang" / "__init__.py").read_text() == "VERSION = 1\n"
     assert (dest / "lang" / "PIN").read_text().strip() == sha
     assert snap_pythonpath(dest, "engine/src")[0] == str(dest / "lang" / "src")
+
+
+def test_lang_rev_must_be_the_snapshot_copy(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import pytest
+
+    from anvil_agent.client import EngineError
+    from anvil_agent.evaluate import check_lang_rev
+
+    check_lang_rev({"lang_rev": "abc"}, None)                 # no snapshot: nothing to check
+    check_lang_rev({"lang_rev": "abc"}, tmp_path)             # snapshot without anvil-lang
+    (tmp_path / "lang" / "src").mkdir(parents=True)
+    (tmp_path / "lang" / "PIN").write_text("dfd93f5\n")
+    check_lang_rev({"lang_rev": f"path:{(tmp_path / 'lang' / 'src').resolve()}"}, tmp_path)
+    with pytest.raises(EngineError, match="mixed engine"):
+        check_lang_rev({"lang_rev": "dfd93f5b1895"}, tmp_path)  # the installed one, not the copy

@@ -267,6 +267,19 @@ def check_lang_pin(root: Path, rev: str, dest: Path) -> None:
     (dest / "lang" / "PIN").write_text(sha + "\n")
 
 
+def check_lang_rev(hello: Any, snap: Path | None) -> None:
+    """Fail the case when the case engine imported a different anvil-lang than the snapshot
+    carries (engine.hello lang_rev is "path:<dir>" for a snapshot copy, contract 52)."""
+    if snap is None or not (snap / "lang" / "src").is_dir():
+        return
+    want = f"path:{(snap / 'lang' / 'src').resolve()}"
+    got = (hello or {}).get("lang_rev") if isinstance(hello, dict) else None
+    if got != want:
+        raise EngineError(f"mixed engine: lang_rev {got!r}, expected {want!r} (the pinned "
+                          f"anvil-lang {(snap / 'lang' / 'PIN').read_text().strip()})",
+                          kind="internal")
+
+
 def snap_pythonpath(snap: Path, *parts: str) -> list[str]:
     """Snapshot dirs for PYTHONPATH, with the pinned anvil-lang first when there is one."""
     lang = snap / "lang" / "src"
@@ -384,6 +397,7 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
                 time.sleep(0.5)
         proj = case.get("project")
         with EngineClient(url, client_name="cli") as c:
+            check_lang_rev(c.call("engine.hello", {"client": "cli"}), snap)
             example = (snap or root) / "engine" / "examples" / str(proj) / f"{proj}.anvil.json"
             if proj and example.exists():
                 c.call("project.open", {"path": str(example)})
