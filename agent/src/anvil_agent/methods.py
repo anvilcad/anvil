@@ -193,6 +193,9 @@ METHODS: tuple[Method, ...] = (
     Method("param.set_label",
            "Give a parameter a human label and group (contract 43), e.g. 'Arm length'",
            (Arg("name"), Arg("label"), Arg("group", required=False))),
+    Method("study.sweep_check",
+           "Re-run sweep points with every check (contract 56): REQUIRED before quoting a point "
+           "marked inherited. {sweep_id, points: [indices]}", open_params=True),
     Method("history.list", "Edit history: entries {revision, label, source} and cursor"),
     Method("history.undo", "Undo the last edit", mcp=False),
     Method("history.redo", "Redo the last undone edit", mcp=False),

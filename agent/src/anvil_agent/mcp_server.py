@@ -95,10 +95,14 @@ def tool_list() -> list[dict[str, Any]]:
     tools.append({
         "name": "study_sweep",
         "description": "Agent-layer tool (not an engine method): one-at-a-time sensitivity sweep. "
-                       "Copies the study into scratch ids, solves the baseline plus each listed "
-                       "parameter/constant at each value, deletes the copies, and returns per-output "
-                       "min/max and which input dominates. Use it when an assumed value dominates "
-                       "a headline number, to report a range instead of a point.",
+                       "Solves the baseline plus each listed parameter/constant at each value "
+                       "(one engine sweep request where the engine has study.sweep, else "
+                       "scratch copies) and returns per-output min/max and which input "
+                       "dominates. Use it when an assumed value dominates a headline number, to "
+                       "report a range instead of a point. Points marked 'not "
+                       "convergence-checked' (inherited) must NOT be quoted as an answer until "
+                       "study_sweep_check has re-run them with the checks; otherwise say they "
+                       "are not convergence-checked.",
         "inputSchema": {"type": "object", "required": ["id", "params"], "properties": {
             "id": {"type": "string"},
             "params": {"type": "array", "items": {"type": "string"},

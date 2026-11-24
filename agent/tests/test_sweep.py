@@ -93,3 +93,50 @@ def test_sweep_reports_progress(capsys: pytest.CaptureFixture[str], engine_url: 
     err = capsys.readouterr().err
     assert "solve 1/3: baseline" in err and "solve 3/3: mdot=" in err
     assert "s left" in err  # an ETA once one solve has been timed
+
+
+def test_engine_sweep_path_marks_unchecked_points() -> None:
+    """Contract 56: one study.sweep request; inherited points carry the not-checked note."""
+    from anvil_agent.sweep import NOT_CHECKED, sweep
+
+    study = {"id": "h", "constants": [{"name": "h_flame", "value": "150 W/(m**2*K)",
+                                       "range": ["50 W/(m**2*K)", "250 W/(m**2*K)"]}]}
+
+    class Fake:
+        on_notify = None
+
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, dict]] = []
+
+        def call(self, m, p=None):  # type: ignore[no-untyped-def]
+            self.calls.append((m, p or {}))
+            if m == "study.get":
+                return {"study": study}
+            if m == "engine.info":
+                return {"methods": ["study.sweep", "study.solve"]}
+            if m == "study.sweep":
+                self.req = p
+                return {"sweep_id": "sw1"}
+            raise AssertionError(m)
+
+        def wait_for(self, method, match, timeout=None):  # type: ignore[no-untyped-def]
+            assert method == "study.sweep_done" and match({"sweep_id": "sw1"})
+            n = len(self.req["points"])
+            conv = ["checked"] + ["inherited"] * (n - 2) + ["checked"]
+            return {"sweep_id": "sw1", "status": "ok", "points": [
+                {"index": i, "status": "ok", "checks": [], "convergence": conv[i],
+                 "outputs": {"T_flange": {"unit": "degC", "initial": 20, "final": 400 + i,
+                                          "max": 427 + i, "min": 20, "t_max": 13.0}}}
+                for i in range(n)]}
+
+    c = Fake()
+    rep = sweep(c, "h", ["h_flame=50 W/(m**2*K):250 W/(m**2*K):3"])  # type: ignore[arg-type]
+    assert rep["engine_sweep"] and rep["sweep_id"] == "sw1"
+    assert not [m for m, _ in c.calls if m in ("study.put", "study.solve")]  # no copies, one call
+    assert c.req["points"][0] == {"overrides": {}}
+    assert c.req["points"][1]["overrides"] == {"h_flame": "50 W/(m**2*K)"}
+    mid = [p for p in rep["points"] if p["convergence"] == "inherited"]
+    assert mid and all(NOT_CHECKED in p["note"] for p in mid)
+    assert rep["points"][0]["outputs"]["max(T_flange)"] == {"value": 427.0, "unit": "degC",
+                                                           "t": 13.0}
+    assert rep["summary"] and rep["convergence"]["inherited"] == [p["k"] for p in mid]

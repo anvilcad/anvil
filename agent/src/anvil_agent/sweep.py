@@ -159,6 +159,11 @@ def sweep(client: EngineClient, study_id: str, specs: list[str], *,
     if len(plan) > MAX_VARIANTS:
         raise SweepError(f"{len(plan)} solves requested; the cap is {MAX_VARIANTS} (baseline "
                          "included). Sweep fewer inputs or fewer points; each solve can be heavy.")
+    if engine_sweeps(client):
+        rep_ = _engine_sweep(client, study_id, plan, outputs, on_point, on_start)
+        rep_["params"] = params
+        rep_["summary"] = summarize(rep_["points"])
+        return rep_
     points: list[dict[str, Any]] = []
     made: list[str] = []
     t0 = time.monotonic()
@@ -210,6 +215,105 @@ def sweep(client: EngineClient, study_id: str, specs: list[str], *,
                     pass
     return {"study": study_id, "params": params, "points": points,
             "summary": summarize(points), "kept": made if keep else []}
+
+
+NOT_CHECKED = "(not convergence-checked)"
+
+
+def engine_sweeps(client: EngineClient) -> bool:
+    """Does this engine run sweeps itself (contract 56, study.sweep)?"""
+    try:
+        info = client.call("engine.info") or {}
+    except EngineError:
+        return False
+    return "study.sweep" in (info.get("methods") or [])
+
+
+def _point_outputs(raw: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Section 56 outputs -> the {name: {value, unit}} shape summarize() reads. A series
+    gives its final value under its name, and its extremes as max(name) / min(name)."""
+    out: dict[str, dict[str, Any]] = {}
+    for name, o in (raw or {}).items():
+        if not isinstance(o, dict):
+            continue
+        unit = o.get("unit", "")
+        if isinstance(o.get("value"), (int, float)):
+            out[name] = {"value": float(o["value"]), "unit": unit}
+            continue
+        for key, label in (("final", name), ("max", f"max({name})"), ("min", f"min({name})")):
+            if isinstance(o.get(key), (int, float)):
+                out[label] = {"value": float(o[key]), "unit": unit}
+        if isinstance(o.get("t_max"), (int, float)) and f"max({name})" in out:
+            out[f"max({name})"]["t"] = o["t_max"]
+    return out
+
+
+def _engine_sweep(client: EngineClient, study_id: str, plan: list[tuple[str | None, Any]],
+                  outputs: list[str] | None,
+                  on_point: Callable[[dict[str, Any]], None] | None,
+                  on_start: Callable[[dict[str, Any]], None] | None) -> dict[str, Any]:
+    """One study.sweep request (contract 56): the engine checks convergence at the baseline,
+    the extremes and requirement limits, and runs points in parallel within its budget."""
+    reqs = []
+    for pname, value in plan:
+        name = pname.split(":", 1)[1] if pname and pname.startswith("project:") else pname
+        reqs.append({"overrides": {} if name is None else {name: value}})
+    t0 = time.monotonic()
+    prev = client.on_notify
+
+    def progress(method: str, params: dict[str, Any]) -> None:
+        if method == "study.sweep_progress" and on_start:
+            pt = params.get("point") or {}
+            k = int(pt.get("index", params.get("done", 0)))
+            ov = pt.get("overrides") or {}
+            name, value = (next(iter(ov.items())) if ov else (None, None))
+            done = int(params.get("done", 0))
+            el = time.monotonic() - t0
+            on_start({"k": k, "n": len(reqs), "param": name, "value": value,
+                      "elapsed_s": round(el), "running": params.get("running"),
+                      "eta_s": round(el / done * (len(reqs) - done)) if done else None})
+        if prev:
+            prev(method, params)
+
+    client.on_notify = progress
+    try:
+        sid = (client.call("study.sweep", {"id": study_id, "points": reqs,
+                                           **({"outputs": outputs} if outputs else {}),
+                                           "parallel": "auto"}) or {}).get("sweep_id")
+        done = client.wait_for("study.sweep_done", lambda p: p.get("sweep_id") == sid)
+    finally:
+        client.on_notify = prev
+    points: list[dict[str, Any]] = []
+    for raw in done.get("points") or []:
+        idx = int(raw.get("index", len(points)))
+        pname, value = plan[idx] if idx < len(plan) else (None, None)
+        label = pname.split(":", 1)[1] if pname and pname.startswith("project:") else pname
+        conv = raw.get("convergence", "checked")
+        point = {"k": idx, "param": label, "value": value, "n": len(plan),
+                 "status": "ok" if raw.get("status") == "ok" else "error",
+                 "error": raw.get("error"),
+                 "failed_checks": [c["name"] for c in raw.get("checks") or []
+                                   if c.get("status") == "fail"],
+                 "outputs": _point_outputs(raw.get("outputs") or {}),
+                 "convergence": conv, "inherits_from": raw.get("inherits_from")}
+        if pname and pname.startswith("project:"):
+            point["what_if"] = True
+        if conv != "checked":
+            # Contract 56 rule 5, in code: an unchecked point never reads as checked.
+            point["note"] = NOT_CHECKED + (" (unverified: a neighbour failed its check)"
+                                           if conv == "unverified" else
+                                           "; run study_sweep_check on it before quoting it")
+        points.append(point)
+        if on_point:
+            on_point(point)
+    points.sort(key=lambda p: p["k"])
+    return {"study": study_id, "points": points, "sweep_id": sid,
+            "status": done.get("status"), "engine_sweep": True,
+            "convergence": {"checked": [p["k"] for p in points if p["convergence"] == "checked"],
+                            "inherited": [p["k"] for p in points
+                                          if p["convergence"] == "inherited"],
+                            "unverified": [p["k"] for p in points
+                                           if p["convergence"] == "unverified"]}}
 
 
 def summarize(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
