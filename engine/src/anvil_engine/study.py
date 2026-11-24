@@ -35,9 +35,17 @@ def engine_rev() -> str:
         import subprocess
         from pathlib import Path
 
+        # the last commit that touched the engine (the repo also carries the app and the agent layer, whose
+        # commits must not change the stamp), "+dirty" when the engine has uncommitted changes
+        eng = str(Path(__file__).resolve().parents[2])
         try:
-            _ENGINE_REV = subprocess.run(["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "--short",
-                                          "HEAD"], capture_output=True, text=True, timeout=5).stdout.strip()
+            _ENGINE_REV = subprocess.run(["git", "-C", eng, "log", "-1", "--format=%h", "--", "."],
+                                         capture_output=True, text=True, timeout=5).stdout.strip()
+            if _ENGINE_REV:
+                dirty = subprocess.run(["git", "-C", eng, "status", "--porcelain", "--untracked-files=no", "--", "."],
+                                       capture_output=True, text=True, timeout=5).stdout.strip()
+                if dirty:
+                    _ENGINE_REV += "+dirty"
         except Exception:
             _ENGINE_REV = ""
         if not _ENGINE_REV:
