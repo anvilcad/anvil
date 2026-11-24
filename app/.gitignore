@@ -2,3 +2,5 @@ node_modules/
 dist/
 *.png
 !docs/screens/*
+# the app icon is a real asset, not a screenshot
+!build/icon.png

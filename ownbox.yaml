@@ -16,13 +16,9 @@ install:
       - mkdir -p "${ANVIL_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/anvil}"
       # App-menu entry. Exec points into this checkout, which is where ownbox
       # keeps the tool; rerunning setup rewrites it, so it follows a move.
-      - |
-        apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-        mkdir -p "$apps"
-        printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=anvil' \
-          'Comment=CAD modeller with a general physics engine' \
-          "Exec=$PWD/agent/.venv/bin/anvil desktop" 'Terminal=false' \
-          'Categories=Graphics;Engineering;' > "$apps/anvil.desktop"
+      # App-menu entry plus icon, then the offer to add electronics (anvil-circuits).
+      - install/desktop.sh install
+      - install/electronics.sh
   update:
     linux:
       - |
@@ -37,6 +33,9 @@ install:
       - uv sync --project engine --frozen
       - uv sync --project agent --frozen
       - cd app && npm run setup
+      # Also here so existing installs get the icon and are offered electronics once.
+      - install/desktop.sh install
+      - install/electronics.sh
       # No service restart step: installed, nothing runs persistently.
       # `anvil desktop` starts the engine and agent service on demand and stops
       # them when the window closes, so the next launch runs the new code.
@@ -52,7 +51,8 @@ install:
   remove:
     linux:
       - rm -rf engine/.venv agent/.venv app/node_modules app/dist
-      - rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/anvil.desktop"
+      - install/desktop.sh remove
+      - echo "anvil: electronics (anvil-circuits) is a separate tool and stays installed; remove it with ownbox remove anvil-circuits"
       - |
         data="${ANVIL_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/anvil}"
         if [ -d "$data" ] && [ -t 0 ]; then

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#262c35"/>
+      <stop offset="1" stop-color="#15181d"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e6eaef"/>
+      <stop offset="1" stop-color="#9aa3ae"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)"/>
+  <!-- anvil: horn left, face, waist, feet -->
+  <path fill="url(#steel)" d="M24 96 C52 96 64 90 74 88 L212 88 L212 118 L188 118 C176 122 170 134 170 150 L170 164 L194 180 L194 202 L72 202 L72 180 L96 164 L96 150 C96 136 90 124 78 121 C58 117 40 110 24 96 Z"/>
+  <!-- the working face, in the app's accent blue -->
+  <rect x="74" y="84" width="138" height="9" rx="3" fill="#3c7bff"/>
+  <!-- sparks -->
+  <g fill="#3c7bff">
+    <circle cx="150" cy="58" r="6"/>
+    <circle cx="176" cy="46" r="4"/>
+    <circle cx="124" cy="44" r="3.5"/>
+  </g>
+</svg>

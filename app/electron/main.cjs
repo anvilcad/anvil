@@ -54,6 +54,9 @@ function createWindow() {
   const win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 900, minHeight: 600,
     backgroundColor: '#15181d', title: 'anvil',
+    // X11 and the window switcher use this; GNOME on Wayland takes the icon from anvil.desktop,
+    // matched through package.json desktopName.
+    icon: path.join(__dirname, '..', 'build', 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: false },
   });

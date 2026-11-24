@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "anvil desktop UI",
   "main": "electron/main.cjs",
+  "desktopName": "anvil.desktop",
   "type": "module",
   "scripts": {
     "dev": "vite",
