@@ -14,3 +14,22 @@ def test_ports_from_env_flags_and_conflicts() -> None:
         resolve_ports(7878, None, {"ANVIL_ENGINE_PORT": "17970"})
     with pytest.raises(DesktopError, match="not a port"):
         resolve_ports(None, None, {"ANVIL_ENGINE_PORT": "abc"})
+
+
+def test_wait_port_reports_while_waiting() -> None:
+    import subprocess
+    import sys
+
+    import pytest
+
+    from anvil_agent.desktop import DesktopError, _wait_port
+
+    lines: list[str] = []
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        with pytest.raises(DesktopError, match="did not listen"):
+            _wait_port(1, proc, "engine", 6.5, lines.append)
+    finally:
+        proc.kill()
+        proc.wait()
+    assert lines and "waiting for the engine on 1: 5 s (usually 1.8 s warm" in lines[0]

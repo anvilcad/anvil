@@ -399,3 +399,24 @@ def test_lang_rev_must_be_the_snapshot_copy(tmp_path) -> None:  # type: ignore[n
     check_lang_rev({"lang_rev": f"path:{(tmp_path / 'lang' / 'src').resolve()}"}, tmp_path)
     with pytest.raises(EngineError, match="mixed engine"):
         check_lang_rev({"lang_rev": "dfd93f5b1895"}, tmp_path)  # the installed one, not the copy
+
+
+def test_eval_status_line_while_cases_run(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import time as _t
+
+    from anvil_agent import evaluate as E
+
+    monkeypatch.setattr(E, "STATUS_LOG_S", 0.3)
+
+    def slow_case(cc, **kw):  # type: ignore[no-untyped-def]
+        _t.sleep(1.0)
+        return {"id": cc["id"], "kind": cc["kind"], "question": cc["question"], "pass": True,
+                "seconds": 1, "criteria": {}, "peak_rss_mb": {}}
+
+    monkeypatch.setattr(E, "run_case", slow_case)
+    lines: list[str] = []
+    E.run_eval(only=["slab", "slab-robin"], jobs=1, model=None, out_dir=str(tmp_path),
+               json_out=True, log=lines.append, engine_rev=None, engine_cap_mb=None, repeat=1)
+    ticks = [ln for ln in lines if ln.startswith("  … ")]
+    assert ticks and "running: slab" in ticks[0]
+    assert any("about" in t and "min left" in t for t in ticks)  # ETA once one case is done

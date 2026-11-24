@@ -36,6 +36,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import sys
 import time
 from collections.abc import Callable
 from importlib import resources
@@ -189,6 +190,9 @@ class _PeakRss:
         self._stop.set()
         self._t.join(timeout=3)
         return {k: round(v) for k, v in self.peak.items()}
+
+
+STATUS_TTY_S, STATUS_LOG_S = 5.0, 15.0  # eval status cadence: terminal / log file
 
 
 def snapshot(root: Path, rev: str, dest: Path) -> Path:
@@ -811,17 +815,60 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
     # N times (transcripts suffixed .rK) and the report gives a pass rate per case.
     work = [({**c, "_rep": k}) for k in range(repeat) for c in cases]
 
+    import threading
+
+    running: dict[str, float] = {}
+    done: list[float] = []
+    lock = threading.Lock()
+
     def one(c: dict[str, Any]) -> dict[str, Any]:
         cc = {k: v for k, v in c.items() if k != "_rep"}
         if repeat > 1:
             cc["id"] = f"{c['id']}.r{c['_rep'] + 1}"
-        rec = run_case(cc, model=model, out=runs, log=log, snap=snap,
-                       engine_cap_mb=engine_cap_mb)
+        with lock:
+            running[cc["id"]] = time.monotonic()
+        try:
+            rec = run_case(cc, model=model, out=runs, log=log, snap=snap,
+                           engine_cap_mb=engine_cap_mb)
+        finally:
+            with lock:
+                done.append(time.monotonic() - running.pop(cc["id"]))
         rec["case"], rec["rep"] = c["id"], c["_rep"] + 1
         return rec
 
-    with cf.ThreadPoolExecutor(jobs) as ex:
-        recs = list(ex.map(one, work))
+    # Never silent (Bogdan, 2026-11-24): a case takes 25 s to 5 min, and its line only
+    # appears when it ends. A status line names what runs and an ETA from the mean case
+    # time; on a terminal it is rewritten every 5 s, in a log appended every 15 s.
+    stop = threading.Event()
+    tty = sys.stderr.isatty()
+    t_start = time.monotonic()
+
+    def status() -> None:
+        while not stop.wait(STATUS_TTY_S if tty else STATUS_LOG_S):
+            with lock:
+                now = time.monotonic()
+                cur = ", ".join(f"{k} {now - t:.0f} s" for k, t in running.items())
+                n_done, left = len(done), len(work) - len(done)
+                eta = (sum(done) / n_done * left / max(jobs, 1)) if n_done else None
+            line = (f"  … {n_done}/{len(work)} done, {now - t_start:.0f} s elapsed"
+                    + (f", about {eta / 60:.0f} min left" if eta is not None else "")
+                    + (f"; running: {cur}" if cur else ""))
+            if tty:
+                sys.stderr.write("\r" + line[:150].ljust(150))
+                sys.stderr.flush()
+            else:
+                log(line)
+
+    ticker = threading.Thread(target=status, daemon=True)
+    ticker.start()
+    try:
+        with cf.ThreadPoolExecutor(jobs) as ex:
+            recs = list(ex.map(one, work))
+    finally:
+        stop.set()
+        ticker.join(timeout=2)
+        if tty:
+            sys.stderr.write("\r" + " " * 150 + "\r")
     rates: dict[str, dict[str, int]] = {}
     spread: dict[str, dict[str, Any]] = {}
     for r in recs:

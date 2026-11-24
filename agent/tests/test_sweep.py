@@ -82,3 +82,14 @@ def test_project_param_sweep_is_what_if(capsys: pytest.CaptureFixture[str], engi
     assert rep["summary"][0]["min"] == pytest.approx(2285)
     with EngineClient(engine_url) as c:  # the user's parameter is untouched
         assert c.call("project.get")["document"]["parameters"]["mflow"] == "0.1 g/s"
+
+
+def test_sweep_reports_progress(capsys: pytest.CaptureFixture[str], engine_url: str,
+                                tmp_path: Path) -> None:
+    (tmp_path / "s.json").write_text(json.dumps(STUDY))
+    assert main(["--url", engine_url, "-q", "study", "put", str(tmp_path / "s.json")]) == 0
+    capsys.readouterr()
+    assert main(["--url", engine_url, "sweep", "sw", "--param", "mdot=0.05:0.2"]) == 0
+    err = capsys.readouterr().err
+    assert "solve 1/3: baseline" in err and "solve 3/3: mdot=" in err
+    assert "s left" in err  # an ETA once one solve has been timed

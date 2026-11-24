@@ -1,0 +1,26 @@
+"""A silent claude still produces a "waiting" event every 5 s (progress everywhere)."""
+from __future__ import annotations
+
+import json
+import os
+import stat
+
+
+def test_waiting_events_during_silence(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from anvil_agent.ask import run_claude
+
+    fake = tmp_path / "claude"
+    init = json.dumps({"type": "system", "subtype": "init", "model": "m", "mcp_servers": []})
+    res = json.dumps({"type": "result", "result": "ANSWER: ok", "is_error": False})
+    fake.write_text(f"#!/bin/sh\necho '{init}'\nsleep 11\necho '{res}'\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    events: list[dict] = []
+    final = run_claude("q", "sys", url="ws://127.0.0.1:1", tools="", model="m", max_turns=1,
+                       on_event=events.append)
+    waits = [e for e in events if e["type"] == "waiting"]
+    assert final["type"] == "final" and final["text"] == "ANSWER: ok"
+    assert len(waits) >= 2, [e["type"] for e in events]
+    assert waits[0]["label"] == "Thinking" and waits[0]["step_s"] >= 5
+    assert waits[0]["typical"]["median_s"] == 38
+    assert events.index(waits[-1]) < len(events)  # nothing after the stop

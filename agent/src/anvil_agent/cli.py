@@ -323,10 +323,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             what = "baseline" if p["param"] is None else f"{p['param']}={p['value']}"
             log(f"[{p['k']}] {what}: {p.get('status')} {outs}")
 
+        def start(st: dict[str, Any]) -> None:
+            what = "baseline" if st["param"] is None else f"{st['param']}={st['value']}"
+            eta = f", about {st['eta_s']} s left" if st.get("eta_s") is not None else ""
+            log(f"solve {st['k'] + 1}/{st['n']}: {what} ({st['elapsed_s']} s so far{eta})")
+
+        import time as _time
+
+        shown = {"t": 0.0}
+
+        def progress(method: str, params: dict[str, Any]) -> None:
+            # Inside one solve: the engine's own fraction, at most every 5 s.
+            if method == "study.progress" and _time.monotonic() - shown["t"] >= 5:
+                shown["t"] = _time.monotonic()
+                frac = params.get("fraction")
+                pct = f"{100 * float(frac):.0f}%" if isinstance(frac, (int, float)) else ""
+                log(f"    {pct} {params.get('message', '')}".rstrip())
+
         try:
-            with EngineClient(args.url, on_notify=None) as client:
+            with EngineClient(args.url, on_notify=progress) as client:
                 rep = sweep(client, args.study, args.param, outputs=args.output, keep=args.keep,
-                            on_point=point)
+                            on_point=point, on_start=start)
         except (SweepError, EngineError) as exc:
             print(f"anvil: sweep: {exc}", file=sys.stderr)
             return 1

@@ -28,6 +28,8 @@ _VERBS = {
     "view_snapshot": "Looking at your view",
     "proposal_check": "Trying the suggestions on a copy",
     "bom": "Matching parts to your workshop",
+    "mechanism_fetch": "Downloading and converting a reaction mechanism",
+    "study_sweep": "Trying several values",
     "WebSearch": "Searching the web",
     "WebFetch": "Reading a web page",
 }

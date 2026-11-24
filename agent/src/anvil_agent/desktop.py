@@ -117,13 +117,28 @@ def resolve_ports(engine_flag: int | None, agent_flag: int | None,
     return out[0], out[1]
 
 
-def _wait_port(port: int, proc: subprocess.Popen[bytes], what: str, timeout: float) -> None:
-    deadline = time.monotonic() + timeout
+# Measured warm start to listening (2026-11-24, 3 runs): engine 1.8 s, agent 0.1 s.
+# The first start after a boot imports OCP/gmsh cold and takes longer.
+TYPICAL_START_S = {"engine": 1.8, "agent service": 0.1}
+
+
+def _wait_port(port: int, proc: subprocess.Popen[bytes], what: str, timeout: float,
+               log: Callable[[str], None] | None = None) -> None:
+    t0 = time.monotonic()
+    deadline = t0 + timeout
+    said = t0
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise DesktopError(f"{what} exited with {proc.returncode} before listening on {port}")
         if _port_open(port):
             return
+        if log and time.monotonic() - said >= 5:
+            said = time.monotonic()
+            typ = TYPICAL_START_S.get(what)
+            log(f"anvil desktop: waiting for the {what} on {port}: {said - t0:.0f} s "
+                + (f"(usually {typ} s warm; the first start after a boot is slower; "
+                   if typ else "(")
+                + f"gives up at {timeout:.0f} s)")
         time.sleep(0.3)
     raise DesktopError(f"{what} did not listen on {port} within {timeout:.0f} s")
 
@@ -161,7 +176,7 @@ def run(*, vd: str | None, dry_run: bool, log: Callable[[str], None],
                                     stdout=open(logs / "engine.log", "ab"),  # noqa: SIM115
                                     stderr=subprocess.STDOUT, start_new_session=True)
             started.append((proc, "engine"))
-            _wait_port(p.engine_port, proc, "engine", 120)
+            _wait_port(p.engine_port, proc, "engine", 120, log)
             log(f"anvil desktop: engine up (log {logs / 'engine.log'})")
         if p.start_agent:
             proc = subprocess.Popen([sys.executable, "-m", "anvil_agent",
@@ -170,7 +185,7 @@ def run(*, vd: str | None, dry_run: bool, log: Callable[[str], None],
                                     stdout=open(logs / "agent.log", "ab"),  # noqa: SIM115
                                     stderr=subprocess.STDOUT, start_new_session=True)
             started.append((proc, "agent service"))
-            _wait_port(p.agent_port, proc, "agent service", 30)
+            _wait_port(p.agent_port, proc, "agent service", 30, log)
             log(f"anvil desktop: agent service up (log {logs / 'agent.log'})")
         args = [str(p.launcher), "--engine", f"ws://127.0.0.1:{p.engine_port}",
                 "--agent", f"ws://127.0.0.1:{p.agent_port}"]

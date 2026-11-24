@@ -131,7 +131,8 @@ class Service:
             try:
                 with EngineClient(self.engine_url, client_name="agent") as c:
                     rep = sweep(c, p["study"], list(p["params"]), outputs=p.get("outputs"),
-                                on_point=on_point)
+                                on_point=on_point,
+                                on_start=lambda st: on_point({"type": "sweep_start", **st}))
                 return {"type": "sweep", **rep}
             except (SweepError, EngineError) as exc:
                 return {"type": "error", "message": str(exc)}

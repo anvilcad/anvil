@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from importlib import resources
 from pathlib import Path
@@ -72,13 +73,21 @@ def _short(obj: Any, n: int = 300) -> str:
     return s if len(s) <= n else s[: n - 3] + "..."
 
 
+# Measured typical durations (s) for the "waiting" heartbeat when no total is knowable:
+# median and 90th percentile of the v8b eval (2026-11-24, 31 cases, eval-v8b report).
+TYPICAL = {"ask": {"median_s": 38, "p90_s": 221, "source": "v8b eval, 29 ask cases"},
+           "advise": {"median_s": 84, "p90_s": 106, "source": "v8b eval, 2 advise cases"}}
+HEARTBEAT_S = 5.0
+
+
 def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: str,
                model: str | None, max_turns: int, on_event: OnEvent,
                transcript: str | None = None,
                on_proc: Callable[[subprocess.Popen[str]], None] | None = None,
                hide_studies: list[str] | None = None,
                require_fetched_sources: bool = False,
-               mcp_env: dict[str, str] | None = None) -> Event:
+               mcp_env: dict[str, str] | None = None,
+               typical: dict[str, Any] | None = None) -> Event:
     claude = shutil.which("claude")
     if claude is None:
         raise AskError("claude CLI not found on PATH")
@@ -97,6 +106,40 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
     # model the init event actually names.
     cmd += ["--model", model or os.environ.get("ANVIL_CLAUDE_MODEL") or DEFAULT_MODEL]
     final: Event = {"type": "error", "message": "claude produced no result"}
+    # Never silent for more than HEARTBEAT_S (Bogdan, 2026-11-24: progress "everywhere where
+    # there is a wait"): a "waiting" event names the current step, the elapsed time and the
+    # measured typical duration, since an agent run has no knowable total.
+    import threading
+
+    lock = threading.Lock()
+    clock: dict[str, Any] = {"t0": time.monotonic(), "last": time.monotonic(),
+                             "label": "Starting claude",
+                             "beat": 0.0}
+    deliver = on_event
+
+    def _timed(ev: Event) -> None:
+        with lock:
+            clock["last"] = time.monotonic()
+            if ev["type"] == "tool_call":
+                clock["label"] = ev.get("label") or ev.get("tool") or "Working"
+            elif ev["type"] in ("tool_result", "text", "init"):
+                clock["label"] = "Thinking"
+            deliver(ev)
+
+    on_event = _timed  # every event below goes through the lock and resets the clock
+    stop = threading.Event()
+
+    def heartbeat() -> None:
+        while not stop.wait(1.0):
+            now = time.monotonic()
+            with lock:
+                if now - clock["last"] < HEARTBEAT_S or now - clock["beat"] < HEARTBEAT_S:
+                    continue
+                clock["beat"] = now
+                deliver({"type": "waiting", "label": clock["label"],
+                         "step_s": round(now - clock["last"]),
+                         "elapsed_s": round(now - clock["t0"]),
+                         "typical": typical or TYPICAL["ask"]})
     tlog = open(transcript, "w") if transcript else None  # noqa: SIM115
     # A neutral cwd: no project CLAUDE.md, nothing to read or write by accident.
     with tempfile.TemporaryDirectory(prefix="anvil-ask-") as cwd:
@@ -109,6 +152,8 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
         assert proc.stdout is not None
         if on_proc:
             on_proc(proc)
+        beat = threading.Thread(target=heartbeat, daemon=True)
+        beat.start()
         names: dict[str, str] = {}
         for line in proc.stdout:
             if tlog:
@@ -163,6 +208,8 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
                          "num_turns": ev.get("num_turns"),
                          "duration_ms": ev.get("duration_ms"),
                          "cost_usd": ev.get("total_cost_usd")}
+        stop.set()
+        beat.join(timeout=2)
         proc.wait()
         err = proc.stderr.read() if proc.stderr else ""
     if tlog:
@@ -189,6 +236,11 @@ def _console(json_out: bool, log: Callable[[str], None]) -> OnEvent:
         elif t == "tool_result":
             mark = "✗" if ev["is_error"] else "←"
             log(f"  {mark} {_short(ev.get('output') or '', 300)}")
+        elif t == "waiting":
+            ty = ev.get("typical") or {}
+            log(f"  … {ev.get('label')}: {ev.get('step_s')} s in this step, "
+                f"{ev.get('elapsed_s')} s in all (typical answer {ty.get('median_s')} s, "
+                f"90% within {ty.get('p90_s')} s)")
         elif t == "error":
             log(f"! {ev['message']}")
         elif t == "source_audit":
@@ -637,7 +689,8 @@ def advise(need: str, *, url: str | None = None, context: str | None = None,
                                  where_text(where, _link_status(url, where)),
                                  audience_text(audience) if audience == "plain" else "") if x)
     return run_claude(q, prompt("advise.md"), url=url, tools="WebSearch,WebFetch", model=model,
-                      max_turns=max_turns, on_event=tee, transcript=transcript, on_proc=on_proc)
+                      max_turns=max_turns, on_event=tee, transcript=transcript, on_proc=on_proc,
+                      typical=TYPICAL["advise"])
 
 
 def extract_json_block(text: str) -> Any:

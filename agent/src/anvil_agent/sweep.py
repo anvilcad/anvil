@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import copy
 import re
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -126,7 +127,8 @@ def _outputs(result: dict[str, Any], wanted: list[str] | None) -> dict[str, dict
 
 def sweep(client: EngineClient, study_id: str, specs: list[str], *,
           outputs: list[str] | None = None, keep: bool = False,
-          on_point: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+          on_point: Callable[[dict[str, Any]], None] | None = None,
+          on_start: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
     got = client.call("study.get", {"id": study_id})
     base = got["study"] if isinstance(got, dict) and "study" in got else got
     plan: list[tuple[str | None, Any]] = [(None, None)]
@@ -159,11 +161,19 @@ def sweep(client: EngineClient, study_id: str, specs: list[str], *,
                          "included). Sweep fewer inputs or fewer points; each solve can be heavy.")
     points: list[dict[str, Any]] = []
     made: list[str] = []
+    t0 = time.monotonic()
     try:
         for k, (pname, value) in enumerate(plan):
             what_if = pname is not None and pname.startswith("project:")
             label = pname.split(":", 1)[1] if what_if and pname else pname
-            point: dict[str, Any] = {"k": k, "param": label, "value": value}
+            point: dict[str, Any] = {"k": k, "param": label, "value": value, "n": len(plan)}
+            if on_start:
+                # The total is known: solve k+1 of n, with an ETA from the average so far.
+                done = time.monotonic() - t0
+                on_start({"k": k, "n": len(plan), "param": label, "value": value,
+                          "elapsed_s": round(done),
+                          "eta_s": round(done / k * (len(plan) - k)) if k else None})
+            ts = time.monotonic()
             overrides: dict[str, Any] | None = None
             if what_if:
                 target, overrides = study_id, {str(label): value}
@@ -187,6 +197,7 @@ def sweep(client: EngineClient, study_id: str, specs: list[str], *,
                 point["status"] = "error"
                 point["error"] = str(exc)
                 point["outputs"] = {}
+            point["solve_s"] = round(time.monotonic() - ts, 1)
             points.append(point)
             if on_point:
                 on_point(point)
