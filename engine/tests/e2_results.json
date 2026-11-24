@@ -23,7 +23,7 @@
     "rel_err": 2.1061996987225525e-14,
     "s_xx_MPa": 1.2020267111381648e-11,
     "dL": -3.5026994031399923e-37,
-    "checks": "{\"field_bounds\": \"pass\", \"units\": \"pass\", \"force_balance\": \"pass\"}"
+    "checks": "{\"field_bounds\": \"not_run\", \"units\": \"pass\", \"force_balance\": \"pass\"}"
   },
   "two_layer_contact": {
     "Q": 2.058767015135808,
@@ -49,7 +49,7 @@
     "T_tip_exact": 572.2416581496739,
     "abs_err_K": 1.5916157281026244e-12,
     "newton_iterations": 4,
-    "checks": "{\"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
+    "checks": "{\"field_bounds\": \"not_run\", \"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
   },
   "radiating_cube": {
     "T_end": 597.4645806954474,
@@ -58,7 +58,7 @@
     "max_abs_err_K_dt0p5": 0.3201085540738404,
     "max_abs_err_K_dt0p25": 0.17425043341279434,
     "halving_ratio": 1.8370603034054573,
-    "checks": "{\"units\": \"pass\", \"energy_balance\": \"pass\"}"
+    "checks": "{\"field_bounds\": \"not_run\", \"units\": \"pass\", \"energy_balance\": \"pass\"}"
   },
   "kT_slab_P1": {
     "Q": 6.2335320064758,
@@ -66,7 +66,7 @@
     "rel_err_Q": 0.013369419677777758,
     "max_abs_err_K": 0.04289861490047997,
     "newton_iterations": 5,
-    "checks": "{\"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
+    "checks": "{\"field_bounds\": \"not_run\", \"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
   },
   "kT_slab_P2": {
     "Q": 6.316935417817678,
@@ -74,7 +74,7 @@
     "rel_err_Q": 0.00016849987057952144,
     "max_abs_err_K": 2.0000414906462538e-05,
     "newton_iterations": 5,
-    "checks": "{\"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
+    "checks": "{\"field_bounds\": \"not_run\", \"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
   },
   "flame_T_propane": {
     "T_ad": 2265.701269069165,

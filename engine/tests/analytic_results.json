@@ -43,7 +43,7 @@
     "rel_err_vs_EB": -0.46143575916254476,
     "elements": 433,
     "dofs": 570,
-    "checks": "{\"units\": \"pass\", \"force_balance\": \"warn\", \"mesh_convergence\": \"fail\"}",
+    "checks": "{\"field_bounds\": \"not_run\", \"units\": \"pass\", \"force_balance\": \"warn\", \"mesh_convergence\": \"fail\"}",
     "convergence": 0.32904756974259314,
     "balance": 1.2065015653206502e-12,
     "flux_gap": 5.079225209608856
@@ -56,7 +56,7 @@
     "rel_err_vs_EB": -0.0011313015956154132,
     "elements": 433,
     "dofs": 2994,
-    "checks": "{\"units\": \"pass\", \"force_balance\": \"pass\", \"mesh_convergence\": \"pass\"}",
+    "checks": "{\"field_bounds\": \"not_run\", \"units\": \"pass\", \"force_balance\": \"pass\", \"mesh_convergence\": \"pass\"}",
     "convergence": 0.0013765049702645028,
     "balance": 2.340385662991844e-11,
     "flux_gap": 0.03304603730717242

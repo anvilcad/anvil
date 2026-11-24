@@ -2157,6 +2157,10 @@ class StudyRun:
             S = fem.solve(P)
         except StudyError:
             raise
+        except MemoryError as err:
+            # running out of memory anywhere in the solve (assembly included) is the budget, not a solver bug
+            raise StudyError(f"the solve of {e.id!r} ran out of memory ({err}); the model is too large for the "
+                             "memory budget: use a coarser mesh_size", "budget") from err
         except Exception as err:
             raise StudyError(f"solver failed on {e.id!r}: {type(err).__name__}: {err}", "solver") from err
         return {"eq": e, "comp": comp, "vm": vm, "sol": S, "bcs": bcs,
