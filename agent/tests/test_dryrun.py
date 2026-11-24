@@ -73,3 +73,28 @@ def test_good_proposal_passes_bad_ones_are_dropped(live) -> None:  # type: ignor
     assert len(errors) == 2 and all("tried on a copy" in e for e in errors)
     after = live.call("project.get")
     assert after.get("project", after).get("parameters") == doc.get("parameters")  # untouched
+
+
+def test_scratch_engine_is_capped_and_dies(live) -> None:  # type: ignore[no-untyped-def]
+    import subprocess as sp
+
+    from anvil_agent.dryrun import CAP_MB, scratch_engine
+
+    with scratch_engine() as url:
+        port = url.rsplit(":", 1)[1]
+        pid = sp.run(["fuser", f"{port}/tcp"], capture_output=True, text=True).stdout.split()
+        pid = pid[0] if pid else None
+        with EngineClient(url) as c:
+            c.call("project.open", {"path": str(BAR)})
+            c.call("geometry.tessellate", {"part": "bar"})
+        if pid:
+            cg = open(f"/proc/{pid}/cgroup").read().strip().split("::")[-1]
+            base = Path("/sys/fs/cgroup") / cg.lstrip("/")
+            assert int((base / "memory.max").read_text()) == CAP_MB * 1024 * 1024
+            assert (base / "memory.swap.max").read_text().strip() == "0"
+            peak = base / "memory.peak"
+            if peak.exists():
+                print(f"scratch engine peak {int(peak.read_text()) / 2**20:.0f} MiB")
+    if pid:
+        time.sleep(0.5)
+        assert not Path(f"/proc/{pid}").exists()

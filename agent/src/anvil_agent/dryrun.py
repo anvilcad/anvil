@@ -61,15 +61,46 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+# Manager condition (2026-11-24): a new engine per answer must never add an uncapped
+# process. 700M covers start + project load + validate (measured, see the test);
+# the engine's own budget is small because nothing here solves.
+CAP_MB = 700
+BUDGET = "256M"
+MAX_LIFE_S = 300
+# Calls that would solve, sweep or write files are never replayed.
+NEVER = ("solve", "sweep", "export", "save")
+
+
+def _die_with_parent() -> None:
+    """Child side of Popen: SIGKILL this process when the agent process dies.
+
+    PR_SET_PDEATHSIG survives execve, so it holds for systemd-run's exec of the
+    engine. It fires when the creating THREAD exits; the dry run keeps that thread
+    alive for the engine's whole life (it waits inside scratch_engine).
+    """
+    import ctypes
+    import signal
+
+    libc = ctypes.CDLL("libc.so.6", use_errno=True)
+    libc.prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+
+
 @contextmanager
-def scratch_engine(cap_mb: int = 1536) -> Iterator[str]:
-    """A private engine for replaying proposals; yields its URL."""
+def scratch_engine(cap_mb: int = CAP_MB) -> Iterator[str]:
+    """A private, capped, short-lived engine for replaying proposals; yields its URL."""
     eng = _engine_bin()
     src = _data_dir()
     if eng is None:
         raise EngineError("no anvil-engine binary for the dry run", kind="transport")
     if not (src / "materials.db").exists():
         raise EngineError(f"no materials.db in {src}", kind="transport")
+    # A SIGKILLed agent cannot run its finally: sweep data dirs left by earlier runs.
+    for old in Path(tempfile.gettempdir()).glob("anvil-dryrun-*"):
+        try:
+            if time.time() - old.stat().st_mtime > 600:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
     data = Path(tempfile.mkdtemp(prefix="anvil-dryrun-"))
     shutil.copy2(src / "materials.db", data / "materials.db")
     if (src / "mechanisms").is_dir():
@@ -77,14 +108,18 @@ def scratch_engine(cap_mb: int = 1536) -> Iterator[str]:
     for name in ("workshop.json",):
         if (src / name).exists():
             shutil.copy2(src / name, data / name)
+    if not shutil.which("systemd-run"):
+        shutil.rmtree(data, ignore_errors=True)
+        raise EngineError("no systemd-run: the dry-run engine cannot be capped, so it is not "
+                          "started", kind="transport")
     port = _free_port()
-    cmd = [str(eng), "serve", "--port", str(port)]
-    if cap_mb and shutil.which("systemd-run"):
-        cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={cap_mb}M",
-               "-p", "MemorySwapMax=0", "--", *cmd]
-    env = {**os.environ, "ANVIL_DATA": str(data), "ANVIL_MEM_BUDGET": f"{cap_mb * 2 // 3}M"}
+    cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={cap_mb}M",
+           "-p", "MemorySwapMax=0", "-p", f"RuntimeMaxSec={MAX_LIFE_S}", "--",
+           str(eng), "serve", "--port", str(port)]
+    env = {**os.environ, "ANVIL_DATA": str(data), "ANVIL_MEM_BUDGET": BUDGET}
     proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            start_new_session=True, cwd=str(eng.parents[2]))
+                            start_new_session=True, cwd=str(eng.parents[2]),
+                            preexec_fn=_die_with_parent)
     try:
         for _ in range(120):
             try:
@@ -138,9 +173,9 @@ def replay(c: EngineClient, path: Path, prop: dict[str, Any],
     problems: list[str] = []
     if prop.get("kind") == "calls":
         for i, call in enumerate(prop.get("calls") or []):
-            m, params = call.get("method"), call.get("params") or {}
-            if m == "study.solve":
-                continue  # validated below; solving is the user's Apply, not a check
+            m, params = str(call.get("method")), call.get("params") or {}
+            if any(w in m for w in NEVER):
+                continue  # never solved/written here; the studies are validated below
             try:
                 c.call(m, params)
             except EngineError as exc:
