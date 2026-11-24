@@ -29,7 +29,7 @@ export interface Probe { id: number; field: string; source: 'surface' | 'section
 export interface SectionState { axis: 'x' | 'y' | 'z'; offset: number; flip: boolean }
 export interface VectorView { arrows: boolean; deform: boolean; scale: number; /** mode shapes: oscillate the deformation */ animate?: boolean }
 export interface EngineProgress { op: string; phase: 'start' | 'done'; message?: string; typical_s?: number; elapsed_s?: number; part?: string; [k: string]: unknown }
-export interface EngineWait { op: string; message: string; typical_s?: number; started: number }
+export interface EngineWait { op: string; message: string; typical_s?: number; started: number; /** hidden until this old, so quick loads do not flicker */ quiet_ms?: number }
 export function applyEngineProgress(waits: Record<string, EngineWait>, p: EngineProgress, now: number): Record<string, EngineWait> {
   const key = `${p.op}:${p.part ?? ''}`;
   const out = { ...waits };
@@ -196,7 +196,19 @@ export async function refreshAll() {
     const activePart = get().activePart && project.parts.some((p) => p.id === get().activePart) ? get().activePart : project.parts[0]?.id ?? null;
     set({ project, activePart });
     switchThread();
-    await Promise.all(project.parts.map((p) => tessellatePart(p.id)));
+    // shapes for every part: about 2.8 s per 5120-triangle mesh part, so a project of several says how far it got
+    // (each call is under the engine's own announcement threshold, the sum is not)
+    const n = project.parts.length; let k = 0;
+    const loadMsg = () => `Loading shapes: ${k} of ${n} parts`;
+    if (n > 1) set((s) => ({ engineWaits: { ...s.engineWaits, 'load:': { op: 'load', message: loadMsg(), started: Date.now(), quiet_ms: 1000 } } }));
+    try {
+      await Promise.all(project.parts.map((p) => tessellatePart(p.id).finally(() => {
+        k++;
+        if (n > 1) set((s) => (s.engineWaits['load:'] ? { engineWaits: { ...s.engineWaits, 'load:': { ...s.engineWaits['load:'], message: loadMsg() } } } : {}));
+      })));
+    } finally {
+      set((s) => { const w = { ...s.engineWaits }; delete w['load:']; return { engineWaits: w }; });
+    }
     const gone = Object.keys(get().meshes).filter((id) => !project.parts.some((p) => p.id === id));
     if (gone.length) set((s) => { const m = { ...s.meshes }; gone.forEach((g) => delete m[g]); return { meshes: m }; });
     await refreshStudies();

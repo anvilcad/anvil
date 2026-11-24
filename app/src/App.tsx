@@ -237,6 +237,7 @@ function EngineWaits() {
   const list = Object.values(waits);
   const [now, setNow] = useState(Date.now());
   useEffect(() => { if (!list.length) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [list.length]);
-  if (!list.length) return null;
-  return <div className="engine-waits" role="status">{list.map((w) => <p key={`${w.op}${w.started}`}><span className="ask-spin" aria-hidden />{engineWaitText(w, now)}</p>)}</div>;
+  const shown = list.filter((w) => !w.quiet_ms || now - w.started >= w.quiet_ms);
+  if (!shown.length) return null;
+  return <div className="engine-waits" role="status">{shown.map((w) => <p key={`${w.op}${w.started}`}><span className="ask-spin" aria-hidden />{engineWaitText(w, now)}</p>)}</div>;
 }
