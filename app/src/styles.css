@@ -874,7 +874,7 @@ button.part-swatch { border: 0; padding: 0; }
 .sweep-boundary rect { fill: rgba(255, 200, 80, 0.25); }
 .sweep-boundary line { stroke: #ffc850; stroke-width: 1; }
 .sweep-unresolved rect { fill: rgba(255, 120, 120, 0.18); stroke: #ffb3b5; stroke-dasharray: 2 2; }
-.sweep-tick { font-size: 7px; fill: var(--muted, #888); }
+.sweep-tick { font-size: 9px; fill: var(--muted, #888); }
 .band-pass { fill: #3fb950; } .band-fail { fill: #e5484d; } .band-untrusted { fill: #6b6f78; } .band-none { fill: transparent; }
 .sweep-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 11px; }
 .sweep-table th, .sweep-table td { padding: 2px 4px; text-align: left; border-bottom: 1px solid var(--line, #2d313a); white-space: nowrap; }

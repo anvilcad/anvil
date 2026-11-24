@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { sortedPoints, boundaryText, type SweepModel, type SweepPoint } from '../lib/sweepModel';
+import { sortedPoints, boundaryText, fmtQty, type SweepModel, type SweepPoint } from '../lib/sweepModel';
 
 // A sweep's answer, whoever ran it (motion 54.3 now, engine 56 later): every boundary in words, a plot of a metric
 // against the axis with a pass/fail band per requirement and the boundary's bracket, and the table. Untrusted and
@@ -9,7 +9,7 @@ export function SweepView({ model, onPick, picked }: { model: SweepModel; onPick
   const metricNames = useMemo(() => [...new Set(pts.flatMap((p) => Object.keys(p.metrics)))], [pts]);
   const reqNames = useMemo(() => [...new Set(pts.flatMap((p) => p.requirements.map((r) => r.name)))], [pts]);
   const [metric, setMetric] = useState(0);
-  const anyConvergence = pts.some((p) => p.convergence);
+  const anyConvergence = pts.some((p) => p.convergence && p.convergence !== 'not_requested');
   return (
     <div className="sweep-view">
       {model.boundaries.length > 0 && (
@@ -42,7 +42,7 @@ export function SweepView({ model, onPick, picked }: { model: SweepModel; onPick
               {metricNames.map((m) => <td key={m} className="num">{p.metrics[m]?.text ?? '–'}</td>)}
               {reqNames.map((r) => { const s = p.requirements.find((x) => x.name === r); return <td key={r} className={`req-${s?.status ?? 'none'}`} title={s?.detail}>{s?.status ?? '–'}</td>; })}
               <td className={p.trusted ? 'muted' : 'req-fail'} title={p.checksFailed.join(', ') || undefined}>{p.status !== 'ok' ? (p.error ?? p.status) : p.trusted ? 'ok' : `untrusted${p.checksFailed.length ? `: ${p.checksFailed.join(', ')}` : ''}`}</td>
-              {anyConvergence && <td className="muted" title={p.inheritsFrom?.length ? `from points ${p.inheritsFrom.join(', ')}` : undefined}>{p.convergence ?? '–'}</td>}
+              {anyConvergence && <td className={convFailed(p) ? 'req-fail' : 'muted'} title={convTitle(p)}>{convWord(p)}</td>}
             </tr>
           ))}
         </tbody>
@@ -50,9 +50,15 @@ export function SweepView({ model, onPick, picked }: { model: SweepModel; onPick
     </div>
   );
 }
-const shortAxis = (s: string) => s.replace(/ at \[[^\]]*\]/, '');
+/** The service names an axis by its condition ("load on arm at [0.1, 0, 0]", "gravity {'axis': [0, 1, 0]}"): in words. */
+export function shortAxis(s: string) {
+  const g = s.match(/^gravity.*axis'?:?\s*\[\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\]/);
+  if (g) { const [x, y, z] = g.slice(1).map(Number); return `tilt about ${x ? 'x' : y ? 'y' : z ? 'z' : '?'}`; }
+  return s.replace(/ at \[[^\]]*\]/, '').replace(/^load on /, 'weight on ');
+}
 
-const W = 280, H = 110, PAD = { l: 34, r: 6, t: 6, b: 18 };
+// drawn at about the sheet's width, so the 9-unit text stays readable (at 280 wide it was squeezed to ~5 px)
+const W = 200, H = 96, PAD = { l: 30, r: 4, t: 6, b: 14 };
 function SweepPlot({ model, pts, metric, reqNames, onPick, picked }: { model: SweepModel; pts: SweepPoint[]; metric: string; reqNames: string[]; onPick?: (p: SweepPoint) => void; picked?: number | null }) {
   const xs = pts.map((p) => p.at[0]?.value ?? NaN), ys = pts.map((p) => p.metrics[metric]?.value ?? NaN);
   const ok = (v: number) => Number.isFinite(v);
@@ -62,8 +68,10 @@ function SweepPlot({ model, pts, metric, reqNames, onPick, picked }: { model: Sw
   const sx = (v: number) => PAD.l + ((v - x0) / (x1 - x0 || 1)) * (W - PAD.l - PAD.r);
   const sy = (v: number) => H - PAD.b - ((v - y0) / (y1 - y0 || 1)) * (H - PAD.t - PAD.b);
   const bandH = 5;
-  const unitX = pts[0]?.at[0]?.text.split(' ').slice(1).join(' ') ?? '';
-  const scaleX = pts[0] ? (pts[0].at[0].text.split(' ')[0] !== '' ? Number(pts[0].at[0].text.split(' ')[0]) / (pts[0].at[0].value || 1) : 1) : 1;
+  const unitX = pts[0]?.at[0]?.unit ?? '';
+  const unitY = pts.find((p) => p.metrics[metric])?.metrics[metric]?.unit ?? '';
+  // a value 1e-12 of the range away from zero is zero (the unloaded arm read 1.1e-19 N*m)
+  const tidy = (v: number, span: number) => (Math.abs(v) < Math.abs(span) * 1e-9 ? 0 : v);
   return (
     <svg className="sweep-plot" viewBox={`0 0 ${W} ${H + reqNames.length * (bandH + 2)}`} role="img" aria-label={`${metric} against ${model.axes[0]?.name}`}>
       {model.boundaries.flatMap((b) => b.crossings.map((c, k) => (
@@ -78,10 +86,11 @@ function SweepPlot({ model, pts, metric, reqNames, onPick, picked }: { model: Sw
           <title>{`${p.at[0].text}: ${p.metrics[metric]?.text}${p.trusted ? '' : ' (untrusted)'}${p.convergence ? `, ${p.convergence}` : ''}`}</title>
         </circle>
       ))}
-      <text x={PAD.l - 3} y={PAD.t + 7} className="sweep-tick" textAnchor="end">{fmtTick(y1)}</text>
-      <text x={PAD.l - 3} y={H - PAD.b} className="sweep-tick" textAnchor="end">{fmtTick(y0)}</text>
-      <text x={PAD.l} y={H - 4} className="sweep-tick">{fmtTick(x0 * scaleX)}</text>
-      <text x={W - PAD.r} y={H - 4} className="sweep-tick" textAnchor="end">{fmtTick(x1 * scaleX)} {unitX}</text>
+      <text x={PAD.l - 3} y={PAD.t + 7} className="sweep-tick" textAnchor="end">{fmtTick(tidy(y1, y1 - y0))}</text>
+      <text x={PAD.l - 3} y={H - PAD.b} className="sweep-tick" textAnchor="end">{fmtTick(tidy(y0, y1 - y0))}</text>
+      {unitY && unitY !== '1' && <text x={PAD.l + 2} y={PAD.t + 7} className="sweep-tick">{unitY}</text>}
+      <text x={PAD.l} y={H - 3} className="sweep-tick">{fmtQty(tidy(x0, x1 - x0), unitX)}</text>
+      <text x={W - PAD.r} y={H - 3} className="sweep-tick" textAnchor="end">{fmtQty(x1, unitX)}</text>
       {reqNames.map((r, j) => {
         const y = H + j * (bandH + 2);
         // the band: each point's status, drawn to halfway to its neighbours
@@ -101,3 +110,13 @@ function SweepPlot({ model, pts, metric, reqNames, onPick, picked }: { model: Sw
   );
 }
 const fmtTick = (v: number) => (Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-2 && v !== 0) ? v.toExponential(1) : String(Number(v.toPrecision(3))));
+
+const convFailed = (p: SweepPoint) => Object.values(p.convergenceChecks ?? {}).some((s) => s === 'fail');
+function convWord(p: SweepPoint) {
+  if (convFailed(p)) return `failed: ${Object.entries(p.convergenceChecks ?? {}).filter(([, s]) => s === 'fail').map(([n]) => n.replace(/_/g, ' ')).join(', ')}`;
+  return p.convergence === 'checked' ? 'checked' : p.convergence === 'inherited' ? 'inherited' : p.convergence === 'unverified' ? 'not checked' : '–';
+}
+function convTitle(p: SweepPoint) {
+  const parts = [p.inheritsFrom?.length ? `inherits from points ${p.inheritsFrom.join(', ')}` : '', ...Object.entries(p.convergenceChecks ?? {}).map(([n, s]) => `${n}: ${s}`)].filter(Boolean);
+  return parts.join('; ') || undefined;
+}

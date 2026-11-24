@@ -61,3 +61,15 @@ describe('conditions', () => {
     expect(chipText({ kind: 'gravity', tilt: { axis: [1, 0, 0], angle: '30 deg' } })).toBe('tilted 30 deg about x');
   });
 });
+
+import { shortAxis } from '../src/panels/SweepView';
+describe('axis names', () => {
+  it('reads the service condition string in words', () => {
+    expect(shortAxis("gravity {'axis': [0, 1, 0]}")).toBe('tilt about y');
+    expect(shortAxis('load on arm at [0.1, 0, 0]')).toBe('weight on arm');
+  });
+  it('shows angles in degrees and service objects in our own units', () => {
+    expect(qty({ value: -0.7446, unit: 'rad', text: '-0.7446 rad' }).text).toBe('-42.66°');
+    expect(qty({ value: 0.075, unit: 'kg', text: '0.075 kg' }).text).toBe('75 g');
+  });
+});

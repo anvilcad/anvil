@@ -147,7 +147,13 @@ export async function replayPoint(index: number, studyId: string) {
   const s = useConditions.getState().sweep;
   const raw = (s?.model as any)?.raw;
   const pt = raw?.points?.[index];
-  if (!pt) return;
+  if (!pt || !s) return;
+  // 54.3 as built (e57b86a): the service re-runs the point recorded and answers like run.start
+  try {
+    const r = await mrpc<{ run_id: string; series: any[]; t_end?: number }>('sweep.rerun_point', { sweep_id: s.id, index, realtime: false });
+    useMotion.setState({ run: { id: r.run_id, state: 'running', t: 0, duration: r.t_end ?? null, frames: 0, lastFrame: 0, series: r.series ?? [], values: {}, checks: [], params: { study: studyId, conditions: pt.conditions ?? [] }, autoplay: true } });
+    return;
+  } catch (e) { if (!/unknown method|not_supported/i.test((e as Error).message)) { toast(`Could not re-run the point: ${(e as Error).message}`, 'error'); return; } }
   const fixed = currentConditions();
   const pointConds: any[] = pt.conditions ?? [];
   // the point's own value replaces a fixed condition of the same kind (and instance or name)

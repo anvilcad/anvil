@@ -86,11 +86,16 @@ export function SweepSection({ study }: { study: string }) {
   const [axis, setAxis] = useState<SweepAxisChoice>({ kind: 'load', from: 0, to: 300, steps: 7 });
   const [mode, setMode] = useState<'boundary' | 'grid'>('boundary');
   const [picked, setPicked] = useState<number | null>(null);
+  // the range fields keep what was typed: a number input reports a lone '-' as empty, so a controlled number turned
+  // '-90' into '090' (seen live). Parsed when the sweep starts.
+  const [fromText, setFromText] = useState('0'), [toText, setToText] = useState('300');
+  const choose = (a: SweepAxisChoice) => { setAxis(a); setFromText(String(a.from)); setToText(String(a.to)); };
   const kinds: { key: string; label: string; unit: string; set: () => SweepAxisChoice }[] = [
     { key: 'load', label: `Weight on ${load.instance || 'a part'}`, unit: 'g', set: () => ({ kind: 'load', from: 0, to: 300, steps: 7 }) },
     { key: 'tilt', label: 'Tilt', unit: '°', set: () => ({ kind: 'tilt', from: 0, to: 90, steps: 7 }) },
     ...defs.map((p) => ({ key: `param:${p.name}`, label: p.label ?? p.name, unit: p.unit, set: (): SweepAxisChoice => ({ kind: 'param', name: p.name, from: p.range?.[0] ?? p.num * 0.5, to: p.range?.[1] ?? p.num * 1.5, steps: 7 }) })),
   ];
+  const rangeOk = fromText.trim() !== '' && toText.trim() !== '' && Number.isFinite(Number(fromText)) && Number.isFinite(Number(toText)) && Number(fromText) !== Number(toText);
   const keyOf = (a: SweepAxisChoice) => (a.kind === 'param' ? `param:${a.name}` : a.kind);
   const unit = kinds.find((k) => k.key === keyOf(axis))?.unit ?? '';
   if (!study) return null;
@@ -98,10 +103,10 @@ export function SweepSection({ study }: { study: string }) {
     <details className="cond-section" open={!!sweep}>
       <summary>Sweep: where does it stop passing?</summary>
       <div className="cond-row">
-        <select value={keyOf(axis)} aria-label="What to vary" onChange={(e) => setAxis(kinds.find((k) => k.key === e.target.value)!.set())}>{kinds.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}</select>
-        <input className="cond-num" type="number" value={axis.from} aria-label="From" onChange={(e) => setAxis({ ...axis, from: Number(e.target.value) })} />
+        <select value={keyOf(axis)} aria-label="What to vary" onChange={(e) => choose(kinds.find((k) => k.key === e.target.value)!.set())}>{kinds.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}</select>
+        <input className="cond-num" inputMode="decimal" value={fromText} aria-label="From" onChange={(e) => setFromText(e.target.value)} />
         <span className="muted">to</span>
-        <input className="cond-num" type="number" value={axis.to} aria-label="To" onChange={(e) => setAxis({ ...axis, to: Number(e.target.value) })} />
+        <input className="cond-num" inputMode="decimal" value={toText} aria-label="To" onChange={(e) => setToText(e.target.value)} />
         <span className="muted">{unit}</span>
       </div>
       <div className="cond-row">
@@ -109,7 +114,7 @@ export function SweepSection({ study }: { study: string }) {
           <option value="boundary">find each boundary</option><option value="grid">grid only</option>
         </select>
         <input className="cond-num" type="number" min={2} max={50} value={axis.steps} aria-label="Points" onChange={(e) => setAxis({ ...axis, steps: Math.max(2, Number(e.target.value)) })} /><span className="muted">points</span>
-        {sweep?.running ? <button className="ghost-btn" onClick={() => void stopSweep()}>Stop</button> : <button className="solid-btn" onClick={() => { setPicked(null); void startSweep(study, axis, mode); }}>Sweep</button>}
+        {sweep?.running ? <button className="ghost-btn" onClick={() => void stopSweep()}>Stop</button> : <button className="solid-btn" disabled={!rangeOk} title={rangeOk ? undefined : 'From and to must be two different numbers'} onClick={() => { setPicked(null); void startSweep(study, { ...axis, from: Number(fromText), to: Number(toText) }, mode); }}>Sweep</button>}
       </div>
       {sweep?.running && (
         <>

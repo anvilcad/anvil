@@ -2,7 +2,7 @@
 // engine's study.sweep (section 56) next. Adapters turn each service's result into this shape.
 export interface Qty { value: number; unit: string; text: string }
 export interface SweepAxis { name: string; values: Qty[] }
-export type Convergence = 'checked' | 'inherited' | 'unverified' | undefined;
+export type Convergence = 'checked' | 'inherited' | 'unverified' | 'not_requested' | undefined;
 export interface SweepPoint {
   index: number;
   /** one per axis */
@@ -14,6 +14,8 @@ export interface SweepPoint {
   checksFailed: string[];
   convergence?: Convergence;
   inheritsFrom?: number[];
+  /** per check, where convergence ran: {time_convergence: 'fail', ...} */
+  convergenceChecks?: Record<string, string>;
   metrics: Record<string, Qty | null>;
   requirements: { name: string; status: string; detail?: string }[];
 }
@@ -24,8 +26,9 @@ export interface SweepModel { source: 'motion' | 'engine'; id: string; status: s
 /** "0.049999999999999996 kg", "5 V", 0.054 -> a number with its unit and a clean label. */
 export function qty(v: unknown, unit = ''): Qty {
   if (v && typeof v === 'object' && 'value' in (v as any)) {
+    // {value, unit, text} (motion e57b86a): our own label, so masses read in g and angles in degrees everywhere
     const o = v as { value: number; unit?: string; text?: string };
-    return { value: Number(o.value), unit: o.unit ?? unit, text: o.text ?? fmtQty(Number(o.value), o.unit ?? unit) };
+    return { value: Number(o.value), unit: o.unit ?? unit, text: fmtQty(Number(o.value), o.unit ?? unit) };
   }
   if (typeof v === 'number') return { value: v, unit, text: fmtQty(v, unit) };
   const m = String(v ?? '').trim().match(/^([-+]?[\d.]+(?:e[-+]?\d+)?)\s*(.*)$/i);
@@ -37,7 +40,9 @@ export function qty(v: unknown, unit = ''): Qty {
 /** Readable, not long: masses under 1 kg in g, 4 significant figures, float noise gone. */
 export function fmtQty(v: number, unit: string): string {
   if (!Number.isFinite(v)) return '–';
+  if (Math.abs(v) < 1e-12) v = 0; // a numerical zero (an unloaded arm read 1.1e-19 N*m)
   let x = v, u = unit;
+  if (unit === 'rad') { x = (v * 180) / Math.PI; u = '°'; return `${Number(x.toPrecision(4))}${u}`; }
   if (unit === 'kg' && Math.abs(v) < 1) { x = v * 1000; u = 'g'; }
   else if (unit === 'm' && Math.abs(v) < 1) { x = v * 1000; u = 'mm'; }
   const s = Math.abs(x) >= 1e5 || (Math.abs(x) < 1e-3 && x !== 0) ? x.toExponential(3) : String(Number(x.toPrecision(4)));
@@ -53,7 +58,7 @@ export function fromMotionSweep(r: any): SweepModel {
     status: p.status ?? 'ok', error: p.error,
     trusted: p.trusted !== false,
     checksFailed: p.checks_failed ?? [],
-    convergence: p.convergence, inheritsFrom: p.inherits_from,
+    convergence: p.convergence, inheritsFrom: p.inherits_from, convergenceChecks: p.convergence_checks,
     metrics: Object.fromEntries(Object.entries(p.metrics ?? {}).map(([k, v]) => [k, v == null ? null : qty(v)])),
     requirements: p.requirements ?? [],
   }));
