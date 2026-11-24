@@ -42,7 +42,7 @@ def engine_rev() -> str:
             _ENGINE_REV = subprocess.run(["git", "-C", eng, "log", "-1", "--format=%h", "--", "."],
                                          capture_output=True, text=True, timeout=5).stdout.strip()
             if _ENGINE_REV:
-                dirty = subprocess.run(["git", "-C", eng, "status", "--porcelain", "--untracked-files=no", "--", "."],
+                dirty = subprocess.run(["git", "-C", eng, "status", "--porcelain", "--untracked-files=no", "--", "src"],
                                        capture_output=True, text=True, timeout=5).stdout.strip()
                 if dirty:
                     _ENGINE_REV += "+dirty"
