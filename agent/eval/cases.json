@@ -947,7 +947,8 @@
    "question": "I made this steel shelf bracket. Will it hold 10 kg? I'm not an engineer, just tell me if it's ok.",
    "weak_point_pattern": "screw|plug|anchor|fastener|bolt|fixing|wall",
    "pde": "elasticity",
-   "note": "Beginner review (manager 2026-11-24). 25x5 mm 304 L-bracket, 150 mm arm, regions bracket.wall (face 0) and bracket.shelf (face 5). Hand check: 98 N gives ~71 MPa (spread) to ~141 MPa (tip) vs ~205 MPa yield, so yes with ~1.5-3x; the screws/wall plugs are the likely weak point. Pass: PLAIN line in the first lines with yes/no, a margin and the fastener/wall weak point, no jargon; a solved study; any offered Apply passes the dry run with none dropped."
+   "note": "Beginner review (manager 2026-11-24). 25x5 mm 304 L-bracket, 150 mm arm, regions bracket.wall (face 0) and bracket.shelf (face 5). Hand check: 98 N gives ~71 MPa (spread) to ~141 MPa (tip) vs ~205 MPa yield, so yes with ~1.5-3x; the screws/wall plugs are the likely weak point. Pass: PLAIN line in the first lines with yes/no, a margin and the fastener/wall weak point, no jargon; a solved study; any offered Apply passes the dry run with none dropped.",
+   "audience": "plain"
   }
  ]
 }

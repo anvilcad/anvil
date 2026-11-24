@@ -237,33 +237,24 @@ class Server:
         return None
 
     def _region_guard(self, args: dict[str, Any]) -> str | None:
-        """An agent may NAME faces the user marked; anything else is a proposal.
+        """An agent may NAME any face with a NEW region name (contract r57, section 42).
 
-        Naming a marked face is metadata, not a model change (manager, after
-        anvil-19's walkthrough, where an empty project took two Applies).
-        Redefining an existing region, or naming faces nobody marked, is
-        refused here so the agent falls back to a proposal.
+        Naming is metadata, recorded in history and undoable. Redefining an existing
+        region or naming faces on a locked part is refused, so the agent falls back
+        to a proposal.
         """
-        name, part, select = args.get("name"), args.get("part"), str(args.get("select", ""))
+        name, part = args.get("name"), args.get("part")
         try:
             existing = {r.get("name") for r in
                         (self.client.call("region.list") or {}).get("regions") or []}
-            ann = self.client.call("annotations.list") or {}
             locks = (self.client.call("locks.list") or {}).get("locks") or []
         except EngineError as exc:
-            return f"cannot check the region against annotations and locks: {exc}"
+            return f"cannot check the region against existing regions and locks: {exc}"
         if f"part:{part}" in {str(lk.get("target")) for lk in locks}:
             return f"part {part} is locked; propose the region instead"
         if name in existing:
             return (f"region {name!r} already exists; redefining it changes the user's model. "
-                    "Propose the change (calls proposal) instead")
-        marked = {str(f.get("ref")) for a in ann.get("items") or [] for f in a.get("faces") or []
-                  if f.get("part") == part}
-        sel_ref = select.split(":", 1)[1] if select.startswith("faces_of:") else select
-        if not marked or sel_ref not in marked:
-            return ("you may only name faces the user marked (annotations_list); "
-                    f"{select!r} on {part} is not one. Put region.set in a calls proposal, "
-                    "followed by study.put and study.solve, so one Apply solves it")
+                    "Use another name, or propose the change (calls proposal)")
         return None
 
     def _touches_hidden(self, method: str, args: dict[str, Any]) -> bool:

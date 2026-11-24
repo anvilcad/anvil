@@ -213,7 +213,8 @@ def snapshot(root: Path, rev: str, dest: Path) -> Path:
 
 def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
                snap: Path | None, limit_s: float, rss: _PeakRss,
-               hide: list[str] | None = None, mode: str = "ask") -> tuple[dict[str, Any],
+               hide: list[str] | None = None, mode: str = "ask",
+               audience: str | None = None) -> tuple[dict[str, Any],
                                                                           list[dict[str, Any]]]:
     """`anvil ask --json` as a subprocess from the snapshot; returns (final, events)."""
     import sys
@@ -227,7 +228,9 @@ def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
     if model:
         cmd += ["--model", model]
     for sid in hide or [] if mode == "ask" else []:
-        cmd += ["--hide-study", sid]  # a reference study the agent must not read
+        cmd += ["--hide-study", sid]
+    if audience and mode == "ask":
+        cmd += ["--audience", audience]  # a reference study the agent must not read
     proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             text=True, start_new_session=True)
     rss.agent_pid = proc.pid
@@ -327,7 +330,8 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
                                    transcript=out / f"{case['id']}.jsonl", snap=snap,
                                    limit_s=float(case.get("time_limit_s", 1500)), rss=rss,
                                    hide=case.get("hide_studies"),
-                                   mode=case.get("mode", "ask"))
+                                   mode=case.get("mode", "ask"),
+                                   audience=case.get("audience"))
         put: dict[str, dict[str, Any]] = {}
         init: dict[str, Any] = {}
         for ev in events:

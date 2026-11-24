@@ -5,7 +5,7 @@ It is a separate process from the engine on purpose: the engine stays free of
 claude, subprocesses and LLM failure modes, and the agent layer stays a client.
 
 Methods:
-  agent.ask      {question, project?, model?, snapshot?: bool, where?: {...}}  -> {run_id}
+  agent.ask      {question, project?, model?, snapshot?: bool, where?: {...}, audience?: plain|engineer}  -> {run_id}
                  where (contract 41): {workspace, stage?, selection?, link?}
                  snapshot: true points the agent at the stored annotations snapshot
   agent.research {question, study?, model?}    -> {run_id}
@@ -72,7 +72,7 @@ class Service:
                                model=p.get("model"), on_event=on_event, on_proc=on_proc,
                                snapshot=bool(p.get("snapshot")),
                                where=p.get("where") if isinstance(p.get("where"), dict)
-                               else None)
+                               else None, audience=p.get("audience"))
                 if kind == "advise":
                     from .ask import advise
 
@@ -80,6 +80,7 @@ class Service:
                     return advise(question, url=self.engine_url, context=ctx_text,
                                   where=p.get("where") if isinstance(p.get("where"), dict)
                                   else None,
+                                  audience=p.get("audience"),
                                   model=p.get("model"), on_event=on_event, on_proc=on_proc)
                 return research(question, url=self.engine_url, study=p.get("study"),
                                 model=p.get("model"), on_event=on_event, on_proc=on_proc)

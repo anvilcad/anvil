@@ -117,3 +117,10 @@ def test_user_context_is_stated_up_front() -> None:
     stale = where_text({"workspace": "model", "link": "pcb"}, "stale")
     assert stale.startswith("Link pcb is stale") and "first line" in stale
     assert "overrides ui_state" in where_text({"selection": [{"id": "e1.top", "kind": "face"}]})
+
+
+def test_audience_text() -> None:
+    from anvil_agent.ask import audience_text
+
+    assert "not an engineer" in audience_text("plain")
+    assert "ENGINEER" in audience_text(None) and "ENGINEER" in audience_text("bogus")

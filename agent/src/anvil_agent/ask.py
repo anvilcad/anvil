@@ -310,22 +310,47 @@ def _context(ctx: dict[str, Any], snapshot: bool) -> str:
     return "\n\n".join(out)
 
 
+AUDIENCE = {
+    "plain": ("Audience: PLAIN (contract 43). The user is not an engineer. Start with the PLAIN "
+              "line in everyday words; when they ask how to make it, give the make list in shop "
+              "language. Keep parameter names, region ids, expressions and method names out of "
+              "the prose: they go in the lines after PLAIN, which the app folds under details. "
+              "Numbers and checks are exactly as for an engineer; only the wording changes."),
+    "engineer": "Audience: ENGINEER (contract 43). Still start with the PLAIN line.",
+}
+
+
+def audience_text(audience: str | None) -> str:
+    return AUDIENCE.get(str(audience or "engineer"), AUDIENCE["engineer"])
+
+
 def ask(question: str, *, url: str | None = None, project: str | None = None,
         model: str | None = None, max_turns: int = 60, transcript: str | None = None,
         on_event: OnEvent, on_proc: Callable[[Any], None] | None = None,
         hide_studies: list[str] | None = None, snapshot: bool = False,
-        where: dict[str, Any] | None = None) -> Event:
+        where: dict[str, Any] | None = None, audience: str | None = None) -> Event:
     ctx = _preflight(url, project)
     ctx["url"] = url
-    extra = "\n\n".join(x for x in (where_text(where, _link_status(url, where)),
+    extra = "\n\n".join(x for x in (audience_text(audience),
+                                     where_text(where, _link_status(url, where)),
                                      _context(ctx, snapshot)) if x)
     if extra:
         question = f"{question}\n\n---\n{extra}"
     system = prompt("ask.md").replace("{contract}", contract_text())
 
     put: dict[str, dict[str, Any]] = {}
+    naming: dict[str, dict[str, Any]] = {}
+    named: list[dict[str, Any]] = []
 
     def tee(ev: Event) -> None:
+        # Regions the agent named itself (contract 42) are listed in the answer, in code.
+        if ev["type"] == "tool_call" and ev.get("tool") == "region_set":
+            naming[str(ev.get("id"))] = dict(ev.get("input") or {})
+        if ev["type"] == "tool_result" and ev.get("tool") == "region_set" \
+                and not ev.get("is_error") and str(ev.get("id")) in naming:
+            a = naming.pop(str(ev.get("id")))
+            named.append({"name": a.get("name"), "part": a.get("part"),
+                          "select": a.get("select")})
         if ev["type"] == "tool_call" and ev.get("tool") == "study_put":
             st = (ev.get("input") or {}).get("study")
             if isinstance(st, dict) and st.get("id"):
@@ -340,6 +365,12 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
             ev["gaps"] = _gaps(declared, list(put), url)
             _ensure_research(ev, list(put.values()), url)
             _guard(ev, ctx, on_event)
+            ev["named_regions"] = named
+            missing = [str(r["name"]) for r in named if str(r["name"]) not in ev.get("text", "")]
+            if missing:
+                ev["text"] = ev.get("text", "").rstrip() + (
+                    f"\n(I named these faces so the study could run: {', '.join(missing)}. "
+                    "Undo removes them.)")
         on_event(ev)
 
     return run_claude(question, system, url=url, tools="", model=model, max_turns=max_turns,
@@ -531,7 +562,7 @@ class SourceAudit:
 
 
 def advise(need: str, *, url: str | None = None, context: str | None = None,
-           where: dict[str, Any] | None = None,
+           where: dict[str, Any] | None = None, audience: str | None = None,
            model: str | None = None, max_turns: int = 80, transcript: str | None = None,
            on_event: OnEvent, on_proc: Callable[[Any], None] | None = None) -> Event:
     """The tool-gap advisor (contract 37): web tools + anvil MCP, guarded in code."""
@@ -561,7 +592,8 @@ def advise(need: str, *, url: str | None = None, context: str | None = None,
 
     # `context` is free text (section 37); `where` is the user's location (section 41).
     q = "\n\n".join(x for x in (need, f"Context: {context}" if context else "",
-                                 where_text(where, _link_status(url, where))) if x)
+                                 where_text(where, _link_status(url, where)),
+                                 audience_text(audience) if audience == "plain" else "") if x)
     return run_claude(q, prompt("advise.md"), url=url, tools="WebSearch,WebFetch", model=model,
                       max_turns=max_turns, on_event=tee, transcript=transcript, on_proc=on_proc)
 
@@ -589,11 +621,12 @@ def _finish(final: Event, json_out: bool) -> int:
 
 def run_ask(question: str, *, url: str | None, project: str | None, model: str | None,
             max_turns: int, transcript: str | None, json_out: bool,
-            log: Callable[[str], None], hide_studies: list[str] | None = None) -> int:
+            log: Callable[[str], None], hide_studies: list[str] | None = None,
+            audience: str | None = None) -> int:
     try:
         final = ask(question, url=url, project=project, model=model, max_turns=max_turns,
                     transcript=transcript, on_event=_console(json_out, log),
-                    hide_studies=hide_studies)
+                    hide_studies=hide_studies, audience=audience)
     except (EngineError, AskError) as exc:
         print(f"anvil: ask: {exc}", file=sys.stderr)
         return 1

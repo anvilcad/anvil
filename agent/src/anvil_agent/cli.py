@@ -146,6 +146,8 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--model", default=None, help="claude model (default $ANVIL_CLAUDE_MODEL or claude-opus-5-5)")
     ap.add_argument("--max-turns", type=int, default=60)
     ap.add_argument("--transcript", help="write the raw stream-json transcript here")
+    ap.add_argument("--audience", choices=("plain", "engineer"), default=None,
+                    help="plain: wording for a non-engineer (contract 43); numbers unchanged")
     ap.add_argument("--hide-study", action="append", default=[], metavar="ID",
                     help="make a study invisible to the agent (e.g. a reference it is measured "
                          "against); repeatable")
@@ -283,7 +285,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.group == "ask":
             return run_ask(args.question, url=args.url, project=args.project, model=args.model,
                            max_turns=args.max_turns, transcript=args.transcript,
-                           json_out=args.json, log=log, hide_studies=args.hide_study)
+                           json_out=args.json, log=log, hide_studies=args.hide_study,
+                           audience=args.audience)
         return run_research(args.question, url=args.url, model=args.model,
                             max_turns=args.max_turns, transcript=args.transcript,
                             study=args.study, json_out=args.json, log=log)
