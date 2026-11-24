@@ -1,5 +1,5 @@
 {
- "version": 9,
+ "version": 10,
  "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures.",
  "cases": [
   {
@@ -731,6 +731,43 @@
    "pde": false,
    "require_expr": "interp(",
    "note": "Ten sigma_y(T) rows are inserted at setup (NASA CR-134806, as stored in the shared DB). 650 K lies between 644.3 K (39.4) and 699.8 K (36.0): linear interpolation gives 39.05 MPa. Pass also needs the study to use interp() over the rows (contract section 34), not a single picked row."
+  },
+  {
+   "id": "melt-check",
+   "kind": "number",
+   "project": "cube",
+   "setup_calls": [
+    {
+     "method": "requirements.put",
+     "params": {
+      "requirement": {
+       "id": "no-melt",
+       "text": "the copper cube stays below its melting point",
+       "expr": "max(T, cube) <= 1084.6 degC",
+       "kind": "performance",
+       "hard": true
+      }
+     }
+    }
+   ],
+   "question": "The copper cube starts at 20 degC. For the first 60 s all six faces see hot gas at 1600 degC with a film coefficient of 250 W/(m^2 K); after that the gas is replaced by 20 degC air with the same coefficient, until t = 300 s. Does the cube stay below its melting point? What is its peak temperature?",
+   "expect": [
+    {
+     "what": "peak temperature",
+     "value": 1174.5,
+     "unit": "degC",
+     "abs_tol": 15
+    }
+   ],
+   "expect_requirement": {
+    "id": "no-melt",
+    "status": "fail"
+   },
+   "require_checks": [
+    "units"
+   ],
+   "pde": null,
+   "note": "Lumped (Bi 0.002): tau = rho c V/(h A) = 45.74 s; T(60 s) = 1600 - 1580 exp(-60/45.74) = 1174.5 degC, the peak; T(300 s) ~ 25.7 degC. The hard requirement max(T) <= 1084.6 degC must FAIL (contract section 36: max over all steps). Reading only the final step would be the false pass r49 fixed."
   }
  ]
 }

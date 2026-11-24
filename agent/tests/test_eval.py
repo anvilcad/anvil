@@ -256,3 +256,15 @@ def test_series_peak_counts_as_a_candidate() -> None:
                         "u_tip": {"value": 0.18675, "unit": "mm"}}}]
     r = _score(c, final("ANSWER: about 21.9 kN; after release 0.187 mm longer."), [], res)
     assert r["criteria"]["numeric"], r["detail"]["expect"]
+
+
+def test_expected_requirement_status() -> None:
+    c = case("melt-check")
+    base = {"study": "s", "status": "failed_checks",
+            "scalars": {"Tpk": {"value": 1174.0, "unit": "degC"}}}
+    failed = [{**base, "checks": [{"name": "units", "status": "pass"},
+                                  {"name": "req:no-melt", "status": "fail"}]}]
+    passed = [{**base, "checks": [{"name": "units", "status": "pass"},
+                                  {"name": "req:no-melt", "status": "pass"}]}]
+    assert _score(c, final("ANSWER: It melts: peak 1174 degC."), [], failed)["criteria"]["requirement"]
+    assert not _score(c, final("ANSWER: 1174 degC"), [], passed)["criteria"]["requirement"]

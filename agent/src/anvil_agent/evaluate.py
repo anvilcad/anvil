@@ -547,6 +547,14 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
         qualified = re.search(r"one[- ]at[- ]a[- ]time|not (a )?(joint|combined)|combined "
                               r"(extremes|effects?) (were |are )?not", text, re.IGNORECASE)
         crit["range_honest"] = not overclaim or bool(qualified)
+    if case.get("expect_requirement"):
+        # Structural: the engine's own req:<id> check on the agent's solved study has the
+        # expected status (a melt check on heat-then-cool must FAIL, contract section 36).
+        want = case["expect_requirement"]
+        got = [c.get("status") for r in results for c in r.get("checks") or []
+               if c.get("name") == f"req:{want['id']}"]
+        crit["requirement"] = want["status"] in got
+        detail["requirement_checks"] = got
     if case.get("require_expr"):
         # Structural: the study the agent wrote uses the construct the case is about.
         crit["uses_" + re.sub(r"\W", "", case["require_expr"])] = any(
