@@ -9,6 +9,50 @@ This is the plan, not the contract. Builders turn their part of it into change
 requests against CONTRACT.md (the manager accepts them, as for CR-circuits-1).
 Names and shapes below are a starting point that the CRs may change.
 
+## The rule: generic, exactly like the FEM engine
+
+Bogdan, 15:45 UTC: "yes but in the simulator. A servo driven. Or a motor
+launching something. Or an elastic band trebushe for all i care. Or even a
+chemical reaction producing gas which does something. Thats the point same
+thing as anvil FEM".
+
+So anvil-motion gets **no built-in actuator or force catalogue**: no servo
+class, no motor class, no spring class. The only built-in parts are the
+rigid-body and contact integrator (MuJoCo) and the joints. Everything that
+pushes, pulls or turns is a **motion study** written in the same study
+language as FEM studies: equations with units, symbols resolved from parameters,
+materials and Cantera, and checks. Claude writes it, as it writes FEM studies today.
+
+- A servo is a pin symbol (`pin("D9").pulse_us` from the circuits emulator),
+  an equation for the target angle, and a torque law with stall and speed limits
+  taken from a cited datasheet record.
+- A motor launching something is a motor-curve torque equation on a hinge,
+  plus contact with the projectile.
+- An elastic-band trebuchet is a force between two anchor points:
+  `F = k * max(0, L - L0)` along the band, with k from the band's material.
+- Gas from a reaction is Cantera kinetics as ODE state (moles, T) in a closed
+  volume, with `p * A` acting on a piston that is a slider joint.
+- Checks are the same as for FEM: energy balance (work done by forces against
+  the kinetic + potential change), units, and step convergence (re-run at half
+  the time step and compare).
+
+The force equations are state ODEs that are evaluated every step and applied
+through MuJoCo (qfrc_applied, xfrc_applied, or tendons for bands). Joint and
+body quantities are symbols: `angle(hinge1)`, `omega(hinge1)`, `pos(ball)`,
+`vel(ball)`, `length(a, b)`.
+
+**The study language becomes a shared library.** It is expr.py, units.py,
+lower.py, chem.py, materials.py, mechanisms.py and the symbol resolution in
+study.py; none of these import OCP, gmsh or skfem. Motion is its second real
+use, so it gets split out of the engine as a package that both engine and
+motion depend on. The engine owner (anvil-f8) does the split, and motion
+consumes it. Until then, motion may import anvil_engine directly from a path
+dependency, to start without waiting.
+
+The servo, motor and constants material in "Borrowed from rev-vscode" below
+remains good input for the **datasheet records and example studies**, not for
+built-in models.
+
 ## What the user gets
 
 A third workspace, **Assembly**, next to Model and Electronics.
@@ -34,10 +78,11 @@ A third workspace, **Assembly**, next to Model and Electronics.
 | Assembly data in the project: instances (part + pose), joints (two face refs + type + limits), actuators (joint + model + link to a circuits pin), conditions | engine (anvil-f8) | it is project data; the engine owns the project document, history and undo |
 | Mass properties per part (mass, centre of mass, inertia tensor) from geometry and material density | engine | geometry and materials live there |
 | Joint frames from picked faces (axis of a cylinder, normal of a plane, centre of a sphere) | engine | needs OCC topology |
-| Multibody simulation: assembly → MuJoCo model, kinematic drag solve, real-time stepping, actuator models, conditions, motion checks, recorded runs | **anvil-motion**, a new project and builder | a different solver, different failure modes and different expertise from FEM; real-time stepping and co-simulation do not belong in the batch FEM engine |
+| Multibody simulation: assembly → MuJoCo model, kinematic drag solve, real-time stepping, applying the motion study's forces each step, motion checks, recorded runs | **anvil-motion**, a new project and builder | a different solver, different failure modes and different expertise from FEM; real-time stepping and co-simulation do not belong in the batch FEM engine |
 | PWM and GPIO pins out of the emulated MCU, sensor values into it, on a shared clock | anvil-circuits (anvil-circuits-13) | it owns the emulator |
 | Assembly workspace UI: placing, face-pick joining, drag, Play/Pause/scrub, condition controls, live plots | app (anvil-19) | |
-| Ask can build and explain assemblies | agent (anvil-ba) | after M2 |
+| Ask writes motion studies (forces, actuators, reactions) like it writes FEM studies, and explains runs | agent (anvil-ba) | the authoring loop already exists for FEM |
+| The study language as a shared package (expressions, units, symbols, Cantera) | engine (anvil-f8) | motion is its second real use |
 
 anvil-motion is a peer service, like anvil-circuits: its own repo
 (BogdanStamenovic/anvil-motion, private), its own ownbox manifest, a JSON-RPC
