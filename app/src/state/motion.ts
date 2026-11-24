@@ -12,6 +12,8 @@ export interface Freedom { kind: 'rot' | 'trans'; axis: [number, number, number]
 export interface Seat { id: string; a: string; b: string; kind: string; frame?: unknown; freedoms: Freedom[]; clearance?: number; faces: { instance: string; face: string }[] | string[]; fit?: 'clearance' | 'press' }
 export interface Surface { id: string; label: string; mu_static?: number | null; mu_kinetic?: number | null; viscous?: number | null; source: string; verified?: boolean }
 export interface Series { name: string; unit: string; label?: string }
+/** a check with an optional remedy: accepting re-runs with remedy.run_start merged into the run's own parameters (51.10) */
+export interface MotionCheck { name: string; status: string; detail?: string; remedy?: { label: string; run_start: Record<string, unknown> } }
 
 interface MotionState {
   status: 'closed' | 'connecting' | 'open';
@@ -24,7 +26,7 @@ interface MotionState {
   live: Record<string, Pose>;
   /** a placement being previewed: where the moved instance would sit */
   ghost: { instance: string; pose: Pose; seatedOn: string[]; freedoms: Freedom[] } | null;
-  run: { id: string; state: 'running' | 'paused' | 'done' | 'failed'; t: number; duration: number | null; frames: number; lastFrame: number; series: Series[]; values: Record<string, { t: number[]; v: number[] }>; checks: { name: string; status: string; detail?: string }[] } | null;
+  run: { id: string; state: 'running' | 'paused' | 'done' | 'failed'; t: number; duration: number | null; frames: number; lastFrame: number; series: Series[]; values: Record<string, { t: number[]; v: number[] }>; checks: MotionCheck[]; progress?: number; eta_s?: number | null; params?: Record<string, unknown> } | null;
 }
 export const useMotion = create<MotionState>(() => ({ status: 'closed', assembly: null, seats: [], surfaces: [], warnings: [], selected: null, live: {}, ghost: null, run: null }));
 
@@ -39,7 +41,7 @@ export function mrpc<T = any>(method: string, params?: unknown): Promise<T> {
 
 const MAX_POINTS = 20000;
 /** One pushed frame: newer than the last applied one, from the current run; poses and values merged. */
-export function applyMotionFrame(s: MotionState, f: { run_id: string; frame: number; t_sim: number; poses?: Record<string, Pose>; values?: Record<string, number> }): Partial<MotionState> | null {
+export function applyMotionFrame(s: MotionState, f: { run_id: string; frame: number; t_sim: number; poses?: Record<string, Pose>; values?: Record<string, number>; progress?: number; eta_s?: number | null }): Partial<MotionState> | null {
   if (!s.run || f.run_id !== s.run.id || f.frame <= s.run.lastFrame && s.run.state !== 'done') return null;
   // a seek in a finished run moves the parts and the cursor; the recorded curves stay whole
   if (s.run.state === 'done') return { live: { ...s.live, ...(f.poses ?? {}) }, run: { ...s.run, t: f.t_sim } };
@@ -50,7 +52,7 @@ export function applyMotionFrame(s: MotionState, f: { run_id: string; frame: num
     let i = cur.t.length; while (i > 0 && cur.t[i - 1] >= f.t_sim) i--;
     values[k] = { t: [...cur.t.slice(Math.max(0, i - MAX_POINTS), i), f.t_sim], v: [...cur.v.slice(Math.max(0, i - MAX_POINTS), i), v] };
   }
-  return { live: { ...s.live, ...(f.poses ?? {}) }, run: { ...s.run, t: f.t_sim, lastFrame: Math.max(s.run.lastFrame, f.frame), values } };
+  return { live: { ...s.live, ...(f.poses ?? {}) }, run: { ...s.run, t: f.t_sim, lastFrame: Math.max(s.run.lastFrame, f.frame), values, ...(f.progress !== undefined ? { progress: f.progress, eta_s: f.eta_s ?? null } : {}) } };
 }
 
 export function connectMotion() {
@@ -132,10 +134,11 @@ export async function commitLive() {
 
 // ---- runs ----
 /** With a motion study, run it; without one, plain Play: gravity, contact and default friction for a few seconds. */
-export async function startRun(study: string, duration = 5) {
+export async function startRun(study: string, duration = 5, extra: Record<string, unknown> = {}) {
+  const params = { ...(study ? { study } : { duration }), realtime: true, ...extra };
   try {
-    const r = await mrpc<{ run_id: string; series: Series[] }>('run.start', study ? { study, realtime: true } : { realtime: true, duration });
-    useMotion.setState({ run: { id: r.run_id, state: 'running', t: 0, duration: null, frames: 0, lastFrame: 0, series: r.series ?? [], values: {}, checks: [] } });
+    const r = await mrpc<{ run_id: string; series: Series[]; t_end?: number }>('run.start', params);
+    useMotion.setState({ run: { id: r.run_id, state: 'running', t: 0, duration: r.t_end ?? null, frames: 0, lastFrame: 0, series: r.series ?? [], values: {}, checks: [], params } });
   } catch (e) { toast(`Could not play: ${(e as Error).message}`, 'error'); }
 }
 export async function pauseRun() { const r = useMotion.getState().run; if (!r) return; await mrpc('run.pause', { run_id: r.id }).catch(() => {}); useMotion.setState({ run: { ...r, state: 'paused' } }); }
@@ -144,3 +147,18 @@ export async function stopRun() { const r = useMotion.getState().run; if (!r) re
 export async function seekRun(t: number) { const r = useMotion.getState().run; if (!r) return; await mrpc('run.seek', { run_id: r.id, t }).catch((e) => toast((e as Error).message, 'error')); }
 /** Back to the stored poses (after a run). */
 export function clearLive() { useMotion.setState({ live: {}, ghost: null }); }
+
+/** Accept a check's remedy: the same run again with the remedy's run.start fields merged in (one level deep). */
+export function remedyParams(prev: Record<string, unknown>, runStart: Record<string, unknown>): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...prev };
+  for (const [k, v] of Object.entries(runStart)) {
+    const cur = merged[k];
+    merged[k] = v && typeof v === 'object' && !Array.isArray(v) && cur && typeof cur === 'object' ? { ...(cur as object), ...(v as object) } : v;
+  }
+  return merged;
+}
+export async function applyRemedy(remedy: { run_start: Record<string, unknown> }) {
+  const merged = remedyParams(useMotion.getState().run?.params ?? { realtime: true, duration: 5 }, remedy.run_start);
+  const { study, duration, ...extra } = merged as { study?: string; duration?: number } & Record<string, unknown>;
+  await startRun(study ?? '', duration ?? 5, extra);
+}

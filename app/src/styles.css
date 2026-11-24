@@ -821,3 +821,4 @@ button.part-swatch { border: 0; padding: 0; }
 .asm-scrub output { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .asm-checks { list-style: none; padding: 0; font-size: 12.5px; }
 .asm-unverified { font-size: 11px; margin: 3px 0 0; }
+.asm-remedy { margin-left: 6px; } .asm-progress { margin: 6px 0; } .asm-checks .check-error, .asm-checks .check-fail { color: #ffb3b5; } .asm-checks .check-not_run, .asm-checks .check-info { color: var(--muted); }

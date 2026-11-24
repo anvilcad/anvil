@@ -22,3 +22,12 @@ describe('motion.frame handling (CR-motion-1 section 5)', () => {
     expect(p.live).toEqual({ arm: pose });
   });
 });
+
+import { remedyParams } from '../src/state/motion';
+describe('remedies (51.10)', () => {
+  it('merges the remedy into the previous run parameters, one level deep', () => {
+    const prev = { study: 'swing', realtime: true, time: { end: '2 s', dt: '1 ms' } };
+    expect(remedyParams(prev, { time: { dt: '0.025 ms' } })).toEqual({ study: 'swing', realtime: true, time: { end: '2 s', dt: '0.025 ms' } });
+    expect(remedyParams(prev, { couple: { exchange: '1 ms' } })).toEqual({ ...prev, couple: { exchange: '1 ms' } });
+  });
+});

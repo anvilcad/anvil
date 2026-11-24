@@ -1,7 +1,7 @@
 import { useEffect, useState, Suspense } from 'react';
 import { lazyPart } from '../lib/lazyPart';
 import { useStore } from '../state/store';
-import { useMotion, connectMotion, motionUrl, addInstance, deleteInstance, setGrounded, setSurface, startRun, pauseRun, resumeRun, stopRun, seekRun, clearLive, loadAssembly } from '../state/motion';
+import { useMotion, connectMotion, motionUrl, addInstance, deleteInstance, setGrounded, setSurface, startRun, pauseRun, resumeRun, stopRun, seekRun, clearLive, loadAssembly, applyRemedy } from '../state/motion';
 import { fmtNum, fmtUnit } from '../lib/format';
 import { Icon } from './Icon';
 const Plot = lazyPart(() => import('./Plot').then((m) => ({ default: m.Plot })), 'Plot');
@@ -103,10 +103,13 @@ function RunSection() {
       )}
       {run && (
         <>
+          {run.state === 'running' && run.progress !== undefined && (
+            <div className="progress asm-progress" role="progressbar" aria-valuenow={Math.round(run.progress * 100)} title={run.eta_s != null ? `about ${Math.round(run.eta_s)} s left` : undefined}><span style={{ width: `${run.progress * 100}%` }} /></div>
+          )}
           <div className="asm-scrub">
             <input type="range" min={0} max={run.duration ?? Math.max(run.t, 0.001)} step={0.001} value={run.t} disabled={run.state === 'running'} aria-label="Time"
               onChange={(e) => void seekRun(Number(e.target.value))} />
-            <output>{fmtNum(run.t, 3)} s{run.duration ? ` of ${fmtNum(run.duration, 3)} s` : ''}</output>
+            <output>{fmtNum(run.t, 3)} s{run.duration ? ` of ${fmtNum(run.duration, 3)} s` : ''}{run.state === 'running' && run.eta_s != null && run.eta_s > 1 ? `, ${Math.round(run.eta_s)} s left` : ''}</output>
           </div>
           <Suspense fallback={null}>
             {run.series.map((s) => run.values[s.name] && (
@@ -114,7 +117,10 @@ function RunSection() {
                 series={[{ name: s.label ?? s.name, color: '#9bbcff', times: run.values[s.name].t, values: run.values[s.name].v }]} cursor={run.t} />
             ))}
           </Suspense>
-          {run.checks.length > 0 && <ul className="asm-checks">{run.checks.map((c) => <li key={c.name} className={`check-${c.status}`}><b>{c.name}</b> {c.status}{c.detail ? `: ${c.detail}` : ''}</li>)}</ul>}
+          {run.checks.length > 0 && <ul className="asm-checks">{run.checks.map((c) => (
+            <li key={c.name} className={`check-${c.status}`}><b>{c.name.replace(/_/g, ' ')}</b> {c.status === 'not_run' ? 'not run' : c.status}{c.detail ? `: ${c.detail}` : ''}
+              {c.remedy && run.state !== 'running' && <button className="link asm-remedy" onClick={() => void applyRemedy(c.remedy!)} title={JSON.stringify(c.remedy.run_start)}>{c.remedy.label}</button>}
+            </li>))}</ul>}
         </>
       )}
     </section>
