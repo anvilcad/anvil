@@ -1637,3 +1637,30 @@ def test_field_max_min_in_study_equations_match_requirements(tmp_path):
     r2, res2 = run(p2, s2)
     ser = res2["scalars"]["T_chip"]["series"]["values"]
     assert len(ser) == 11 and ser[-1] > ser[0] and abs(max(ser) - res2["fields"]["T"]["range"][1]) < 1e-9
+
+
+def test_refine_factor_counts_the_measured_base_growth(tmp_path):
+    """mesh_convergence sized its refined re-solve from the linear-solver estimate alone; a plastic study
+    keeps far more (anvil-ba's eval: MemoryError mid re-solve under a 3 GiB cap). The base solve's measured
+    growth, scaled by r^3, floors the estimate: too much -> not_run with the reason, some -> a smaller r."""
+    from helpers import box_project
+    from anvil_engine import solver as LS
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path)
+    s = {"id": "h", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"}],
+         "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T))"}],
+         "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "300 K"},
+                                 {"equation": "heat", "on": "bar.top", "type": "dirichlet", "expr": "310 K"}],
+         "solver": {"mesh_size": "4 mm"}}
+    r = StudyRun(p, s)
+    r.validate()
+    base = r._run(1.0, lambda f, m: None)
+    avail = LS.budget() - LS.used()
+    r._base_growth = int(avail)                      # refining by 1.2 would need 1.73x what is left
+    f, why = r._refine_factor(base)
+    assert f is None and "measured" not in why and "grew by" in why
+    r._base_growth = int(avail / 2.0)                # r = (2)^(1/3) * 0.95 = 1.197 < 1.2 -> still not run
+    assert r._refine_factor(base)[0] is None
+    r._base_growth = int(avail / 3.0)                # fits at r ~ 1.37
+    f, why = r._refine_factor(base)
+    assert f is not None and 1.2 <= f < 1.6 and "measured growth" in why

@@ -1738,6 +1738,9 @@ class StudyRun:
         sampler = _RssSampler()
         sampler.start()
         base = self.last_run = self._run(1.0, lambda f, m: prog(0.05 + 0.55 * f if "mesh_convergence" in checks_req else 0.05 + 0.85 * f, m))
+        # what the base solve really cost (plastic histories, stored steps, temporaries): the refined
+        # re-solve is sized from this as well as from the linear solver's estimate
+        self._base_growth = max(0, int(sampler.peak - sampler.start_rss))
         checks = list(self._interp_checks(base)) + self._bound_checks(base)
         fine = None
         for c in checks_req:
@@ -3076,8 +3079,23 @@ class StudyRun:
             n, nnz = max(lg.dofs, 1), max(lg.nnz, 1)
             # the cheaper of the two methods at the refined size, as the solver will choose
             need = max(need, min(LS.est_direct(n * r ** 3, nnz * r ** 3), LS.est_amg(n * r ** 3, nnz * r ** 3)))
+        # the linear-solver estimate ignores everything else a solve keeps (a plastic study stores a stress
+        # tensor per quadrature point per increment: a refined re-solve died with MemoryError in anvil-ba's
+        # eval under a 3 GiB cap). Floor it with the base solve's MEASURED growth, scaled like the unknowns.
+        grow = float(getattr(self, "_base_growth", 0) or 0)
+        need = max(need, grow * r ** 3)
         if need <= avail:
             return r, ""
+        if grow > 0:
+            r_fit = 0.95 * (avail / grow) ** (1 / 3)  # the margin first, so the 1.2 floor holds after it
+            if r_fit < 1.2:
+                return None, (f"not run: a refined mesh would not fit the memory budget ({avail / 2**30:.2f} GiB "
+                              f"left; the base solve grew by {grow / 2**30:.2f} GiB, so refining by r needs about "
+                              f"r^3 times that); refine factor would be {r_fit:.2f} < 1.2")
+            r_fit = min(r, r_fit)
+            est_el = int(max(i["nelem"] for i in base["pde"]) * r_fit ** 3)
+            return r_fit, (f"refined {r_fit:.2f}x (about {est_el} elements), limited by the memory budget "
+                           f"(sized from the base solve's measured growth, {grow / 2**30:.2f} GiB)")
         n0 = max(info["sol"].asm.slog.dofs for info in base["pde"])
         nnz0 = max(info["sol"].asm.slog.nnz for info in base["pde"])
         r_fit = (avail / max(LS.est_amg(n0, nnz0), 1.0)) ** (1 / 3)
