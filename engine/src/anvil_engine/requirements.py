@@ -186,6 +186,27 @@ class GeometryCtx:
         raise StudyError(f"{fn}({a}, {b}) needs a solved study (a performance requirement)")
 
 
+def field_extreme(project, info: dict, fn: str, region: str) -> np.ndarray:
+    """Per saved step: max or min over the region's mesh vertices of a field (the magnitude for a vector
+    field). One implementation for requirements and study equations (section 50), so they cannot disagree.
+    The extreme is over vertices, not the continuous P2 field (see README for the measured gap)."""
+    from .fem import vertex_values
+
+    vm, S = info["vm"], info["sol"]
+    part = project.region_part(region)
+    if project.is_part(region):
+        verts = np.unique(vm.mesh.t[:, vm.part_tets[part]])
+    else:
+        fac = vm.facets(part, project.region_faces(region, part), True)
+        verts = np.unique(vm.mesh.facets[:, fac])
+    out = []
+    for U in S.U:
+        vals = vertex_values(S.asm, U, verts)
+        m = vals[:, 0] if vals.shape[1] == 1 else np.linalg.norm(vals, axis=1)
+        out.append(float(m.max() if fn == "max" else m.min()))
+    return np.asarray(out)
+
+
 class SolveCtx(GeometryCtx):
     """After a solve: also the study's scalars and field reductions at the final time."""
 
@@ -236,29 +257,25 @@ class SolveCtx(GeometryCtx):
         info = self.base["fields"].get(a)
         if info is None:
             raise StudyError(f"{fn}({a}, {b}): {a!r} is not a solved field of this study")
-        vm, S = info["vm"], info["sol"]
-        mesh = vm.mesh
-        pr = self.project
-        part = pr.region_part(b)
-        if pr.is_part(b):
-            verts = np.unique(mesh.t[:, vm.part_tets[part]])
-        else:
-            fac = vm.facets(part, pr.region_faces(b, part), True)
-            verts = np.unique(mesh.facets[:, fac])
-        from .fem import vertex_values
+        S = info["sol"]
+        if fn == "mean_v":
+            from .fem import vertex_values
 
+            vm, pr = info["vm"], self.project
+            part = pr.region_part(b)
+            if pr.is_part(b):
+                verts = np.unique(vm.mesh.t[:, vm.part_tets[part]])
+            else:
+                verts = np.unique(vm.mesh.facets[:, vm.facets(part, pr.region_faces(b, part), True)])
+            vals = vertex_values(S.asm, S.U[-1], verts)
+            v = float((vals[:, 0] if vals.shape[1] == 1 else np.linalg.norm(vals, axis=1)).mean())
+            return v, self.solved.base[a].unit or ""
         # max/min over space AND every saved step: a transient's limit is about its worst moment (the
-        # rocket wall's no_melt "passed" at 293 K after cool-down, having reached 1298 K in the burn);
-        # mean_v stays the final state
-        steps = S.U if fn in ("max", "min") else [S.U[-1]]
-        mags = []
-        for U in steps:
-            vals = vertex_values(S.asm, U, verts)
-            mags.append(vals[:, 0] if vals.shape[1] == 1 else np.linalg.norm(vals, axis=1))
-        allm = np.concatenate(mags)
-        v = {"max": allm.max(), "min": allm.min(), "mean_v": mags[-1].mean()}[fn]
-        if fn in ("max", "min") and len(steps) > 1:
-            k = int(np.argmax([m.max() for m in mags]) if fn == "max" else np.argmin([m.min() for m in mags]))
+        # rocket wall's no_melt "passed" at 293 K after cool-down, having reached 1298 K in the burn)
+        per = field_extreme(self.project, info, fn, b)
+        k = int(np.argmax(per) if fn == "max" else np.argmin(per))
+        v = per[k]
+        if len(per) > 1:
             self.notes.append(f"{fn}({a}, {b}) at t = {float(S.times[k]):.4g} s")
         return float(v), self.solved.base[a].unit or ""
 

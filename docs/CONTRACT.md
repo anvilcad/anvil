@@ -1642,6 +1642,23 @@ was killed at its 3.0 GiB cap, against 2.26 GiB for the plain run.
   (distance > 1e-7 m) warns, naming the groups, unless the equation sets `"disconnected_ok": true`.
 - **Sketch extrusion** follows the sketch plane's normal, independent of the polygon's winding.
 
+## 50. max/min of a field over a region in study equations (CR-32, r67)
+
+- In an algebraic equation, `max(f, R)` and `min(f, R)` take the extreme of the field `f` over region
+  `R`: a part (`chip`) or a face region (`bar.bottom`).
+- The reduction is the requirements' own, one shared function: the extreme over the region's mesh
+  vertices. A vector field uses its magnitude. The result has the field's unit.
+- In a transient the quantity is a series, the spatial extreme at each saved step. `max_t(...)` of it
+  equals the requirement's worst moment.
+- `max(a, b)` / `min(a, b)` of two scalars keeps its ordinary meaning. Only the form (field, region) is
+  a reduction.
+- **Vertex vs field extreme (measured):**
+  - Linear (P1) fields, the default for scalar PDEs, peak at vertices, so the vertex extreme is exact:
+    0.0000 K on the rocket wall at 5 mm and 4 mm.
+  - Quadratic (P2) fields can peak at an edge midpoint or inside an element. On a 0.5 W chip on a
+    convectively cooled plate (1.5 mm mesh, order 2), the vertex max is 422.878 K and the max over all
+    P2 nodes plus order-8 quadrature points is 422.959 K: 0.080 K below, 0.062% of the rise above ambient.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -1715,3 +1732,4 @@ was killed at its 3.0 GiB cap, against 2.26 GiB for the plain run.
 - v0 r62a (2026-11-24): section 46 as built: one operation per listed face; coplanar multi-match strings keep their joint push and refs.
 - v0 r65 (2026-11-24): section 40 example uses underscore part ids (study expressions cannot name dotted part ids), from anvil-circuits-13.
 - v0 r66 (2026-11-24): section 49, checks report not_run with a reason; checks_version and engine_rev on results and engine.hello; the contact warning; extrusion follows the plane normal. Section 37: budget is money.
+- v0 r67 (2026-11-24): section 50, max/min of a field over a region in study equations; the vertex-extreme gap, measured.

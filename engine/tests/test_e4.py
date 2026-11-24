@@ -1587,3 +1587,53 @@ def test_workshop_contract_example_verbatim(tmp_path, monkeypatch):
             W.money(bad)
     with pytest.raises(Exception):
         W.money("300 USD", "EUR")
+
+
+def _chip_on_plate(tmp_path, eqs, quantities, time=None, reqs=None):
+    from helpers import box_project
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    p = box_project(tmp_path, w="20 mm", h="20 mm", L="2 mm")
+    p.doc["parts"].append({"id": "chip", "material": "steel-304", "features": [
+        {"op": "sketch", "id": "s1", "plane": "XY", "shapes": [{"type": "rect", "w": "4 mm", "h": "4 mm"}]},
+        {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "1 mm"},
+        {"op": "transform", "id": "t1", "translate": ["0 mm", "0 mm", "2 mm"]}]})
+    if reqs:
+        p.doc["requirements"] = reqs
+    p._invalidate()
+    heat = ("rho*cp*dt(T) = div(k*grad(T)) + P/volume(chip)*inside(chip)" if time
+            else "0 = div(k*grad(T)) + P/volume(chip)*inside(chip)")
+    s = {"id": "h", "parameters": {"P": "0.5 W", "h_air": "10 W/(m**2*K)", "T_amb": "293.15 K", "a": "2 K", "b": "3 K"},
+         "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": ["bar", "chip"],
+                         **({"initial": "293.15 K"} if time else {})}] + quantities,
+         "equations": [{"id": "heat", "kind": "pde", "region": ["bar", "chip"], "expr": heat}] + eqs,
+         "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "flux", "expr": "h_air*(T_amb - T)"}],
+         "solver": {"mesh_size": "1.5 mm"}}
+    if time:
+        s["time"] = time
+    return p, s
+
+
+def test_field_max_min_in_study_equations_match_requirements(tmp_path):
+    """Contract section 50: max(T, part) / min(T, part) in a study equation use the same vertex reduction
+    as requirements (one function), so they agree exactly; in a transient they are per-step series and
+    max_t(...) of the series equals the requirement's worst moment; max of two scalars stays Max."""
+    p, s = _chip_on_plate(tmp_path, [{"id": "mx", "kind": "algebraic", "expr": "T_chip = max(T, chip)"},
+                                     {"id": "mn", "kind": "algebraic", "expr": "T_cold = min(T, bar.bottom)"},
+                                     {"id": "sc", "kind": "algebraic", "expr": "c = max(a, b)"}],
+                          [{"name": "T_chip", "kind": "scalar", "unit": "K"},
+                           {"name": "T_cold", "kind": "scalar", "unit": "K"},
+                           {"name": "c", "kind": "scalar", "unit": "K"}],
+                          reqs=[{"id": "hot", "expr": "max(T, chip) <= 2000 K"}])
+    r, res = run(p, s)
+    tc, tl = res["scalars"]["T_chip"]["value"], res["scalars"]["T_cold"]["value"]
+    assert res["scalars"]["c"]["value"] == 3.0
+    lo, hi = res["fields"]["T"]["range"]
+    assert abs(tc - hi) < 1e-9 and tl >= lo - 1e-9 and tl < tc       # the chip holds the hottest vertex
+    req = next(c for c in res["checks"] if c["name"] == "req:hot")
+    assert f"{tc:.6g}" in req["detail"] or f"{tc:.2f}" in req["detail"], (tc, req["detail"])
+    p2, s2 = _chip_on_plate(tmp_path / "t", [{"id": "mx", "kind": "algebraic", "expr": "T_chip = max(T, chip)"}],
+                            [{"name": "T_chip", "kind": "scalar", "unit": "K"}],
+                            time={"end": "20 s", "steps": 10})
+    r2, res2 = run(p2, s2)
+    ser = res2["scalars"]["T_chip"]["series"]["values"]
+    assert len(ser) == 11 and ser[-1] > ser[0] and abs(max(ser) - res2["fields"]["T"]["range"][1]) < 1e-9

@@ -276,6 +276,10 @@ def parse(text: str, where: str = "") -> Parsed:
     t = _INSIDE.sub(lambda m: inside_symbol(m.group(1)), t)
     t = _replace_geo(_rewrite_mean(_replace_flux(_replace_chem(_replace_brackets(t), chem), fl)), geo)
     t = _replace_integral_regions(t, regions)
+    # max(f, part.face) / min(f, part.face): a dotted region name (section 50) becomes a region placeholder
+    t = re.sub(r"\b(max|min)\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_][\w\-]*(?:\.[\w\-]+)+)\s*\)",
+               lambda m: (lambda k: (regions.__setitem__(k, m.group(3)), f"{m.group(1)}({m.group(2)}, {k})")[1])(
+                   f"{REGION_PREFIX}{len(regions)}"), t)
     t = t.replace("^", "**")
     for kw in _PY_KEYWORDS:
         t = re.sub(rf"\b{kw}\b", kw + "_", t)

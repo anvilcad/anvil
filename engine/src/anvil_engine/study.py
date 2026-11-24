@@ -401,6 +401,52 @@ class StudyRun:
             cand = sole or mention
         return cand[0] if len(cand) == 1 else None
 
+    def _fext_rewrite(self, p: Parsed):
+        """Section 50: max(f, region) / min(f, region) with f a field quantity and region a part or face
+        region become placeholders __fext_k (per step: the extreme over the region's vertices). A max/min of
+        two scalars stays sympy's Max/Min."""
+        fext = {}
+
+        def is_field(n):
+            q = self.quantities.get(n) if hasattr(self, "quantities") else None
+            return q is not None and q.get("kind") == "field"
+
+        def walk(ex):
+            if ex is None:
+                return ex
+            reps = {}
+            for node in sp.preorder_traversal(ex):
+                if isinstance(node, (sp.Max, sp.Min)) and len(node.args) == 2 and \
+                        all(isinstance(a_, sp.Symbol) for a_ in node.args):
+                    a_, b_ = (p.regions.get(x.name, x.name) for x in node.args)
+                    for fld, rg in ((a_, b_), (b_, a_)):
+                        if is_field(fld) and not is_field(rg) and (self.project.has_region(rg) or self.project.is_part(rg)):
+                            key = f"__fext_{len(fext) + len(reps)}"
+                            reps[node] = sp.Symbol(key)
+                            fext[key] = ("max" if isinstance(node, sp.Max) else "min", fld, rg)
+                            break
+            return ex.xreplace(reps) if reps else ex
+        p.lhs = walk(p.lhs)
+        p.rhs = walk(p.rhs)
+        if fext:
+            left = set()
+            for ex in (p.lhs, p.rhs):
+                if ex is not None:
+                    left |= {x.name for x in ex.free_symbols}
+            used_rg = {r for _, _, r in fext.values()}
+            p.names = {n for n in p.names if n in left or (n not in used_rg and p.regions.get(n) not in used_rg)} \
+                | set(fext)
+        p.fext = fext
+
+    def _fext_syms(self, p: Parsed, st: dict, where: str) -> dict:
+        for key, (fn_, fld, rg) in (getattr(p, "fext", None) or {}).items():
+            fs = self.base.get(fld)
+            if fs is None or fs.role != "field":
+                self.issues.err(where, f"{fn_}({fld}, {rg}): {fld!r} is not a field quantity")
+                continue
+            st[key] = Sym(key, "flux", fs.unit, (), None, source=f"{fn_}({fld}, {rg})")
+        return st
+
     def _flux_syms(self, p: Parsed, st: dict, where: str) -> dict:
         for key, (fld, region) in p.flux.items():
             fs = self.base.get(fld)
@@ -572,7 +618,7 @@ class StudyRun:
                 # 1 on that part's elements, 0 elsewhere: each part compiles separately
                 st[n] = Sym(n, "parameter", "", (), 1.0 if pt == part else 0.0, source=f"inside({pt})")
         missing = [n for n in names if n not in st and n not in COORDS and n != "n" and not n.startswith("__geo_")
-                   and not n.startswith("__flux_")
+                   and not n.startswith("__flux_") and not n.startswith("__fext_")
                    and not (n.endswith("_other") and n[:-6] in st and st[n[:-6]].role == "field")]
         if not missing:
             return st
@@ -716,7 +762,7 @@ class StudyRun:
             symtabs, ok = {}, True
             for pt in (parts or [None]):
                 st = self._chem_syms(p, self._geo_syms(p, self._material_overlay(p.names, pt, where), where), where)
-                st = self._flux_syms(p, st, where)
+                st = self._fext_syms(p, self._flux_syms(p, st, where), where)
                 if any(n not in st and n not in COORDS and n != "n" for n in p.names):
                     ok = False  # already reported by _material_overlay, naming the part
                     continue
@@ -1206,6 +1252,7 @@ class StudyRun:
 
     def _parse(self, text, where=""):
         p = parse(text, where)
+        self._fext_rewrite(p)
         # user-level names for internal placeholders, per location (geo/flux numbering restarts per
         # parse): messages must say "area(bracket.shelf)", not "__geo_0"
         ph = self.__dict__.setdefault("_ph", {}).setdefault(where, {})
@@ -1213,6 +1260,8 @@ class StudyRun:
             ph[k_] = f"{fn}({rg})"
         for k_, (fld, rg) in (p.flux or {}).items():
             ph[k_] = f"flux({fld}, {rg})"
+        for k_, (fn_, fld, rg) in (getattr(p, "fext", None) or {}).items():
+            ph[k_] = f"{fn_}({fld}, {rg})"
         for k_, c_ in (p.chem or {}).items():
             ph[k_] = f"{c_[0]}({', '.join(x for x in c_[1:] if x)})"
         for k_, t_ in (getattr(p, "tables", None) or {}).items():
@@ -2697,6 +2746,17 @@ class StudyRun:
             v = consistent_flux(info, info["vm"].facets(part, faces, True))
             vals[key] = (v[:, 0] if v.shape[1] == 1 else v) if v.shape[0] > 1 else (v[0, 0] if v.shape[1] == 1 else v[0])
             if v.shape[0] > 1:
+                self._series_times[key] = list(info["sol"].times)
+                self._series_axis[key] = info.get("axis", "times")
+        for key, (fn_, fld, region) in (getattr(e.parsed, "fext", None) or {}).items():
+            info = fields.get(fld)
+            if info is None:
+                raise StudyError(f"{fn_}({fld}, {region}) needs {fld!r} solved first", "solver")
+            from .requirements import field_extreme
+
+            per = field_extreme(self.project, info, fn_, region)
+            vals[key] = per if len(per) > 1 else float(per[0])
+            if len(per) > 1:
                 self._series_times[key] = list(info["sol"].times)
                 self._series_axis[key] = info.get("axis", "times")
         for k, node in enumerate(find_ops(e.parsed.residual, "integral")):
