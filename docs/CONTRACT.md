@@ -1470,6 +1470,20 @@ handshake.
   highlighted on request.
 - Everything else that changes the model stays proposal-only.
 
+## 43. Plain mode: audience and parameter labels (2026-11-24)
+
+- `agent.ask` and `agent.advise` accept `audience: "plain" | "engineer"`
+  (default `engineer`).
+  - With `plain`: the answer starts with the PLAIN line (yes/no, margin,
+    weak point) and `final.make`, in shop language.
+  - Raw steps, expressions and internal names go behind details.
+  - The numbers and checks are identical in both modes; only the wording
+    changes.
+- Parameters may carry an optional `label` (e.g. `"Arm length"`) and
+  `group`. The UI shows "Arm length 200 mm", and agents set labels on
+  parameters they create.
+- `param.set_label {name, label, group?}` is undoable.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -1530,3 +1544,4 @@ handshake.
 - v0 r55 (2026-11-24): section 41, the field is renamed `where` (agent.advise already has `context`); where wins over ui.state (CR-ba-7).
 - v0 r56 (2026-11-24): section 37: purchased.get/set named; workshop requirements only for projects naming a workshop; min_wall is an estimate with its sampling spacing.
 - v0 r57 (2026-11-24): section 42, agents may create NEW region names on any face (no redefinition, no locked parts); reverses the marked-faces-only rule, on reviewer evidence.
+- v0 r58 (2026-11-24): section 43, audience plain|engineer on agent calls; parameter labels/groups.
