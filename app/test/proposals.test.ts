@@ -79,3 +79,12 @@ describe('circuits_calls proposals (anvil-circuits AGENT_TOOLS section 3)', () =
     expect(card(id, 'c1').message).toMatch(/not a call the circuits service accepts/);
   });
 });
+
+import { waitingText } from '../src/ask/transport';
+describe('agent waiting heartbeat (anvil-ba 05392a9)', () => {
+  it('reads as the step, its time and the measured typical', () => {
+    expect(waitingText({ label: 'Solving nozzle-burn-heat', step_s: 40, elapsed_s: 40, typical: { median_s: 38, p90_s: 221 } })).toBe('Solving nozzle-burn-heat: 40 s (typical answer 38 s, 90% within 3 min 41 s)');
+    expect(waitingText({ label: 'Solving x', step_s: 12, elapsed_s: 70 })).toBe('Solving x: 12 s, 70 s in all');
+    expect(waitingText({ elapsed_s: 9 })).toBe('9 s');
+  });
+});

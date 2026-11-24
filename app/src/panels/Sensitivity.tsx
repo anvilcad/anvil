@@ -43,7 +43,7 @@ export function Sensitivity({ studyId }: { studyId: string }) {
       {!run && (inputs.length
         ? <button className="ghost-btn sweep-btn" onClick={() => void startSweep(studyId, inputs)} title={inputs.map((i) => `${i.name}: ${i.low} to ${i.high}`).join('\n')}>Sweep {inputs.length} estimated {inputs.length === 1 ? 'input' : 'inputs'} ({inputs.map((i) => i.name).join(', ')})<small className="sweep-cost">{1 + inputs.length * 2} solves, one at a time</small></button>
         : <p className="results-line muted">No input in this study carries a range, so there is nothing to sweep yet.</p>)}
-      {run?.state === 'running' && <p className="results-line"><span className="ask-spin" aria-hidden /> Sweeping, {run.points.length} of {run.total} variants {run.cancel && <button className="ghost-btn" onClick={() => run.cancel?.()}>Stop</button>}</p>}
+      {run?.state === 'running' && <p className="results-line"><span className="ask-spin" aria-hidden /> Sweeping, {run.points.length} of {run.total} variants{run.current ? `: solving ${run.current.k}/${run.current.n}, ${run.current.param} = ${typeof run.current.value === 'string' ? run.current.value : JSON.stringify(run.current.value)}${run.current.eta_s != null ? `, about ${Math.round(run.current.eta_s)} s left` : ''}` : ''} {run.cancel && <button className="ghost-btn" onClick={() => run.cancel?.()}>Stop</button>}</p>}
       {(run?.state === 'error' || run?.state === 'unavailable') && <p className="results-line warn-line">{run.error ?? 'The sweep failed.'}</p>}
       {run?.final && (
         <div className="sweep">

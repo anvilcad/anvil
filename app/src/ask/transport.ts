@@ -26,9 +26,22 @@ export interface SweepSummary { output: string; unit: string; baseline: number; 
 export interface SweepFinal { type: 'sweep'; study: string; params: { name: string; baseline: unknown; values: unknown[] }[]; points: SweepPoint[]; summary: SweepSummary[] }
 export interface SweepPoint { k: number; param: string | null; value: unknown; status: string; failed_checks?: string[]; outputs: Record<string, { value: number; unit: string }> }
 
+export interface Waiting { label?: string; step_s?: number; elapsed_s?: number; typical?: { median_s?: number; p90_s?: number; source?: string } }
+/** "Solving X: 40 s (typical answer 38 s, 90% within 221 s)" */
+export function waitingText(w: Waiting): string {
+  const sec = (x: number) => (x < 120 ? `${Math.round(x)} s` : `${Math.floor(x / 60)} min ${Math.round(x % 60)} s`);
+  const head = w.label ? `${w.label}: ${sec(w.step_s ?? w.elapsed_s ?? 0)}` : `${sec(w.elapsed_s ?? 0)}`;
+  const t = w.typical;
+  const typ = t?.median_s !== undefined ? ` (typical answer ${sec(t.median_s)}${t.p90_s !== undefined ? `, 90% within ${sec(t.p90_s)}` : ''})` : '';
+  return `${head}${typ}${w.label && w.elapsed_s !== undefined && w.step_s !== undefined && w.elapsed_s > w.step_s + 1 ? `, ${sec(w.elapsed_s)} in all` : ''}`;
+}
+
 export type AskEvent =
   | { kind: 'started'; runId: string }
   | { kind: 'sweep_point'; point: SweepPoint }
+  /** anvil-ba 05392a9: during silence, every 5 s: the step, its time, the total, and a measured typical duration */
+  | { kind: 'waiting'; w: Waiting }
+  | { kind: 'sweep_start'; k: number; n: number; param: string; value: unknown; elapsed_s: number; eta_s?: number | null }
   | { kind: 'text'; text: string }
   | { kind: 'step'; text: string }      // tool calls and results, one line each
   | { kind: 'error'; text: string }
@@ -78,6 +91,8 @@ async function run(method: 'agent.ask' | 'agent.research' | 'agent.sweep' | 'age
       else if (ev.type === 'tool_result' && ev.is_error) onEvent({ kind: 'step', text: `✗ ${ev.tool}: ${short(ev.output)}` });
       else if (ev.type === 'error') onEvent({ kind: 'error', text: ev.message ?? 'error' });
       else if (ev.type === 'sweep_point') onEvent({ kind: 'sweep_point', point: ev as SweepPoint });
+      else if (ev.type === 'waiting') onEvent({ kind: 'waiting', w: ev as Waiting });
+      else if (ev.type === 'sweep_start') onEvent({ kind: 'sweep_start', k: ev.k, n: ev.n, param: ev.param, value: ev.value, elapsed_s: ev.elapsed_s, eta_s: ev.eta_s });
       else if (ev.type === 'source_audit' && ev.unverified?.length) onEvent({ kind: 'step', text: `unverified sources: ${short(ev.unverified)}` });
     } else if (method === 'agent.done') {
       const f = p.final ?? {};

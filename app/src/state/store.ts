@@ -28,10 +28,10 @@ export interface LoadedField { name: string; blob: FieldBlob; info: Result['fiel
 export interface Probe { id: number; field: string; source: 'surface' | 'section'; tri: [number, number, number]; w: [number, number, number]; pos: Vec3 }
 export interface SectionState { axis: 'x' | 'y' | 'z'; offset: number; flip: boolean }
 export interface VectorView { arrows: boolean; deform: boolean; scale: number; /** mode shapes: oscillate the deformation */ animate?: boolean }
-export interface SweepRun { study: string; params: string[]; total: number; points: import('../ask/transport').SweepPoint[]; final?: import('../ask/transport').SweepFinal; state: 'running' | 'done' | 'error' | 'unavailable'; error?: string; cancel?: () => void; stale?: boolean }
+export interface SweepRun { study: string; params: string[]; total: number; current?: { k: number; n: number; param: string; value: unknown; eta_s?: number | null }; points: import('../ask/transport').SweepPoint[]; final?: import('../ask/transport').SweepFinal; state: 'running' | 'done' | 'error' | 'unavailable'; error?: string; cancel?: () => void; stale?: boolean }
 export interface Toast { id: number; text: string; tone: 'info' | 'error' }
 export interface ProposalCard { p: import('../ask/transport').Proposal; state: 'open' | 'applying' | 'applied' | 'dismissed' | 'failed'; message?: string }
-export interface AskEntry { id: number; started?: number; kind: 'ask' | 'research' | 'advise'; gaps?: import('../lib/workshop').Gap[]; advice?: import('../lib/workshop').Advice; plain?: string; make?: import('../ask/transport').MakeList; namedRegions?: { name: string; part: string; select?: string }[]; runId?: string; question: string; text: string; steps: string[]; final?: string; proposals: ProposalCard[]; state: 'running' | 'done' | 'unavailable' | 'error'; cancel?: () => void; snapshot?: string; marks?: { n: number; notes: string[] } }
+export interface AskEntry { id: number; started?: number; waiting?: import('../ask/transport').Waiting; kind: 'ask' | 'research' | 'advise'; gaps?: import('../lib/workshop').Gap[]; advice?: import('../lib/workshop').Advice; plain?: string; make?: import('../ask/transport').MakeList; namedRegions?: { name: string; part: string; select?: string }[]; runId?: string; question: string; text: string; steps: string[]; final?: string; proposals: ProposalCard[]; state: 'running' | 'done' | 'unavailable' | 'error'; cancel?: () => void; snapshot?: string; marks?: { n: number; notes: string[] } }
 
 // Named planes, build123d conventions (contract section 9). Metres.
 export const NAMED_PLANES: Record<string, Frame> = {
@@ -846,6 +846,7 @@ export async function startSweep(studyId: string, inputs: { name: string; low: s
   const upd = (patch: Partial<SweepRun>) => set((s) => ({ sweeps: { ...s.sweeps, [studyId]: { ...s.sweeps[studyId], ...patch } } }));
   const h = await sweep(studyId, params, (ev) => {
     if (ev.kind === 'sweep_point') set((s) => ({ sweeps: { ...s.sweeps, [studyId]: { ...s.sweeps[studyId], points: [...s.sweeps[studyId].points, ev.point] } } }));
+    if (ev.kind === 'sweep_start') upd({ current: { k: ev.k, n: ev.n, param: ev.param, value: ev.value, eta_s: ev.eta_s } });
     else if (ev.kind === 'unavailable') upd({ state: 'unavailable', error: ev.text });
     else if (ev.kind === 'done') upd(ev.sweep ? { state: 'done', final: ev.sweep } : { state: 'error', error: ev.text });
     else if (ev.kind === 'error') upd({ error: ev.text });

@@ -5,7 +5,7 @@ import { useMarkup, syncMarks, setMarkTool, toggleMarkup } from '../state/markup
 import { keyHint } from '../lib/keymap';
 import { useEffect, useRef, useState, Suspense } from 'react';
 import { rpc, useStore, toast, regionFaces, askStart, askAppend, askStep, applyProposal, dismissProposal, type AskEntry, type ProposalCard } from '../state/store';
-import { ask, research, advise, agentCall, type AskEvent } from '../ask/transport';
+import { ask, research, advise, agentCall, waitingText, type AskEvent } from '../ask/transport';
 import { GapsList, AdviceView } from './Advice';
 import { MakeView } from './MakeView';
 import { useElapsed, elapsedText } from '../lib/elapsed';
@@ -39,11 +39,13 @@ function handler(id: number) {
     else if (ev.kind === 'done') { askAppend(id, { state: ev.ok ? 'done' : 'error', final: ev.text, proposals: (ev.proposals ?? []).map((p) => ({ p, state: 'open' as const })), gaps: ev.gaps, advice: ev.advice, plain: ev.plain, make: ev.make, namedRegions: ev.namedRegions }); useStore.setState({ askDrawer: true, resultsDrawer: false }); }
     else if (ev.kind === 'step') {
       askStep(id, ev.text);
+      askAppend(id, { waiting: undefined });
       // contract 23.2: the engine refuses agent edits to locked items; say so where the user looks
       if (/\blocked\b/i.test(ev.text) && ev.text.startsWith('✗')) toast(`The agent tried to change something you locked, and was refused: ${ev.text.slice(2, 160)}`, 'error');
     }
     else if (ev.kind === 'error') askStep(id, `! ${ev.text}`);
-    else if (ev.kind === 'sweep_point') return;
+    else if (ev.kind === 'sweep_point' || ev.kind === 'sweep_start') return;
+    else if (ev.kind === 'waiting') askAppend(id, { waiting: ev.w });
     else askAppend(id, {}, ev.text ? `${ev.text}\n` : '');
   };
 }
@@ -94,7 +96,7 @@ export function AskBox() {
         <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about this model, e.g. how hot does the nozzle tip get after a minute?" aria-label="Ask the agent" />
         {last && !drawerOpen && (
         <div className="ask-line" role="status">
-          {last.state === 'running' && <><span className="ask-spin" aria-hidden /><span>{last.kind === 'research' ? 'Researching' : last.kind === 'advise' ? 'Looking for ways to get it' : 'Working'}{last.steps.length ? `, ${last.steps.length} ${last.steps.length === 1 ? 'step' : 'steps'}` : ''}{elapsed !== null ? `, ${elapsedText(elapsed)}` : ''}</span>{lastNote && <span className="ask-note">{lastNote.slice(0, 120)}</span>}</>}
+          {last.state === 'running' && <><span className="ask-spin" aria-hidden /><span>{last.kind === 'research' ? 'Researching' : last.kind === 'advise' ? 'Looking for ways to get it' : 'Working'}{last.steps.length ? `, ${last.steps.length} ${last.steps.length === 1 ? 'step' : 'steps'}` : ''}{last.waiting ? `: ${waitingText(last.waiting)}` : elapsed !== null ? `, ${elapsedText(elapsed)}` : ''}</span>{lastNote && <span className="ask-note">{lastNote.slice(0, 120)}</span>}</>}
           {last.state === 'done' && <span>Answer ready{last.proposals.some((c) => c.state === 'open') ? `, ${last.proposals.filter((c) => c.state === 'open').length} proposed ${last.proposals.filter((c) => c.state === 'open').length === 1 ? 'change' : 'changes'}` : ''}</span>}
           {last.state === 'error' && <span className="is-error">The agent run failed</span>}
           {last.state === 'unavailable' && <span className="is-unavailable">{last.text}</span>}
@@ -166,7 +168,7 @@ function AskEntryView({ entry: last, latest }: { entry: AskEntry; latest: boolea
           </figure>
         )}
         {last.state === 'running' && (
-          <p className="ask-status"><span className="ask-spin" aria-hidden />Working{last.steps.length ? `, ${last.steps.length} steps` : ''}<Elapsed since={last.started} />{last.cancel && <button className="ghost-btn" onClick={() => last.cancel?.()}>Stop</button>}</p>
+          <p className="ask-status"><span className="ask-spin" aria-hidden />Working{last.steps.length ? `, ${last.steps.length} steps` : ''}{last.waiting ? `: ${waitingText(last.waiting)}` : <Elapsed since={last.started} />}{last.cancel && <button className="ghost-btn" onClick={() => last.cancel?.()}>Stop</button>}</p>
         )}
         {last.state === 'unavailable' && <p className="ask-a is-unavailable">{last.text}</p>}
         {last.state === 'error' && <p className="ask-a is-error">{last.final || 'The agent run failed.'}</p>}
