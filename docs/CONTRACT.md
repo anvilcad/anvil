@@ -1330,6 +1330,57 @@ the whole argument of `div()`):
 - **Cost.** `results.topology` carries the history (objective, volume, max density change per
   iteration), the wall time and peak memory per iteration. Validate gives an estimate of both before
   the run.
+
+### 39.1 Additions (r59)
+
+- **Block keys.**
+  - `crisp` (default true): a Heaviside projection with beta continuation (eta 0.5, beta 1 -> `beta_max`,
+    default 16, doubled every 20 iterations or on convergence).
+  - `bisection_steps` (mass objective, 1-10, default 5).
+  - `keep_bc_regions` (default true): see the next bullet.
+- **Load and support regions are automatic keep-ins.** Every boundary-condition region of the equation
+  that lies on the design part is added to `keep` (the element layer under it stays solid), unless the
+  block sets `"keep_bc_regions": false`. Reason: a per-area load on a face the optimiser partly removed
+  totals less force on the part. Measured: verified compliance came out at 0.54 of the optimiser's
+  without it. The area-ratio warning below stays as the safety net.
+- **results.topology additions.**
+  - `grey_fraction` (share of elements with 0.1 < rho < 0.9), `grey_fraction_first`,
+    `projection {crisp, beta_final}`; each history entry also carries `beta` and `grey`.
+  - `surface`:
+    - `triangles`, `closed`, `volume_m3`, `smoothed_volume_m3`, `thresholded_volume_m3`, `threshold`;
+    - `manifold_repair_elements`: elements added where the design touched only along an edge or at a
+      vertex;
+    - `surface_pieces`: edge-connected pieces;
+    - `decimation {triangles_in, triangles_out, reduction, max_error_bound_m, error_m, note?}`.
+    Decimation is quadric. Its bound is a quarter of `filter_radius`, and `error_m` is the measured
+    symmetric vertex-to-surface distance. When the library is absent or no reduction meets the bound,
+    it is skipped and a note says so.
+  - `verified`:
+    - `max_von_mises_Pa`, `max_displacement_m`, `compliance`, `elements`, `dofs`, `seconds`, `note`;
+    - `regions_mapped {region: {faces, area_ratio}}`, `regions_unmapped`;
+    - `warning` when a load/support region's area ratio is below 0.99;
+    - `limits {displacement?, stress?, overall: pass|fail|no_limits|not_run}`;
+    - on failure, `error` in place of the numbers.
+    The design part is replaced by the extracted solid in a throwaway copy of the project. Regions are
+    remapped by coincidence (the face centre and its vertices within 1e-6 m of the original region's
+    faces), and the study runs as plain isotropic elasticity from the block's E and nu. Stress is the
+    quadrature-point maximum (a screen on a faceted part).
+  - `mass_search {label, volume_fraction, bracket, probes[]}` (mass objective only). Each probe carries
+    `{volume_fraction, verified, max_von_mises_Pa, max_displacement_m, error?, warning?}`. A probe with
+    a `warning` does not count as a pass. When no probe passes, the solve fails with every probe listed.
+- **study.validate** replies gain `estimates: [{equation, elements, unknowns, seconds_per_iteration,
+  iterations, runs, seconds, peak_memory_bytes, note}]` for topology equations. The figures are rough,
+  calibrated on one measured case and stated so. A warning is added above 10 minutes.
+- **RPC `topology.make_part {study, id?}`** -> `{part, file, volume_m3, faces}`. MUTATING, one history
+  entry.
+  - Writes the extracted surface to `exports/<part>.stl` beside the project (in the data directory
+    when unsaved).
+  - Adds a part `<design part>-topo` (or `id`) with the source part's material,
+    `origin {topology: <study>}`, and one feature `mesh_solid`.
+  - Fails with `validation` when the study has no solved topology result.
+- **Geometry op `mesh_solid {file}`.** A binary STL in mm, relative to the project file, becomes a
+  solid: sewn triangles with coplanar facets merged into faces. Faces are referenced per face index.
+  Fillets and booleans on such a part may fail; editing the shape means re-running the design.
 - **Gaps** (v1, in order of priority):
   1. multiple load cases (v1 uses one study's loads; real brackets need several);
   2. stress-constrained MMA;
@@ -1545,3 +1596,6 @@ handshake.
 - v0 r56 (2026-11-24): section 37: purchased.get/set named; workshop requirements only for projects naming a workshop; min_wall is an estimate with its sampling spacing.
 - v0 r57 (2026-11-24): section 42, agents may create NEW region names on any face (no redefinition, no locked parts); reverses the marked-faces-only rule, on reviewer evidence.
 - v0 r58 (2026-11-24): section 43, audience plain|engineer on agent calls; parameter labels/groups.
+- v0 r59 (2026-11-24): section 39.1, generative design stages 2-3: crisp projection, grey fraction,
+  surface extraction with decimation, mandatory verification, mass bisection, automatic keep of
+  load/support regions, validate estimates, topology.make_part, mesh_solid.
