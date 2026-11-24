@@ -10,7 +10,7 @@ export interface Instance { id: string; part: string; pose: Pose; grounded?: boo
 export interface Assembly { revision: number; instances: Instance[]; surfaces: { instance: string; face: string; condition: string; record?: string }[] }
 export interface Freedom { kind: 'rot' | 'trans'; axis: [number, number, number]; origin: [number, number, number]; range?: [number, number] }
 export interface Seat { id: string; a: string; b: string; kind: string; frame?: unknown; freedoms: Freedom[]; clearance?: number; faces: { instance: string; face: string }[] | string[]; fit?: 'clearance' | 'press' }
-export interface Surface { id: string; label: string; mu_static?: number; mu_kinetic?: number; viscous?: number; source: string }
+export interface Surface { id: string; label: string; mu_static?: number | null; mu_kinetic?: number | null; viscous?: number | null; source: string; verified?: boolean }
 export interface Series { name: string; unit: string; label?: string }
 
 interface MotionState {
@@ -113,7 +113,8 @@ export const previewPlace = latestOnly(
   (r, a) => useMotion.setState({ ghost: r.snapped_pose && !r.stale ? { instance: a.instance, pose: r.snapped_pose, seatedOn: r.seated_on.map((x) => x.instance), freedoms: r.freedoms } : null, live: { ...useMotion.getState().live, [a.instance]: a.pose } }),
 );
 export const dragTo = latestOnly(
-  (a: { instance: string; target_pose: Pose }) => mrpc<{ poses: Record<string, Pose>; at_limit: string[]; stale?: boolean }>('drag', { ...a, revision: useMotion.getState().assembly?.revision }),
+  // grab at the instance origin, so target_pose.pos is where the origin goes, as the handles compute it (51.5)
+  (a: { instance: string; target_pose: Pose }) => mrpc<{ poses: Record<string, Pose>; at_limit: string[]; stale?: boolean }>('drag', { ...a, grab: [0, 0, 0], revision: useMotion.getState().assembly?.revision }),
   (r) => { if (!r.stale) useMotion.setState((s) => ({ live: { ...s.live, ...r.poses } })); },
 );
 /** End of a drag or placement: commit every pose that moved (one engine call each), then forget the live ones. */
@@ -127,9 +128,10 @@ export async function commitLive() {
 }
 
 // ---- runs ----
-export async function startRun(study: string) {
+/** With a motion study, run it; without one, plain Play: gravity, contact and default friction for a few seconds. */
+export async function startRun(study: string, duration = 5) {
   try {
-    const r = await mrpc<{ run_id: string; series: Series[] }>('run.start', { study, realtime: true });
+    const r = await mrpc<{ run_id: string; series: Series[] }>('run.start', study ? { study, realtime: true } : { realtime: true, duration });
     useMotion.setState({ run: { id: r.run_id, state: 'running', t: 0, duration: null, frames: 0, lastFrame: 0, series: r.series ?? [], values: {}, checks: [] } });
   } catch (e) { toast(`Could not play: ${(e as Error).message}`, 'error'); }
 }

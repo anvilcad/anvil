@@ -25,9 +25,9 @@ function engineCall(method, params) {
 const yawQuat = (a) => [Math.cos(a / 2), 0, 0, Math.sin(a / 2)];
 const yawOf = (q) => 2 * Math.atan2(q[3], q[0]);
 const SURFACES = [
-  { id: 'dry', label: 'Dry', source: 'the material pair (mock: mu 0.3)', mu_static: 0.3, mu_kinetic: 0.25 },
-  { id: 'greased', label: 'Greased', mu_static: 0.08, mu_kinetic: 0.06, source: 'MOCK value, not a cited record' },
-  { id: 'oiled', label: 'Oiled', mu_static: 0.12, mu_kinetic: 0.1, viscous: 0.002, source: 'MOCK value, not a cited record' },
+  { id: 'dry', label: 'Dry', source: 'the material pair (mock: mu 0.3)', mu_static: 0.3, mu_kinetic: 0.25, verified: false },
+  { id: 'greased', label: 'Greased', mu_static: 0.08, mu_kinetic: 0.06, source: 'MOCK value, not a cited record', verified: false },
+  { id: 'oiled', label: 'Oiled', mu_static: 0.12, mu_kinetic: 0.1, viscous: 0.002, source: 'MOCK value, not a cited record', verified: false },
 ];
 
 let runs = 0;
@@ -40,7 +40,7 @@ wss.on('connection', (ws) => {
     for (const m of a.instances) {
       if (m.grounded) continue;
       const o = a.instances.find((x) => x.id !== m.id && Math.hypot(x.pose.pos[0] - m.pose.pos[0], x.pose.pos[1] - m.pose.pos[1]) < 0.001);
-      if (o) out.push({ id: `${m.id}/${o.id}`, a: m.id, b: o.id, kind: 'hinge', frame: { origin: o.pose.pos, axis: [0, 0, 1] },
+      if (o) out.push({ id: `${m.id}/${o.id}`, a: o.id, b: m.id, kind: 'hinge', frame: { origin: o.pose.pos, axis: [0, 0, 1] },
         freedoms: [{ kind: 'rot', axis: [0, 0, 1], origin: o.pose.pos }], clearance: 0.00005, faces: [], fit: 'clearance' });
     }
     return out;
@@ -60,7 +60,7 @@ wss.on('connection', (ws) => {
     },
     'drag': ({ instance, target_pose, revision }) => {
       const a = need();
-      const seat = seatsOf(a).find((s) => s.a === instance);
+      const seat = seatsOf(a).find((s) => s.b === instance);
       const cur = a.instances.find((x) => x.id === instance);
       if (!cur) throw new RpcError(`no instance ${instance}`);
       // within the seat: only the yaw changes, the position stays on the axis
@@ -73,7 +73,7 @@ wss.on('connection', (ws) => {
       const seat = seatsOf(a)[0];
       if (!seat) throw new RpcError('nothing can move: no seat (MOCK: put a part on another part\'s axis)', 'validation');
       const run_id = `mock-run-${++runs}`, dur = 3, dt = 1 / 30;
-      const m = a.instances.find((x) => x.id === seat.a); const y0 = yawOf(m.pose.quat);
+      const m = a.instances.find((x) => x.id === seat.b); const y0 = yawOf(m.pose.quat);
       const frames = [];
       for (let k = 0, t = 0; t <= dur + 1e-9; k++, t = k * dt) {
         const th = 1.2 * Math.exp(-t / 1.2) * Math.cos(2 * Math.PI * 0.9 * t), om = -1.2 * Math.exp(-t / 1.2) * (Math.cos(2 * Math.PI * 0.9 * t) / 1.2 + 2 * Math.PI * 0.9 * Math.sin(2 * Math.PI * 0.9 * t));
@@ -88,7 +88,7 @@ wss.on('connection', (ws) => {
         if (r.state === 'stopped' || k >= frames.length) { clearInterval(sess.timer); r.state = 'done'; note('motion.done', { run_id, status: 'ok', checks: [{ name: 'realtime', status: 'pass', detail: 'MOCK: 1.00x (no physics ran)' }], duration_s: dur, frames: frames.length }); return; }
         note('motion.frame', frames[k++]);
       }, realtime ? dt * 1000 : 1);
-      return { run_id, series: [{ name: 'angle', unit: 'rad', label: `${seat.a} angle` }, { name: 'omega', unit: 'rad/s', label: `${seat.a} speed` }] };
+      return { run_id, series: [{ name: 'angle', unit: 'rad', label: `${seat.b} angle` }, { name: 'omega', unit: 'rad/s', label: `${seat.b} speed` }] };
     },
     'run.pause': ({ run_id }) => { run(run_id).state = 'paused'; return { ok: true }; },
     'run.resume': ({ run_id }) => { run(run_id).state = 'running'; return { ok: true }; },

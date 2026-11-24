@@ -23,7 +23,8 @@ export function AssemblyLayer() {
   if (!asm) return null;
   const poseOf = (i: Instance) => live[i.id] ?? i.pose;
   const sel = asm.instances.find((i) => i.id === selected);
-  const freedoms = sel ? seats.filter((s) => s.a === sel.id).flatMap((s) => s.freedoms) : [];
+  // a seat's b is the moving part, a the one nearer ground (CONTRACT 51)
+  const freedoms = sel ? seats.filter((s) => s.b === sel.id).flatMap((s) => s.freedoms) : [];
   return (
     <group>
       {asm.instances.map((i) => meshes[i.part] && <InstanceMesh key={i.id} inst={i} pose={poseOf(i)} selected={i.id === selected} />)}

@@ -47,16 +47,17 @@ export function AssemblySheet() {
         {!seats.length && <p className="muted">Nothing is seated yet: move a part onto a pin, into a hole or against a face.</p>}
         {seats.map((s) => {
           const faces = (s.faces as any[]).map((f) => (typeof f === 'string' ? f : f.face));
-          const cond = condOf(s.a, faces);
+          const cond = condOf(s.b, faces);
           return (
             <div key={s.id} className="asm-seat">
-              <p><b>{s.a}</b> sits on <b>{s.b}</b>: {s.freedoms.map((f) => (f.kind === 'rot' ? 'turns' : 'slides')).join(' and ') || 'held'}{s.fit === 'press' ? ', pressed in (no play)' : s.clearance !== undefined ? `, ${fmtNum(s.clearance * 1000, 2)} mm play` : ''}.</p>
-              <span className="seg seg-sm" role="group" aria-label={`Surfaces of ${s.a} on ${s.b}`}>
+              <p><b>{s.b}</b> sits on <b>{s.a}</b>: {s.freedoms.map((f) => (f.kind === 'rot' ? 'turns' : 'slides')).join(' and ') || 'held'}{s.fit === 'press' ? ', pressed in (no play)' : s.clearance !== undefined ? `, ${fmtNum(s.clearance * 1000, 2)} mm play` : ''}.</p>
+              <span className="seg seg-sm" role="group" aria-label={`Surfaces of ${s.b} on ${s.a}`}>
                 {(surfaces.length ? surfaces : [{ id: 'dry', label: 'Dry', source: '' }]).map((c) => (
-                  <button key={c.id} className={cond === c.id ? 'is-on' : ''} title={`${c.label}${c.mu_kinetic !== undefined ? `: friction ${c.mu_kinetic}` : ''}. ${c.source}`}
-                    onClick={() => void setSurface(s.a, faces.length ? faces : ['*'], c.id)}>{c.label}</button>
+                  <button key={c.id} className={cond === c.id ? 'is-on' : ''} title={`${c.label}${c.mu_kinetic != null ? `: friction ${c.mu_kinetic}` : ''}. ${c.verified === false ? 'Not a verified value yet. ' : ''}${c.source}`}
+                    onClick={() => void setSurface(s.b, faces.length ? faces : ['*'], c.id)}>{c.label}{c.verified === false ? '*' : ''}</button>
                 ))}
               </span>
+              {surfaces.some((c) => c.verified === false) && <p className="muted asm-unverified">* a placeholder value, not yet a cited record</p>}
             </div>
           );
         })}
@@ -80,19 +81,22 @@ function RunSection() {
       const { rpc } = await import('../state/store');
       const out: string[] = [];
       for (const s of list) { const k = (s as any).kind ?? (await rpc<any>('study.get', { id: s.id }).catch(() => null))?.kind; if (k === 'motion') out.push(s.id); }
-      setStudies(out); if (!study && out[0]) setStudy(out[0]);
+      setStudies(out);
     })();
   }, [list]);
   const playing = run?.state === 'running';
   return (
     <section className="sheet-section sheet-grow">
       <h2>Play</h2>
-      {!studies.length ? <p className="muted">No motion study in this project. Ask the agent for one, e.g. "push the arm and let it swing".</p> : (
+      {(
         <div className="run-controls">
-          <select value={study} onChange={(e) => setStudy(e.target.value)} aria-label="Motion study">{studies.map((s) => <option key={s}>{s}</option>)}</select>
+          <select value={study} onChange={(e) => setStudy(e.target.value)} aria-label="What to run" title="Just gravity: the parts move under gravity, contact and friction for 5 s. A motion study adds forces, motors or firmware.">
+            <option value="">Just gravity (5 s)</option>
+            {studies.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
           {playing ? <button className="solid-btn" onClick={() => void pauseRun()}>Pause</button>
             : run?.state === 'paused' ? <button className="solid-btn" onClick={() => void resumeRun()}>Resume</button>
-              : <button className="solid-btn" disabled={status !== 'open' || !study} onClick={() => void startRun(study)}>Play</button>}
+              : <button className="solid-btn" disabled={status !== 'open'} onClick={() => void startRun(study)}>Play</button>}
           {run && run.state !== 'done' && <button className="ghost-btn" onClick={() => void stopRun()}>Stop</button>}
           {run && run.state === 'done' && <button className="ghost-btn" onClick={() => { clearLive(); useMotion.setState({ run: null }); }}>Back to rest</button>}
         </div>

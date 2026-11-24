@@ -820,3 +820,4 @@ button.part-swatch { border: 0; padding: 0; }
 .asm-scrub input { flex: 1; accent-color: var(--accent); }
 .asm-scrub output { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .asm-checks { list-style: none; padding: 0; font-size: 12.5px; }
+.asm-unverified { font-size: 11px; margin: 3px 0 0; }
