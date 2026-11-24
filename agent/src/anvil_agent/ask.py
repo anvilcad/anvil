@@ -137,9 +137,12 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
 
                             with open(ledger, "a") as fh:
                                 fh.write(norm(str(fetch_url)) + "\n")
+                        from .labels import label
+
+                        tname = block.get("name", "").removeprefix("mcp__anvil__")
                         on_event({"type": "tool_call", "id": block.get("id", ""),
-                                  "tool": block.get("name", "").removeprefix("mcp__anvil__"),
-                                  "input": block.get("input")})
+                                  "tool": tname, "input": block.get("input"),
+                                  "label": label(tname, block.get("input"))})
             elif et == "user":
                 content = (ev.get("message") or {}).get("content")
                 for block in content if isinstance(content, list) else []:
@@ -631,6 +634,32 @@ def run_ask(question: str, *, url: str | None, project: str | None, model: str |
         print(f"anvil: ask: {exc}", file=sys.stderr)
         return 1
     return _finish(final, json_out)
+
+
+def explain(study_id: str, *, url: str | None = None, audience: str | None = None,
+            model: str | None = None, on_event: OnEvent,
+            on_proc: Callable[[Any], None] | None = None) -> Event:
+    """A plain summary of a solved study; numbers are screened against its results."""
+    from .explain import PROMPT, build_prompt, unmatched, values
+
+    with EngineClient(url, client_name="agent") as c:
+        st = c.call("study.get", {"id": study_id})
+        res = c.call("study.result", {"id": study_id})
+    study = st.get("study", st) if isinstance(st, dict) else {}
+    vals = values(res or {})
+
+    def tee(ev: Event) -> None:
+        if ev["type"] == "final":
+            bad = unmatched(ev.get("text", ""), vals)
+            ev["plain"] = ev.get("text", "").strip()
+            ev["unmatched_numbers"] = bad
+            if bad:
+                on_event({"type": "error", "message": "numbers not found in the results: "
+                          + ", ".join(bad)})
+        on_event(ev)
+
+    return run_claude(build_prompt(study, res or {}, audience), PROMPT, url=url, tools="",
+                      model=model, max_turns=2, on_event=tee, on_proc=on_proc)
 
 
 def run_advise(need: str, *, url: str | None, model: str | None, max_turns: int,
