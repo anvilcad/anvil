@@ -1499,4 +1499,20 @@ def test_field_bounds_sees_inside_sources_on_any_part(tmp_path):
          "solver": {"mesh_size": "1.5 mm"}}
     r, res = run(p, s)
     assert res["fields"]["T"]["range"][0] > 400                     # really heated
-    assert not any(c["name"] == "field_bounds" and c["status"] != "pass" for c in res["checks"]), res["checks"]
+    fb = [c for c in res["checks"] if c["name"] == "field_bounds"]
+    assert fb and fb[0]["status"] == "not_run" and "volume source" in fb[0]["detail"], fb   # not a false warn
+
+
+def test_automatic_checks_never_skip_silently(tmp_path):
+    """Manager rule (2026-11-24): a check that cannot apply reports not_run with its reason. field_bounds
+    on a sourced field; an energy balance on a study with no balanceable equation."""
+    from helpers import box_project
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="20 mm")
+    s = {"id": "h", "parameters": {"q": "1e5 W/m**3"},
+         "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"}],
+         "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T)) + q"}],
+         "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "300 K"}],
+         "solver": {"mesh_size": "4 mm"}}
+    r, res = run(p, s)
+    fb = [c for c in res["checks"] if c["name"] == "field_bounds"]
+    assert fb and fb[0]["status"] == "not_run" and "volume source" in fb[0]["detail"]

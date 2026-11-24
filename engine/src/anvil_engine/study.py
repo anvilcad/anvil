@@ -146,8 +146,9 @@ class StudyRun:
                 pass  # an estimate must never block validation
             try:
                 self._contact_warnings()
-            except Exception:
-                pass
+            except Exception as err:
+                self.issues.warn("study", f"the part-contact check could not run ({type(err).__name__}: {err}); "
+                                          "contact between parts is unchecked")
         self._translate_issues(I)
         out = {"id": self.sid, "valid": not I.errors, "errors": I.errors, "warnings": I.warnings}
         est = [{"equation": e.id, **e.topo_cost} for e in getattr(self, "eqs", []) if getattr(e, "topo_cost", None)]
@@ -813,28 +814,41 @@ class StudyRun:
         only where the principle provably holds; skipped otherwise."""
         out = []
         for info in run["pde"]:
+            e = info["eq"]
+
+            def skip(why, e=e):
+                # never silent: a check that cannot apply says so (manager rule, 2026-11-24)
+                out.append({"name": "field_bounds", "where": f"equations.{e.id}", "status": "not_run",
+                            "detail": f"{e.unknown}: not run: {why}"})
             try:
-                e, comp = info["eq"], info["comp"]
+                comp = info["comp"]
                 S = info["sol"]
-                if comp.shape != () or comp.nonlinear or getattr(S.asm, "nonlinear", False):
+                if comp.shape != ():
+                    skip("a vector field has no maximum principle")
+                    continue
+                if comp.nonlinear or getattr(S.asm, "nonlinear", False):
+                    skip("the equation is nonlinear; no proof of a bound")
                     continue
                 # every part's compiled form: a source written P/volume(part)*inside(part) is zero on the
                 # other parts (inside() is a per-part constant), so the first part alone can look sourceless
                 subs = getattr(getattr(S.asm, "P", None), "subs", None) or []
                 forms = [x.comp for x in subs] or [comp]
                 if any(sp.sympify(v) != 0 for c_ in forms for v in c_.vol.const.flat):
-                    continue  # a volume source: no upper (or lower) bound from the data alone
+                    skip("it has a volume source, so its data alone give no bound")
+                    continue
                 if any(getattr(c_, "vol_fields", None) for c_ in forms):
-                    continue  # a source read from another field (Joule heat, a coupled term): no bound
+                    skip("its terms read another solved field; no bound from its own data")
+                    continue
                 vals = []
                 ok = True
+                why = ""
                 for b in info["bcs"]:
                     if b.g is None:
                         continue
                     g0 = sp.sympify(b.g.const.flat[0])
                     if b.kind == "dirichlet":
                         if g0.free_symbols:
-                            ok = False
+                            ok, why = False, "a Dirichlet value varies in space or time"
                             break
                         vals.append(float(g0))
                     else:
@@ -847,21 +861,24 @@ class StudyRun:
                             if r_ is not None and not r_.free_symbols and r_.is_real:
                                 vals.append(float(r_))
                                 continue
-                            ok = False
+                            ok, why = False, "a boundary reference value varies in space or time"
                             break
                         if float(g1) != 0.0:
                             vals.append(-float(g0) / float(g1))
                         elif float(g0) != 0.0:
-                            ok = False  # a prescribed heat flux: no bound from it
+                            ok, why = False, "a prescribed flux sets no bound"
                             break
                 if not ok:
+                    skip(why)
                     continue
                 init = self.quantities.get(e.unknown, {}).get("initial")
                 if len(S.U) > 1:
                     if init is None or not self._plain(str(init)):
+                        skip("the initial value is not a constant")
                         continue
                     vals.append(float(si(init)))
                 if not vals:
+                    skip("no boundary or initial value fixes a bound")
                     continue
                 lo, hi = min(vals), max(vals)
                 verts = np.unique(info["vm"].mesh.t[:, S.asm.active_tets])
@@ -879,8 +896,8 @@ class StudyRun:
                             f"linear elements at a steep front; refine the mesh (or the time step) there")
                 out.append({"name": "field_bounds", "where": f"equations.{e.id}", "status": st, "detail": det,
                             "value": max(under, over)})
-            except Exception:
-                continue  # a diagnostic must never break a result
+            except Exception as err:
+                skip(f"the check itself failed ({type(err).__name__}: {err})")  # never breaks a result
         return out
 
     def _interp_checks(self, run: dict) -> list[dict]:
@@ -894,6 +911,8 @@ class StudyRun:
         for (nx, ny), site in getattr(self, "_interp_sites", {}).items():
             tx = syms.get(nx)
             if tx is None:
+                out.append({"name": "interp_range", "where": site["where"], "status": "not_run",
+                            "detail": f"not run: the table for x = {site['x']} was not found at solve time"})
                 continue
             # one call site is parsed several times (validate, compile, the block's own checks), each
             # parse naming its tables afresh: report it once
@@ -2887,8 +2906,10 @@ class StudyRun:
                     "gauge_share": worst}
         if all(i.get("axis") == "modes" for i in run["pde"]):
             return {"name": name, "status": "not_run", "detail": "an eigenproblem has no source/flux balance"}
+        checked = 0
         for info in run["pde"]:
             if info.get("axis") == "modes":
+                details.append(f"{info['eq'].id}: an eigenproblem has no source/flux balance")
                 continue
             if info.get("topology"):
                 details.append(f"{info['eq'].id}: topology design (SIMP-scaled stiffness); the elastic balance of "
@@ -2906,6 +2927,11 @@ class StudyRun:
                 return {"name": name, "status": "not_run", "detail": f"could not evaluate balance: {err}"}
             worst, gap = max(worst, r), max(gap, g)
             details.append(d)
+            checked += 1
+        if not checked:
+            # nothing was balanced: not a pass (a not_run never counts toward "all checks passed")
+            return {"name": name, "status": "not_run",
+                    "detail": "not run: no equation here has a source/flux balance; " + "; ".join(details)}
         st = "fail" if worst > BAL_FAIL else "warn" if (worst > BAL_WARN or gap > GAP_WARN) else "pass"
         if st == "warn" and gap > GAP_WARN and worst <= BAL_WARN:
             details.append("balanced, but boundary flux is under-resolved where the gap is large: "
@@ -3037,9 +3063,12 @@ class StudyRun:
             rel = float(np.abs(ua - ub).max() / max(np.abs(ub).max(), 1e-300))
             worst = max(worst, rel)
             det.append(f"{a['eq'].unknown} (final state): {100 * rel:.2g}%")
+        if not det:
+            return {"name": name, "status": "not_run",
+                    "detail": "not run: no scalar or field final state to compare between the two step sizes"}
         st = "fail" if worst > CONV_FAIL else "warn" if worst > CONV_WARN else "pass"
         return {"name": name, "status": st, "value": float(worst),
-                "detail": "change when every time step is halved: " + ("; ".join(det) or "nothing to compare")}
+                "detail": "change when every time step is halved: " + "; ".join(det)}
 
     def _convergence(self, base: dict, fine: dict) -> dict:
         worst, det = 0.0, []
@@ -3102,6 +3131,9 @@ class StudyRun:
             rel = float(np.max(np.abs(fa - fb)) / max(np.max(np.abs(fb)), 1e-300))
             worst = max(worst, rel)
             det.append(f"{n}: {100 * rel:.2g}%")
+        if not det:
+            return {"name": "mesh_convergence", "status": "not_run",
+                    "detail": "not run: nothing comparable between the two meshes"}
         st = "fail" if worst > CONV_FAIL else "warn" if worst > CONV_WARN else "pass"
         return {"name": "mesh_convergence", "status": st, "detail": "; ".join(det), "value": float(worst)}
 
