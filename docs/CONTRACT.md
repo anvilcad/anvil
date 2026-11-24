@@ -2267,9 +2267,9 @@ The bar is 100 ms.
    `temperature`.
    - Being added: an analog joystick (`x`, `y` in -1..1, `pressed`) and a slide
      switch.
-   - Asked: a human `label` per entry ("Button on D2", "Pot on A0"), because
-     plain mode shows labels, not refs; and the board's pin names for the board
-     view.
+   - Live (44e0b81): a human `label` per entry ("Button on D2", "Joystick on
+     A0/A1", "Button (not wired to the board)") and `board_pins` (the board
+     signal pins it reaches, e.g. D2, A0, GP15).
 3. **Input timing**: confirmed for every part. Inputs apply before the step
    runs (with `sub`, before the first sub-step), so an input reaches the
    firmware within one exchange by construction.
@@ -2285,8 +2285,11 @@ The bar is 100 ms.
    passes them through `couple.trace` and `couple.watch` (types: `name:f32` and
    so on). Checked through motion: the button sketch's frames carry line hits
    (`button.ino:9`), `vars {was: 1}` after the press, and serial `pressed`.
-5. **Serial input**: asked. `sim.step inputs` accepts `{serial: "text"}` and
-   feeds the UART RX at the start of the step.
+5. **Serial input**: live (44e0b81). `sim.step inputs` accepts
+   `{serial: "text"}` and feeds the UART RX at the start of the step. Checked
+   through motion: "hello motion" sent with `run.input {serial}` came back
+   "HELLO MOTION" from an echo sketch. Text sent before the sketch's
+   `Serial.begin()` is lost, as on real hardware.
 
 ### 55.4 App (A): the control panel
 
