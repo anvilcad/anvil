@@ -998,9 +998,9 @@ def _in_bbox(bb, p: Vector, tol=1e-6) -> bool:
 
 
 def _on_face(cand: Face, f: Face, s: Vector, bb=None) -> bool:
-    if cand.geom_type != f.geom_type:
+    if bb is not None and not _in_bbox(bb, s):  # the cheap float test first; geom_type asks OCC
         return False
-    if bb is not None and not _in_bbox(bb, s):
+    if cand.geom_type != f.geom_type:
         return False
     try:
         return cand.distance_to(s) < 1e-6
@@ -1008,10 +1008,18 @@ def _on_face(cand: Face, f: Face, s: Vector, bb=None) -> bool:
         return False
 
 
+def _cand_bbox(c: Candidate) -> tuple:
+    """The candidate face's bounding box, cached on the candidate. (It used to overwrite c.sample, the
+    sample POINT that pattern/mirror copies read.)"""
+    bb = c.__dict__.get("_bb")
+    if bb is None:
+        bb = _bbox(c.face)
+        c.__dict__["_bb"] = bb
+    return bb
+
+
 def _on(c: Candidate, f: Face, s: Vector) -> bool:
-    if c.sample is None or not isinstance(c.sample, tuple):
-        c.sample = _bbox(c.face)
-    return _on_face(c.face, f, s, c.sample)
+    return _on_face(c.face, f, s, _cand_bbox(c))
 
 
 def face_samples(f: Face, n: int = 24) -> list[tuple[Vector, float]]:
@@ -1043,12 +1051,34 @@ def attribute(faces: list[Face], candidates: list[Candidate]) -> list[str]:
     """Each face gets the ref that claims most of its area, each sample point
     voting for the latest feature whose candidate surface contains it. Area
     voting keeps refs stable when coplanar faces from two features merge."""
+    # Same rule as before, made fast: every candidate's bounding box and surface type are computed once,
+    # and a sample point is tested exactly (distance_to) only against candidates whose box contains it and
+    # whose type matches, newest first. Before, each (face, sample, candidate) asked OCC for the surface
+    # type: quadratic, 32 s for a 1280-triangle mesh solid (3.3 million GetType calls).
+    if not candidates:
+        return [f"face:{i}" for i in range(len(faces))]
+    boxes = np.empty((len(candidates), 6))
+    gts = []
+    for k, c in enumerate(candidates):
+        boxes[k] = _cand_bbox(c)
+        gts.append(c.face.geom_type)
+    gts_arr = np.array([str(g) for g in gts])
+    tol = 1e-6
+    lo, hi = boxes[:, :3] - tol, boxes[:, 3:] + tol
     refs = []
     for i, f in enumerate(faces):
         votes: dict[str, float] = {}
+        same = gts_arr == str(f.geom_type)
         for p, w in face_samples(f):
-            for c in reversed(candidates):
-                if _on(c, f, p):
+            pt = np.array([p.X, p.Y, p.Z])
+            hit = np.nonzero(same & np.all((lo <= pt) & (pt <= hi), axis=1))[0]
+            for k in hit[::-1]:
+                c = candidates[k]
+                try:
+                    on = c.face.distance_to(p) < 1e-6
+                except Exception:
+                    on = False
+                if on:
                     r = c.feature + (f".{c.role}" if c.role else "")
                     votes[r] = votes.get(r, 0.0) + w
                     break
