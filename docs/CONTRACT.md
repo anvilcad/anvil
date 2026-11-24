@@ -2065,11 +2065,13 @@ Bogdan, 2026-11-24 (verified): no wait of more than about 5 s may be silent. Sol
 - `start` carries `typical_s`, a measured typical duration. A client shows elapsed time against it and
   never a frozen screen. `done` carries the real `elapsed_s`.
 - First user: building a part from a mesh solid (topology.make_part, opening a project with such a part)
-  when its expected time is over 2 s. The expectation comes from measurements on archserver
-  (2026-11-24): 3.0 s at 1280 triangles, 17.6 s at 5120, t ~ 3.0 (n/1280)^1.25. Extra field:
-  `triangles`.
-- The same day, face-ref matching became about 10x faster (32.4 s -> 3.0 s at 1280 triangles), so most
-  mesh-solid parts no longer reach the threshold.
+  when its expected time is over 2 s, whether or not the sewn solid is cached. The expectation comes
+  from archserver (2026-11-24, after the face-claiming speedup): 9.2 s per 5120-triangle part, so
+  t ~ 1.63 (n/1280)^1.25. That is one clean point; the exponent is kept from the earlier two-point fit.
+  Extra field: `triangles`. A part reused from the build cache does no work and sends nothing.
+- The same day, face-ref matching became about 10x faster (32.4 s -> 3.0 s at 1280 triangles), and
+  untouched parts stopped being rebuilt on every edit (a per-part build cache). In anvil-19's scenario,
+  four 5120-triangle parts with an edit to the fourth, the edit took 60.2 s before and 8.0 s after.
 
 ## 54. Conditions and sweeps (CR-motion-2, r72)
 

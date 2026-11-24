@@ -250,9 +250,11 @@ def _progress(op: str, phase: str, message: str, **extra):
 
 
 def mesh_solid_typical_s(n_triangles: int) -> float:
-    """Measured on archserver 2026-11-24 (whole part build, after the face-ref speedup): 1280 triangles
-    3.0 s, 5120 triangles 17.6 s, so t ~ 3.0 (n/1280)^1.25. Rough; it scales with the machine."""
-    return 3.0 * (max(n_triangles, 1) / 1280.0) ** 1.25
+    """A whole part build from a mesh, measured on archserver 2026-11-24 after the face-claiming speedup
+    (b88a724): 9.2 s per 5120-triangle part (four parts opened in 36.9 s). One clean point; the exponent
+    1.25 is kept from the earlier two-point fit (1280 -> 5120 triangles). Rough; it scales with the
+    machine."""
+    return 1.63 * (max(n_triangles, 1) / 1280.0) ** 1.25
 
 
 BASE_DIR = None  # the open project's directory (relative mesh_solid files); set by Project before builds

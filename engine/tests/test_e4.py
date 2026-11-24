@@ -1847,13 +1847,18 @@ def test_long_mesh_solid_build_announces_progress(tmp_path):
     sent = []
     eng.notify = lambda m, prm: sent.append((m, prm))
     G._MESH_SOLIDS.clear()
+    G._BUILD_CACHE.clear()
+    # the announcement rule, not the calibration: 1280 triangles is now expected under 2 s (silent); register
+    # this file as 5120 triangles so the build is expected over 2 s and must announce
+    assert G.mesh_solid_typical_s(1280) < 2.0 < G.mesh_solid_typical_s(5120)
+    G._MESH_TRIS[(str(f), f.stat().st_mtime)] = 5120
     p.doc["parts"].append({"id": "ball", "material": "steel-304",
                            "features": [{"op": "mesh_solid", "id": "m1", "file": str(f)}]})
     p._invalidate()
     assert p.built("ball").shape is not None
     prog = [prm for m, prm in sent if m == "engine.progress"]
     assert [x["phase"] for x in prog] == ["start", "done"], prog
-    assert prog[0]["typical_s"] > 2 and prog[0]["triangles"] == 1280 and prog[1]["elapsed_s"] >= 0
+    assert prog[0]["typical_s"] > 2 and prog[0]["triangles"] == 5120 and prog[1]["elapsed_s"] >= 0
 
 
 def test_part_build_cache_reuses_untouched_parts_and_rebuilds_on_every_input(tmp_path):
@@ -1935,7 +1940,7 @@ def test_progress_also_on_a_sewing_cache_hit(tmp_path):
     sent = []
     eng.notify = lambda m, prm: sent.append((m, prm))
     f = tmp_path / "big.stl"
-    n = 1500                                 # a fan of thin tetrahedra is not needed: only the count matters
+    n = 5120                                 # only the count matters: expected over 2 s, so it must announce
     P = np.array([[0, 0, 0], [0.01, 0, 0], [0, 0.01, 0], [0, 0, 0.01]], float)
     F = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
     TX.write_stl(str(f), P, F)
