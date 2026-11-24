@@ -119,6 +119,10 @@ class Server:
         self.circuits = circuits.available() and \
             os.environ.get("ANVIL_MCP_NO_CIRCUITS") != "1"
         self._cc: EngineClient | None = None
+        from . import motion
+
+        self.motion = motion.available() and os.environ.get("ANVIL_MCP_NO_MOTION") != "1"
+        self._mc: EngineClient | None = None
 
     def _notify(self, method: str, params: dict[str, Any]) -> None:
         if method == "study.progress":
@@ -137,6 +141,22 @@ class Server:
         return TOOLS
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if name.startswith("motion_"):
+            from . import motion
+
+            if not self.motion:
+                return _text({"error": {"kind": "not_supported", "message":
+                                        "anvil-motion is not running"}}, error=True)
+            try:
+                if name != "motion_guide" and self._mc is None:
+                    self._mc = motion.client()
+                    self._mc.connect()
+                    # One motiond session per connection, starting empty: load the
+                    # assembly from this agent's own engine (or the eval's spec file).
+                    motion.load_assembly(self._mc, self.client.url)
+                return _text(motion.call_tool(self._mc, name, dict(arguments or {})))
+            except EngineError as exc:
+                return _text({"error": exc.to_json()}, error=True)
         if name.startswith("circuits_"):
             from . import circuits
 
@@ -320,7 +340,10 @@ class Server:
                 "instructions": "Tools drive the anvil engine (CONTRACT.md section 6).",
             }
         elif method == "tools/list":
-            result = {"tools": tool_list() + (self._circuit_tools() if self.circuits else [])}
+            from .motion import TOOLS as MOTION_TOOLS
+
+            result = {"tools": tool_list() + (self._circuit_tools() if self.circuits else [])
+                      + (MOTION_TOOLS if self.motion else [])}
         elif method == "tools/call":
             result = self.call_tool(params.get("name", ""), params.get("arguments") or {})
         elif method == "ping":
