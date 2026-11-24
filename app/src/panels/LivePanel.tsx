@@ -169,7 +169,7 @@ export function LiveWatch() {
       {outs.length > 0 && <p className="live-outs">{outs.map((o) => <span key={o} className="live-chip">{o}</span>)}</p>}
       {fw.vars && Object.keys(fw.vars).length > 0 && <p className="live-outs">{Object.entries(fw.vars).map(([k, v]) => <span key={k} className="live-chip mono">{k} = {String(v)}</span>)}</p>}
       {fw.lines && fw.lines.length > 0 && (
-        <p className="live-lines muted" title="Source lines that ran in the last step">{fw.lines.slice().sort((a, b) => b.hits - a.hits).slice(0, 6).map((l) => `${l.file}:${l.line} ×${l.hits}`).join('  ')}</p>
+        <p className="live-lines muted" title="Source lines that ran in the last step">{fw.lines.slice().sort((a, b) => b.hits - a.hits).slice(0, 6).map((l) => `${l.line == null ? l.file : `${l.file}:${l.line}`} ×${l.hits}`).join('  ')}</p>
       )}
       <div className="live-serial">
         <pre ref={box} aria-label="Serial monitor">{serial.join('\n')}{partial ? `${serial.length ? '\n' : ''}${partial}` : ''}{!serial.length && !partial ? <span className="muted">Nothing printed yet</span> : null}</pre>
