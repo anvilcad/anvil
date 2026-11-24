@@ -217,8 +217,14 @@ class SnapshotError(RuntimeError):
 
 
 def _lang_repo(root: Path) -> Path:
+    """The local anvil-lang clone. /home/bodas/data/anvil is a symlink to
+    /mnt/anvil/anvil and the one clone lives at ~/data/anvil-lang, so the resolved
+    sibling alone misses it (anvil-f8, 2026-11-24). First candidate with a .git wins."""
     env = os.environ.get("ANVIL_LANG_REPO")
-    return Path(env) if env else root.resolve().parent / "anvil-lang"
+    cands = [Path(env)] if env else []
+    cands += [Path(os.path.abspath(root)).parent / "anvil-lang",
+              Path.home() / "data" / "anvil-lang", root.resolve().parent / "anvil-lang"]
+    return next((c for c in cands if (c / ".git").exists()), cands[0])
 
 
 def check_lang_pin(root: Path, rev: str, dest: Path) -> None:
