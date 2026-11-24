@@ -7,7 +7,7 @@
     "T_interface_exact": 300.07423580786025,
     "abs_err_K": 1.5347723092418164e-12,
     "elements": 508,
-    "checks": "{\"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
+    "checks": "{\"field_bounds\": \"pass\", \"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
   },
   "free_bar": {
     "dL": 0.00017200000000000155,
@@ -23,7 +23,7 @@
     "rel_err": 2.1061996987225525e-14,
     "s_xx_MPa": 1.2020267111381648e-11,
     "dL": -3.5026994031399923e-37,
-    "checks": "{\"units\": \"pass\", \"force_balance\": \"pass\"}"
+    "checks": "{\"field_bounds\": \"pass\", \"units\": \"pass\", \"force_balance\": \"pass\"}"
   },
   "two_layer_contact": {
     "Q": 2.058767015135808,
@@ -34,7 +34,7 @@
     "abs_err_jump_K": 1.3837819778927951e-12,
     "T_a": 309.45780817487565,
     "T_a_exact": 309.45780817487423,
-    "checks": "{\"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
+    "checks": "{\"field_bounds\": \"pass\", \"units\": \"pass\", \"energy_balance\": \"pass\", \"mesh_convergence\": \"pass\"}"
   },
   "kT_slab": {
     "Q": 6.233532006475813,
