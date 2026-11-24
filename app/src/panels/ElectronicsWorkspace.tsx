@@ -5,7 +5,8 @@ import { LinkBadge } from './Layers';
 import type { Link } from '../rpc/types';
 import { useEffect, useRef, useState, Suspense } from 'react';
 import { parseSupplies, wattText, powerRows, type PowerTable } from '../lib/power';
-import { savedSupplies, saveSupplies, linkArgs, linkPlan, linkPush, linkTemperatures, type LinkPlan, type LinkTemps } from '../state/circuits';
+import { savedSupplies, saveSupplies, linkArgs, linkPlan, linkPush, linkTemperatures, makeLinkStudy, type LinkPlan, type LinkTemps } from '../state/circuits';
+import { solveStudy } from '../state/store';
 import { useCircuits, crpc, connectCircuits, circuitsUrl, simStart, simPause, simReset, simSpeed, serialWrite, wiringOp, select, openSession, rememberCircuitsDir } from '../state/circuits';
 const RunCanvas = lazyPart(() => import('./RunStage').then((m) => ({ default: m.RunCanvas })), 'RunCanvas');
 const NO_LINKS: Link[] = [];
@@ -230,6 +231,13 @@ function BoardLinkSection({ links }: { links: Link[] }) {
   const [plan, setPlan] = useState<LinkPlan | null>(null);
   const [temps, setTemps] = useState<LinkTemps | null>(null);
   const [study, setStudy] = useState('');
+  const [minMw, setMinMw] = useState('10');
+  const [source, setSource] = useState<'run' | 'worst' | 'estimate'>(ran ? 'run' : 'worst');
+  const [include, setInclude] = useState<string[]>([]);
+  const [sensor, setSensor] = useState('');
+  const [heater, setHeater] = useState('');
+  const progress = useStore((s) => (study ? s.progress[study] : undefined));
+  const wiring = useCircuits((s) => s.wiring);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   // read the supplies when a button is pressed: the Power section above may have changed them since this drew
@@ -237,7 +245,9 @@ function BoardLinkSection({ links }: { links: Link[] }) {
     const sv = savedSupplies(cproj.path ?? '');
     const supplies = parseSupplies(sv.text);
     if (!supplies.ok) throw new Error(`the supplies in Power do not parse ("${supplies.bad}")`);
-    return linkArgs(linkId, supplies.supplies, sv.board, ran ? 'run' : 'estimate');
+    const mw = Number(minMw);
+    if (source === 'run' && !ran) throw new Error('there is no run yet: press Run above first, or pick Worst case');
+    return linkArgs(linkId, supplies.supplies, sv.board, source, Number.isFinite(mw) && mw >= 0 ? mw / 1000 : undefined, include);
   };
   const go = async (what: string, f: () => Promise<void>) => { setBusy(what); setErr(null); try { await f(); } catch (e) { setErr((e as Error).message); } setBusy(null); };
   const existing = links.find((l) => l.id === linkId);
@@ -246,7 +256,13 @@ function BoardLinkSection({ links }: { links: Link[] }) {
     <section className="sheet-section board-link">
       <h2>The board in the model</h2>
       <label className="power-in">Link name<input value={linkId} onChange={(e) => setLinkId(e.target.value.replace(/[^A-Za-z0-9_-]/g, '_'))} aria-label="Link name" /></label>
-      <p className="muted">Power comes from {ran ? 'the last run' : 'datasheet estimates (run the firmware for measured duties)'}, with the supplies set in Power above.</p>
+      <span className="seg seg-sm" role="group" aria-label="Power for the model">
+        <button className={source === 'run' ? 'is-on' : ''} disabled={!ran} title={ran ? 'The pin duties measured in the run above' : 'Run the firmware above first'} onClick={() => setSource('run')}>Last run</button>
+        <button className={source === 'worst' ? 'is-on' : ''} title="Every output pin on: the design case for the enclosure" onClick={() => setSource('worst')}>Worst case</button>
+        <button className={source === 'estimate' ? 'is-on' : ''} title="Every pin off" onClick={() => setSource('estimate')}>Idle</button>
+      </span>
+      <p className="muted">{source === 'run' ? 'Power from the pin duties of the run above.' : source === 'worst' ? 'Every output pin on, the case to design the enclosure for.' : 'Every pin off: parts the firmware switches on (a heater) count as off and are left out.'} Supplies from Power above.</p>
+      <label className="power-in">Leave out parts under<span><input value={minMw} onChange={(e) => setMinMw(e.target.value.replace(/[^\d.]/g, ''))} aria-label="Minimum power in milliwatts" style={{ width: 50 }} /> mW</span></label>
       <div className="run-controls">
         <button className="ghost-btn" disabled={!!busy} onClick={() => void go('plan', async () => setPlan(await linkPlan(args())))}>Preview</button>
         <button className="solid-btn" disabled={!!busy || !plan} title={plan ? 'Adds the board and its parts to the model as one step you can undo' : 'Preview first'} onClick={() => void go('push', async () => { const r = await linkPush(args(), cproj.name); setPlan(r); toast(`${existing ? 'Updated' : 'Added'} ${linkId}: ${(r.parts as unknown[]).length} parts in the model.`); })}>{existing ? 'Update the model' : 'Add to the model'}</button>
@@ -257,11 +273,16 @@ function BoardLinkSection({ links }: { links: Link[] }) {
         <div className="link-plan">
           <p><b>{partIds.length}</b> parts, <b>{Object.keys(plan.parameters).length}</b> power values go in:</p>
           <ul>{Object.entries(plan.parameters).map(([k, v]) => <li key={k} title={plan.basis[k]}><code>{k}</code> {v.value}</li>)}</ul>
-          {Object.keys(plan.skipped).length > 0 && <details><summary>{Object.keys(plan.skipped).length} left out</summary><ul>{Object.entries(plan.skipped).map(([k, why]) => <li key={k}><code>{k}</code> {why}</li>)}</ul></details>}
+          {Object.keys(plan.skipped).length > 0 && <details><summary>{Object.keys(plan.skipped).length} left out (tick one to include it anyway, e.g. a sensor you want the temperature of)</summary><ul>{Object.entries(plan.skipped).map(([k, why]) => <li key={k}><label><input type="checkbox" checked={include.includes(k)} onChange={(e) => setInclude(e.target.checked ? [...include, k] : include.filter((x) => x !== k))} /> <code>{k}</code> {why}</label></li>)}</ul></details>}
+          {include.length > 0 && <p className="muted">Including {include.join(', ')}: Preview again to see the result.</p>}
         </div>
       )}
       {existing && (
         <div className="link-temps">
+          <div className="run-controls">
+            <button className="ghost-btn" disabled={!!busy} title="A steady heat study of the linked parts, with the board's power as heat sources" onClick={() => void go('study', async () => { const id = await makeLinkStudy(args()); setStudy(id); toast(`Made the heat study ${id}.`); })}>Make a heat study</button>
+            {study && <button className="ghost-btn" disabled={!!busy || !!progress} onClick={() => void solveStudy(study)}>{progress ? `Solving ${Math.round(progress.fraction * 100)}%` : 'Solve it'}</button>}
+          </div>
           <label className="power-in">Temperatures from
             <select value={study} onChange={(e) => setStudy(e.target.value)}><option value="">a solved study…</option>{studies.filter((s) => s.has_result).map((s) => <option key={s.id} value={s.id}>{s.id}</option>)}</select>
           </label>
@@ -270,9 +291,24 @@ function BoardLinkSection({ links }: { links: Link[] }) {
             <>
               {temps.stale_links?.length ? <p className="ws-error">This study used a board that has changed since ({temps.stale_links.join(', ')}). Update the model and solve again.</p> : null}
               <table className="power-table"><tbody>
-                {Object.entries(temps.components).sort((a, b) => (b[1].T_max_C ?? 0) - (a[1].T_max_C ?? 0)).map(([ref, t]) => <tr key={ref}><td>{ref}</td><td className="num">{t.T_mean_C !== undefined ? `${t.T_mean_C.toFixed(1)} °C avg` : ''}</td><td className="num">{t.T_max_C !== undefined ? `${t.T_max_C.toFixed(1)} °C max` : ''}</td></tr>)}
+                {Object.entries(temps.components).sort((a, b) => hot(b[1]) - hot(a[1])).map(([ref, t]) => <tr key={ref}><td>{ref}</td><td className="num">{t.T_mean_C !== undefined ? `${t.T_mean_C.toFixed(1)} °C avg` : ''}</td><td className="num">{t.T_max_C !== undefined ? `${t.T_max_C.toFixed(1)} °C max` : ''}</td></tr>)}
               </tbody></table>
               {temps.checks?.some((c) => c.status !== 'pass') && <p className="muted">Checks not passed: {temps.checks.filter((c) => c.status !== 'pass').map((c) => `${c.name} (${c.status})`).join(', ')}</p>}
+              {wiring?.parts.some((p) => p.type === 'anvil-heater') && (
+                <div className="couple">
+                  <p className="muted">Make the Run stage's sensor read what the board would: its heater gets the thermal resistance this study implies.</p>
+                  <label className="power-in">Sensor<select value={sensor || defaultSensor(temps)} onChange={(e) => setSensor(e.target.value)}>{Object.keys(temps.components).map((k) => <option key={k} value={k}>{k}</option>)}</select></label>
+                  <label className="power-in">Heater<select value={heater || defaultHeater(temps)} onChange={(e) => setHeater(e.target.value)}>{Object.keys(temps.components).map((k) => <option key={k} value={k}>{k}</option>)}</select></label>
+                  <button className="ghost-btn" disabled={!!busy} onClick={() => void go('couple', async () => {
+                    const r = await linkTemperatures(linkId, study, { sensor: sensor || defaultSensor(temps), heater: heater || defaultHeater(temps), power: args() });
+                    setTemps(r);
+                    if (!r.run_stage) throw new Error('the study gives no coupling for that sensor and heater');
+                    const part = wiring!.parts.find((p) => p.type === 'anvil-heater')!;
+                    await wiringOp({ op: 'attr.set', id: part.id, key: r.run_stage.part_attr, value: r.run_stage.value });
+                    toast(`The Run stage's ${part.id} now uses ${r.run_stage.part_attr} = ${r.run_stage.value} from the study. Run again to see the sensor.`);
+                  })}>Use in the Run stage</button>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -280,3 +316,10 @@ function BoardLinkSection({ links }: { links: Link[] }) {
     </section>
   );
 }
+
+/** The thermistor if there is one (RTH1, TH1, NTC...), else the first component. */
+function defaultSensor(t: LinkTemps): string { const k = Object.keys(t.components); return k.find((x) => /^(RTH|TH|NTC)/i.test(x)) ?? k[0] ?? ''; }
+/** The hottest component: the heater element in the showcase. */
+function defaultHeater(t: LinkTemps): string { return Object.entries(t.components).sort((a, b) => hot(b[1]) - hot(a[1]))[0]?.[0] ?? ''; }
+/** circuitsd gives T_mean_C (and T_max_C when the study has it): sort and pick on whichever is there */
+const hot = (c: { T_mean_C?: number; T_max_C?: number }) => c.T_max_C ?? c.T_mean_C ?? -Infinity;

@@ -169,9 +169,10 @@ export function saveSupplies(text: string, board: string, path = useCircuits.get
 }
 export interface LinkPlan { parts: { id: string; material?: string }[] | string[]; parameters: Record<string, { value: string; source?: string }>; basis: Record<string, string>; skipped: Record<string, string> }
 /** Arguments every link.* call needs: power source, supplies, and the engine the APP talks to (not circuitsd's default). */
-export function linkArgs(link_id: string, supplies: Record<string, number>, board: string, source: 'run' | 'estimate') {
+export type PowerSource = 'run' | 'worst' | 'estimate';
+export function linkArgs(link_id: string, supplies: Record<string, number>, board: string, source: PowerSource, min_power_W?: number, include?: string[]) {
   const engine = useStore.getState().client?.url;
-  return { link_id, source, supplies, ...(board ? { board_supply_net: board } : {}), ...(engine ? { engine } : {}) };
+  return { link_id, source, supplies, ...(board ? { board_supply_net: board } : {}), ...(engine ? { engine } : {}), ...(min_power_W !== undefined ? { min_power_W } : {}), ...(include?.length ? { include } : {}) };
 }
 export const linkPlan = (args: ReturnType<typeof linkArgs>) => crpc<LinkPlan>('link.plan', args);
 /** Create or update the link in the engine's open project (one history entry). Only on the user's Update. */
@@ -182,4 +183,17 @@ export async function linkPush(args: ReturnType<typeof linkArgs>, label?: string
   return r;
 }
 export interface LinkTemps { study: string; status?: string; stale_links?: string[]; field_range_C?: [number, number]; checks?: { name: string; status: string; detail?: string }[]; components: Record<string, { T_mean_C?: number; T_max_C?: number }> }
-export const linkTemperatures = (link_id: string, study: string) => crpc<LinkTemps>('link.temperatures', { link_id, study, ...(useStore.getState().client?.url ? { engine: useStore.getState().client!.url } : {}) });
+export const linkTemperatures = (link_id: string, study: string, couple?: { sensor: string; heater: string; power: ReturnType<typeof linkArgs> }) =>
+  crpc<LinkTemps & { run_stage?: { part_attr: string; value: number } | null }>('link.temperatures', {
+    link_id, study, ...(useStore.getState().client?.url ? { engine: useStore.getState().client!.url } : {}),
+    ...(couple ? { sensor: couple.sensor, heater: couple.heater, source: couple.power.source, supplies: couple.power.supplies, ...(couple.power.board_supply_net ? { board_supply_net: couple.power.board_supply_net } : {}) } : {}),
+  });
+/** A steady heat study for the linked parts (circuitsd link.study_template), written to the ENGINE: regions, then the study. */
+export async function makeLinkStudy(args: ReturnType<typeof linkArgs>): Promise<string> {
+  const t = await crpc<{ study: { id: string } & Record<string, unknown>; regions: { name: string; part: string; select: string }[] }>('link.study_template', args);
+  const { rpc, refreshAll, refreshStudies, selectStudy } = await import('./store');
+  for (const r of t.regions) await rpc('region.set', r);
+  await rpc('study.put', { study: t.study });
+  await refreshAll(); await refreshStudies(); await selectStudy(t.study.id);
+  return t.study.id;
+}
