@@ -1158,6 +1158,91 @@ then a hold, or a ramp then a dwell:
   `max_t(expr)` / `min_t(expr)` range over time for a scalar series.
 - The check detail names the time at which the max or min occurred.
 
+## 37. Workshop profile, tool-gap advisor, BOM (CR-ba-6, 2026-11-24)
+
+From Bogdan: "Add a tools section configurable. You say what do you have /
+know", and the advisor "may recommend making a new tool for the job, the
+cheapest way". The profile describes what the user HAS; the agent designs
+for it and says plainly when a build needs something the user does not have.
+
+**Profile (engine-owned, user-level).** One JSON document per user at
+`$ANVIL_DATA/workshop.json`, kept across updates like the materials DB. A
+project may name it: `"workshop": "default"`.
+
+```json
+{"currency": "EUR", "budget": "300 EUR",
+ "machines": [{"id": "mk4", "kind": "printer_fdm", "name": "Prusa MK4",
+               "envelope": ["250 mm", "210 mm", "220 mm"], "materials": ["PLA", "PETG"],
+               "params": {"nozzle_d": "0.4 mm", "min_wall": "0.8 mm", "max_overhang_deg": 45}}],
+ "stock": [{"material_id": "al-6061-t6", "form": "bar", "size": "20 mm x 20 mm x 1 m", "qty": 2, "unit": "pcs"}],
+ "parts": [{"name": "608 bearing", "spec": "8x22x7 mm", "qty": 4}],
+ "skills": [{"skill": "welding_mig", "level": "basic"}],
+ "safety": [{"rule": "no_mains_hv", "text": "no work on mains or high voltage"}]}
+```
+
+- `kind`: `printer_fdm | printer_resin | cnc_mill | lathe | laser | welder |
+  soldering | furnace | hand`. `params` are kind-specific; unit strings parse.
+- Skill levels: `none | basic | competent | expert`.
+- Methods:
+
+  | Method | Reply / behaviour |
+  |---|---|
+  | `workshop.get` | `{profile, revision}` |
+  | `workshop.put {profile}` | validates (units parse, envelopes positive, ids unique), replaces, `{revision}` |
+  | `workshop.patch {op, path, value?}` | one RFC 6902 operation (for the UI), validated, `{revision}` |
+
+**Manufacturability as requirements.** From each machine the engine
+generates geometry requirements named `workshop:<machine>:<rule>` (e.g.
+`workshop:mk4:fits` = the part's bounding box fits the envelope in some axis
+orientation; `workshop:mk4:min_wall`). They are **soft** (warn) by default;
+a project promotes one to hard when it targets that machine
+(`requirements.put` with the same id and `hard: true`), so a part meant for
+the CNC does not fail "fits the printer". They appear as `req:` checks like
+any requirement (section 23.2).
+
+**Ask agent.** Reads `workshop.get` at the start and states machines, stock
+and safety rules up front (like annotations, requirements, locks). It
+designs within envelopes and minimum walls, prefers stock on hand, and never
+proposes a process the profile's safety rules exclude. Every answer carries
+`final.gaps: [{need, why, severity}]`, built by the agent layer from
+`workshop:` requirement results plus the model's flags; a design failing a
+hard workshop requirement is never presented as buildable. A gap can be
+handed to the advisor with a proposal of kind `advise {need}`.
+
+**Tool-gap advisor** (`anvil advise`, `agent.advise {need, context?}` on
+the agent service, section 11). A separate `claude -p` mode with web
+search, like research; the ask mode stays without web tools. Its final:
+
+```json
+{"type": "final", "text": "...",
+ "options": [{"route": "buy | borrow_or_service | build", "what": "...",
+              "cost": {"low": 120, "high": 250, "currency": "EUR", "as_of": "2026-11-24",
+                       "note": "prices change", "sources": ["https://..."]},
+              "lead_time": "...", "skills_needed": ["..."], "safety_level": "low | medium | high"}],
+ "recommendation": "...", "why": "...",
+ "safety": [{"hazard": "...", "mitigation": "...", "source": "https://..."}]}
+```
+
+Enforced in the agent layer, not trusted to the model:
+- A cost range cites at least one URL fetched in that session, or it is
+  marked `"estimate"`. Every cost range carries `as_of` (the run date) and
+  the note "prices change".
+- An option that violates a profile safety rule is dropped and reported.
+- An option involving molten metal, mains or high voltage, pressure, or
+  toxic fumes must come with a `safety` block, or the answer is flagged.
+- Hard line: nothing that is dangerous to third parties gets step-by-step
+  instructions; the advisor names the route, the risks and its sources, and
+  points to established guides.
+- The advisor may model the tool in anvil itself (e.g. a furnace wall's heat
+  loss) through the ordinary tools.
+
+**Bill of materials.** The engine supplies per-part volume, mass and
+bounding box (`geometry.measure`). The project document gains
+`"purchased": [{name, spec, qty, url?}]` for bought parts. The agent layer
+(`anvil bom`, MCP `bom`) lists each part with its material, mass and the
+stock size covering its bounding box plus an allowance, matched against the
+profile's stock and parts: `have`, `short by …`, or `buy`.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -1210,3 +1295,4 @@ then a hold, or a ramp then a dwell:
 - v0 r47 (2026-11-23): section 35: segmented time grids, BE restart at boundaries, step-jump warning, optional time_convergence check (CR-24).
 - v0 r48 (2026-11-24): section 32: time-grid steps cut back with linearly interpolated drivers, reported per step; iterative tangent tolerance tied to newton tol.
 - v0 r49 (2026-11-24): section 36, max/min over time in requirements; final()/max_t()/min_t(); time of extremum reported.
+- v0 r50 (2026-11-24): section 37: workshop profile (engine store, workshop.get/put/patch), soft workshop:<machine>:<rule> requirements, gaps on ask answers, tool-gap advisor mode with enforced cost sourcing (as_of, prices change), safety drops and blocks, BOM with purchased parts (CR-ba-6).
