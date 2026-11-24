@@ -69,7 +69,9 @@ export function connectMotion() {
 
 export async function loadAssembly() {
   try {
-    const a = await rpc<Assembly>('assembly.get', {});
+    // the engine (2facf67) answers {assembly: {...}}; the CR's examples show it bare: accept both
+    const r0 = await rpc<any>('assembly.get', {});
+    const a = (r0?.assembly ?? r0) as Assembly;
     useMotion.setState({ assembly: { revision: a.revision ?? 0, instances: a.instances ?? [], surfaces: a.surfaces ?? [] }, live: {} });
   } catch (e) { useMotion.setState({ assembly: null }); toast(`The engine has no assembly yet: ${(e as Error).message}`, 'error'); return; }
   if (!client || client.status !== 'open') return;
