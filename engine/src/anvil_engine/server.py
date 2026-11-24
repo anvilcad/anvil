@@ -398,6 +398,23 @@ class Engine:
             pass
         return {"id": id, "cancelled": True}
 
+    def m_study_eval(self, id: str, expr: str, region: str | None = None, time_index: int | None = None):
+        """Contract section 45: read-only evaluation against the stored result."""
+        from .requirements import eval_expr
+
+        if id not in self.p.studies:
+            raise RpcError(f"no study {id!r}")
+        if id not in self.p.results:
+            raise RpcError(f"study {id!r} is not solved; call study.solve", "validation")
+        text = expr if region is None else expr.replace("$region", region)
+        try:
+            out = eval_expr(self.p, self.p.studies[id], self.p.results[id], text, time_index)
+        except StudyError as e:
+            raise RpcError(str(e), "validation") from e
+        if id in self.p.stale:
+            out["stale"] = True
+        return out
+
     def m_study_result(self, id: str):
         if id not in self.p.results:
             if id in self.solving and self.solving[id].is_alive():

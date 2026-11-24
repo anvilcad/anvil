@@ -1564,9 +1564,15 @@ Edge refs are the existing stable scheme `edge:<faceA>&<faceB>[k]` (the same as 
 
 `study.eval {id, expr, region?, time_index?}` -> `{value, unit, kind: "scalar"|"vector", stale?}`.
 Read-only, not a history entry.
-- `expr` uses the study's grammar and symbols against its current result, the same lowering as
-  requirements. Examples: `p_shelf`, `mean(dot(sig, n), bracket.shelf)`, `flux(u, bracket.wall)`.
-- `region` is required when `expr` needs an integration region it does not name itself.
+- `expr` uses the requirement grammar over the study's parameters and constants, the project's
+  parameters, geometry (`area`, `volume`, `length`, `mass`) and the result's scalar quantities.
+  Examples: `p_shelf`, `p_shelf*area(bracket.shelf)`. A top-level `[a, b, c]` is evaluated per
+  component and returned as a vector (a traction for a load glyph).
+- **No field reductions** (`max`/`min`/`mean`/`integral`/`flux` over a field). The server keeps no
+  solution fields after a solve (they live in the solve child), so these are refused with a pointer to
+  requirements, which run inside the solve. (Narrowed at implementation, r61a.)
+- `region`, when given, replaces `$region` in `expr`, so one expression serves every load region.
+- `unit` is a named SI unit when one matches (Pa, N, J, W, ...), otherwise SI base units.
 - A study with no result fails with `validation` ("not solved"). A result older than the project's
   last change is answered with `stale: true`.
 - `time_index` selects a step of a transient result (default: the last).
@@ -1676,3 +1682,4 @@ was killed at its 3.0 GiB cap, against 2.26 GiB for the plain run.
 - v0 r62 (2026-11-24): section 46, extrude.on lists with per-normal pushes.
 - v0 r63 (2026-11-24): section 47, time_convergence streams at about 1x memory.
 - v0 r64 (2026-11-24): section 48, pattern and mirror ops.
+- v0 r61a (2026-11-24): section 45 narrowed at implementation: no field reductions (no fields kept after a solve); $region placeholder; named SI units.

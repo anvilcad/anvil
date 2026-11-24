@@ -1364,3 +1364,34 @@ def test_hole_at_follows_edges_and_centre_holes_warn(tmp_path):
     with pytest.raises(Exception) as ei:
         p.feature_add("bar", {"op": "hole", "id": "h9", "on": "e1.top", "d": "3 mm", "at": at, "c": [0, 0]})
     assert "not both" in str(ei.value)
+
+
+def test_study_eval_scalars_vectors_and_refusals(tmp_path):
+    """Contract section 45: study.eval answers from the stored result (scalars, parameters, geometry), a
+    vector per component, stale flagged; field reductions and unsolved studies are clean errors."""
+    import asyncio
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="20 mm")
+    p.studies["s"] = {"id": "s", "parameters": {"m": "2 kg"}, "constants": [{"name": "g0", "value": "9.81 m/s**2",
+                                                                           "source": "standard gravity"}],
+                      "quantities": [{"name": "p_top", "kind": "scalar", "unit": "Pa"}],
+                      "equations": [{"id": "pl", "kind": "algebraic", "expr": "p_top = m*g0/area(bar.top)"}]}
+    eng = Engine(p)
+
+    class WS:
+        anvil_client = "ui"
+
+    def call(method, **params):
+        return asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
+    assert "not solved" in call("study.eval", id="s", expr="p_top")["error"]["message"]
+    r, res = run(p, p.studies["s"])
+    p.results["s"] = res
+    v = call("study.eval", id="s", expr="p_top")["result"]
+    assert v["kind"] == "scalar" and abs(v["value"] - 2 * 9.81 / 1e-4) < 1e-6 and v["unit"] in ("Pa", "kg/(m*s**2)", "kg/m/s**2")
+    vec = call("study.eval", id="s", expr="[0, 0, -p_top*area(bar.top)]")["result"]
+    assert vec["kind"] == "vector" and abs(vec["value"][2] + 2 * 9.81) < 1e-9
+    err = call("study.eval", id="s", expr="max(T, bar)")["error"]["message"]
+    assert "requirements" in err
+    p.param_set("L", "30 mm")
+    assert call("study.eval", id="s", expr="p_top")["result"].get("stale") is True

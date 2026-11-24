@@ -18,7 +18,7 @@
     "semi_be_ratio": 1.9890668901043629
   },
   "child_dies_with_parent": {
-    "child_pid": 2132430,
+    "child_pid": 2142775,
     "gone_within_5s": true
   },
   "export_bom": {
@@ -122,8 +122,8 @@
     "status": "pass"
   },
   "tangent_tol_tied": {
-    "err_tol_1e11": 1.1438601463415655e-10,
-    "err_tol_1e6": 5.755831504247348e-09
+    "err_tol_1e11": 1.143891303886749e-10,
+    "err_tol_1e6": 5.7580639785894505e-09
   },
   "thick_cylinder_first_yield": {
     "p_limit_MPa": 200.09435564215732,

@@ -261,3 +261,71 @@ class SolveCtx(GeometryCtx):
             k = int(np.argmax([m.max() for m in mags]) if fn == "max" else np.argmin([m.min() for m in mags]))
             self.notes.append(f"{fn}({a}, {b}) at t = {float(S.times[k]):.4g} s")
         return float(v), self.solved.base[a].unit or ""
+
+
+def eval_expr(project, study: dict, result: dict, expr: str, time_index: int | None = None) -> dict:
+    """Contract section 45 (study.eval): an expression over the study's parameters and constants, the
+    project's parameters and geometry (area, volume, length, mass) and the stored result's scalar
+    quantities (at time_index; default the last). Field reductions need the solution, which lives only in
+    the solve child, so they are refused with a pointer to requirements. A top-level "[a, b, c]" is
+    evaluated per component (a vector, e.g. a traction for a load glyph)."""
+    from .study import StudyRun, _unit_for
+
+    text = str(expr).strip()
+    if re.search(r"\b(max|min|mean|integral|flux)\(", text):
+        raise StudyError("study.eval answers from the stored result, which keeps no solution fields; "
+                         "field reductions (max/min/mean/integral/flux) are available as requirements")
+    ctx = GeometryCtx(project)
+    run = StudyRun(project, study)
+    run.validate()
+    for n, s in run.base.items():
+        if s.role in ("parameter", "constant") and s.value is not None and n not in ctx.symtab:
+            ctx.symtab[n] = s
+    for n, e in (result.get("scalars") or {}).items():
+        if not isinstance(e, dict) or e.get("value") is None:
+            continue
+        v = e["value"]
+        ser = (e.get("series") or {}).get("values")
+        if time_index is not None:
+            if not ser:
+                raise StudyError(f"{n!r} has no series; time_index applies to transient results")
+            if not -len(ser) <= time_index < len(ser):
+                raise StudyError(f"time_index {time_index} is outside 0..{len(ser) - 1}")
+            v = ser[time_index]
+        try:
+            b = Q_(float(v), e.get("unit") or "").to_base_units()
+        except Exception:
+            continue
+        ctx.symtab[n] = Sym(n, "scalar", str(b.units), (), float(b.magnitude))
+    parts = None
+    if text.startswith("[") and text.endswith("]"):
+        depth, cur, parts = 0, "", []
+        for ch in text[1:-1]:
+            if ch in "([":
+                depth += 1
+            elif ch in ")]":
+                depth -= 1
+            if ch == "," and depth == 0:
+                parts.append(cur)
+                cur = ""
+            else:
+                cur += ch
+        parts.append(cur)
+    comps = [c.strip() for c in (parts if parts is not None else [text])]
+    vals, dims = [], []
+    for c in comps:
+        v, D = _side(c, ctx)
+        vals.append(v)
+        dims.append(D)
+    nz = [d for d, v in zip(dims, vals) if v != 0]
+    D0 = nz[0] if nz else dims[0]
+    if any(d != D0 for d, v in zip(dims, vals) if v != 0):
+        raise StudyError("the vector's components have different units")
+    unit = _unit_for(D0)
+    for named in ("Pa", "N", "J", "W", "m", "kg", "s", "K", "m**2", "m**3", "N*m", "V", "A", "W/m**2", "Hz"):
+        if quantity("1 " + named).dimensionality == D0:
+            unit = named  # a readable SI name for the base-unit string
+            break
+    if parts is not None:
+        return {"value": vals, "unit": unit, "kind": "vector"}
+    return {"value": vals[0], "unit": unit, "kind": "scalar"}
