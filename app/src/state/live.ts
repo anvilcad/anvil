@@ -10,7 +10,9 @@ export interface BoardInput { part: string; type: string; label?: string; board_
 export interface StudyControl { name: string; unit: string; range?: [number, number]; default?: number; label?: string }
 export interface AppliedInput { t_sim: number; step?: number; kind: string; part?: string; control?: string; name?: string; value?: unknown; serial?: string }
 export interface Firmware {
-  serial?: string; pins?: Record<string, number>; leds?: Record<string, unknown>; servos?: Record<string, number>;
+  serial?: string; pins?: Record<string, number>;
+  /** PWM duty per pin over the last exchange (fbdb901): a servo pin's level reads low at the sample instant */
+  duty?: Record<string, number>; leds?: Record<string, unknown>; servos?: Record<string, number>;
   lines?: { file: string; line: number; hits: number }[]; vars?: Record<string, unknown>;
 }
 
@@ -87,7 +89,7 @@ export function liveFrame(f: { firmware?: Firmware; inputs_applied?: AppliedInpu
     return { serial: ser.lines, partial: ser.partial, firmware: fw, timeline: tl };
   });
 }
-export function liveSlow(rate: number, detail?: string) { useLive.setState({ slow: { rate, detail } }); }
+export function liveSlow(rate: number | null, detail?: string) { useLive.setState({ slow: rate == null ? null : { rate, detail } }); }
 
 // ---- sending: the latest value per input, at most one batch per frame ----
 // Batches queue in order. A boolean that flips back before its batch goes (a tap shorter than a frame) starts a new

@@ -82,7 +82,9 @@ export function connectMotion() {
     if (before?.id === d.run_id && before.computing && d.status === 'ok') void playRun();
   });
   client.on('motion.mode', (m: { run_id: string; mode: string; rate: number; eta_s?: number | null; detail?: string }) => {
+    // 55.2 (fbdb901): re-judged every 0.25 s; a run that catches up says mode 'live'
     if (m.run_id === useMotion.getState().run?.id && m.mode === 'slow') { liveSlow(m.rate, m.detail); return; }
+    if (m.run_id === useMotion.getState().run?.id && m.mode === 'live') { liveSlow(null); return; }
     if (m.mode !== 'computing') return;
     useMotion.setState((s) => (s.run?.id === m.run_id ? { run: { ...s.run, computing: { rate: m.rate, eta_s: m.eta_s, detail: m.detail } } } : {}));
   });

@@ -158,7 +158,7 @@ export function LiveWatch() {
   const outs = [
     ...Object.entries(fw.servos ?? {}).map(([k, v]) => `${k} ${fmtNum(v, 3)}°`),
     ...Object.entries(fw.leds ?? {}).map(([k, v]) => `${k} ${typeof v === 'number' ? `${Math.round(v * 100)} %` : String(v)}`),
-    ...Object.entries(fw.pins ?? {}).map(([k, v]) => `${/^\d+$/.test(k) ? `D${k}` : k} ${v ? 'high' : 'low'}`),
+    ...Object.entries(fw.pins ?? {}).map(([k, v]) => { const name = /^\d+$/.test(k) ? `D${k}` : k; const d = fw.duty?.[name] ?? fw.duty?.[k]; return d != null ? `${name} ${Math.round(d * 1000) / 10} % duty` : `${name} ${v ? 'high' : 'low'}`; }),
   ];
   const T = run?.duration ?? Math.max(run?.t ?? 0, 1e-3);
   // text sent before the sketch's Serial.begin() is lost (as on hardware): open the box on first output or after 1 s
