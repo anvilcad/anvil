@@ -132,6 +132,12 @@ reduce to something that answers a different question.
   `interp_range` warn means the table was clamped outside its data: say so,
   and treat values beyond the table as an estimate. If two sources disagree
   for the same temperatures, use one consistently and report the spread.
+- **Schedules and switches in time** (a load that changes at a time, gas
+  then air, a ramp): write them with `interp(t, ...)` over the time grid,
+  e.g. `h*(interp(t, [0 s, 60 s, 60.001 s, 300 s], [T_gas, T_gas, T_air, T_air]) - T)`,
+  and put a segment boundary at the switch (section 35) so the step does
+  not straddle it. `Piecewise(...)` is not study grammar. `min()`/`max()`
+  of `t` also work for ramps.
 - **Values from memory.** Any value that is not from the materials DB,
   Cantera species data or a project parameter has a `source` that says so
   plainly ("from memory, unverified: ..." or "assumed: ..."). Never present
