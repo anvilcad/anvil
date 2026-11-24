@@ -1513,4 +1513,4 @@ updates.
 - v0 r53 (2026-11-24): section 40, links to external services: links[], origin/override on owned items, link.* methods, stale propagation, service parameter sources (CR-circuits-1).
 - v0 r54 (2026-11-24): section 41, optional user context (workspace, stage, selection, link) on agent.ask/advise.
 - v0 r55 (2026-11-24): section 41, the field is renamed `where` (agent.advise already has `context`); where wins over ui.state (CR-ba-7).
-- v0 r54 (2026-11-24): section 37: purchased.get/set named; workshop requirements only for projects naming a workshop; min_wall is an estimate with its sampling spacing.
+- v0 r56 (2026-11-24): section 37: purchased.get/set named; workshop requirements only for projects naming a workshop; min_wall is an estimate with its sampling spacing.
