@@ -24,6 +24,13 @@ def new_doc(name: str = "untitled") -> dict:
             "studies": []}
 
 
+
+# default feature ids per op (one table: feature.add and its replay used to carry two copies, and every op
+# missing from them fell back to "f", the fillet prefix: a pattern showed up as "Pattern f1")
+FEATURE_PREFIX = {"sketch": "s", "extrude": "e", "hole": "h", "fillet": "f", "chamfer": "c", "revolve": "r",
+                  "shell": "sh", "boolean": "b", "transform": "t", "pattern": "p", "mirror": "m", "sweep": "sw",
+                  "loft": "l", "mesh_solid": "ms"}
+
 class Project:
     def __init__(self, db: MaterialsDB | None = None):
         self.db = db or MaterialsDB()
@@ -325,8 +332,7 @@ class Project:
             f = copy.deepcopy(feature)
             ids = {x.get("id") for x in feats}
             if not f.get("id"):
-                prefix = {"sketch": "s", "extrude": "e", "hole": "h", "fillet": "f", "chamfer": "c",
-                          "revolve": "r", "shell": "sh", "boolean": "b", "transform": "t"}.get(f.get("op"), "f")
+                prefix = FEATURE_PREFIX.get(f.get("op"), str(f.get("op") or "f"))
                 k = 1
                 while f"{prefix}{k}" in ids:
                     k += 1
@@ -366,8 +372,7 @@ class Project:
         else:
             ids = {x.get("id") for x in feats}
             if not f.get("id"):
-                prefix = {"sketch": "s", "extrude": "e", "hole": "h", "fillet": "f", "chamfer": "c",
-                          "revolve": "r", "shell": "sh", "boolean": "b", "transform": "t"}.get(f.get("op"), "f")
+                prefix = FEATURE_PREFIX.get(f.get("op"), str(f.get("op") or "f"))
                 k = 1
                 while f"{prefix}{k}" in ids:
                     k += 1
