@@ -59,6 +59,16 @@ def tool_list() -> list[dict[str, Any]]:
             "licence": {"type": "string"}, "thermo_url": {"type": "string"},
             "transport_url": {"type": "string"}}}})
     tools.append({
+        "name": "proposal_check",
+        "description": "Agent-layer tool: try proposals on a scratch copy of the project before "
+                       "offering them. Takes {proposals: [...]} in the final-answer format; "
+                       "returns which pass (every call succeeds, every touched study validates, "
+                       "no hard requirement newly fails) and the engine's errors for the rest. "
+                       "Fix and re-check anything that fails: a failing proposal is dropped "
+                       "from your answer.",
+        "inputSchema": {"type": "object", "properties": {"proposals": {"type": "array"}},
+                        "required": ["proposals"]}})
+    tools.append({
         "name": "bom",
         "description": "Agent-layer tool: the project's bill of materials matched against the "
                        "user's workshop: per part, stock have/short/buy, which machines can make "
@@ -119,6 +129,16 @@ class Server:
             return self._sweep(arguments or {})
         if name == "view_snapshot":
             return self._snapshot()
+        if name == "proposal_check":
+            from .dryrun import check
+            from .proposals import normalize
+
+            props, perr = normalize(arguments.get("proposals") or [])
+            kept, errs = check(props, self.client)
+            return _text({"ok": [p.get("title") for p in kept if p.get("dry_run") == "ok"],
+                          "not_run": [p.get("title") for p in kept
+                                      if p.get("dry_run") == "not_run"],
+                          "failed": perr + errs}, error=bool(perr or errs))
         if name == "bom":
             from .bom import match
 

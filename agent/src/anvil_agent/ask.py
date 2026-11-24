@@ -396,6 +396,16 @@ def _guard(final: Event, ctx: dict[str, Any], on_event: OnEvent) -> None:
             errors += more
         except EngineError:
             pass  # no pre-check possible: the flags stay
+    if any(p.get("kind") in ("calls", "study_patch") for p in kept):
+        # Never offer an Apply that fails (manager, beginner review 2026-11-24).
+        from .dryrun import check
+
+        try:
+            with EngineClient(ctx.get("url"), client_name="agent") as c:
+                kept, more = check(kept, c)
+            errors += more
+        except EngineError as exc:
+            errors.append(f"dry run not run: {exc}")
     for e in errors:
         on_event({"type": "error", "message": e})
     final["proposals"] = kept

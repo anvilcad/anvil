@@ -9,7 +9,7 @@ from anvil_agent.ask import SourceAudit
 from anvil_agent.mcp_server import tool_list
 from anvil_agent.methods import METHODS
 
-AGENT_TOOLS = {"study_sweep", "view_snapshot", "mechanism_fetch", "bom"}  # agent-layer tools, not engine methods
+AGENT_TOOLS = {"study_sweep", "view_snapshot", "mechanism_fetch", "bom", "proposal_check"}  # agent-layer tools, not engine methods
 
 
 def test_tool_names_are_claude_safe() -> None:
