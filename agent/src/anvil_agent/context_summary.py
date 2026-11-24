@@ -44,8 +44,8 @@ def summarise(got: dict[str, Any], materials: dict[str, dict[str, Any]],
     rev = got.get("revision")
     parts = doc.get("parts") or []
     stale = set(got.get("stale_studies") or [])
-    out = [f"Project summary as of revision {rev} (read before you started; call project_get "
-           "if you change the model or need more):",
+    out = [(f"Project summary as of revision {rev} (read before you started; call "
+            "project_get if you change the model or need more):"),
            f"- name: {doc.get('name')}"]
     params = doc.get("parameters") or {}
     if params:
@@ -107,6 +107,6 @@ def build(client: Any, question: str, hidden: set[str] | None = None) -> str:
         if mid and mid not in mats:
             try:
                 mats[mid] = client.call("materials.get", {"id": mid}) or {}
-            except Exception:  # noqa: BLE001 - a missing material is shown as such
+            except Exception:  # noqa: BLE001, S112 - a missing material just has no rows here
                 continue
     return summarise(got, mats, question, hidden)
