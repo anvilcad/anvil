@@ -323,14 +323,20 @@ def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
                             text=True, start_new_session=True)
     rss.agent_pid = proc.pid
     events: list[dict[str, Any]] = []
+    t_start = time.monotonic()
+    first: dict[str, float] = {}
 
     def read() -> None:
         assert proc.stdout is not None
         for line in proc.stdout:
             try:
-                events.append(json.loads(line))
+                ev = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            # Time to first token: the first model output (text or a tool call).
+            if "t" not in first and ev.get("type") in ("text", "tool_call"):
+                first["t"] = time.monotonic() - t_start
+            events.append(ev)
 
     t = threading.Thread(target=read, daemon=True)
     t.start()
@@ -344,6 +350,7 @@ def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
     final = next((e for e in reversed(events) if e.get("type") in ("final",)), None) or \
         next((e for e in reversed(events) if e.get("type") == "error"),
              {"type": "error", "message": "no result"})
+    final = {**final, "t_first_s": round(first["t"], 1) if "t" in first else None}
     return final, events
 
 
@@ -466,6 +473,7 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
             rec.setdefault("detail", {})["engine_oom"] = f"engine killed at its {rec_cap} MiB cap"
         rec["model"] = init.get("model")
         rec["turns"] = final.get("num_turns")
+        rec["t_first_s"] = final.get("t_first_s")
         rec["cost_usd"] = final.get("cost_usd")
         rec["answer"] = final.get("text") if final.get("type") == "final" else final
     except Exception as exc:  # noqa: BLE001 - one broken case must not lose the others
@@ -776,8 +784,11 @@ def load_cases(snap: Path | None = None) -> list[dict[str, Any]]:
 
 def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: str | None,
              json_out: bool, log: Callable[[str], None], engine_rev: str | None = "HEAD",
-             engine_cap_mb: int | None = 3072, repeat: int = 1) -> int:
+             engine_cap_mb: int | None = 3072, repeat: int = 1,
+             contract: str = "full") -> int:
     root = repo_root()
+    # The agent subprocesses inherit this: full contract, or the trimmed one being measured.
+    os.environ["ANVIL_CONTRACT_MODE"] = contract
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     base = Path(out_dir) if out_dir else root / "agent" / "eval" / "reports"
     runs = root / "agent" / "dev" / "data" / "eval" / stamp
@@ -889,6 +900,7 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
             v["rel_spread"] = (max(vals) - min(vals)) / abs(mean) if mean else 0.0
     models = sorted({r.get("model") or "?" for r in recs})
     report = {"timestamp": dt.datetime.now().isoformat(timespec="seconds"), "git": rev,
+              "contract_mode": contract,
               "prompt_sha": hashlib.sha256(prompt).hexdigest()[:12], "models": models,
               "rev": engine_at, "engine_cap_mb": engine_cap_mb, "unmeasured_changes": tree_dirty if snap else [],
               "repeat": repeat, "pass_rate": rates, "spread": spread,

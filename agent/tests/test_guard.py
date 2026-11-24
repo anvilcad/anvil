@@ -124,3 +124,14 @@ def test_audience_text() -> None:
 
     assert "not an engineer" in audience_text("plain")
     assert "ENGINEER" in audience_text(None) and "ENGINEER" in audience_text("bogus")
+
+
+def test_trim_contract_keeps_language_drops_internals() -> None:
+    from anvil_agent.ask import trim_contract
+
+    text = ("# c\n## 2. Units\nSI.\n## 11. Agent service\nwire.\n## 34. Tables: interp()\n"
+            "interp(T, a, b)\n## 51. Assembly\nbig.\n## Change log\n- r1\n")
+    t = trim_contract(text, ("11", "51"))
+    assert "## 2. Units" in t and "interp(T, a, b)" in t
+    assert "wire." not in t and "big." not in t and "- r1" not in t
+    assert "- 11. Agent service" in t and "- 51. Assembly" in t and "- Change log" in t

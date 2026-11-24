@@ -41,12 +41,39 @@ class AskError(Exception):
 def contract_text() -> str:
     explicit = os.environ.get("ANVIL_CONTRACT")
     if explicit:
-        return Path(explicit).read_text()
-    for parent in Path(__file__).resolve().parents:
-        cand = parent / "docs" / "CONTRACT.md"
-        if cand.is_file():
-            return cand.read_text()
-    raise AskError("cannot find docs/CONTRACT.md; set ANVIL_CONTRACT")
+        text = Path(explicit).read_text()
+    else:
+        for parent in Path(__file__).resolve().parents:
+            cand = parent / "docs" / "CONTRACT.md"
+            if cand.is_file():
+                text = cand.read_text()
+                break
+        else:
+            raise AskError("cannot find docs/CONTRACT.md; set ANVIL_CONTRACT")
+    return trim_contract(text) if os.environ.get("ANVIL_CONTRACT_MODE") == "trim" else text
+
+
+# Measurement only (manager, 2026-11-24): sections that are other components' internals,
+# replaced by a one-line index entry each. Not the default until the trim is measured.
+TRIM_SECTIONS = ("11", "20", "47", "51", "52")
+
+
+def trim_contract(text: str, drop: tuple[str, ...] | None = None) -> str:
+    """The contract without the listed sections and the change log, plus an index of what
+    was left out (so the model knows it exists and can say so)."""
+    drop = drop or tuple(x for x in os.environ.get("ANVIL_CONTRACT_TRIM", "").split(",") if x) \
+        or TRIM_SECTIONS
+    parts = re.split(r"(?m)^(?=## )", text)
+    kept, index = [], []
+    for part in parts:
+        head = part.splitlines()[0] if part.strip() else ""
+        m = re.match(r"## (\d+)\.", head)
+        if head.startswith("## Change log") or (m and m.group(1) in drop):
+            index.append(f"- {head.removeprefix('## ')}")
+            continue
+        kept.append(part)
+    return "".join(kept).rstrip() + ("\n\n## Not included here (other components' internals)\n"
+                                    + "\n".join(index) + "\n" if index else "")
 
 
 def prompt(name: str) -> str:
