@@ -97,6 +97,26 @@ TOOLS: list[dict[str, Any]] = [
                     "last circuits_sim_run; 'estimate' assumes every MCU pin low. RULE: basis "
                     "'estimate' comes from datasheet modes, not the emulator: say so whenever "
                     "you quote it."},
+    {"name": "circuits_link_plan",
+     "inputSchema": _obj({"link_id": S, "include": A, "min_power_W": N,
+                          "source": {"enum": ["run", "estimate"]}, "supplies": O,
+                          "board_supply_net": S}, ("link_id", "source")),
+     "description": "Dry run of linking this board into the anvil model: the parts and power "
+                    "parameters a push would create, and why each other component is left out. "
+                    "Read-only. The push itself (link.push) is only ever a circuits_calls "
+                    "proposal: it changes the model."},
+    {"name": "circuits_link_study",
+     "inputSchema": _obj({"link_id": S}, ("link_id",)),
+     "description": "A steady heat study for the linked board plus the regions it needs "
+                    "{study, regions}. Name the regions (region_set, new names) and study_put "
+                    "it like any study you write, then solve."},
+    {"name": "circuits_link_temperatures",
+     "inputSchema": _obj({"link_id": S, "study": S, "sensor": S, "heater": S},
+                         ("link_id", "study")),
+     "description": "Mean temperature per linked component from a solved anvil study, the "
+                    "study's checks and stale links; with sensor + heater also the Run-stage "
+                    "heater coupling r_th_K_per_W (updating the Run stage is a circuits_calls "
+                    "proposal: wiring.op attr.set)."},
 ]
 
 
@@ -156,6 +176,10 @@ def trim_board(r: dict[str, Any]) -> dict[str, Any]:
             "vias": len(h.get("vias") or []), "zones": len(h.get("zones") or [])}
 
 
+_LINK = {"circuits_link_plan": "link.plan", "circuits_link_study": "link.study_template",
+         "circuits_link_temperatures": "link.temperatures"}
+
+
 def call_tool(c: EngineClient, name: str, a: dict[str, Any]) -> Any:
     if name == "circuits_project_open":
         return c.call("project.open", {"path": a["path"]})
@@ -189,6 +213,13 @@ def call_tool(c: EngineClient, name: str, a: dict[str, Any]) -> Any:
                                                           if a.get("board") else {})})
     if name == "circuits_sim_run":
         return sim_run(c, a)
+    if name in _LINK:
+        # circuitsd talks to an engine itself (default 7878); point it at the agent's,
+        # which differs in evals (private ports) and with a non-default engine.
+        if name == "circuits_link_plan":
+            return c.call("link.plan", a)  # a dry run against the board only, no engine
+        return c.call(_LINK[name], {**a, "engine": os.environ.get("ANVIL_ENGINE_URL",
+                                                                  "ws://127.0.0.1:7878")})
     if name == "circuits_power":
         return c.call("power.table", {k: a[k] for k in ("source", "supplies",
                                                         "board_supply_net", "duty") if k in a})

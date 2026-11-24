@@ -20,6 +20,8 @@ def _fake(ws) -> None:  # type: ignore[no-untyped-def]
         res: object = {"ok": True}
         if meth == "circuits.hello":
             res = {"service": "anvil-circuits"}
+        elif meth.startswith("link."):
+            res = {"method": meth, "engine": p.get("engine"), "link_id": p.get("link_id")}
         elif meth == "inspect":
             res = {"id": p["id"], "value": "4.7k"}
         elif meth == "check.erc":
@@ -127,3 +129,14 @@ def test_circuits_project_resolves_link_source(tmp_path, monkeypatch) -> None:  
     assert A.circuits_project(None, None) == str(pro)
     assert A.circuits_project(None, {"link": "blinky"}) == str(pro)
     assert A.circuits_project(None, {"link": "nope"}) is None
+
+
+def test_link_tools_pass_the_agents_engine(cc, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setenv("ANVIL_ENGINE_URL", "ws://127.0.0.1:17970")
+    r = circuits.call_tool(cc, "circuits_link_temperatures", {"link_id": "heater", "study": "s"})
+    assert r == {"method": "link.temperatures", "engine": "ws://127.0.0.1:17970",
+                 "link_id": "heater"}
+    assert circuits.call_tool(cc, "circuits_link_plan", {"link_id": "h", "source": "run"})[
+        "engine"] is None
+    assert circuits.call_tool(cc, "circuits_link_study", {"link_id": "h"})["method"] == \
+        "link.study_template"
