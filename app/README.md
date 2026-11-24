@@ -219,9 +219,12 @@ dev/run-on-vd.sh anvil ws://127.0.0.1:7878   # same, against the real engine
 dev/stop-app.sh anvil     # stops only the window launched with --vd anvil (pid recorded at launch)
 ```
 
-`npm run setup` runs `electron/install.js` by hand because npm 12 does not
+`npm run setup` installs Electron's binary by hand because npm 12 does not
 run dependency install scripts by default, so `npm ci` alone leaves Electron
-without its binary.
+without it. It goes through `dev/install-electron.mjs`, which shows percent,
+MB/s and ETA from the first second (Electron's own installer stays silent for
+30 s), then lets `electron/install.js` unpack the cached file. Measured on
+archserver: 118 MB in 8.8 s, unpacked in 1.8 s.
 
 Environment: `ANVIL_ENGINE_URL`, `ANVIL_AGENT_URL`, `ANVIL_CAPTURE=out.png`
 (screenshot the window after load; with `ANVIL_CAPTURE_QUIT=1` then quit),

@@ -13,7 +13,7 @@
     "mock": "node dev/mock-engine/server.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "setup": "npm ci && node node_modules/electron/install.js && vite build",
+    "setup": "npm ci && node dev/install-electron.mjs && vite build",
     "vd": "dev/run-on-vd.sh"
   },
   "dependencies": {
