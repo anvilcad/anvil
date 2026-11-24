@@ -89,3 +89,13 @@ describe('not_run rows fold per check (6a8afee)', () => {
     expect(rows[2].detail).toMatch(/no equation/);
   });
 });
+
+import { checksOutdated } from '../src/state/store';
+describe('results checked by older rules', () => {
+  it('flags unstamped or older results only when the engine reports a version', () => {
+    expect(checksOutdated({}, 2)).toBe(true);
+    expect(checksOutdated({ checks_version: 1 }, 2)).toBe(true);
+    expect(checksOutdated({ checks_version: 2 }, 2)).toBe(false);
+    expect(checksOutdated({}, null)).toBe(false);
+  });
+});

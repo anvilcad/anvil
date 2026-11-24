@@ -3,6 +3,7 @@ import { lazyPart } from '../lib/lazyPart';
 import { startRun } from './AskBox';
 import { word, useMode } from '../lib/words';
 import { useExplain } from '../state/explain';
+import { checksOutdated } from '../state/store';
 import { useStore, selectStudy, solveStudy, cancelSolve, deleteStudy, setSection, fetchSection, clearProbes, backToModelResult, parentStudy, type SectionState } from '../state/store';
 import type { PlotSeries } from './Plot';
 import { ResourcesSection } from './Resources';
@@ -46,17 +47,22 @@ export function ResultsPanel() {
   const field = activeField ? fields[activeField] : null;
 
   const errText = result?.error ? (typeof result.error === 'string' ? result.error : `${result.error.message ?? 'unknown error'}${result.error.kind ? ` (${result.error.kind})` : ''}`) : '';
+  const outdated = useStore((s) => checksOutdated(s.result, s.engineChecksVersion));
   const notRunChecks = result ? result.checks.filter((c) => c.status === 'not_run') : [];
   const notRun = notRunChecks.length;
   const warned = result ? result.checks.filter((c) => c.status === 'warn') : [];
   // Only an all-pass result may say "passed": warn and not_run are named, never folded into a pass.
-  const status = !result ? null
+  const status0 = !result ? null
     : result.status === 'error' ? { tone: 'fail', text: `Solve failed${errText ? `: ${errText}` : ''}` }
     : failing.length ? { tone: 'fail', text: `Failed: ${namesText(failing)}` }
     : warned.length ? { tone: 'warn', text: `Warning: ${namesText(warned)}${notRun ? `; not run: ${namesText(notRunChecks)}` : ''}` }
     : notRun ? { tone: 'warn', text: `Not run: ${namesText(notRunChecks)}` }
     : result.checks.length ? { tone: 'pass', text: passText(result.checks.map((c) => c.name)) }
     : { tone: 'warn', text: 'No checks ran' };
+  // older check rules (manager, after 6a8afee): a pass from them is not trusted; a failure is still worth showing
+  const status = status0 && outdated
+    ? (status0.tone === 'fail' ? { ...status0, text: `${status0.text} (checked by an older engine version; solve again)` } : { tone: 'warn', text: 'Checked by an older engine version: solve again to refresh' })
+    : status0;
   const scalars = Object.entries(result?.scalars ?? {});
 
   return (

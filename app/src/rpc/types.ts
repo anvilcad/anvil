@@ -60,6 +60,8 @@ export interface CouplingReport {
   transient?: boolean; steps?: number; iterations_per_step?: number[]; mean_iterations?: number; max_iterations?: number; step0_iterations?: number; worst_step?: number;
 }
 export interface Result {
+  /** manager 2026-11-24 (anvil-f8 to stamp): which engine and which version of the checks produced this */
+  engine_rev?: string; checks_version?: number;
   study: string; status: 'ok' | 'failed_checks' | 'error' | string;
   scalars: Record<string, ScalarValue>;
   fields: Record<string, FieldInfo>;

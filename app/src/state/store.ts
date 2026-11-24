@@ -90,6 +90,8 @@ interface State {
   showResult: boolean;
   /** the last Solve was refused by validation: shown under the results bar until the next solve (ux review: a toast was missed) */
   invalid: { study: string; errors: string[] } | null;
+  /** the engine's current checks version (engine.hello), null when it does not report one */
+  engineChecksVersion: number | null;
   toasts: Toast[];
   ask: AskEntry[];
 }
@@ -98,7 +100,7 @@ const initial: State = {
   client: null, status: 'closed', project: null, meshes: {}, scrub: {}, activePart: null,
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, activeStudy: null, resultId: null, study: null, result: null, fields: {}, activeField: null,
-  timeIndex: 0, showResult: true, invalid: null, toasts: [], ask: [],
+  timeIndex: 0, showResult: true, invalid: null, engineChecksVersion: null, toasts: [], ask: [],
   probes: [], resultsDrawer: false, askDrawer: false, preview: { part: '', supported: true }, facePickHook: null, sweeps: {}, pickCycle: 0, edgeCandidate: null, measure: null, hoverEdge: null, edgeSel: null, faceMulti: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
@@ -128,7 +130,7 @@ export async function connect(url: string) {
   set({ client: c });
   c.onStatus((status) => {
     set({ status });
-    if (status === 'open') { c.call('engine.hello', { client: 'ui' }).catch(() => {}); void refreshAll(); void refreshHistory(); }
+    if (status === 'open') { c.call<any>('engine.hello', { client: 'ui' }).then((h) => set({ engineChecksVersion: typeof h?.checks_version === 'number' ? h.checks_version : null })).catch(() => {}); void refreshAll(); void refreshHistory(); }
   });
   c.on('project.changed', (p: { parts?: string[]; reason?: string }) => void onProjectChanged(p));
   c.on('study.progress', (p: { id: string; fraction: number; message?: string }) => set((s) => ({ progress: { ...s.progress, [p.id]: { fraction: p.fraction, message: p.message } } })));
@@ -929,4 +931,11 @@ async function changeBoundaryConditions(studyId: string, change: (list: Record<s
     await refreshStudies();
     return v?.valid === false ? (v.errors ?? []).map((e: any) => `${e.where ? `${e.where}: ` : ''}${e.message}`) : [];
   } catch (e) { fail(e, 'adding to the study'); return null; }
+}
+
+/** A result checked by older rules than the engine now applies (e.g. before 6a8afee a balance with nothing to balance
+ *  read PASS). A result with no stamp counts as older, but only when the engine reports a version at all. */
+export function checksOutdated(result: { checks_version?: number } | null, engineVersion: number | null): boolean {
+  if (!result || engineVersion === null) return false;
+  return result.checks_version === undefined || result.checks_version < engineVersion;
 }
