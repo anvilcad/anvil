@@ -408,6 +408,19 @@ removed totals less force on the part than it did in the optimiser. Without keep
 compliance came out at 0.54 of the optimiser's for exactly that reason. The verification reports the
 mapped area of each region and warns below 0.99.
 
+## Modelling ops and checks added 2026-11-24 (contract sections 44-49)
+
+| What | How | Limitation |
+|---|---|---|
+| `hole.at` | Centre = where inward offsets from two straight edges of the hole face meet; distances may be parameters. | Edges must be straight, non-parallel and on the hole face. `c` (from the face centre) still works, but `param.set` warns when a rebuild moved such a hole. |
+| `extrude.on` lists | Each face moves along its own normal; refs `<fid>.<role>.<k>`. A multi-match string that points different ways behaves the same. | One operation per face. Coplanar strings keep their joint push and old refs. |
+| `pattern`, `mirror` | Re-apply the listed features' tool shapes (linear, circular, mirror plane), in each feature's own mode; refs `<fid>.<k>.<seed>.<role>`. | The seeds must be earlier features that made a solid. A cut copy that misses the body is an error. |
+| `study.eval` | An expression over parameters, constants, geometry and the stored scalars, at any time step. `[a, b, c]` gives a vector. | No field reductions: the server keeps no solution fields after a solve. Use requirements for those. |
+| Sketch extrusion | Follows the sketch plane's normal, not the polygon's winding. | A clockwise outline used to extrude downward. |
+| Contact warning | Validate warns when a multi-part equation's parts form groups that do not touch. | Touching means within 1e-7 m. `"disconnected_ok": true` silences it. |
+| Checks | A check that cannot apply reports `not_run` with the reason. Results carry `checks_version` (2) and `engine_rev`. | A `not_run` is not a pass. A balance over only plastic, topology or eigen equations used to report pass. |
+| `time_convergence` | The halved-step re-solve keeps its steps on disk (last 3 in memory). The check value is identical. | The saving on the rocket wall (OOM-killed at 3 GiB before) is not measured yet. |
+
 ## Limitations
 
 What works today is listed above. What does not exist yet:
