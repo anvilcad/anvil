@@ -798,3 +798,6 @@ button.part-swatch { border: 0; padding: 0; }
 .hp-k { color: var(--muted); }
 .hp-xyz { display: flex; gap: 3px; } .hp-xyz input { width: 58px !important; }
 .link-done { font-size: 12.5px; color: #7ee08a; margin: 6px 0 0; }
+.proj-caret { font-size: 11px; color: var(--muted); margin-left: 6px; }
+.file-btn { border-color: var(--line); padding: 3px 9px; font-size: 13px; }
+.proj-menu { left: 0; top: calc(100% + 4px); z-index: 9; }

@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { lazyPart } from '../lib/lazyPart';
-import { useEffect, useState, Suspense } from 'react';
+import { useEffect, useRef, useState, Suspense } from 'react';
 import type { Feature, Value } from '../rpc/types';
 import { addFeature as addFeatureFromPanel, isDirtyState, projectTitle, freePartId, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc, toast } from '../state/store';
 import { Icon } from './Icon';
@@ -14,11 +14,13 @@ import { openExport } from '../state/exportOpen';
 import { LayersSection } from './Layers';
 import { useWord, useMode, paramLabel, setMode, modeNow, planeName } from '../lib/words';
 
+const NO_PARTS: { id: string }[] = [];
 const NO_ERRORS = {} as Record<string, { kind: string; message: string }>;
 const valueText = (v: Value) => (typeof v === 'string' ? v : `${v.value} ${v.unit === '1' ? '' : v.unit}`.trim());
 
 /** Right-hand sheet: parameters on top, then each part's feature history. */
 export function ModelPanel() {
+  const menuRef = useRef<HTMLDivElement>(null);
   const w = useWord();
   const project = useStore((s) => s.project);
   const activePart = useStore((s) => s.activePart);
@@ -26,6 +28,13 @@ export function ModelPanel() {
   const dirty = useStore(isDirtyState);
   const path = useStore((s) => s.projectPath);
   const [menu, setMenu] = useState(false);
+  useEffect(() => {
+    if (!menu) return;
+    const down = (e: PointerEvent) => { const t = e.target as HTMLElement; if (!menuRef.current?.contains(t) && !t.closest('.proj-name, .file-btn')) setMenu(false); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(false); };
+    window.addEventListener('pointerdown', down, true); window.addEventListener('keydown', key);
+    return () => { window.removeEventListener('pointerdown', down, true); window.removeEventListener('keydown', key); };
+  }, [menu]);
   const title = useStore(projectTitle);
   useEffect(() => { (window as any).anvil?.setTitle?.(`${dirty ? '● ' : ''}${project ? title : 'anvil'} - anvil`); }, [dirty, title, !!project]);
   if (!project) return <aside className="sheet"><p className="empty">Waiting for the engine…</p></aside>;
@@ -34,12 +43,14 @@ export function ModelPanel() {
       <header className="sheet-head">
         <div className="proj-row">
           <button className="proj-name" onClick={() => setMenu(!menu)} aria-haspopup="menu" aria-expanded={menu} title={path ?? 'Not saved yet'}>
-            <h1>{title}{dirty && <span className="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes" />}</h1>
+            <h1>{title}{dirty && <span className="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes" />}<span className="proj-caret" aria-hidden>▾</span></h1>
           </button>
+          {/* Bogdan could not find New/Open/Save behind the title: a File button says where they are */}
+          <button className="ghost-btn file-btn" onClick={() => setMenu(!menu)} aria-haspopup="menu" aria-expanded={menu} title="New, open, save, export (Ctrl+N, Ctrl+O, Ctrl+S)">File ▾</button>
           <button className="solid-btn make-btn" onClick={() => openExport('export')} title="Get files and lists to make it: 3D print files, CAD files, bill of materials, drawings (Ctrl+E)">Make</button>
           <WorkshopButton />
           {menu && (
-            <div className="popover proj-menu" role="menu" onMouseLeave={() => setMenu(false)}>
+            <div className="popover proj-menu" role="menu" ref={menuRef}>
               <button role="menuitem" onClick={() => { setMenu(false); void newProject(); }}>New<kbd>Ctrl+N</kbd></button>
               <button role="menuitem" onClick={() => { setMenu(false); void openProject(); }}>Open…<kbd>Ctrl+O</kbd></button>
               <button role="menuitem" onClick={() => { setMenu(false); void saveProject(); }}>Save<kbd>Ctrl+S</kbd></button>
@@ -101,8 +112,11 @@ function Params({ params, labels }: { params: Record<string, Value>; labels?: Re
 }
 
 /** A name (a free one is suggested), then the material picker for the new part (ux review: raw part and material ids). */
-function NewPart({ onDone }: { onDone: () => void }) {
-  const taken = useStore((s) => s.project?.parts.map((p) => p.id) ?? []);
+export function NewPart({ onDone }: { onDone: () => void }) {
+  // select the stored array and derive here: a selector returning a fresh array loops forever under zustand 5
+  // (useSyncExternalStore), which crashed "+ Part" with React error 185 (Bogdan)
+  const parts = useStore((s) => s.project?.parts ?? NO_PARTS);
+  const taken = parts.map((p) => p.id);
   const [made, setMade] = useState<string | null>(null);
   if (made) return <Suspense fallback={null}><MaterialPicker part={made} onClose={onDone} /></Suspense>;
   return (
@@ -224,7 +238,7 @@ function PartHistory({ part, features, material, active }: { part: string; featu
 
 /** Boolean with another part: adds {op:"boolean", tool, mode} to THIS part (the engine builds in dependency order, r21). */
 function CombineMenu({ part, onClose }: { part: string; onClose: () => void }) {
-  const parts = useStore((s) => s.project?.parts ?? []);
+  const parts = useStore((s) => s.project?.parts ?? NO_PARTS);
   const run = async (tool: string, mode: 'union' | 'cut' | 'intersect') => {
     const id = await addFeatureFromPanel(part, { op: 'boolean', tool, mode });
     if (id) onClose();
