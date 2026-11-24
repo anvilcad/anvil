@@ -144,6 +144,10 @@ class StudyRun:
                 self._cost_warnings()
             except Exception:
                 pass  # an estimate must never block validation
+            try:
+                self._contact_warnings()
+            except Exception:
+                pass
         self._translate_issues(I)
         out = {"id": self.sid, "valid": not I.errors, "errors": I.errors, "warnings": I.warnings}
         est = [{"equation": e.id, **e.topo_cost} for e in getattr(self, "eqs", []) if getattr(e, "topo_cost", None)]
@@ -1735,6 +1739,54 @@ class StudyRun:
             h = (vols / (self._TET_PER_H3 * self._DEFAULT_ELEMENT_CAP)) ** (1.0 / 3.0)
             est = self._DEFAULT_ELEMENT_CAP
         return {"h": h, "elements": int(est), "thinnest": tmin, "volume": vols}
+
+    def _contact_warnings(self):
+        """A multi-part PDE whose parts form groups that do not touch: nothing passes between the groups
+        (a clockwise board outline once left every component floating 1.6 mm above the board, and the
+        heat study still passed its energy balance). Equations may say "disconnected_ok": true."""
+        for e in self.eqs:
+            parts = list(getattr(e, "parts", None) or [])
+            if e.kind != "pde" or len(parts) < 2:
+                continue
+            raw = next((x for x in self.study.get("equations", []) if x.get("id") == e.id), {})
+            if raw.get("disconnected_ok"):
+                continue
+            shapes = {}
+            for pid in parts:
+                b = self.project.built(pid)
+                if b.shape is not None:
+                    shapes[pid] = b.shape
+            ids = list(shapes)
+            parent = {i: i for i in ids}
+
+            def find(x):
+                while parent[x] != x:
+                    parent[x] = parent[parent[x]]
+                    x = parent[x]
+                return x
+            for i, a in enumerate(ids):
+                ba = shapes[a].bounding_box()
+                for b_ in ids[i + 1:]:
+                    if find(a) == find(b_):
+                        continue
+                    bb = shapes[b_].bounding_box()
+                    gap = max(ba.min.X - bb.max.X, bb.min.X - ba.max.X, ba.min.Y - bb.max.Y,
+                              bb.min.Y - ba.max.Y, ba.min.Z - bb.max.Z, bb.min.Z - ba.max.Z)
+                    if gap > 1e-7:
+                        continue  # boxes apart: certainly no contact, skip the exact distance
+                    if shapes[a].distance_to(shapes[b_]) <= 1e-7:
+                        parent[find(a)] = find(b_)
+            groups = {}
+            for i in ids:
+                groups.setdefault(find(i), []).append(i)
+            if len(groups) > 1:
+                gl = sorted((sorted(g) for g in groups.values()), key=len, reverse=True)
+                self.issues.warn(f"equations.{e.id}",
+                                 "parts form " + str(len(gl)) + " groups with no contact between them: "
+                                 + "; ".join(", ".join(g) for g in gl)
+                                 + ". Heat and stress cannot pass between groups. Check placement (e.g. a "
+                                   "part floating above another), or set \"disconnected_ok\": true if "
+                                   "intended")
 
     def _cost_warnings(self):
         """Validate-time cost estimate per PDE (elements, unknowns, memory); warns when an explicit

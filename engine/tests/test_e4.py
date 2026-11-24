@@ -1415,3 +1415,66 @@ def test_extrude_direction_ignores_polygon_winding():
         assert abs(bb.min.Z) < 1e-12 and abs(bb.max.Z - 1.6e-3) < 1e-12 and b.shape.is_valid
         top = next(f for f, r in zip(b.faces, b.refs) if r == "e1.top")
         assert abs(top.center().Z - 1.6e-3) < 1e-12
+
+
+def test_disconnected_parts_warn_at_validate(tmp_path):
+    """A PDE over parts that do not touch warns (heat cannot pass); touching parts and an explicit
+    disconnected_ok do not."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+
+    def proj(z_top):
+        p = box_project(tmp_path, w="10 mm", h="10 mm", L="2 mm")
+        p.doc["parts"].append({"id": "chip", "material": "steel-304", "features": [
+            {"op": "sketch", "id": "s1", "plane": "XY", "shapes": [{"type": "rect", "w": "4 mm", "h": "4 mm"}]},
+            {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "1 mm"},
+            {"op": "transform", "id": "t1", "translate": ["0 mm", "0 mm", z_top]}]})
+        p._invalidate()
+        return p
+
+    def warns(p, ok=False):
+        eq = {"id": "heat", "kind": "pde", "region": ["bar", "chip"], "expr": "0 = div(k*grad(T))"}
+        if ok:
+            eq["disconnected_ok"] = True
+        s = {"id": "h", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": ["bar", "chip"]}],
+             "equations": [eq],
+             "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "300 K"}]}
+        v = StudyRun(p, s).validate()
+        return [w["message"] for w in v["warnings"] if "no contact" in w["message"]]
+    assert not warns(proj("2 mm"))                    # chip sits on the bar's top face
+    w = warns(proj("3.6 mm"))                         # 1.6 mm gap: the floating-board case
+    assert w and "bar" in w[0] and "chip" in w[0]
+    assert not warns(proj("3.6 mm"), ok=True)
+
+
+def test_exports_after_tessellation_every_example(tmp_path):
+    """The app tessellates before anything else, and tessellation used to reparent the cached shape
+    (build123d Compound(children=...)); every STEP export after it was empty (found by anvil-19 on the
+    rocket nozzle; most likely the reviewer's empty STEP too). Tessellate, mesh, then export every part of
+    every example in every format, and the whole project as STEP."""
+    import base64
+    from anvil_engine import export as X
+    from anvil_engine import geometry as G
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    root = pathlib.Path(__file__).resolve().parents[1] / "examples"
+    n = 0
+    for proj in sorted(root.glob("*/*.anvil.json")):
+        p = Project(MaterialsDB(tmp_path / f"{proj.stem}.db"))
+        p.open(str(proj))
+        for q in p.doc["parts"]:
+            G.tessellate(p.built(q["id"]))
+        for q in p.doc["parts"]:
+            for fmt, marker in (("step", (b"MANIFOLD_SOLID_BREP", b"BREP_WITH_VOIDS")), ("stl", None), ("3mf", None)):
+                f = X.export(p, {"part": q["id"]}, fmt, inline=True)["files"][0]
+                d = base64.b64decode(f["data_b64"])
+                if marker:
+                    assert any(m in d for m in marker), (proj.name, q["id"], fmt, len(d))
+                else:
+                    assert len(d) > 500, (proj.name, q["id"], fmt, len(d))
+            n += 1
+        allf = X.export(p, "all", "step", inline=True)["files"][0]
+        assert b"MANIFOLD_SOLID_BREP" in base64.b64decode(allf["data_b64"]) or b"BREP_WITH_VOIDS" in base64.b64decode(allf["data_b64"])
+        for q in p.doc["parts"]:
+            assert p.built(q["id"]).shape.parent is None, (proj.name, q["id"])
+    assert n >= 6
