@@ -1400,3 +1400,18 @@ def test_study_eval_scalars_vectors_and_refusals(tmp_path):
     assert "requirements" in err
     p.param_set("L", "30 mm")
     assert call("study.eval", id="s", expr="p_top")["result"].get("stale") is True
+
+
+def test_extrude_direction_ignores_polygon_winding():
+    """A clockwise outline (a KiCad board after a Y flip) extruded along -Z, so parts placed on its top
+    floated 1.6 mm above it with no contact. Extrusion follows the sketch plane's normal."""
+    from anvil_engine import geometry as G
+    for pts in ([["0 mm", "0 mm"], ["80 mm", "0 mm"], ["80 mm", "60 mm"], ["0 mm", "60 mm"]],
+                [["80 mm", "0 mm"], ["0 mm", "0 mm"], ["0 mm", "60 mm"], ["80 mm", "60 mm"]]):
+        b = G.build_part({"id": "pcb", "features": [
+            {"op": "sketch", "id": "s1", "plane": "XY", "shapes": [{"type": "polygon", "points": pts}]},
+            {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "1.6 mm"}]}, {}, {})
+        bb = b.shape.bounding_box()
+        assert abs(bb.min.Z) < 1e-12 and abs(bb.max.Z - 1.6e-3) < 1e-12 and b.shape.is_valid
+        top = next(f for f, r in zip(b.faces, b.refs) if r == "e1.top")
+        assert abs(top.center().Z - 1.6e-3) < 1e-12

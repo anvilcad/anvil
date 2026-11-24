@@ -254,6 +254,9 @@ class PartBuilder:
         self.feature_names: set[str] = set()
         self.open_wires: dict[str, list[Edge]] = {}
         self.sketch_lines: dict[str, list[Edge]] = {}
+        # the sketch plane's normal: extrusion follows it, not the profile's winding (a clockwise polygon
+        # used to extrude along -Z: a circuits board landed below z = 0 and its parts floated above it)
+        self.sketch_normals: dict[str, Any] = {}
         self.consumed: set[tuple[str, int]] = set()
 
     def profiles(self) -> list[tuple[str, Face]]:
@@ -342,6 +345,7 @@ class PartBuilder:
 
     def op_sketch(self, feat, fid):
         pl = self.plane_for(feat.get("plane", "XY"))
+        self.sketch_normals[fid] = Vector(pl.z_dir)
         add: list[Face] = []
         sub: list[Face] = []
         edges: list[Edge] = []
@@ -492,7 +496,7 @@ class PartBuilder:
                 raise GeometryError(f"{fid}: sketch {sk!r} has no closed profile")
             self.consumed |= {(sk, k) for k in range(len(base))}
             edges = self.sketch_edges[sk]
-            normal = base[0].normal_at(base[0].center())
+            normal = self.sketch_normals.get(sk) or base[0].normal_at(base[0].center())
         elif "on" in feat:
             on = feat["on"]
             if isinstance(on, list):
