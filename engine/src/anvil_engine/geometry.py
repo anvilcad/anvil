@@ -257,6 +257,7 @@ def mesh_solid_typical_s(n_triangles: int) -> float:
 
 BASE_DIR = None  # the open project's directory (relative mesh_solid files); set by Project before builds
 _MESH_SOLIDS: dict = {}  # (path, mtime) -> Solid: sewing thousands of triangles on every rebuild is slow
+_MESH_TRIS: dict = {}  # (path, mtime) -> triangle count, for the progress estimate on a sewing-cache hit
 
 
 class PartBuilder:
@@ -1010,17 +1011,23 @@ class PartBuilder:
         if not os.path.exists(path):
             raise GeometryError(f"{fid}: mesh file {f!r} not found")
         key = (path, os.path.getmtime(path))
+        n_tri = _MESH_TRIS.get(key)
+        if n_tri is None:
+            P, F = TX.read_stl(path)
+            n_tri = _MESH_TRIS[key] = int(len(F))
+        # announce any build expected over 2 s, whether or not the sewn solid is cached (anvil-19: the
+        # cache-hit rebuild was the silent part); a part reused from the build cache never gets here
+        typ = mesh_solid_typical_s(n_tri)
+        if typ > 2.0:
+            import time as _time
+
+            self.__dict__["_progress_t0"] = _time.time()
+            self.__dict__["_progress_op"] = f"build {self.part['id']}"
+            _progress(f"build {self.part['id']}", "start",
+                      f"building part {self.part['id']!r} from {n_tri} triangles (typically {typ:.0f} s on "
+                      "archserver)", typical_s=round(typ, 1), triangles=n_tri)
         if key not in _MESH_SOLIDS:
             P, F = TX.read_stl(path)
-            typ = mesh_solid_typical_s(len(F))
-            if typ > 2.0:
-                import time as _time
-
-                self.__dict__["_progress_t0"] = _time.time()
-                self.__dict__["_progress_op"] = f"build {self.part['id']}"
-                _progress(f"build {self.part['id']}", "start",
-                          f"building part {self.part['id']!r} from {len(F)} triangles (typically "
-                          f"{typ:.0f} s on archserver)", typical_s=round(typ, 1), triangles=int(len(F)))
             try:
                 _MESH_SOLIDS[key] = TX.solid_from_triangles(P, F)
             except Exception as e:

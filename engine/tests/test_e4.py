@@ -1918,3 +1918,31 @@ def test_part_build_cache_reuses_untouched_parts_and_rebuilds_on_every_input(tmp
     os.utime(f, (time.time() + 1, time.time() + 1))
     d2 = G.build_all({"parts": [ms]}, params)
     assert d2["m"] is not d1["m"] and abs(d2["m"].shape.volume - 8 * d1["m"].shape.volume) < 1e-12
+
+
+def test_progress_also_on_a_sewing_cache_hit(tmp_path):
+    """anvil-19: the rebuild from an already-sewn file was the silent wait. A second part from the same
+    file (sewing cached, part not) still announces start/done."""
+    import numpy as np
+    from anvil_engine import geometry as G
+    from anvil_engine import topo_extract as TX
+    from anvil_engine.server import Engine
+    from helpers import box_project
+    G._BUILD_CACHE.clear()
+    G._MESH_SOLIDS.clear()
+    p = box_project(tmp_path)
+    eng = Engine(p)
+    sent = []
+    eng.notify = lambda m, prm: sent.append((m, prm))
+    f = tmp_path / "big.stl"
+    n = 1500                                 # a fan of thin tetrahedra is not needed: only the count matters
+    P = np.array([[0, 0, 0], [0.01, 0, 0], [0, 0.01, 0], [0, 0, 0.01]], float)
+    F = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+    TX.write_stl(str(f), P, F)
+    G._MESH_TRIS[(str(f), f.stat().st_mtime)] = n            # pretend it is large; the build stays fast
+    for pid in ("m1", "m2"):
+        p.doc["parts"].append({"id": pid, "features": [{"op": "mesh_solid", "id": "k", "file": str(f)}]})
+        p._invalidate()
+        assert p.built(pid).shape is not None
+    starts = [prm["op"] for m, prm in sent if m == "engine.progress" and prm["phase"] == "start"]
+    assert "build m2" in starts, starts       # m2 hit the sewing cache and still announced
