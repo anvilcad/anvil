@@ -2415,4 +2415,4 @@ The bar is 100 ms.
 - v0 r72a (2026-11-24): section 51.10, motion.mode/run.play (compute ahead, play back at any speed), declared free parts, requirement value and unit, metrics.
 - v0 r73 (2026-11-24): preamble, CR-ba-8: the agents' copy of the contract leaves out the change log and sections marked `<!-- audience: not-agent -->` (default include; listed by heading); sections 47 and 52 marked (11 and 20 stay in: the guard test found they name methods the agents call, e.g. the study_patch apply steps in 11).
 - v0 r74 (2026-11-24): section 55, live control during Play (CR-motion-3): study controls and board inputs (batched, serial), run.step, firmware outputs, line trace and watched globals, input timelines replayed by simulated time, the slow live mode.
-- v0 r72 (2026-11-24): section 52, anvil-lang steps 2a (system) and 2b (symbols for values) done; pin 1d8fd1f.
+- v0 r75 (2026-11-24): section 52, anvil-lang steps 2a (system) and 2b (symbols for values) done; pin 1d8fd1f.
