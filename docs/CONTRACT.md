@@ -2174,7 +2174,7 @@ says what it changes:
   bound the cost. The table says which points were convergence-checked.
 
 **As built (r74a)**
-- `sweep.result` points: `{index, values: [{value, unit, text}], conditions, status, trusted, metrics, requirements, checks_failed, convergence: checked | inherited | unverified | not_requested, inherits_from?: [indices], convergence_checks: {name: status}}`. Axes carry `values` in the same `{value, unit, text}` shape.
+- `sweep.result` points: `{index, values: [{value, unit, text}], conditions, status, trusted, metrics, requirements, checks_failed, convergence: checked | inherited | unverified | not_requested, inherits_from?: [indices], convergence_checks: {name: status}}`. Axes carry `values` in the same `{value, unit, text}` shape, plus `label` (plain: "tilt about y", "load on arm at (0.1, 0, 0) m", a parameter's own label; or the request's `label`) and `kind`.
 - The convergence rule is section 56's, applied:
   - "checked": the axis extremes (the other axes at their middle value), and both points of every pair where a requirement flips (bisection points too);
   - a failed check spreads to its axis neighbours, round after round, until they pass or the axis ends;
