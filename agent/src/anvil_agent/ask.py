@@ -216,13 +216,15 @@ def _preflight(url: str | None, project: str | None) -> dict[str, Any]:
         ann = _optional(c, "annotations.list") or {}
         reqs = _optional(c, "requirements.list")
         locks = _optional(c, "locks.list")
+        shop = _optional(c, "workshop.get")
     if isinstance(reqs, dict):
         reqs = reqs.get("requirements") or []
     if isinstance(locks, dict):
         locks = locks.get("locks") or []
     return {"annotations": ann.get("items") or [], "has_snapshot": bool(ann.get("snapshot")),
             "requirements": reqs or doc.get("requirements") or [],
-            "locks": locks or doc.get("locks") or []}
+            "locks": locks or doc.get("locks") or [],
+            "workshop": (shop or {}).get("profile") if isinstance(shop, dict) else None}
 
 
 def _context(ctx: dict[str, Any], snapshot: bool) -> str:
@@ -249,6 +251,18 @@ def _context(ctx: dict[str, Any], snapshot: bool) -> str:
                                 f"{r.get('kind')}]: {r.get('text')}"
                                 + (f" ({r.get('expr')})" if r.get("expr") else "")
                                 for r in ctx["requirements"]))
+    shop = ctx.get("workshop")
+    if shop:
+        ms = "; ".join(f"{m.get('id')} ({m.get('kind')}, envelope {'x'.join(m.get('envelope') or [])}"
+                       + (f", {m.get('params')}" if m.get("params") else "") + ")"
+                       for m in shop.get("machines") or [])
+        st = "; ".join(f"{x.get('qty')} x {x.get('material_id')} {x.get('form')} {x.get('size')}"
+                       for x in shop.get("stock") or [])
+        sf = "; ".join(str(x.get("text") or x.get("rule")) for x in shop.get("safety") or [])
+        out.append("The user's workshop (contract section 37): design for it.\n"
+                   f"- machines: {ms or 'none listed'}\n- stock on hand: {st or 'none listed'}\n"
+                   f"- budget: {shop.get('budget', 'not stated')}\n"
+                   f"- safety rules (never propose a process that breaks one): {sf or 'none'}")
     if ctx["locks"]:
         out.append("Locked by the user (never change these, not even in a proposal): "
                    + ", ".join(str(lk.get("target")) for lk in ctx["locks"]))
@@ -274,7 +288,11 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
             if isinstance(st, dict) and st.get("id"):
                 put[st["id"]] = st  # last version of each study it wrote
         if ev["type"] == "final":
+            from .proposals import gaps_from
+
+            declared = gaps_from(ev.get("text", ""))  # before the JSON block is stripped
             _attach_proposals(ev, kind="ask", on_event=on_event)
+            ev["gaps"] = _gaps(declared, list(put), url)
             _ensure_research(ev, list(put.values()), url)
             _guard(ev, ctx, on_event)
         on_event(ev)
@@ -282,6 +300,31 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
     return run_claude(question, system, url=url, tools="", model=model, max_turns=max_turns,
                       on_event=tee, transcript=transcript, on_proc=on_proc,
                       hide_studies=hide_studies)
+
+
+def _gaps(declared: list[dict[str, Any]], study_ids: list[str],
+          url: str | None) -> list[dict[str, Any]]:
+    """Capability gaps (contract 37): the model's declared ones plus, checked in code, every
+    workshop requirement the engine reports as failing or warning on the studies it solved."""
+    gaps = [{"need": str(g.get("need")), "why": str(g.get("why", "")),
+             "severity": str(g.get("severity", "medium")), "from": "agent"} for g in declared]
+    try:
+        with EngineClient(url, client_name="agent") as c:
+            for sid in study_ids:
+                try:
+                    res = c.call("study.result", {"id": sid})
+                except EngineError:
+                    continue
+                for chk in (res or {}).get("checks") or []:
+                    name = str(chk.get("name", ""))
+                    if name.startswith("req:workshop:") and chk.get("status") in ("fail", "warn"):
+                        gaps.append({"need": name.removeprefix("req:"),
+                                     "why": str(chk.get("detail", "")),
+                                     "severity": "high" if chk["status"] == "fail" else "low",
+                                     "from": "engine", "study": sid})
+    except EngineError:
+        pass
+    return gaps
 
 
 def _guard(final: Event, ctx: dict[str, Any], on_event: OnEvent) -> None:

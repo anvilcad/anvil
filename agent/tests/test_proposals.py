@@ -73,3 +73,15 @@ def test_typed_url_is_not_trusted_unless_the_db_cites_it() -> None:
     ]}
     names = [c["name"] for c in unverified_constants([st], {"cited.org/page"})]
     assert names == ["a"]
+
+
+def test_gaps_and_advise_proposals_parse() -> None:
+    from anvil_agent.proposals import from_ask, gaps_from
+
+    t = ('ANSWER: it does not fit the printer.\n```json\n{"gaps": [{"need": "build volume over '
+         '300 mm", "why": "bar is 300 mm long", "severity": "high"}], "proposals": [{"title": '
+         '"Find a way to make it", "kind": "advise", "need": "print or machine a 300 mm bar"}]}\n```')
+    assert gaps_from(t)[0]["need"].startswith("build volume")
+    text, props, errors = from_ask(t)
+    assert not errors and props[0]["kind"] == "advise" and "anvil advise" in text
+    assert from_ask('ANSWER: x\n```json\n{"gaps": [{"need": "n"}]}\n```')[1] == []

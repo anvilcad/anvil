@@ -17,7 +17,7 @@ from typing import Any
 from .methods import BY_NAME
 
 _BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
-KINDS = ("calls", "study_patch", "research")
+KINDS = ("calls", "study_patch", "research", "advise")
 
 
 def _check(p: Any) -> str | None:
@@ -37,6 +37,9 @@ def _check(p: Any) -> str | None:
     elif kind == "research":
         if not isinstance(p.get("question"), str) or not p["question"].strip():
             return "research proposal needs a question"
+    elif kind == "advise":
+        if not isinstance(p.get("need"), str) or not p["need"].strip():
+            return "advise proposal needs a need (the missing capability)"
     else:
         return f"unknown proposal kind {kind!r}"
     return None
@@ -60,9 +63,22 @@ def render(props: list[dict[str, Any]]) -> str:
         detail = {"calls": lambda: "; ".join(f"{c['method']} {json.dumps(c.get('params', {}))}"
                                              for c in p["calls"]),
                   "study_patch": lambda: f"patch study {p['study']} ({len(p['patch'])} ops)",
-                  "research": lambda: f"anvil research {json.dumps(p['question'])}"}[p["kind"]]()
+                  "research": lambda: f"anvil research {json.dumps(p['question'])}",
+                  "advise": lambda: f"anvil advise {json.dumps(p['need'])}"}[p["kind"]]()
         lines.append(f"PROPOSAL {p['id']}: {p['title']}. {p.get('why', '')} [{detail}]")
     return "\n".join(lines)
+
+
+def gaps_from(text: str) -> list[dict[str, Any]]:
+    """The model's declared capability gaps (contract 37), from the same JSON block."""
+    for m in reversed(list(_BLOCK.finditer(text))):
+        try:
+            obj = json.loads(m.group(1))
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("gaps"), list):
+            return [g for g in obj["gaps"] if isinstance(g, dict) and g.get("need")]
+    return []
 
 
 def from_ask(text: str) -> tuple[str, list[dict[str, Any]], list[str]]:
@@ -72,8 +88,9 @@ def from_ask(text: str) -> tuple[str, list[dict[str, Any]], list[str]]:
             obj = json.loads(m.group(1))
         except json.JSONDecodeError:
             continue
-        if isinstance(obj, dict) and isinstance(obj.get("proposals"), list):
-            props, errors = normalize(obj["proposals"])
+        if isinstance(obj, dict) and (isinstance(obj.get("proposals"), list)
+                                      or isinstance(obj.get("gaps"), list)):
+            props, errors = normalize(obj.get("proposals") or [])
             rest = (text[: m.start()] + text[m.end():]).rstrip()
             if props:
                 rest += "\n\n" + render(props)

@@ -59,6 +59,12 @@ def tool_list() -> list[dict[str, Any]]:
             "licence": {"type": "string"}, "thermo_url": {"type": "string"},
             "transport_url": {"type": "string"}}}})
     tools.append({
+        "name": "bom",
+        "description": "Agent-layer tool: the project's bill of materials matched against the "
+                       "user's workshop: per part, stock have/short/buy, which machines can make "
+                       "each feature, and gaps; purchased parts vs parts on hand.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}})
+    tools.append({
         "name": "view_snapshot",
         "description": "Agent-layer tool: the viewport image the user attached, with their "
                        "annotations drawn on it. Use it to see WHERE they pointed; use "
@@ -113,6 +119,15 @@ class Server:
             return self._sweep(arguments or {})
         if name == "view_snapshot":
             return self._snapshot()
+        if name == "bom":
+            from .bom import match
+
+            try:
+                facts = self.client.call("geometry.bom")
+                shop = self.client.call("workshop.get")
+            except EngineError as exc:
+                return _text({"error": exc.to_json()}, error=True)
+            return _text(match(facts or {}, (shop or {}).get("profile")))
         if name == "mechanism_fetch":
             if self.ledger is None:
                 return _text({"error": "mechanism_fetch is for research sessions"}, error=True)

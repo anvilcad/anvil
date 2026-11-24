@@ -157,6 +157,9 @@ def _build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--transcript")
     rp.add_argument("--study", help="study id to propose substitutes/model changes for")
 
+    sub.add_parser("bom", parents=leaf,
+                   help="bill of materials matched against the workshop profile (have/short/buy)")
+
     swp = sub.add_parser("sweep", parents=leaf,
                          help="one-at-a-time sensitivity sweep of a study (scratch copies, cleaned up)")
     swp.add_argument("study")
@@ -274,6 +277,31 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_research(args.question, url=args.url, model=args.model,
                             max_turns=args.max_turns, transcript=args.transcript,
                             study=args.study, json_out=args.json, log=log)
+    if args.group == "bom":
+        from .bom import match
+
+        try:
+            with EngineClient(args.url) as client:
+                rep = match(client.call("geometry.bom") or {},
+                            (client.call("workshop.get") or {}).get("profile"))
+        except EngineError as exc:
+            print(f"anvil: bom: {exc}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(rep))
+        else:
+            for r in rep["parts"]:
+                caps = ", ".join(f"{c['capability']}->{'/'.join(c['machines']) or 'NONE'}"
+                                 for c in r["capabilities"])
+                print(f"{r['part']:<16} {r['material'] or '?':<14} {r['mass_kg']!s:>10} kg  "
+                      f"stock {r['stock']:<5} need {'x'.join(str(d) for d in r['stock_needed_mm'])} "
+                      f"mm  {caps}")
+            for b in rep["purchased"]:
+                print(f"bought: {b.get('name')} x{b.get('qty', 1)}: {b['status']} "
+                      f"(on hand {b['on_hand']})")
+            for g in rep["gaps"]:
+                print(f"GAP: {g['need']}: {g['why']}")
+        return 0
     if args.group == "sweep":
         from .sweep import SweepError, sweep
 
