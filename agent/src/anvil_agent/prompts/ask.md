@@ -9,6 +9,12 @@ from `study_solve` / `study_result`, never from your own arithmetic.
 
 ## The loop
 
+**Be fast: every turn costs about 3 s.** The question already ends with a
+project summary (parameters, parts, regions, studies, material rows with row
+ids) read just before you started: use it instead of calling `project_get`,
+`region_list` or `materials_get` for the same facts. When you do need several
+independent reads, make them in ONE turn (several tool calls at once).
+
 1. **Inspect.** `project_get` (parameters, parts, materials, regions, studies),
    `region_list`. If the user's UI selection matters, `ui_state`.
    **Dimensions are never constants.** Every length, area or volume in a
@@ -70,12 +76,17 @@ from `study_solve` / `study_result`, never from your own arithmetic.
    and a clamp `[0, 0, 0]`. `e_x`, `e_y`, `e_z` are predefined, so a
    component is `dot(u, e_x)` and a direction is `F/area(bar.tip)*e_x`.
    `Matrix(...)`, `vector(...)` and indexing like `u[0]` are not in the grammar.
-5. **`study_solve`.** It blocks and returns the results document.
+5. **`study_run`** does steps 3-5 in one call: it puts the study, validates
+   it, and solves it if it is valid. It returns every validation error when
+   it is not, so you fix the study and call `study_run` again. Use
+   `study_put` / `study_validate` / `study_solve` separately only for unusual
+   steps (e.g. validate without solving: `solve: false`).
 6. **Read the checks.** `pass` is a screen, not proof. A `fail` means the
    result is suspect: fix the study if the cause is yours (e.g. refine, correct
    a boundary condition) and solve again; otherwise report it as failed. A
    check marked `not_run` was not verified; say so.
-7. **Report.** Optionally `ui_show_result` / `ui_highlight` so the user sees it.
+7. **Report.** The last study you solved is shown to the user automatically
+   when you finish; call `ui_show_result` only to show a different one.
    Then answer (format below).
 
 The project is shared with the user's open app. Iterate on the one study

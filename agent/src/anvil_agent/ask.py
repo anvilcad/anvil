@@ -451,9 +451,16 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
         where: dict[str, Any] | None = None, audience: str | None = None) -> Event:
     ctx = _preflight(url, project)
     ctx["url"] = url
+    from .context_summary import build as project_summary
+
+    try:
+        with EngineClient(url, client_name="agent") as c:
+            summary = project_summary(c, question, set(hide_studies or []))
+    except EngineError:
+        summary = ""
     extra = "\n\n".join(x for x in (audience_text(audience),
                                      where_text(where, _link_status(url, where)),
-                                     _context(ctx, snapshot)) if x)
+                                     summary, _context(ctx, snapshot)) if x)
     if extra:
         question = f"{question}\n\n---\n{extra}"
     system = prompt("ask.md").replace("{contract}", contract_text())
@@ -468,7 +475,23 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
     naming: dict[str, dict[str, Any]] = {}
     named: list[dict[str, Any]] = []
 
+    solving: dict[str, str] = {}
+    last_solved: list[str] = []
+
     def tee(ev: Event) -> None:
+        # C (turn reduction): remember the last successful solve that is not a what-if,
+        # so the app shows it once at the end instead of the agent spending a turn on it.
+        if ev["type"] == "tool_call" and ev.get("tool") in ("study_solve", "study_run"):
+            inp = ev.get("input") or {}
+            sid = inp.get("id") or (inp.get("study") or {}).get("id")
+            if sid and not inp.get("overrides") and inp.get("solve", True) is not False:
+                solving[str(ev.get("id"))] = str(sid)
+        if ev["type"] == "tool_result" and str(ev.get("id")) in solving:
+            sid = solving.pop(str(ev.get("id")))
+            out = str(ev.get("output") or "")
+            if not ev.get("is_error") and ('"status": "ok"' in out
+                                            or '"status": "failed_checks"' in out):
+                last_solved.append(sid)
         # Regions the agent named itself (contract 42) are listed in the answer, in code.
         if ev["type"] == "tool_call" and ev.get("tool") == "region_set":
             naming[str(ev.get("id"))] = dict(ev.get("input") or {})
@@ -492,6 +515,13 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
             _ensure_research(ev, list(put.values()), url)
             _guard(ev, ctx, on_event)
             ev["named_regions"] = named
+            if last_solved:
+                try:
+                    with EngineClient(url, client_name="agent") as c:
+                        c.call("ui.show_result", {"study": last_solved[-1]})
+                    ev["shown_study"] = last_solved[-1]
+                except EngineError:
+                    pass
             missing = [str(r["name"]) for r in named if str(r["name"]) not in ev.get("text", "")]
             if missing:
                 ev["text"] = ev.get("text", "").rstrip() + (

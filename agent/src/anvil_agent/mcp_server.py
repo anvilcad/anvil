@@ -59,6 +59,18 @@ def tool_list() -> list[dict[str, Any]]:
             "licence": {"type": "string"}, "thermo_url": {"type": "string"},
             "transport_url": {"type": "string"}}}})
     tools.append({
+        "name": "study_run",
+        "description": "Agent-layer tool, ONE call for the usual loop: study.put, then "
+                       "study.validate, then (if valid and solve is true) study.solve. Returns "
+                       "{stage: 'validate', validation} with every error when the study is not "
+                       "valid (fix it and call study_run again), or {stage: 'solved', "
+                       "validation, result} with the results and checks. Use study_put / "
+                       "study_validate / study_solve separately only for unusual steps.",
+        "inputSchema": {"type": "object",
+                        "properties": {"study": {"type": "object"},
+                                       "solve": {"type": "boolean", "default": True}},
+                        "required": ["study"]}})
+    tools.append({
         "name": "proposal_check",
         "description": "Agent-layer tool: try proposals on a scratch copy of the project before "
                        "offering them. Takes {proposals: [...]} in the final-answer format; "
@@ -140,7 +152,36 @@ class Server:
 
         return TOOLS
 
+    def _study_run(self, args: dict[str, Any]) -> dict[str, Any]:
+        """put -> validate -> solve through the ordinary handlers, so every guard and
+        summary they apply still applies (turn reduction B: 3 round trips -> 1)."""
+        st = args.get("study") or {}
+        put = self.call_tool("study_put", {"study": st})
+        if put.get("isError"):
+            return put
+        sid = st.get("id")
+        val = self.call_tool("study_validate", {"id": sid})
+        vtext = val["content"][0]["text"]
+        try:
+            vobj = json.loads(vtext)
+        except json.JSONDecodeError:
+            vobj = {"raw": vtext}
+        invalid = val.get("isError") or (isinstance(vobj, dict) and (
+            vobj.get("valid") is False or vobj.get("ok") is False or vobj.get("errors")))
+        if invalid or args.get("solve", True) is False:
+            return _text({"stage": "validate", "validation": vobj}, error=bool(invalid))
+        res = self.call_tool("study_solve", {"id": sid})
+        rtext = res["content"][0]["text"]
+        try:
+            robj = json.loads(rtext)
+        except json.JSONDecodeError:
+            robj = {"raw": rtext}
+        return _text({"stage": "solved", "validation": vobj, "result": robj},
+                     error=bool(res.get("isError")))
+
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if name == "study_run":
+            return self._study_run(dict(arguments or {}))
         if name.startswith("motion_"):
             from . import motion
 
