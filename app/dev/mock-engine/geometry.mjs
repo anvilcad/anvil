@@ -300,6 +300,9 @@ export function rebuild(part, params, upto) {
 }
 
 export function selectorMatches(selector, ref) {
+  // the engine's union: "a | b" matches either (contract section 3 selectors, as the engine resolves them)
+  if (selector.includes('|')) return selector.split('|').some((x) => selectorMatches(x.trim(), ref));
+  if (!selector.includes(':')) return ref === selector || ref.startsWith(`${selector}.`);
   const [kind, target] = selector.split(':');
   if (kind === 'face') return ref === target;
   if (kind === 'faces_of') return ref === target || ref.startsWith(`${target}.`) || ref.startsWith(`${target}[`);

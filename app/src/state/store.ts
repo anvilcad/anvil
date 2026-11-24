@@ -75,6 +75,8 @@ interface State {
   measure: MeasureState | null;
   hoverEdge: { part: string; edge_index: number } | null;
   edgeSel: { part: string; edges: { edge_index: number; pick?: EdgePick }[] } | null;
+  /** Shift/Ctrl-click faces (design note 2): one part at a time, refs filled in by geometry.pick */
+  faceMulti: { part: string; faces: { face_index: number; ref?: string }[] } | null;
   transformPreview: TransformPreview | null;
   history: { entries: { revision: number; label: string; source?: string }[]; cursor: number } | null;
   revision: number | null;
@@ -97,7 +99,7 @@ const initial: State = {
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, activeStudy: null, resultId: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, invalid: null, toasts: [], ask: [],
-  probes: [], resultsDrawer: false, askDrawer: false, preview: { part: '', supported: true }, facePickHook: null, sweeps: {}, pickCycle: 0, edgeCandidate: null, measure: null, hoverEdge: null, edgeSel: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
+  probes: [], resultsDrawer: false, askDrawer: false, preview: { part: '', supported: true }, facePickHook: null, sweeps: {}, pickCycle: 0, edgeCandidate: null, measure: null, hoverEdge: null, edgeSel: null, faceMulti: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
 export const useStore = create<State>(() => initial);
@@ -211,8 +213,8 @@ function scheduleReport() {
 }
 
 export async function selectFace(f: FaceRef | null) {
-  if (!f) { set({ selection: null }); scheduleReport(); return; }
-  set({ selection: f, activePart: f.part });
+  if (!f) { set({ selection: null, faceMulti: null }); scheduleReport(); return; }
+  set({ selection: f, activePart: f.part, faceMulti: null });
   try {
     const pick = await rpc<Pick>('geometry.pick', f);
     const cur = get().selection;
@@ -859,4 +861,50 @@ export async function backToModelResult() {
   const s = get().studies.find((x) => x.id === id);
   if (s?.has_result) await loadResult(id);
   else set({ result: null, resultId: null, fields: {}, activeField: null });
+}
+
+// ---------- multi-select faces (design note 2) ----------
+/** Shift/Ctrl-click: toggle a face in the multi-selection. Another part starts a new one (regions are per part). */
+export async function toggleFace(part: string, face_index: number) {
+  const cur = get().faceMulti?.part === part ? get().faceMulti! : null;
+  let faces = cur ? [...cur.faces] : [];
+  const sel = get().selection;
+  if (!cur && sel && sel.part === part && sel.face_index !== face_index) faces.push({ face_index: sel.face_index, ref: sel.pick?.ref });
+  const i = faces.findIndex((f) => f.face_index === face_index);
+  if (i >= 0) faces.splice(i, 1); else faces.push({ face_index });
+  if (get().faceMulti && !cur) toast(`Started a new selection on ${part}: one part at a time.`);
+  set({ faceMulti: faces.length ? { part, faces } : null, selection: null, edgeSel: null, activePart: part });
+  for (const f of faces.filter((x) => !x.ref)) {
+    try {
+      const pick = await rpc<Pick>('geometry.pick', { part, face_index: f.face_index });
+      set((s) => (s.faceMulti?.part === part ? { faceMulti: { part, faces: s.faceMulti.faces.map((x) => (x.face_index === f.face_index ? { ...x, ref: pick.ref } : x)) } } : {}));
+    } catch (e) { fail(e, 'pick'); }
+  }
+}
+export function clearFaceMulti() { set({ faceMulti: null }); }
+
+/** A region name not taken yet: body.load1, body.load2, ... */
+export function freeRegionName(part: string, stem: string): string {
+  const taken = get().project?.regions ?? {};
+  let n = 1; while (`${part}.${stem}${n}` in taken) n++;
+  return `${part}.${stem}${n}`;
+}
+/** Name the selected faces as one region; their stable refs joined with "|" (the engine's selector union). */
+export async function nameFaces(name: string, part: string, refs: string[]): Promise<boolean> {
+  try { await rpc('region.set', { name, part, select: refs.join(' | ') }); await refreshAll(); toast(`Named ${refs.length} ${refs.length === 1 ? 'face' : 'faces'} "${name}"`); return true; }
+  catch (e) { fail(e, 'naming faces'); return false; }
+}
+/** Append a boundary condition to a study (study.put + validate, the path proposals use); returns the validate errors. */
+export async function addBoundaryCondition(studyId: string, bc: Record<string, unknown>): Promise<string[] | null> {
+  try {
+    const r = await rpc<any>('study.get', { id: studyId });
+    const doc = r?.study ?? r;
+    doc.boundary_conditions = [...(doc.boundary_conditions ?? []), bc];
+    await rpc('study.put', { study: doc });
+    const v = await rpc<any>('study.validate', { id: studyId });
+    const fresh = await rpc<any>('study.get', { id: studyId });
+    set({ study: (fresh?.study ?? fresh) as Study });
+    await refreshStudies();
+    return v?.valid === false ? (v.errors ?? []).map((e: any) => `${e.where ? `${e.where}: ` : ''}${e.message}`) : [];
+  } catch (e) { fail(e, 'adding to the study'); return null; }
 }

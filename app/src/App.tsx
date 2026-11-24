@@ -25,6 +25,7 @@ import { useExportOpen, openExport } from './state/exportOpen';
 import { useWorkspace, nextWorkspace } from './state/workspace';
 import { word, planeName, useMode, setMode } from './lib/words';
 import { WorkspaceTabs } from './panels/Workspaces';
+import { SelectionBar } from './panels/SelectionBar';
 const ElectronicsWorkspace = lazyPart(() => import('./panels/ElectronicsWorkspace').then((m) => ({ default: m.ElectronicsWorkspace })), 'ElectronicsWorkspace');
 import { viewFrom, cyclePick, fmtMeasureQty, newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
 
@@ -58,6 +59,7 @@ export function App() {
       {workshopOpen && <Suspense fallback={null}><WorkshopSheet /></Suspense>}
       {exportOpen && <Suspense fallback={null}><ExportSheet /></Suspense>}
       {model && <MarkupBar />}
+      {model && !sketch && <SelectionBar />}
       {!model && <Boundary name="electronics"><Suspense fallback={null}><ElectronicsWorkspace /></Suspense></Boundary>}
       {(model || askDrawer) && <Boundary name={askDrawer ? 'answer' : drawer ? 'result details' : 'model panel'}>{askDrawer ? <AskDrawer /> : drawer ? <ResultsDrawer /> : <ModelPanel />}</Boundary>}
       {model && <Boundary name="results bar"><ResultsPanel /></Boundary>}

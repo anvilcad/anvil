@@ -93,7 +93,7 @@ export function EdgeLayer() {
         void measurePick({ part: h.part, edge_index: h.edge_index, point: mid.toArray() as [number, number, number] });
         return;
       }
-      void selectEdge(h.part, h.edge_index, ev.shiftKey);
+      void selectEdge(h.part, h.edge_index, ev.shiftKey || ev.ctrlKey || ev.metaKey);
     };
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerdown', pdown);

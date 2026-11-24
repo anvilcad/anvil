@@ -42,5 +42,7 @@ describe('loads and supports (design note 1)', () => {
     expect(bcLabel(c, true)).toBe('Held fixed in x, z');
     const load = classify({ equation: 'elastic', on: 'tip', type: 'flux', expr: '[0, 0, -1]*98 N/area(tip)' }, study);
     expect(bcLabel(load, true)).toBe('Pushed down with 98 N');
+    const mass = classify({ equation: 'elastic', on: 'tip', type: 'flux', expr: '[0, 0, -1]*(10 kg*9.80665 m/s**2)/area(tip)' }, study);
+    expect(bcLabel(mass, true)).toBe('Pushed down with 10 kg');
   });
 });

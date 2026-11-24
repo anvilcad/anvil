@@ -26,7 +26,9 @@ export function BcGlyphs() {
       const c = classify(bc, study);
       if (c.kind === 'none') return null;
       const faces = regionFaces(bc.on);
-      const pts = Object.entries(groupByPart(faces)).flatMap(([part, f]) => (meshes[part] ? samplePoints(meshes[part], f, 5) : []));
+      // per face, so every face of a region shows (sampling across faces put all points on the biggest one)
+      const per = Math.max(1, Math.min(3, Math.floor(6 / Math.max(1, faces.length))));
+      const pts = faces.flatMap((f) => (meshes[f.part] ? samplePoints(meshes[f.part], [f.face_index], per) : []));
       return pts.length ? { c, pts } : null;
     }).filter(Boolean) as { c: ClassifiedBc; pts: ReturnType<typeof samplePoints> }[];
   }, [study, meshes]);
@@ -46,11 +48,6 @@ export function BcGlyphs() {
   );
 }
 
-function groupByPart(faces: { part: string; face_index: number }[]): Record<string, number[]> {
-  const out: Record<string, number[]> = {};
-  for (const f of faces) (out[f.part] ??= []).push(f.face_index);
-  return out;
-}
 const offset = (p: number[], n: number[], d: number): [number, number, number] => [p[0] + n[0] * d, p[1] + n[1] * d, p[2] + n[2] * d];
 
 function Glyph({ c, p, n, s, L }: { c: ClassifiedBc; p: [number, number, number]; n: [number, number, number]; s: number; L: number }) {

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import type { Tessellation, Pick } from '../rpc/types';
-import { useStore, selectFace, addFeature, measurePick, requestPreview, rpc, toast } from '../state/store';
+import { useStore, selectFace, addFeature, measurePick, requestPreview, rpc, toast, toggleFace } from '../state/store';
 import { partGeometry, edgeGeometry, faceTriangles, geometryFromTriangles, centroid, extrudePreview } from './meshes';
 import { palette } from '../theme';
 import { useClipPlanes, useCutPlane, isClipped } from './clip';
@@ -87,6 +87,7 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
   const hoverEdgeHere = useStore((s) => s.hoverEdge?.part === part);
   const partMode = useStore((s) => s.pickCycle === 2 && (s.hover?.part === part || s.edgeCandidate?.part === part));
   const selFace = selection?.part === part ? selection.face_index : null;
+  const multi = useStore((s) => (s.faceMulti?.part === part ? s.faceMulti.faces : null));
 
   if (look === 'hidden') return null;
   return (
@@ -125,6 +126,7 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
           e.stopPropagation();
           const hook = useStore.getState().facePickHook;
           if (hook) { void rpc<Pick>('geometry.pick', { part, face_index: f }).then(hook).catch((err) => toast(String(err.message ?? err), 'error')); return; }
+          if (e.shiftKey || e.ctrlKey || e.metaKey) { void toggleFace(part, f); return; } // multi-select (design note 2)
           useStore.setState({ edgeSel: null });
           void selectFace({ part, face_index: f });
         }}
@@ -146,6 +148,7 @@ export function PartView({ tess, ghost: ghostProp }: Props) {
       {partMode && <FaceOverlay tess={tess} faces={[...new Set(tess.face_ids)]} color={palette.hover} opacity={0.22} />}
       {!partMode && hoverFace !== null && hoverFace !== selFace && !hoverEdgeHere && <FaceOverlay tess={tess} faces={[hoverFace]} color={palette.hover} opacity={0.35} />}
       {selFace !== null && <FaceOverlay tess={tess} faces={[selFace]} color={palette.accent} opacity={0.55} />}
+      {multi && multi.length > 0 && <FaceOverlay tess={tess} faces={multi.map((f) => f.face_index)} color={palette.accent} opacity={0.55} />}
       {highlights.map((h, i) => {
         const faces = h.faces.filter((f) => f.part === part).map((f) => f.face_index);
         return faces.length ? <FaceOverlay key={i} tess={tess} faces={faces} color={h.color} opacity={0.6} label={h.label} /> : null;
