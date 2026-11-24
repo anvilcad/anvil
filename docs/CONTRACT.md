@@ -2333,6 +2333,46 @@ The bar is 100 ms.
 - ESP32 interactive runs: no lockstep.
 - Force feedback to a gamepad.
 
+## 56. Engine sweeps: study.sweep (CR-33, r76)
+
+The engine runs a sweep as one request. The agent plans the points and writes the summary.
+
+- **`study.sweep {id, points: [{overrides}], outputs?: [names], parallel?: int | "auto"}`** -> `{sweep_id}`.
+  - Overrides may name project parameters AND the study's own parameters and constants, so no scratch
+    study copies are needed.
+  - Progress streams as `study.sweep_progress {sweep_id, done, total, running, point?: {index, overrides}}`.
+  - The end is `study.sweep_done {sweep_id, status: ok | partial | cancelled, points: [...]}`.
+  - Each point is `{index, overrides, status: ok | error, error?, checks, requirements,
+    convergence: checked | inherited | unverified, inherits_from?: [indices], outputs}`.
+  - A scalar output is `{value, unit}`. A series output is
+    `{unit, initial, final, max, min, t_max, t_min}`.
+  - A point that errors (budget, solver) does not stop the sweep: overall status `partial`.
+  - A sweep never replaces the study's own result (as what-ifs).
+- **`study.sweep_cancel {sweep_id}`** kills the point children; `sweep_done` arrives with `cancelled` and
+  the finished points.
+- **`study.sweep_check {sweep_id, points: [indices]}`** re-runs those points with every requested check.
+  A sweep's points stay available until the next project edit or 30 minutes, whichever comes first.
+  A check on an expired sweep is a `validation` error ("sweep expired; re-run it").
+- **Convergence rule** (the same as section 54's motion sweeps):
+  1. Checked: the baseline (no overrides), the two extremes of each swept parameter, the point nearest
+     each requirement's limit (both points of a pair where a requirement flips), and any point named in
+     `sweep_check`.
+  2. Every other point skips mesh_convergence and time_convergence and is `inherited`, naming the checked
+     points in `inherits_from`.
+  3. If a checked point's convergence fails, its neighbours on each swept axis are re-run with the check.
+     If that cannot run (budget), they are `unverified`, never silently inherited.
+  4. Requirements, units and the energy balance run at every point.
+  5. **The agent must not quote an `inherited` point as its answer without a `study.sweep_check` on it.**
+     If the check cannot run, the answer says "not convergence-checked".
+- **Parallelism `"auto"`.** Workers = min(points, floor(min(budget, available memory - headroom) /
+  per-point peak), CPU cores / threads per solve), read at the start, never hard-coded.
+  - The per-point peak is the baseline point's measured process peak with its checks.
+  - Lighter-flange (archserver, 2026-11-24): 0.73 GiB base, 0.78 GiB with mesh_convergence.
+  - The 1.6^3 = 4.1 factor of the cost estimate counts elements; it does not apply to memory, because the
+    process baseline dominates small cases. A second case gets measured at implementation.
+- **Measured basis (lighter-flange, quiet archserver, 2026-11-24):** a point is 18.1-18.3 s with
+  mesh_convergence; the refined re-solve is about 50 % of it.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -2418,3 +2458,4 @@ The bar is 100 ms.
 - v0 r73 (2026-11-24): preamble, CR-ba-8: the agents' copy of the contract leaves out the change log and sections marked `<!-- audience: not-agent -->` (default include; listed by heading); sections 47 and 52 marked (11 and 20 stay in: the guard test found they name methods the agents call, e.g. the study_patch apply steps in 11).
 - v0 r74 (2026-11-24): section 55, live control during Play (CR-motion-3): study controls and board inputs (batched, serial), run.step, firmware outputs, line trace and watched globals, input timelines replayed by simulated time, the slow live mode.
 - v0 r75 (2026-11-24): section 52, anvil-lang steps 2a (system) and 2b (symbols for values) done; pin 1d8fd1f.
+- v0 r76 (2026-11-24): section 56, study.sweep / sweep_cancel / sweep_check with the shared convergence rule, the quoting rule for inherited points, and memory-based parallelism (CR-33).
