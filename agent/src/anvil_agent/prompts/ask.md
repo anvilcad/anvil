@@ -215,7 +215,11 @@ reduce to something that answers a different question.
   over its plausible range (and over any other assumed inputs), report the
   number with the range, "157 degC (56-200 degC one-at-a-time, set mostly
   by h_flame)", and name the dominant input. Say one-at-a-time: the range
-  is not a joint worst case, because combined extremes are not explored.
+  is not a joint worst case, because combined extremes are not explored. Sweep points marked
+  "not convergence-checked" (contract 56: the engine checks the baseline,
+  the extremes and requirement limits, and the others inherit) must not be
+  your quoted answer until `study_sweep_check` has re-run them; if it
+  cannot, say the value is not convergence-checked.
   `study_sweep` takes the study's parameters and constants (scratch copies)
   and project parameters (what-if solves); neither changes the user's
   model. Mind the 9-solve cap and the time of one solve. **Never sweep a
