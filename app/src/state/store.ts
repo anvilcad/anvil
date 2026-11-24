@@ -30,7 +30,7 @@ export interface VectorView { arrows: boolean; deform: boolean; scale: number; /
 export interface SweepRun { study: string; params: string[]; total: number; points: import('../ask/transport').SweepPoint[]; final?: import('../ask/transport').SweepFinal; state: 'running' | 'done' | 'error' | 'unavailable'; error?: string; cancel?: () => void; stale?: boolean }
 export interface Toast { id: number; text: string; tone: 'info' | 'error' }
 export interface ProposalCard { p: import('../ask/transport').Proposal; state: 'open' | 'applying' | 'applied' | 'dismissed' | 'failed'; message?: string }
-export interface AskEntry { id: number; kind: 'ask' | 'research'; runId?: string; question: string; text: string; steps: string[]; final?: string; proposals: ProposalCard[]; state: 'running' | 'done' | 'unavailable' | 'error'; cancel?: () => void; snapshot?: string; marks?: { n: number; notes: string[] } }
+export interface AskEntry { id: number; kind: 'ask' | 'research' | 'advise'; gaps?: import('../lib/workshop').Gap[]; advice?: import('../lib/workshop').Advice; runId?: string; question: string; text: string; steps: string[]; final?: string; proposals: ProposalCard[]; state: 'running' | 'done' | 'unavailable' | 'error'; cancel?: () => void; snapshot?: string; marks?: { n: number; notes: string[] } }
 
 // Named planes, build123d conventions (contract section 9). Metres.
 export const NAMED_PLANES: Record<string, Frame> = {
@@ -509,7 +509,7 @@ async function revalidateAll(): Promise<string> {
   if (!studies.length) return 'No studies to re-validate.';
   return bad.length ? `Applied, but ${bad.length} of ${studies.length} ${studies.length === 1 ? 'study does' : 'studies do'} not validate: ${bad.join(' | ')}` : `Applied. ${studies.length === 1 ? 'The study still validates' : `All ${studies.length} studies still validate`}.`;
 }
-export async function applyProposal(entryId: number, pid: string, startResearch: (q: string) => void) {
+export async function applyProposal(entryId: number, pid: string, startRun: (kind: 'research' | 'advise', q: string) => void) {
   const entry = get().ask.find((a) => a.id === entryId);
   const card = entry?.proposals.find((c) => c.p.id === pid);
   if (!entry || !card || card.state === 'applying') return;
@@ -532,8 +532,11 @@ export async function applyProposal(entryId: number, pid: string, startResearch:
       if (v.valid === false) setCard(entryId, pid, { state: 'failed', message: `Patched, but ${p.study} does not validate: ${(v.errors ?? []).map((e: any) => `${e.where ? `${e.where}: ` : ''}${e.message}`).join('; ')}` });
       else setCard(entryId, pid, { state: 'applied', message: `Applied to ${p.study}; it validates${(v.warnings ?? []).length ? ` with ${v.warnings.length} warning(s)` : ''}. Solve it again to see the effect.` });
       await refreshStudies();
+    } else if (p.kind === 'advise') {
+      startRun('advise', p.need);
+      setCard(entryId, pid, { state: 'applied' });
     } else if (p.kind === 'research') {
-      startResearch(p.question);
+      startRun('research', p.question);
       setCard(entryId, pid, { state: 'applied', message: 'Research started below.' });
     }
   } catch (e) {

@@ -17,12 +17,15 @@ import { ACTIONS, actionFor, comboOf, keyHint } from './lib/keymap';
 import { toggleKeySheet, keySheetCapturing, useSheet } from './panels/keySheetState';
 // loaded on first use: none of these is needed for the first frame
 const KeySheet = lazy(() => import('./panels/KeySheet').then((m) => ({ default: m.KeySheet })));
+const WorkshopSheet = lazy(() => import('./panels/WorkshopSheet').then((m) => ({ default: m.WorkshopSheet })));
+import { useWorkshop, toggleWorkshop } from './state/workshop';
 import { viewFrom, cyclePick, fmtMeasureQty, newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
 
 export function App() {
   useKeys();
   useEffect(() => mark('react-mounted'), []);
   const sheetOpen = useSheet((s) => s.open);
+  const workshopOpen = useWorkshop((s) => s.open);
   const status = useStore((s) => s.status);
   const client = useStore((s) => s.client);
   const sketch = useStore((s) => s.sketch);
@@ -39,6 +42,7 @@ export function App() {
       <CutBar />
       <EmptyStart />
       {sheetOpen && <Suspense fallback={null}><KeySheet /></Suspense>}
+      {workshopOpen && <Suspense fallback={null}><WorkshopSheet /></Suspense>}
       <MarkupBar />
       <Boundary name={askDrawer ? 'answer' : drawer ? 'result details' : 'model panel'}>{askDrawer ? <AskDrawer /> : drawer ? <ResultsDrawer /> : <ModelPanel />}</Boundary>
       <Boundary name="results bar"><ResultsPanel /></Boundary>
@@ -146,6 +150,7 @@ function useKeys() {
       'file.save': () => void saveProject(false),
       'file.saveAs': () => void saveProject(true),
       'help.keys': () => toggleKeySheet(),
+      'workshop.open': () => toggleWorkshop(),
     };
     const h = (e: KeyboardEvent) => {
       if (e.defaultPrevented || keySheetCapturing()) return;

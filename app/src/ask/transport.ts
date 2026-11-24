@@ -3,11 +3,14 @@
 // socket is opened on first use and reused; if the service is not running the
 // box says so instead of pretending.
 import { EngineClient } from '../rpc/client';
+import type { Gap, Advice } from '../lib/workshop';
 
 export type Proposal =
   | { id: string; title: string; why?: string; kind: 'calls'; calls: { method: string; params: unknown }[]; sources?: string[] }
   | { id: string; title: string; why?: string; kind: 'study_patch'; study: string; patch: import('../lib/jsonpatch').PatchOp[]; sources?: string[] }
-  | { id: string; title: string; why?: string; kind: 'research'; question: string };
+  | { id: string; title: string; why?: string; kind: 'research'; question: string }
+  /** r50: hand a workshop gap to the tool-gap advisor (agent.advise) */
+  | { id: string; title: string; why?: string; kind: 'advise'; need: string };
 
 /** agent.sweep final (contract section 11, r22). */
 export interface SweepSummary { output: string; unit: string; baseline: number; min: number; max: number; swing_by_param: Record<string, number>; dominant?: string; text: string }
@@ -20,7 +23,7 @@ export type AskEvent =
   | { kind: 'text'; text: string }
   | { kind: 'step'; text: string }      // tool calls and results, one line each
   | { kind: 'error'; text: string }
-  | { kind: 'done'; text: string; ok: boolean; proposals?: Proposal[]; research?: { rows?: unknown[]; not_found?: unknown[] }; sweep?: SweepFinal }
+  | { kind: 'done'; text: string; ok: boolean; proposals?: Proposal[]; research?: { rows?: unknown[]; not_found?: unknown[] }; sweep?: SweepFinal; gaps?: Gap[]; advice?: Advice }
   | { kind: 'unavailable'; text: string };
 
 let client: EngineClient | null = null;
@@ -46,9 +49,11 @@ export async function agentCall<T = any>(method: string, params: unknown): Promi
 /** `snapshot: true` asks the agent to look at the marked-up viewport the UI just stored with annotations.set (contract 23.3). */
 export function ask(question: string, onEvent: (e: AskEvent) => void, opts: { snapshot?: boolean } = {}) { return run('agent.ask', question, onEvent, opts.snapshot ? { question, snapshot: true } : undefined); }
 export function research(question: string, onEvent: (e: AskEvent) => void) { return run('agent.research', question, onEvent); }
+/** Tool-gap advisor (section 37): options to buy, borrow or build what the workshop lacks. */
+export function advise(need: string, onEvent: (e: AskEvent) => void, context?: string) { return run('agent.advise', need, onEvent, { need, ...(context ? { context } : {}) }); }
 export function sweep(study: string, params: string[], onEvent: (e: AskEvent) => void, outputs?: string[]) { return run('agent.sweep', study, onEvent, { study, params, ...(outputs ? { outputs } : {}) }); }
 
-async function run(method: 'agent.ask' | 'agent.research' | 'agent.sweep', question: string, onEvent: (e: AskEvent) => void, body?: Record<string, unknown>): Promise<{ cancel: () => void }> {
+async function run(method: 'agent.ask' | 'agent.research' | 'agent.sweep' | 'agent.advise', question: string, onEvent: (e: AskEvent) => void, body?: Record<string, unknown>): Promise<{ cancel: () => void }> {
   const c = await open();
   if (!c) { onEvent({ kind: 'unavailable', text: `The agent service is not running (${agentUrl}). Start it with: anvil serve` }); return { cancel: () => {} }; }
   let runId: string | null = null;
@@ -65,7 +70,9 @@ async function run(method: 'agent.ask' | 'agent.research' | 'agent.sweep', quest
     } else if (method === 'agent.done') {
       const f = p.final ?? {};
       onEvent(f.type === 'final'
-        ? { kind: 'done', text: f.text ?? '', ok: !f.is_error, proposals: Array.isArray(f.proposals) ? f.proposals : [], research: f.research }
+        ? { kind: 'done', text: f.text ?? '', ok: !f.is_error, proposals: Array.isArray(f.proposals) ? f.proposals : [], research: f.research,
+            gaps: Array.isArray(f.gaps) ? f.gaps : undefined,
+            advice: Array.isArray(f.options) ? { options: f.options, recommendation: f.recommendation, why: f.why, safety: Array.isArray(f.safety) ? f.safety : [] } : undefined }
         : f.type === 'sweep'
           ? { kind: 'done', text: '', ok: true, sweep: f as SweepFinal }
           : { kind: 'done', text: f.message ?? 'agent run failed', ok: false });

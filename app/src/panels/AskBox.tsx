@@ -4,7 +4,8 @@ import { useMarkup, syncMarks, setMarkTool, toggleMarkup } from '../state/markup
 import { keyHint } from '../lib/keymap';
 import { useEffect, useState, lazy, Suspense } from 'react';
 import { rpc, useStore, toast, askStart, askAppend, askStep, applyProposal, dismissProposal, type AskEntry, type ProposalCard } from '../state/store';
-import { ask, research, agentCall, type AskEvent } from '../ask/transport';
+import { ask, research, advise, agentCall, type AskEvent } from '../ask/transport';
+import { GapsList, AdviceView } from './Advice';
 import { Icon } from './Icon';
 import { describeStudyOp, describeCall } from '../lib/describe';
 const Markdown = lazy(() => import('../lib/markdown').then((m) => ({ default: m.Markdown })));
@@ -31,7 +32,7 @@ function handler(id: number) {
   return (ev: AskEvent) => {
     if (ev.kind === 'started') askAppend(id, { runId: ev.runId });
     else if (ev.kind === 'unavailable') askAppend(id, { state: 'unavailable', text: ev.text });
-    else if (ev.kind === 'done') { askAppend(id, { state: ev.ok ? 'done' : 'error', final: ev.text, proposals: (ev.proposals ?? []).map((p) => ({ p, state: 'open' as const })) }); useStore.setState({ askDrawer: true, resultsDrawer: false }); }
+    else if (ev.kind === 'done') { askAppend(id, { state: ev.ok ? 'done' : 'error', final: ev.text, proposals: (ev.proposals ?? []).map((p) => ({ p, state: 'open' as const })), gaps: ev.gaps, advice: ev.advice }); useStore.setState({ askDrawer: true, resultsDrawer: false }); }
     else if (ev.kind === 'step') {
       askStep(id, ev.text);
       // contract 23.2: the engine refuses agent edits to locked items; say so where the user looks
@@ -57,7 +58,7 @@ export function startRun(kind: AskEntry['kind'], question: string) {
     })();
     return;
   }
-  void (kind === 'ask' ? ask : research)(question, handler(id)).then((h) => askAppend(id, { cancel: h.cancel }));
+  void (kind === 'ask' ? ask : kind === 'advise' ? advise : research)(question, handler(id)).then((h) => askAppend(id, { cancel: h.cancel }));
 }
 const reject = (runId: string, pid: string) => { void agentCall('agent.reject', { run_id: runId, id: pid }).catch(() => {}); };
 
@@ -85,7 +86,7 @@ export function AskBox() {
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about this model, e.g. how hot does the nozzle tip get after a minute?" aria-label="Ask the agent" />
         {last && !drawerOpen && (
         <div className="ask-line" role="status">
-          {last.state === 'running' && <><span className="ask-spin" aria-hidden /><span>{last.kind === 'research' ? 'Researching' : 'Working'}{last.steps.length ? `, ${last.steps.length} ${last.steps.length === 1 ? 'step' : 'steps'}` : ''}</span>{lastNote && <span className="ask-note">{lastNote.slice(0, 120)}</span>}</>}
+          {last.state === 'running' && <><span className="ask-spin" aria-hidden /><span>{last.kind === 'research' ? 'Researching' : last.kind === 'advise' ? 'Looking for ways to get it' : 'Working'}{last.steps.length ? `, ${last.steps.length} ${last.steps.length === 1 ? 'step' : 'steps'}` : ''}</span>{lastNote && <span className="ask-note">{lastNote.slice(0, 120)}</span>}</>}
           {last.state === 'done' && <span>Answer ready{last.proposals.some((c) => c.state === 'open') ? `, ${last.proposals.filter((c) => c.state === 'open').length} proposed ${last.proposals.filter((c) => c.state === 'open').length === 1 ? 'change' : 'changes'}` : ''}</span>}
           {last.state === 'error' && <span className="is-error">The agent run failed</span>}
           {last.state === 'unavailable' && <span className="is-unavailable">{last.text}</span>}
@@ -111,7 +112,7 @@ export function AskDrawer() {
   return (
     <aside className="sheet drawer" aria-label="Answer">
       <header className="sheet-head drawer-head">
-        <h1>{last.kind === 'research' ? 'Research' : 'Answer'}</h1>
+        <h1>{last.kind === 'research' ? 'Research' : last.kind === 'advise' ? 'Tool advice' : 'Answer'}</h1>
         <button className="icon-btn" aria-label="Close" title="Back to the model" onClick={() => useStore.setState({ askDrawer: false })}><Icon name="close" size={16} /></button>
       </header>
       <div className="drawer-body ask-body" role="log">
@@ -138,6 +139,8 @@ export function AskDrawer() {
             ))}
           </div>
         )}
+        {last.state === 'done' && last.advice && <AdviceView a={last.advice} />}
+        {last.state === 'done' && last.gaps && <GapsList gaps={last.gaps} onAdvise={(need) => startRun('advise', need)} />}
         {last.state === 'done' && last.proposals.length > 0 && (
           <div className="proposals">
             {last.proposals.map((c) => <ProposalCardView key={c.p.id} entry={last} card={c} />)}
@@ -145,7 +148,7 @@ export function AskDrawer() {
         )}
         {last.steps.length > 0 && (
           <>
-            <button className="link ask-steps-toggle" onClick={() => setShowSteps(!showSteps)}>{showSteps ? 'Hide steps' : `Show ${last.steps.length} steps`}</button>
+            <button className="link ask-steps-toggle" onClick={() => setShowSteps(!showSteps)}>{showSteps ? 'Hide steps' : `Show ${last.steps.length} ${last.steps.length === 1 ? 'step' : 'steps'}`}</button>
             {showSteps && <ol className="ask-steps">{last.steps.map((st, i) => <li key={i}>{st}</li>)}</ol>}
           </>
         )}
@@ -157,7 +160,7 @@ export function AskDrawer() {
 function ProposalCardView({ entry, card }: { entry: AskEntry; card: ProposalCard }) {
   const p = card.p;
   const done = card.state === 'applied' || card.state === 'dismissed';
-  const verb = p.kind === 'research' ? 'Research it' : 'Apply';
+  const verb = p.kind === 'research' ? 'Research it' : p.kind === 'advise' ? 'Ask the advisor' : 'Apply';
   const [raw, setRaw] = useState(false);
   // contract 23.2: say before Apply that this would change something the user locked
   const locks = useLocks();
@@ -179,8 +182,9 @@ function ProposalCardView({ entry, card }: { entry: AskEntry; card: ProposalCard
         {p.kind === 'calls' && p.calls.map((c, i) => <li key={i}>{describeCall(c as any)}</li>)}
         {p.kind === 'study_patch' && (before === undefined ? <li className="muted">Reading {p.study}…</li> : p.patch.map((o, i) => { const t = describeStudyOp(o, before); return t ? <li key={i}>{t}</li> : null; }))}
         {p.kind === 'research' && <li>Research: {p.question}</li>}
+        {p.kind === 'advise' && <li>Ask the tool-gap advisor how to get: {p.need}</li>}
       </ul>
-      {p.kind !== 'research' && (
+      {(p.kind === 'calls' || p.kind === 'study_patch') && (
         <>
           <button className="link proposal-details-toggle" onClick={() => setRaw(!raw)}>{raw ? 'Hide details' : 'Details'}</button>
           {raw && <pre className="proposal-raw">{p.kind === 'calls' ? p.calls.map((c) => `${c.method} ${JSON.stringify(c.params)}`).join('\n') : p.patch.map((o) => JSON.stringify(o)).join('\n')}</pre>}
@@ -193,13 +197,13 @@ function ProposalCardView({ entry, card }: { entry: AskEntry; card: ProposalCard
       {card.message && <p className={`proposal-msg is-${card.state}`}>{card.message}</p>}
       {!done && (
         <div className="proposal-actions">
-          <button className="solid-btn" disabled={card.state === 'applying'} onClick={() => void applyProposal(entry.id, p.id, (q) => startRun('research', q))}>
+          <button className="solid-btn" disabled={card.state === 'applying'} onClick={() => void applyProposal(entry.id, p.id, (k, q) => startRun(k, q))}>
             {card.state === 'applying' ? 'Applying…' : card.state === 'failed' ? `${verb} again` : verb}
           </button>
           <button className="ghost-btn" disabled={card.state === 'applying'} onClick={() => dismissProposal(entry.id, p.id, reject)}>Dismiss</button>
         </div>
       )}
-      {card.state === 'applied' && <p className="proposal-done">{p.kind === 'research' ? 'Research started' : 'Applied'}</p>}
+      {card.state === 'applied' && <p className="proposal-done">{p.kind === 'research' ? 'Research started' : p.kind === 'advise' ? 'Advisor started' : 'Applied'}</p>}
       {card.state === 'dismissed' && <p className="proposal-done">Dismissed</p>}
     </article>
   );

@@ -38,6 +38,7 @@ export const ACTIONS: KeyAction[] = [
   { id: 'file.open', label: 'Open project', group: 'Project', keys: ['Ctrl+O'], when: 'any' },
   { id: 'file.save', label: 'Save', group: 'Project', keys: ['Ctrl+S'], when: 'any' },
   { id: 'file.saveAs', label: 'Save as', group: 'Project', keys: ['Ctrl+Shift+S'], when: 'any' },
+  { id: 'workshop.open', label: 'Workshop: your machines, stock, skills and safety rules', group: 'Project', keys: ['W'], when: 'model' },
   { id: 'help.keys', label: 'Show these shortcuts', group: 'Project', keys: ['?'], when: 'any' },
 ];
 

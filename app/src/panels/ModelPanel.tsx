@@ -7,6 +7,8 @@ const MaterialPicker = lazy(() => import('./MaterialPicker').then((m) => ({ defa
 import { RequirementsSection, LockToggle } from './Requirements';
 import { useView, cyclePartMode, usePartColor, setPartColor, setColorMode } from '../state/view';
 import { materialLook, SWATCHES } from '../lib/colors';
+import { useWorkshop, toggleWorkshop, loadWorkshop } from '../state/workshop';
+import { workshopSummary } from '../lib/workshop';
 
 const NO_ERRORS = {} as Record<string, { kind: string; message: string }>;
 const valueText = (v: Value) => (typeof v === 'string' ? v : `${v.value} ${v.unit === '1' ? '' : v.unit}`.trim());
@@ -28,6 +30,7 @@ export function ModelPanel() {
           <button className="proj-name" onClick={() => setMenu(!menu)} aria-haspopup="menu" aria-expanded={menu} title={path ?? 'Not saved yet'}>
             <h1>{project.name}{dirty && <span className="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes" />}</h1>
           </button>
+          <WorkshopButton />
           {menu && (
             <div className="popover proj-menu" role="menu" onMouseLeave={() => setMenu(false)}>
               <button role="menuitem" onClick={() => { setMenu(false); void newProject(); }}>New<kbd>Ctrl+N</kbd></button>
@@ -337,5 +340,19 @@ export function InlineEdit({ value, onCommit, ariaLabel }: { value: string; onCo
       onChange={(e) => { setV(e.target.value); setBad(false); }}
       onBlur={() => void commit()}
       onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setV(value); (e.target as HTMLInputElement).blur(); } }} />
+  );
+}
+
+/** The workshop is user-level, not part of the project: a button beside the project name, its summary as the tooltip. */
+function WorkshopButton() {
+  const profile = useWorkshop((s) => s.profile);
+  const unsupported = useWorkshop((s) => s.unsupported);
+  const status = useStore((s) => s.status);
+  useEffect(() => { if (status === 'open') void loadWorkshop(); }, [status]);
+  if (unsupported) return null;
+  return (
+    <button className="ghost-btn ws-open" onClick={() => toggleWorkshop()} title={`Workshop (W): ${workshopSummary(profile)}`}>
+      <Icon name="wrench" size={14} />Workshop{profile && profile.machines.length > 0 && <span className="ws-count">{profile.machines.length}</span>}
+    </button>
   );
 }

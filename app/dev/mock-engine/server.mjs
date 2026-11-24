@@ -10,6 +10,31 @@ import { rebuild, tessellate, volume, selectorMatches, GeomError } from './geome
 import { ExprError, evaluate } from './units.mjs';
 import { encodeFieldBlob, fakeField, fakeSection } from './fakefield.mjs';
 
+let workshop = { currency: 'EUR', budget: '300 EUR',
+  machines: [{ id: 'mk4', kind: 'printer_fdm', name: 'Prusa MK4', envelope: ['250 mm', '210 mm', '220 mm'], materials: ['PLA', 'PETG'], params: { nozzle_d: '0.4 mm', min_wall: '0.8 mm', max_overhang_deg: 45 } }],
+  stock: [{ material_id: 'al-6061-t6', form: 'bar', size: '20 mm x 20 mm x 1 m', qty: 2, unit: 'pcs' }],
+  parts: [{ name: '608 bearing', spec: '8x22x7 mm', qty: 4 }],
+  skills: [{ skill: 'soldering', level: 'competent' }, { skill: 'welding_mig', level: 'none' }],
+  safety: [{ rule: 'no_mains_hv', text: 'no work on mains or high voltage' }] };
+let workshopRev = 1;
+const LENGTH = /^\s*-?\d+(\.\d+)?\s*(mm|cm|m|in)\s*$/;
+function checkWorkshop(w) {
+  if (!w || typeof w !== 'object') throw new RpcError('profile must be an object', 'invalid');
+  const ids = new Set();
+  for (const [i, m] of (w.machines ?? []).entries()) {
+    if (!m.id) throw new RpcError(`machines[${i}]: id is required`, 'invalid');
+    if (ids.has(m.id)) throw new RpcError(`machines[${i}]: id "${m.id}" is used twice`, 'invalid');
+    ids.add(m.id);
+    if (!['printer_fdm', 'printer_resin', 'cnc_mill', 'lathe', 'laser', 'welder', 'soldering', 'furnace', 'hand'].includes(m.kind)) throw new RpcError(`machines[${i}]: unknown kind ${m.kind}`, 'invalid');
+    for (const [k, e] of (m.envelope ?? []).entries()) {
+      if (!LENGTH.test(String(e))) throw new RpcError(`machines[${i}].envelope[${k}]: "${e}" is not a length (e.g. 200 mm)`, 'invalid');
+      if (parseFloat(e) <= 0) throw new RpcError(`machines[${i}].envelope[${k}]: must be positive`, 'invalid');
+    }
+    for (const [k, v] of Object.entries(m.params ?? {})) if (typeof v === 'string' && /mm|m$/.test(v) && !LENGTH.test(v)) throw new RpcError(`machines[${i}].params.${k}: "${v}" does not parse`, 'invalid');
+  }
+  for (const [i, s] of (w.skills ?? []).entries()) if (!['none', 'basic', 'competent', 'expert'].includes(s.level)) throw new RpcError(`skills[${i}]: level must be none, basic, competent or expert`, 'invalid');
+  for (const [i, s] of (w.stock ?? []).entries()) if (!(Number(s.qty) >= 0)) throw new RpcError(`stock[${i}]: qty must be a number`, 'invalid');
+}
 class RpcError extends Error { constructor(msg, kind = 'validation', code = -32000) { super(msg); this.kind = kind; this.code = code; } }
 
 export function seedProject() {
@@ -346,6 +371,29 @@ export function createEngine({ log = () => {} } = {}) {
     'materials.put': () => { throw new RpcError('mock: materials DB not implemented', 'not_supported'); },
     'ui.report': (p) => { uiState = p; return { ok: true }; },
     'ui.state': () => uiState,
+  };
+  // contract r50 section 37: the user-level workshop profile. The mock validates what the engine says it
+  // validates (units parse, envelopes positive, ids unique) and applies one RFC 6902 op per patch.
+  methods['workshop.get'] = () => ({ profile: structuredClone(workshop), revision: workshopRev });
+  methods['workshop.put'] = ({ profile }) => { checkWorkshop(profile); workshop = structuredClone(profile); return { revision: ++workshopRev }; };
+  methods['workshop.patch'] = ({ op, path, value }) => {
+    const next = structuredClone(workshop);
+    const keys = String(path).split('/').slice(1).map((k) => k.replace(/~1/g, '/').replace(/~0/g, '~'));
+    if (!keys.length) throw new RpcError('path must not be the whole profile; use workshop.put', 'invalid');
+    const last = keys.pop();
+    let parent = next;
+    for (const k of keys) { parent = parent?.[Array.isArray(parent) ? Number(k) : k]; if (parent === undefined) throw new RpcError(`no such path: ${path}`, 'invalid'); }
+    if (Array.isArray(parent)) {
+      const i = last === '-' ? parent.length : Number(last);
+      if (!(i >= 0 && i <= parent.length) || (op !== 'add' && i >= parent.length)) throw new RpcError(`index out of range: ${path}`, 'invalid');
+      if (op === 'add') parent.splice(i, 0, value); else if (op === 'remove') parent.splice(i, 1); else if (op === 'replace') parent[i] = value; else throw new RpcError(`unsupported op ${op}`, 'invalid');
+    } else {
+      if (op !== 'add' && !(last in parent)) throw new RpcError(`no such path: ${path}`, 'invalid');
+      if (op === 'remove') delete parent[last]; else if (op === 'add' || op === 'replace') parent[last] = value; else throw new RpcError(`unsupported op ${op}`, 'invalid');
+    }
+    checkWorkshop(next);
+    workshop = next;
+    return { revision: ++workshopRev };
   };
   for (const c of ['camera', 'highlight', 'select', 'show_result']) methods[`ui.${c}`] = (args = {}) => { notify('ui.command', { command: c, args }); return { ok: true }; };
 

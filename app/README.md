@@ -179,6 +179,7 @@ them in the `?` sheet; remaps are stored on that computer only.
 | Project | Open project | `Ctrl+O` | always |
 | Project | Save | `Ctrl+S` | always |
 | Project | Save as | `Ctrl+Shift+S` | always |
+| Project | Workshop: your machines, stock, skills and safety rules | `W` | modelling |
 | Project | Show these shortcuts | `?` | always |
 <!-- keys:end -->
 

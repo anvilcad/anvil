@@ -29,6 +29,28 @@ wss.on('connection', (ws) => {
     const req = JSON.parse(String(raw));
     const reply = (result) => ws.send(JSON.stringify({ jsonrpc: '2.0', id: req.id, result }));
     if (req.method === 'agent.reject') return reply({ ok: true });
+    if (req.method === 'agent.advise') {
+      // contract r50 section 37: a labelled fixture, not advice. Prices point at example.com on purpose.
+      const run_id = `mock-${++runs}`;
+      reply({ run_id });
+      const need = req.params?.need ?? '?';
+      note('agent.progress', { run_id, event: { type: 'tool_call', tool: 'workshop_get', input: {} } });
+      await new Promise((r) => setTimeout(r, 500));
+      note('agent.done', { run_id, final: { type: 'final', is_error: false,
+        text: `**Mock advisor** (app/dev/mock-agent): no model and no web search ran. These options for "${need}" are a fixture that exercises the layout; the prices and links are not real.`,
+        options: [
+          { route: 'borrow_or_service', what: `Have a local makerspace or an online service do it (${need})`, cost: { low: 25, high: 60, currency: 'EUR', as_of: '2026-11-24', note: 'prices change', sources: ['https://example.com/service-a', 'https://example.com/service-b'] }, lead_time: '3-7 days', skills_needed: [], safety_level: 'low' },
+          { route: 'buy', what: `Buy an entry-level tool for it`, cost: { low: 180, high: 320, currency: 'EUR', as_of: '2026-11-24', note: 'prices change', sources: ['https://example.com/shop'] }, lead_time: '2-5 days', skills_needed: ['basic setup'], safety_level: 'medium' },
+          { route: 'build', what: `Build a small one from parts`, cost: { low: 60, high: 120, currency: 'EUR', as_of: '2026-11-24', note: 'prices change', estimate: true }, lead_time: '2 weekends', skills_needed: ['welding_mig', 'wiring'], safety_level: 'high' },
+        ],
+        recommendation: 'Use a service for the first part, and decide on buying once you know you will make more.',
+        why: 'Fixture text: cheapest first try, no new skills, lowest risk.',
+        safety: [
+          { hazard: 'Molten metal and hot surfaces', mitigation: 'Leather gloves, face shield, dry sand floor, nothing flammable within 2 m', source: 'https://example.com/foundry-safety' },
+          { hazard: 'Fumes', mitigation: 'Work outdoors or under extraction', source: 'https://example.com/fumes' },
+        ] } });
+      return;
+    }
     if (req.method !== 'agent.ask') return ws.send(JSON.stringify({ jsonrpc: '2.0', id: req.id, error: { code: -32601, message: `mock agent has no ${req.method}` } }));
     const run_id = `mock-${++runs}`;
     reply({ run_id });
@@ -56,7 +78,14 @@ wss.on('connection', (ws) => {
       ann.items.forEach((a, i) => lines.push(`  - ${i + 1}. ${a.kind}, ${a.points.length} ${a.points.length === 1 ? 'point' : 'points'}${a.faces?.length ? ` on ${a.faces.map((f) => `${f.part} ${f.ref}`).join(', ')}` : ', on no face'}${a.note ? `, note "${a.note}"` : ''}`));
       lines.push(`- snapshot requested: ${snapshot ? 'yes' : 'no'}; stored in the engine: ${ann.snapshot ? `PNG ${ann.snapshot.width}x${ann.snapshot.height}, ${Buffer.from(ann.snapshot.data_b64, 'base64').length} bytes` : 'none'}`);
     }
-    note('agent.done', { run_id, final: { type: 'final', text: lines.join('\n'), is_error: false, proposals: [] } });
+    // "build"/"make"/"cast" in the question: also return r50 gaps and an advise proposal, labelled as a fixture
+    const wantsBuild = /\b(build|make|cast|print|machine)\b/i.test(question ?? '');
+    const gaps = wantsBuild ? [
+      { need: 'aluminium casting setup (furnace, crucible, sand)', why: 'Fixture gap: the profile has no furnace, and the part is cast aluminium.', severity: 'blocker' },
+      { need: 'printer bed larger than 250 x 210 mm', why: 'Fixture gap: workshop:mk4:fits warns, the part is 280 mm long.', severity: 'medium' },
+    ] : undefined;
+    const proposals = wantsBuild ? [{ id: 'p-advise-1', kind: 'advise', title: 'Find a way to cast the bracket', why: 'Fixture proposal: hands the first gap to the tool-gap advisor.', need: 'aluminium casting setup (furnace, crucible, sand)' }] : [];
+    note('agent.done', { run_id, final: { type: 'final', text: lines.join('\n'), is_error: false, proposals, ...(gaps ? { gaps } : {}) } });
   });
 });
 console.log(`mock agent service (no model) on ws://127.0.0.1:${port}, engine ${engineUrl}`);

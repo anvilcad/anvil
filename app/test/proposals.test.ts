@@ -45,10 +45,21 @@ describe('proposals', () => {
     let asked = '';
     let rejected: string[] = [];
     askAppend(id, { state: 'done', runId: 'run-9', proposals: [{ state: 'open', p: { id: 'p4', title: 'Research h', kind: 'research', question: 'film coefficient' } }, { state: 'open', p: { id: 'p5', title: 'x', kind: 'research', question: 'y' } }] });
-    await applyProposal(id, 'p4', (q) => { asked = q; });
+    await applyProposal(id, 'p4', (_k, q) => { asked = q; });
     expect(asked).toBe('film coefficient');
     dismissProposal(id, 'p5', (run, pid) => { rejected = [run, pid]; });
     expect(card(id, 'p5').state).toBe('dismissed');
     expect(rejected).toEqual(['run-9', 'p5']);
+  });
+});
+
+describe('advise proposals (contract r50)', () => {
+  it('hand the need to the tool-gap advisor', async () => {
+    const id = askStart('make a bracket');
+    let got: [string, string] | null = null;
+    askAppend(id, { state: 'done', runId: 'run-10', proposals: [{ state: 'open', p: { id: 'a1', title: 'Find a way to cast it', kind: 'advise', need: 'casting setup' } }] });
+    await applyProposal(id, 'a1', (k, q) => { got = [k, q]; });
+    expect(got).toEqual(['advise', 'casting setup']);
+    expect(card(id, 'a1').state).toBe('applied');
   });
 });

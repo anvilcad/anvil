@@ -38,6 +38,7 @@ const paths: Record<string, string> = {
   arrow: 'M4 16L15 5M15 5H9M15 5v6',
   markup: 'M4 16l2.5-.6 8.3-8.3-1.9-1.9-8.3 8.3zM3 6c2-1.5 4-1.5 5 0',
   lock: 'M6 9V7a4 4 0 0 1 8 0v2M5 9h10v8H5z',
+  wrench: 'M12.5 3.5a3.5 3.5 0 0 0-3.3 4.7L3.5 13.9a1.4 1.4 0 0 0 2 2l5.7-5.7a3.5 3.5 0 0 0 4.7-3.3l-2.1 2.1-2-.5-.5-2z',
   unlock: 'M6 9V7a4 4 0 0 1 7.6-1.7M5 9h10v8H5z',
   rollback: 'M3 10h14M7 6l-4 4 4 4',
 };
