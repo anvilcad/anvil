@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, Suspense } from 'react';
 import { lazyPart } from '../lib/lazyPart';
-import { useStore, selectStudy, solveStudy, deleteStudy, setSection, fetchSection, clearProbes, backToModelResult, parentStudy, type SectionState } from '../state/store';
+import { useStore, selectStudy, solveStudy, cancelSolve, deleteStudy, setSection, fetchSection, clearProbes, backToModelResult, parentStudy, type SectionState } from '../state/store';
 import type { PlotSeries } from './Plot';
 import { ResourcesSection } from './Resources';
 import { FieldPicker, ModePicker, ModesSection, CouplingSection } from './ModalView';
@@ -79,6 +79,7 @@ export function ResultsPanel() {
           </button>
         )}
         {progress && <div className="progress" role="progressbar" aria-valuenow={Math.round(progress.fraction * 100)}><span style={{ width: `${progress.fraction * 100}%` }} /></div>}
+        {progress && active && <button className="ghost-btn danger solve-cancel" onClick={() => void cancelSolve(active)} title="Stop this solve; the last finished result stays">Cancel</button>}
         {!result && !progress && <span className="results-hint">Not solved yet</span>}
         {field && !progress && (
           <>

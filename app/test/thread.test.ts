@@ -1,0 +1,32 @@
+import { describe, it, expect } from 'vitest';
+import { askStart, askAppend, askStep, switchThread, useStore, ASK_LIMITS } from '../src/state/store';
+
+const proj = (name: string) => ({ contract_version: 1, name, parameters: {}, parts: [], regions: {}, studies: [] });
+
+describe('conversation (ux review)', () => {
+  it('keeps every question and caps the thread, steps and text', () => {
+    useStore.setState({ ask: [] });
+    for (let i = 0; i < ASK_LIMITS.entries + 5; i++) askStart(`q${i}`);
+    const a = useStore.getState().ask;
+    expect(a.length).toBe(ASK_LIMITS.entries);
+    expect(a[a.length - 1].question).toBe(`q${ASK_LIMITS.entries + 4}`);
+    const id = a[a.length - 1].id;
+    for (let i = 0; i < ASK_LIMITS.steps + 10; i++) askStep(id, `s${i}`);
+    askAppend(id, { state: 'done', final: 'x'.repeat(ASK_LIMITS.text + 100) });
+    const e = useStore.getState().ask.find((x) => x.id === id)!;
+    expect(e.steps.length).toBe(ASK_LIMITS.steps);
+    expect(e.final!.length).toBeLessThan(ASK_LIMITS.text + 100);
+    expect(e.final).toMatch(/answer cut at/);
+  });
+  it('keeps one thread per project', () => {
+    useStore.setState({ projectPath: '/p/a.anvil.json', project: proj('a'), ask: [] });
+    switchThread();
+    const id = askStart('about a'); askAppend(id, { state: 'done', final: 'A' });
+    useStore.setState({ projectPath: '/p/b.anvil.json', project: proj('b') });
+    switchThread();
+    expect(useStore.getState().ask).toEqual([]);
+    useStore.setState({ projectPath: '/p/a.anvil.json', project: proj('a') });
+    switchThread();
+    expect(useStore.getState().ask.map((x) => x.question)).toEqual(['about a']);
+  });
+});

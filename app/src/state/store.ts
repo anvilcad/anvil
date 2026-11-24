@@ -153,6 +153,7 @@ export async function refreshAll() {
     const project = await getProject();
     const activePart = get().activePart && project.parts.some((p) => p.id === get().activePart) ? get().activePart : project.parts[0]?.id ?? null;
     set({ project, activePart });
+    switchThread();
     await Promise.all(project.parts.map((p) => tessellatePart(p.id)));
     const gone = Object.keys(get().meshes).filter((id) => !project.parts.some((p) => p.id === id));
     if (gone.length) set((s) => { const m = { ...s.meshes }; gone.forEach((g) => delete m[g]); return { meshes: m }; });
@@ -375,6 +376,17 @@ export async function applyUiCommand(cmd: UiCommand) {
 const nearest = (arr: number[], x: number) => arr.reduce((best, v, i) => (Math.abs(v - x) < Math.abs(arr[best] - x) ? i : best), 0);
 
 // ---------- studies & results ----------
+/** Stop a running solve (study.cancel, being added by the engine builder). An engine without it says so plainly. */
+export async function cancelSolve(id: string) {
+  try {
+    await rpc('study.cancel', { id });
+    set((s) => { const pr = { ...s.progress }; delete pr[id]; return { progress: pr }; });
+    toast(`Cancelled the ${id} solve. The last finished result, if any, is unchanged.`);
+  } catch (e) {
+    const m = (e as Error).message;
+    toast(/not found|not_supported|-32601/i.test(m) ? 'This engine cannot cancel a solve yet (study.cancel is coming); it will finish on its own.' : `Could not cancel: ${m}`, 'error');
+  }
+}
 export async function refreshStudies() {
   try {
     const r = await rpc<any>('study.list');
@@ -449,11 +461,43 @@ export async function loadResult(id: string, opts: { fit?: boolean } = {}) {
 
 // ---------- ask ----------
 let askSeq = 0;
+// Bounds on the conversation, so a long session or a runaway answer cannot grow the renderer without
+// limit (ux review: the renderer hit its 4 GB heap; the cause was a Markdown loop, these are the second guard).
+export const ASK_LIMITS = { entries: 50, steps: 200, text: 200_000 };
+const clip = (t: string) => (t.length > ASK_LIMITS.text ? `${t.slice(0, ASK_LIMITS.text)}\n\n[answer cut at ${ASK_LIMITS.text.toLocaleString('en-US')} characters]` : t);
 export function askAppend(id: number, patch: Partial<AskEntry>, appendText?: string) {
-  set((s) => ({ ask: s.ask.map((a) => (a.id === id ? { ...a, ...patch, text: appendText !== undefined ? a.text + appendText : patch.text ?? a.text } : a)) }));
+  set((s) => ({ ask: s.ask.map((a) => (a.id === id ? { ...a, ...patch, ...(patch.final !== undefined ? { final: clip(patch.final) } : {}), text: clip(appendText !== undefined ? a.text + appendText : patch.text ?? a.text) } : a)) }));
+  saveThread();
 }
-export function askStart(question: string, kind: AskEntry['kind'] = 'ask') { const id = ++askSeq; set((s) => ({ ask: [...s.ask, { id, kind, question, text: '', steps: [], proposals: [], state: 'running' }] })); return id; }
-export function askStep(id: number, step: string) { set((s) => ({ ask: s.ask.map((a) => (a.id === id ? { ...a, steps: [...a.steps, step] } : a)) })); }
+export function askStart(question: string, kind: AskEntry['kind'] = 'ask') {
+  const id = ++askSeq;
+  set((s) => ({ ask: [...s.ask, { id, kind, question, text: '', steps: [], proposals: [], state: 'running' as const }].slice(-ASK_LIMITS.entries) }));
+  return id;
+}
+export function askStep(id: number, step: string) { set((s) => ({ ask: s.ask.map((a) => (a.id === id ? { ...a, steps: [...a.steps, step].slice(-ASK_LIMITS.steps) } : a)) })); }
+
+// One conversation per project, kept on this computer (text only: no pictures, no live handles).
+const THREADS = 'anvil.threads.v1';
+const threadKey = () => { const s = get(); return s.projectPath ?? (s.project ? `unsaved:${s.project.name}` : null); };
+let threadOf: string | null = null;
+const memThreads: Record<string, AskEntry[]> = {}; // this session; localStorage carries them across launches when it works
+function readThreads(): Record<string, AskEntry[]> { try { return JSON.parse(globalThis.localStorage?.getItem(THREADS) ?? '{}'); } catch { return {}; } }
+function saveThread() {
+  const k = threadOf; if (!k) return;
+  const keep = get().ask.filter((a) => a.state !== 'running').map(({ cancel: _c, snapshot: _s, ...a }) => ({ ...a, proposals: a.proposals.map((c) => ({ ...c, state: c.state === 'applying' ? 'open' as const : c.state })) }));
+  memThreads[k] = keep;
+  try { const all = readThreads(); all[k] = keep; globalThis.localStorage?.setItem(THREADS, JSON.stringify(all)); } catch { /* storage full or blocked: the thread lasts this session */ }
+}
+/** Called when the open project may have changed: park this thread, bring back that project's. */
+export function switchThread() {
+  const k = threadKey();
+  if (k === threadOf) return;
+  if (threadOf) saveThread();
+  threadOf = k;
+  const back = k ? memThreads[k] ?? readThreads()[k] ?? [] : [];
+  askSeq = Math.max(askSeq, ...back.map((a) => a.id));
+  set({ ask: back, askDrawer: false });
+}
 
 function cross(a: Vec3, b: Vec3): Vec3 { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
 

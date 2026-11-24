@@ -178,12 +178,20 @@ export function createEngine({ log = () => {} } = {}) {
         { loop: ['T', 'sigma'], transient: true, steps: per.length, iterations_per_step: per, mean_iterations: per.reduce((a, b) => a + b, 0) / per.length, max_iterations: 9, step0_iterations: 9, worst_step: 0, residuals: [1, 0.4, 0.15, 0.05, 0.018, 0.006, 0.002, 7e-4, 2.4e-4], relax: 1, tol: 1e-3 }];
     }
   }
+  const cancelled = new Set();
   async function solveInBackground(id, outId = id, overrides = null) {
     const st = studies[id];
       const steps = Math.max(1, Math.min(60, Number(st.time?.steps) || 1));
     const end = st.time?.end ? evaluate(String(st.time.end).replace(/\bs\b/, ''), {}).v : 0;
     const times = st.time ? Array.from({ length: steps + 1 }, (_, i) => (end * i) / steps) : [0];
-    for (let k = 1; k <= 5; k++) { await new Promise((r) => setTimeout(r, 120)); notify('study.progress', { id: outId, fraction: k / 5, message: `mock step ${k}/5` }); }
+    // MOCK_SOLVE_MS slows the fake solve so Cancel can be exercised; study.cancel stops it (shape guessed: {id})
+    const stepMs = Number(process.env.MOCK_SOLVE_MS || 600) / 5;
+    cancelled.delete(outId);
+    for (let k = 1; k <= 5; k++) {
+      await new Promise((r) => setTimeout(r, stepMs));
+      if (cancelled.has(outId)) { cancelled.delete(outId); notify('study.done', { id: outId, status: 'cancelled' }); return; }
+      notify('study.progress', { id: outId, fraction: k / 5, message: `mock step ${k}/5` });
+    }
     const res = { study: outId, status: 'failed_checks', scalars: {}, fields: {}, checks: [] };
     const outs = st.outputs?.length ? st.outputs : st.quantities.map((q) => ({ quantity: q.name }));
     for (const o of outs) {
@@ -352,6 +360,7 @@ export function createEngine({ log = () => {} } = {}) {
       return { id, started: true };
     },
 
+    'study.cancel': ({ id }) => { cancelled.add(id); return { ok: true }; },
     'study.delete': ({ id }) => { if (!studies[id]) throw new RpcError(`no study "${id}"`); delete studies[id]; delete results[id]; for (const k of Object.keys(blobs)) if (k.startsWith(`${id}/`)) delete blobs[k]; project.studies = project.studies.filter((s) => s !== id); changed([], 'study'); return { ok: true }; },
     'study.result': ({ id }) => { const r = results[id]; if (!r) throw new RpcError(`study "${id}" has no result yet`); return r; },
     'study.section': ({ id, quantity, plane }) => {

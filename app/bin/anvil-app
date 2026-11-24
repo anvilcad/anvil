@@ -23,7 +23,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 bin="$here/node_modules/electron/dist/electron"
-if [ ! -x "$bin" ] || [ ! -f "$here/dist/index.html" ]; then
+if [ ! -x "$bin" ] || [ ! -f "${ANVIL_APP_DIST:-$here/dist}/index.html" ]; then
   echo "anvil-app: not built; run: cd $here && npm run setup" >&2; exit 1
 fi
 if [ -z "$vd" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then

@@ -3,7 +3,7 @@ import { lazyPart } from '../lib/lazyPart';
 import { touches, isLocked, lockLabel } from '../lib/locks';
 import { useMarkup, syncMarks, setMarkTool, toggleMarkup } from '../state/markup';
 import { keyHint } from '../lib/keymap';
-import { useEffect, useState, Suspense } from 'react';
+import { useEffect, useRef, useState, Suspense } from 'react';
 import { rpc, useStore, toast, askStart, askAppend, askStep, applyProposal, dismissProposal, type AskEntry, type ProposalCard } from '../state/store';
 import { ask, research, advise, agentCall, type AskEvent } from '../ask/transport';
 import { GapsList, AdviceView } from './Advice';
@@ -65,6 +65,7 @@ const reject = (runId: string, pid: string) => { void agentCall('agent.reject', 
 
 /** The one line above the Ask input: progress while running, a pointer to the answer when done. */
 export function AskBox() {
+  const inputRef = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState('');
   const markTool = useMarkup((s) => s.tool);
   const nMarks = useMarkup((s) => s.items.length);
@@ -82,9 +83,11 @@ export function AskBox() {
   const openDrawer = () => useStore.setState({ askDrawer: true, resultsDrawer: false });
   return (
     <div className="ask">
-      <form onSubmit={submit} className="ask-form">
+      {/* the whole bar is the target: a click on its padding or the status line focuses the field (ux review: the
+          first click missed the input, and the typed question fired single-letter shortcuts instead) */}
+      <form onSubmit={submit} className="ask-form" onPointerDown={(e) => { if (!(e.target as HTMLElement).closest('button, input')) { e.preventDefault(); inputRef.current?.focus(); } }}>
         <button type="button" className={`icon-btn ask-mark ${markTool ? 'is-on' : ''}`} title={`Mark up the model to show the agent (${keyHint('markup.toggle')})`} aria-label="Mark up the model" aria-pressed={!!markTool} onClick={toggleMarkup}><Icon name="markup" size={16} />{nMarks > 0 && <span className="ask-mark-n">{nMarks}</span>}</button>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about this model, e.g. how hot does the nozzle tip get after a minute?" aria-label="Ask the agent" />
+        <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about this model, e.g. how hot does the nozzle tip get after a minute?" aria-label="Ask the agent" />
         {last && !drawerOpen && (
         <div className="ask-line" role="status">
           {last.state === 'running' && <><span className="ask-spin" aria-hidden /><span>{last.kind === 'research' ? 'Researching' : last.kind === 'advise' ? 'Looking for ways to get it' : 'Working'}{last.steps.length ? `, ${last.steps.length} ${last.steps.length === 1 ? 'step' : 'steps'}` : ''}</span>{lastNote && <span className="ask-note">{lastNote.slice(0, 120)}</span>}</>}
@@ -103,21 +106,35 @@ export function AskBox() {
   );
 }
 
-/** Question, answer, proposals and steps of the latest run, in the right-hand drawer. */
+/** The conversation for this project, oldest first, newest at the bottom (ux review: each Ask used to wipe the last answer). */
 export function AskDrawer() {
   const entries = useStore((s) => s.ask);
-  const [showSteps, setShowSteps] = useState(false);
   const last = entries[entries.length - 1];
+  const body = useRef<HTMLDivElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  // a new question, or the latest answer arriving, scrolls to the bottom; reading older entries is not interrupted otherwise
+  useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [entries.length, last?.state]);
   if (!last) return null;
-  const sections = last.final ? splitFinal(last.final).filter((x) => !(x.key === 'PROPOSAL' && last.proposals.length)) : [];
   return (
-    <aside className="sheet drawer" aria-label="Answer">
+    <aside className="sheet drawer" aria-label="Conversation">
       <header className="sheet-head drawer-head">
-        <h1>{last.kind === 'research' ? 'Research' : last.kind === 'advise' ? 'Tool advice' : 'Answer'}</h1>
+        <h1>Conversation{entries.length > 1 && <small className="ask-count">{entries.length} questions</small>}</h1>
         <button className="icon-btn" aria-label="Close" title="Back to the model" onClick={() => useStore.setState({ askDrawer: false })}><Icon name="close" size={16} /></button>
       </header>
-      <div className="drawer-body ask-body" role="log">
-        <p className="ask-q">{last.question}</p>
+      <div className="drawer-body ask-body" role="log" ref={body}>
+        {entries.map((e, i) => <AskEntryView key={e.id} entry={e} latest={i === entries.length - 1} />)}
+        <div ref={endRef} />
+      </div>
+    </aside>
+  );
+}
+
+function AskEntryView({ entry: last, latest }: { entry: AskEntry; latest: boolean }) {
+  const [showSteps, setShowSteps] = useState(false);
+  const sections = last.final ? splitFinal(last.final).filter((x) => !(x.key === 'PROPOSAL' && last.proposals.length)) : [];
+  return (
+    <article className={`ask-entry${latest ? ' is-latest' : ''}`}>
+        <p className="ask-q"><span className="ask-kind">{last.kind === 'research' ? 'Research' : last.kind === 'advise' ? 'Tool advice' : 'You asked'}</span>{last.question}</p>
         {last.marks && (
           <figure className="ask-marks">
             {last.snapshot && <img src={last.snapshot} alt={`The view sent with the question, with ${last.marks.n} marks`} />}
@@ -153,8 +170,7 @@ export function AskDrawer() {
             {showSteps && <ol className="ask-steps">{last.steps.map((st, i) => <li key={i}>{st}</li>)}</ol>}
           </>
         )}
-      </div>
-    </aside>
+    </article>
   );
 }
 

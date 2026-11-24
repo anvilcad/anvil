@@ -24,11 +24,12 @@ export function ExportSheet() {
           <span className="seg" role="tablist">
             <button role="tab" aria-selected={tab === 'export'} className={tab === 'export' ? 'is-on' : ''} onClick={() => useExport.setState({ tab: 'export' })}>Export</button>
             <button role="tab" aria-selected={tab === 'bom'} className={tab === 'bom' ? 'is-on' : ''} onClick={() => useExport.setState({ tab: 'bom' })}>Bill of materials</button>
+            <button role="tab" aria-selected={tab === 'drawing'} className={tab === 'drawing' ? 'is-on' : ''} onClick={() => useExport.setState({ tab: 'drawing' })}>Drawing (PDF, DXF)</button>
           </span>
           <span className="keysheet-hint" />
           <button className="icon-btn" aria-label="Close" onClick={() => useExport.setState({ open: false })}><Icon name="close" size={15} /></button>
         </header>
-        {tab === 'export' ? <ExportTab /> : <BomTab />}
+        {tab === 'export' ? <ExportTab /> : tab === 'bom' ? <BomTab /> : <DrawingTab />}
       </section>
     </div>
   );
@@ -181,5 +182,15 @@ function PurchasedList({ items, onChange }: { items: Purchased[]; onChange: () =
         </tbody>
       </table>
     </section>
+  );
+}
+
+/** Printable drawings and flat cutting files need projections from the engine (a CR the manager is coordinating). */
+function DrawingTab() {
+  return (
+    <div className="ex-body">
+      <p>A printable drawing with measurements (PDF), and flat outlines for a laser or plasma cutter (DXF), are not available yet: the engine has to project the parts into views first, and that is being added.</p>
+      <p className="ex-note">Until then: the Bill of materials tab lists each part's size and stock; STEP files open in most CAD tools, which can print drawings; and you can ask "make me a cut list for this" in the Ask box.</p>
+    </div>
   );
 }

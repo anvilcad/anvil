@@ -33,6 +33,7 @@ export function ModelPanel() {
           <button className="proj-name" onClick={() => setMenu(!menu)} aria-haspopup="menu" aria-expanded={menu} title={path ?? 'Not saved yet'}>
             <h1>{project.name}{dirty && <span className="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes" />}</h1>
           </button>
+          <button className="solid-btn make-btn" onClick={() => openExport('export')} title="Get files and lists to make it: 3D print files, CAD files, bill of materials, drawings (Ctrl+E)">Make</button>
           <WorkshopButton />
           {menu && (
             <div className="popover proj-menu" role="menu" onMouseLeave={() => setMenu(false)}>

@@ -12,7 +12,8 @@ const DEV_URL = process.env.ANVIL_DEV_URL; // e.g. http://127.0.0.1:5173 while d
 // running window still needs, so dev rebuilds killed a reviewer's window four times. Each build
 // is copied once to <userData>/builds/<hash of index.html>/; the newest few are kept.
 function servedDist() {
-  const src = path.join(__dirname, '..', 'dist');
+  // ANVIL_APP_DIST: serve a build from elsewhere (dev tests build into a scratch dir, never the shared dist)
+  const src = process.env.ANVIL_APP_DIST || path.join(__dirname, '..', 'dist');
   const root = path.join(app.getPath('userData'), 'builds');
   for (let attempt = 0; attempt < 20; attempt++) {
     try {

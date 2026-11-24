@@ -167,8 +167,25 @@ function useKeys() {
       'file.export': () => openExport(),
       'workspace.next': () => nextWorkspace(),
     };
+    // Where the last click went. If it was a text field and focus slipped away before a plain key
+    // (a re-render, a click on the field's padding), the key belongs to that field, not to a shortcut.
+    let textTarget: HTMLElement | null = null;
+    const down = (e: PointerEvent) => {
+      const t = e.target as HTMLElement | null;
+      textTarget = t?.closest?.('input:not([type=checkbox]):not([type=range]):not([type=radio]), textarea, [contenteditable="true"], .ask-form') as HTMLElement | null;
+    };
+    window.addEventListener('pointerdown', down, true);
     const h = (e: KeyboardEvent) => {
       if (e.defaultPrevented || keySheetCapturing()) return;
+      if (textTarget && textTarget.isConnected && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
+        const field = (textTarget.matches('input, textarea, [contenteditable="true"]') ? textTarget : textTarget.querySelector('input, textarea')) as HTMLInputElement | null;
+        if (field && document.activeElement !== field && !field.disabled) {
+          e.preventDefault();
+          field.focus();
+          document.execCommand('insertText', false, e.key); // goes through the field's own input event, so React sees it
+          return;
+        }
+      }
       const combo = comboOf(e);
       const s = useStore.getState();
       const ctx = useWorkspace.getState().active !== 'model' ? 'other' : s.sketch ? 'sketch' : 'model';
@@ -184,6 +201,6 @@ function useKeys() {
       run[id]?.();
     };
     window.addEventListener('keydown', h);
-    return () => window.removeEventListener('keydown', h);
+    return () => { window.removeEventListener('keydown', h); window.removeEventListener('pointerdown', down, true); };
   }, []);
 }

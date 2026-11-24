@@ -719,3 +719,11 @@ button.part-swatch { border: 0; padding: 0; }
 .run-part-id { z-index: 2; }
 .md-pre { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 10px; font: 12px/1.35 ui-monospace, monospace; overflow-x: auto; white-space: pre; }
 .lazy-failed { margin: 12px; padding: 10px 12px; border-radius: var(--r-md); background: var(--fail-soft); color: #ffb3b5; font-size: 13px; }
+.solve-cancel { padding: 3px 10px; border-color: rgb(229 72 77 / .35); color: #ffb3b5; }
+.make-btn { margin-left: auto; padding: 4px 12px; font-size: 13px; } .ws-open { margin-left: 0; }
+.ask-entry { padding: 10px 0 14px; border-bottom: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 8px; }
+.ask-entry:last-of-type { border-bottom: 0; }
+.ask-entry:not(.is-latest) { opacity: .86; }
+.ask-kind { display: block; font-size: 11.5px; color: var(--faint); margin-bottom: 2px; }
+.ask-count { font-size: 12px; color: var(--faint); font-weight: 400; margin-left: 8px; }
+.ask-body { overflow-wrap: anywhere; overflow-x: hidden; }
