@@ -87,11 +87,34 @@ def plan(vd: str | None, engine_port: int = 7878,
     if not launcher.exists():
         raise DesktopError(f"{launcher} missing; this checkout has no app launcher")
     p = Plan(root, eng is None, agt is None, launcher, vd, engine_port, agent_port)
-    p.steps.append(f"engine: {'start' if p.start_engine else 'already up'} on {engine_port}")
+    p.steps.append(f"engine: start on {engine_port}" if p.start_engine else
+                   f"engine: ATTACHING to the engine already running on {engine_port} (shared "
+                   "with whoever started it; its project and data are not private)")
     p.steps.append(f"agent service: {'start' if p.start_agent else 'already up'} on {agent_port}")
     p.steps.append(f"app: {launcher}" + (f" on use-computer virtual desktop '{vd}'" if vd
                                          else " (display chosen by anvil-app)"))
     return p
+
+
+def resolve_ports(engine_flag: int | None, agent_flag: int | None,
+                  env: dict[str, str] | None = None) -> tuple[int, int]:
+    """Ports from --engine-port/--agent-port, else ANVIL_ENGINE_PORT/ANVIL_AGENT_PORT, else
+    7878/7879. A flag and an env var that disagree is refused: the reviewer launch that
+    set only the env vars would silently have attached to the shared 7878 engine."""
+    env = dict(os.environ if env is None else env)
+    out = []
+    for flag, var, default in ((engine_flag, "ANVIL_ENGINE_PORT", 7878),
+                               (agent_flag, "ANVIL_AGENT_PORT", 7879)):
+        raw = env.get(var)
+        try:
+            from_env = int(raw) if raw else None
+        except ValueError:
+            raise DesktopError(f"{var}={raw!r} is not a port number") from None
+        if flag is not None and from_env is not None and flag != from_env:
+            raise DesktopError(f"--{var.removeprefix('ANVIL_').lower().replace('_', '-')} {flag} "
+                               f"conflicts with {var}={from_env}; set one of them")
+        out.append(flag if flag is not None else from_env if from_env is not None else default)
+    return out[0], out[1]
 
 
 def _wait_port(port: int, proc: subprocess.Popen[bytes], what: str, timeout: float) -> None:

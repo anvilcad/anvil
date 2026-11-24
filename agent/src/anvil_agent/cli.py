@@ -191,8 +191,10 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="run the app in this use-computer virtual desktop (default: the current "
                          "display, or the 'anvil' virtual desktop when there is none)")
     dp.add_argument("--dry-run", action="store_true", help="print what would start, start nothing")
-    dp.add_argument("--engine-port", type=int, default=7878)
-    dp.add_argument("--agent-port", type=int, default=7879)
+    dp.add_argument("--engine-port", type=int, default=None,
+                    help="default: $ANVIL_ENGINE_PORT, else 7878")
+    dp.add_argument("--agent-port", type=int, default=None,
+                    help="default: $ANVIL_AGENT_PORT, else 7879")
 
     adp = sub.add_parser("advise", parents=leaf,
                          help="tool-gap advisor: cheapest credible way to get a missing capability")
@@ -344,11 +346,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                         json_out=args.json, log=log, engine_rev=args.engine_rev or None,
                         engine_cap_mb=args.engine_cap_mb or None, repeat=args.repeat)
     if args.group == "desktop":
-        from .desktop import DesktopError, run as run_desktop
+        from .desktop import DesktopError, resolve_ports, run as run_desktop
 
         try:
+            ep, ap = resolve_ports(args.engine_port, args.agent_port)
             return run_desktop(vd=args.vd, dry_run=args.dry_run, log=log,
-                               engine_port=args.engine_port, agent_port=args.agent_port)
+                               engine_port=ep, agent_port=ap)
         except DesktopError as exc:
             print(f"anvil: desktop: {exc}", file=sys.stderr)
             return 1
