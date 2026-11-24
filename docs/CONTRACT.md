@@ -2193,7 +2193,7 @@ says what it changes:
   sweep needs the engine to rebuild and re-export faces per point.
 - Monte Carlo over tolerances.
 
-## 55. Live control during Play (CR-motion-3, r73)
+## 55. Live control during Play (CR-motion-3, r74)
 
 Accepted by manager-18. Agreed with anvil-circuits-13 (55.3) and anvil-19 (55.4).
 The full text is anvil-motion docs/CR-motion-3.md.
@@ -2404,4 +2404,4 @@ The bar is 100 ms.
 - v0 r72 (2026-11-24): section 54, conditions (parameter, constant, load, surface, gravity, exchange, time) on run.start, and sweeps (grid and boundary modes; every flip reported; untrusted points excluded from brackets; parallel 3 by default within anvil-motion's 1 GiB), CR-motion-2.
 - v0 r72a (2026-11-24): section 51.10, motion.mode/run.play (compute ahead, play back at any speed), declared free parts, requirement value and unit, metrics.
 - v0 r73 (2026-11-24): preamble, CR-ba-8: the agents' copy of the contract leaves out the change log and sections marked `<!-- audience: not-agent -->` (default include; listed by heading); sections 47 and 52 marked (11 and 20 stay in: the guard test found they name methods the agents call, e.g. the study_patch apply steps in 11).
-- v0 r73 (2026-11-24): section 55, live control during Play (CR-motion-3): study controls and board inputs (batched, serial), run.step, firmware outputs, line trace and watched globals, input timelines replayed by simulated time, the slow live mode.
+- v0 r74 (2026-11-24): section 55, live control during Play (CR-motion-3): study controls and board inputs (batched, serial), run.step, firmware outputs, line trace and watched globals, input timelines replayed by simulated time, the slow live mode.
