@@ -1180,6 +1180,10 @@ project may name it: `"workshop": "default"`.
  "safety": [{"rule": "no_mains_hv", "text": "no work on mains or high voltage"}]}
 ```
 
+`budget` is money, not a physical unit: a number (in `currency`), `"<amount> <ISO 4217>"`, or
+`{amount, currency}`. A currency that differs from the profile's is an error (r66).
+
+
 - `kind`: `printer_fdm | printer_resin | cnc_mill | lathe | laser | welder |
   soldering | furnace | hand`. `params` are kind-specific; unit strings parse.
 - Skill levels: `none | basic | competent | expert`.
@@ -1615,6 +1619,29 @@ was killed at its 3.0 GiB cap, against 2.26 GiB for the plain run.
 - A listed feature that comes after the pattern, or a copy entirely outside the body for a cut, is an
   error. Copies that miss the body for an add are allowed.
 
+## 49. Checks never skip silently; results carry their checks version (r66)
+
+- **not_run, never absent.** An automatic check that cannot apply to a study reports
+  `{"status": "not_run", "detail": "<quantity>: not run: <reason>"}` instead of being left out.
+  - field_bounds reasons: a vector field, a nonlinear equation, a volume source, terms reading another
+    field, a varying boundary value, a prescribed flux, a non-constant initial value, or the check
+    itself failing.
+  - interp_range: a table missing at solve time.
+  - A balance with no balanceable equation (all plastic, topology or eigen) is `not_run`, not `pass`.
+  - mesh_convergence and time_convergence with nothing to compare are `not_run`.
+  - A failure of the part-contact check at validate is a warning.
+  A `not_run` never counts toward "all checks passed".
+- **field_bounds** also bounds a Robin term `h(x) (T_ref - T)` with spatially varying h, whenever
+  `-g0/g1` is a constant. It sees sources on every part of a multi-part equation, including
+  `inside(part)` terms.
+- **Stamp.** Every study result carries `checks_version` (an integer, now 2) and `engine_rev` (the
+  engine's git short rev, or `v<package version>` outside a checkout). The `engine.hello` reply carries
+  the same two keys. A result with an older or missing `checks_version` was checked under rules since
+  corrected; clients flag it and offer a re-solve.
+- **Contact warning (validate).** A multi-part PDE whose parts form groups that do not touch
+  (distance > 1e-7 m) warns, naming the groups, unless the equation sets `"disconnected_ok": true`.
+- **Sketch extrusion** follows the sketch plane's normal, independent of the polygon's winding.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -1687,3 +1714,4 @@ was killed at its 3.0 GiB cap, against 2.26 GiB for the plain run.
 - v0 r61a (2026-11-24): section 45 narrowed at implementation: no field reductions (no fields kept after a solve); $region placeholder; named SI units.
 - v0 r62a (2026-11-24): section 46 as built: one operation per listed face; coplanar multi-match strings keep their joint push and refs.
 - v0 r65 (2026-11-24): section 40 example uses underscore part ids (study expressions cannot name dotted part ids), from anvil-circuits-13.
+- v0 r66 (2026-11-24): section 49, checks report not_run with a reason; checks_version and engine_rev on results and engine.hello; the contact warning; extrusion follows the plane normal. Section 37: budget is money.
