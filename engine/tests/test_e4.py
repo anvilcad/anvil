@@ -1854,3 +1854,67 @@ def test_long_mesh_solid_build_announces_progress(tmp_path):
     prog = [prm for m, prm in sent if m == "engine.progress"]
     assert [x["phase"] for x in prog] == ["start", "done"], prog
     assert prog[0]["typical_s"] > 2 and prog[0]["triangles"] == 1280 and prog[1]["elapsed_s"] >= 0
+
+
+def test_part_build_cache_reuses_untouched_parts_and_rebuilds_on_every_input(tmp_path):
+    """An untouched part is reused (the same Built) across edits elsewhere; editing anything a build reads
+    rebuilds it: its document, a parameter, a boolean tool it consumes (and consumed_by is cleared when the
+    boolean goes), an until-part, a mesh file. A stale entry would be wrong geometry that looks right."""
+    import copy
+    import os
+    import time
+
+    import numpy as np
+    from anvil_engine import geometry as G
+    from anvil_engine import topo_extract as TX
+    from anvil_engine.units import quantity
+
+    def box(pid, w, h="10 mm", d="10 mm", extra=()):
+        return {"id": pid, "features": [
+            {"op": "sketch", "id": "s1", "shapes": [{"type": "rect", "w": w, "h": h}]},
+            {"op": "extrude", "id": "e1", "sketch": "s1", "distance": d}, *extra]}
+    G._BUILD_CACHE.clear()
+    params = {"W": quantity("20 mm")}
+    doc = {"parts": [box("a", "W"), box("b", "10 mm"), box("tool", "4 mm", "4 mm", "40 mm")]}
+    b1 = G.build_all(doc, params)
+    doc2 = copy.deepcopy(doc)
+    doc2["parts"][1] = box("b", "12 mm")
+    b2 = G.build_all(doc2, params)
+    assert b2["a"] is b1["a"] and b2["tool"] is b1["tool"] and b2["b"] is not b1["b"]   # only b rebuilt
+    b3 = G.build_all(doc2, {"W": quantity("30 mm")})
+    assert b3["a"] is not b2["a"] and abs(b3["a"].shape.volume - 30e-3 * 10e-3 * 10e-3) < 1e-12
+    # a boolean: the consumer depends on its tool
+    doc3 = copy.deepcopy(doc2)
+    doc3["parts"][0]["features"].append({"op": "boolean", "id": "b1", "op_type": "cut", "mode": "cut", "tool": "tool"})
+    b4 = G.build_all(doc3, params)
+    assert b4["tool"].consumed_by == "a#b1"
+    v_cut = b4["a"].shape.volume
+    doc4 = copy.deepcopy(doc3)
+    doc4["parts"][2] = box("tool", "6 mm", "6 mm", "40 mm")
+    b5 = G.build_all(doc4, params)
+    assert b5["a"] is not b4["a"] and b5["a"].shape.volume < v_cut                    # bigger tool, rebuilt
+    b6 = G.build_all(doc2, params)                                                    # boolean removed
+    assert b6["tool"].consumed_by is None
+    # an until-part
+    tgt = {"id": "t", "features": [{"op": "sketch", "id": "s1", "plane": "XY", "shapes": [{"type": "rect", "w": "50 mm", "h": "50 mm"}]},
+                                   {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "2 mm"},
+                                   {"op": "transform", "id": "t1", "translate": ["0 mm", "0 mm", "30 mm"]}]}
+    up = {"id": "u", "features": [{"op": "sketch", "id": "s1", "shapes": [{"type": "rect", "w": "5 mm", "h": "5 mm"}]},
+                                  {"op": "extrude", "id": "e1", "sketch": "s1", "until": {"part": "t", "ref": "e1.bottom"}}]}
+    c1 = G.build_all({"parts": [tgt, up]}, params)
+    tgt2 = copy.deepcopy(tgt)
+    tgt2["features"][2]["translate"] = ["0 mm", "0 mm", "40 mm"]
+    c2 = G.build_all({"parts": [tgt2, up]}, params)
+    assert c2["u"] is not c1["u"] and c2["u"].shape.volume > c1["u"].shape.volume
+    # a mesh file rewritten in place (same path, new mtime)
+    f = tmp_path / "m.stl"
+    P = np.array([[0, 0, 0], [0.01, 0, 0], [0, 0.01, 0], [0, 0, 0.01]], float)
+    F = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+    TX.write_stl(str(f), P, F)
+    ms = {"id": "m", "features": [{"op": "mesh_solid", "id": "m1", "file": str(f)}]}
+    d1 = G.build_all({"parts": [ms]}, params)
+    time.sleep(0.01)
+    TX.write_stl(str(f), P * 2, F)
+    os.utime(f, (time.time() + 1, time.time() + 1))
+    d2 = G.build_all({"parts": [ms]}, params)
+    assert d2["m"] is not d1["m"] and abs(d2["m"].shape.volume - 8 * d1["m"].shape.volume) < 1e-12

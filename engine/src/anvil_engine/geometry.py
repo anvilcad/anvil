@@ -344,14 +344,47 @@ class PartBuilder:
             self._claim_new(before, fid)
 
     def _claim_new(self, before, fid):
+        # Same rule as before, made fast (it was O(faces x candidates) in Python, with every previous face's
+        # bounding box recomputed per comparison: most of a 5120-triangle mesh part's ~15 s rebuild).
+        # Boxes and surface types are computed once; the exact test runs only on box hits.
         prev = _faces(before)
+        mine = [c for c in self.candidates if c.feature == fid or c.feature.startswith(fid + ".")]
+        tol = 1e-6
+
+        def table(faces_):
+            if not faces_:
+                return None, None, None
+            bx = np.array([_bbox(x) for x in faces_], dtype=float)
+            return bx[:, :3] - tol, bx[:, 3:] + tol, np.array([str(x.geom_type) for x in faces_])
+        c_lo, c_hi, c_gt = table([c.face for c in mine])
+        p_lo, p_hi, p_gt = table(prev)
         new = []
         for f in _faces(self.body):
             s = face_sample_point(f)
-            if any((c.feature == fid or c.feature.startswith(fid + ".")) and _on(c, f, s) for c in self.candidates):
+            pt = np.array([s.X, s.Y, s.Z])
+            gt = str(f.geom_type)
+            claimed = False
+            if c_lo is not None:
+                for k in np.nonzero((c_gt == gt) & np.all((c_lo <= pt) & (pt <= c_hi), axis=1))[0]:
+                    try:
+                        if mine[k].face.distance_to(s) < 1e-6:
+                            claimed = True
+                            break
+                    except Exception:
+                        pass
+            if claimed:
                 continue
-            if any(_on_face(p, f, s, _bbox(p)) for p in prev):
-                continue
+            if p_lo is not None:
+                old = False
+                for k in np.nonzero((p_gt == gt) & np.all((p_lo <= pt) & (pt <= p_hi), axis=1))[0]:
+                    try:
+                        if prev[k].distance_to(s) < 1e-6:
+                            old = True
+                            break
+                    except Exception:
+                        pass
+                if old:
+                    continue
             new.append((f, s))
         if self.part_ops.get(fid) == "boolean":
             # faces of a boolean come from its inputs; one that matches neither
@@ -994,7 +1027,9 @@ class PartBuilder:
                 raise GeometryError(f"{fid}: the mesh in {f!r} does not close into a solid ({e})") from e
         tool = _MESH_SOLIDS[key]
         for tf in tool.faces():
-            self.candidates.append(Candidate(fid, "surface", tf, face_sample_point(tf)))
+            # no sample point: matching uses the face's bounding box, and a triangulation per face cost
+            # seconds on a 5120-triangle part
+            self.candidates.append(Candidate(fid, "surface", tf, None))
         self._combine(tool, feat.get("mode", "add"), fid)
 
     def op_transform(self, feat, fid):
@@ -1189,9 +1224,63 @@ def build_order(doc: dict) -> tuple[list[dict], dict[str, str]]:
     return order, cyc
 
 
+# Per-part build cache. An edit used to rebuild EVERY part: three untouched 5120-triangle mesh parts
+# added ~15 s each to an edit of a fourth (anvil-19's measurement). A stale entry would be wrong geometry
+# that looks right, so the key holds everything a part build reads: the part document, every resolved
+# parameter value, the keys of the parts it reads (boolean tools, until-parts), the mesh files' mtimes,
+# the base directory of relative mesh paths, and the build123d/OCP versions. Geometry does not read the
+# material. Bump BUILD_CACHE_VERSION whenever what a build produces changes.
+BUILD_CACHE_VERSION = 1
+_BUILD_CACHE: dict = {}
+_BUILD_CACHE_MAX = 64
+
+
+def _versions() -> str:
+    import build123d
+
+    try:
+        from importlib.metadata import version
+
+        ocp = version("cadquery-ocp")
+    except Exception:
+        ocp = "?"
+    return f"{BUILD_CACHE_VERSION}|{getattr(build123d, '__version__', '?')}|{ocp}"
+
+
+def _part_key(part: dict, params: dict, dep_keys: dict) -> str:
+    import hashlib
+    import json
+    import os
+
+    mtimes = []
+    for f in part.get("features", []):
+        if f.get("op") == "mesh_solid" and f.get("file"):
+            path = f["file"] if os.path.isabs(f["file"]) else os.path.join(BASE_DIR or ".", f["file"])
+            try:
+                mtimes.append((path, os.path.getmtime(path)))
+            except OSError:
+                mtimes.append((path, None))
+    pv = sorted((k, repr(getattr(v, "magnitude", v)), str(getattr(v, "units", ""))) for k, v in params.items())
+    deps = sorted((d, dep_keys.get(d)) for d in _part_deps(part))
+    blob = json.dumps([part, pv, deps, mtimes, BASE_DIR, _versions()], sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
+def _part_deps(part: dict) -> list:
+    out = []
+    for f in part.get("features", []):
+        if f.get("op") == "boolean" and f.get("tool"):
+            out.append(f["tool"])
+        u = f.get("until")
+        if isinstance(u, dict) and u.get("part"):
+            out.append(u["part"])
+    return out
+
+
 def build_all(doc: dict, params: dict, strict: tuple[str, str] | None = None) -> dict[str, Built]:
     out: dict[str, Built] = {}
     shapes: dict[str, Any] = {}
+    keys: dict[str, str] = {}
     ordered, cycles = build_order(doc)
     for part in ordered:
         if part["id"] in cycles:
@@ -1202,10 +1291,23 @@ def build_all(doc: dict, params: dict, strict: tuple[str, str] | None = None) ->
             bp = build_part(part, params, shapes)
             for f in bad:
                 bp.errors[f.get("id") or "boolean"] = {"kind": "geometry", "message": cycles[part["id"]]}
+            import uuid
+
+            keys[part["id"]] = uuid.uuid4().hex  # never cached: whatever reads it must rebuild too
             out[part["id"]] = bp
             shapes[part["id"]] = bp
             continue
-        bp = build_part(part, params, shapes, strict=strict[1] if strict and strict[0] == part["id"] else None)
+        is_strict = bool(strict and strict[0] == part["id"])
+        key = _part_key(part, params, keys)
+        keys[part["id"]] = key
+        bp = None if is_strict else _BUILD_CACHE.get(key)
+        if bp is not None:
+            bp.consumed_by = None  # set again below by whichever boolean consumes it in THIS document
+        else:
+            bp = build_part(part, params, shapes, strict=strict[1] if is_strict else None)
+            _BUILD_CACHE[key] = bp
+            while len(_BUILD_CACHE) > _BUILD_CACHE_MAX:
+                _BUILD_CACHE.pop(next(iter(_BUILD_CACHE)))
         for f in part.get("features", []):
             if f.get("op") == "boolean" and f.get("tool") in out and f.get("id") not in bp.errors:
                 out[f["tool"]].consumed_by = f"{part['id']}#{f.get('id')}"
