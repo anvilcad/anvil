@@ -1847,7 +1847,7 @@ notifications go to every client of the session.
 | `assembly.load {project?, engine?}` | M fetches the assembly, faces, mass properties and meshes from E and builds the model (cached per revision). `{revision, seats, warnings}`. Reloads itself on `assembly.changed`. |
 | `seats.list` | `[{id, a, b, kind, frame, freedoms: [{kind: rot\|trans, axis, origin, range?}], clearance, faces, fit: clearance\|press}]` |
 | `place.preview {instance, pose, revision}` | `{snapped_pose \| null, seated_on: [{instance, face}], freedoms, revision, stale: bool}`. Read-only. **At most 30 ms.** |
-| `drag {instance, target_pose, revision}` | `{poses: {instance: pose}, residual, at_limit: [seat ids], revision, stale}`. Kinematic, within the seats' freedoms, closed loops included. **At most 30 ms.** |
+| `drag {instance, target_pose, revision, grab?}` | `{poses: {instance: pose}, residual, grab_pos, at_limit: [seat ids], revision, stale}`. `grab` is the point being pulled, in the instance frame (default: its centre of mass), because an instance origin often lies on its own axis, where pulling does nothing. `target_pose.pos` is where that point should go. Kinematic, within the seats' freedoms, closed loops included. **At most 30 ms.** |
 | `motion.study_validate {study}` | `{issues}`: units, symbols, seats, apply targets |
 | `run.start {study, overrides?, realtime: true\|false}` | `{run_id, series: [{name, unit, label?}]}`, so plots have units before the first frame. Streams `motion.frame`. Real time is paced to the wall clock; `false` runs as fast as it can. |
 | `run.pause / run.resume / run.stop {run_id}` | |
@@ -1984,3 +1984,4 @@ arrives at about 30 Hz. `motion.done {run_id, status, checks, duration_s, frames
 - v0 r66 (2026-11-24): section 49, checks report not_run with a reason; checks_version and engine_rev on results and engine.hello; the contact warning; extrusion follows the plane normal. Section 37: budget is money.
 - v0 r67 (2026-11-24): section 50, max/min of a field over a region in study equations; the vertex-extreme gap, measured.
 - v0 r68 (2026-11-24): section 51, assembly and motion (CR-motion-1): assembly instances and surface conditions in the project, seats recognised from faces and never stored, motion studies (kind motion) with provider symbols and apply entries, the motion service API on 7881, lockstep co-simulation with circuits.
+- v0 r68a (2026-11-24): section 51.5 drag takes `grab` (the pulled point, default the centre of mass) and returns `grab_pos`; found at implementation.
