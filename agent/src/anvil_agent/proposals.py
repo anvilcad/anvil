@@ -17,7 +17,7 @@ from typing import Any
 from .methods import BY_NAME
 
 _BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
-KINDS = ("calls", "study_patch", "research", "advise")
+KINDS = ("calls", "study_patch", "research", "advise", "circuits_calls")
 
 
 def _check(p: Any) -> str | None:
@@ -37,6 +37,18 @@ def _check(p: Any) -> str | None:
     elif kind == "research":
         if not isinstance(p.get("question"), str) or not p["question"].strip():
             return "research proposal needs a question"
+    elif kind == "circuits_calls":
+        # Applied against anvil-circuits (ws://127.0.0.1:7880); only these methods (its
+        # docs/AGENT_TOOLS.md section 3). KiCad files are never edited by an agent.
+        from .circuits import ALLOWED_CALLS
+
+        calls = p.get("calls")
+        if not isinstance(calls, list) or not calls:
+            return "circuits_calls proposal needs calls"
+        bad = [c.get("method") for c in calls if not isinstance(c, dict)
+               or c.get("method") not in ALLOWED_CALLS]
+        if bad:
+            return f"circuits_calls may only use {sorted(ALLOWED_CALLS)}; got {bad}"
     elif kind == "advise":
         if not isinstance(p.get("need"), str) or not p["need"].strip():
             return "advise proposal needs a need (the missing capability)"
@@ -64,7 +76,9 @@ def render(props: list[dict[str, Any]]) -> str:
                                              for c in p["calls"]),
                   "study_patch": lambda: f"patch study {p['study']} ({len(p['patch'])} ops)",
                   "research": lambda: f"anvil research {json.dumps(p['question'])}",
-                  "advise": lambda: f"anvil advise {json.dumps(p['need'])}"}[p["kind"]]()
+                  "advise": lambda: f"anvil advise {json.dumps(p['need'])}",
+                  "circuits_calls": lambda: "; ".join(f"circuits {c['method']}"
+                                                      for c in p["calls"])}[p["kind"]]()
         lines.append(f"PROPOSAL {p['id']}: {p['title']}. {p.get('why', '')} [{detail}]")
     return "\n".join(lines)
 

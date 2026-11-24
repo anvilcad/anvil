@@ -112,6 +112,13 @@ class Server:
         # session (ledger written by ask.py from claude's WebFetch calls).
         self.ledger = os.environ.get("ANVIL_MCP_FETCH_LEDGER") or None
         self.client = EngineClient(url, on_notify=self._notify, client_name="agent")
+        # anvil-circuits tools are listed only when circuitsd answers now, so the model
+        # never sees tools it cannot use (it then says it cannot act on circuits yet).
+        from . import circuits
+
+        self.circuits = circuits.available() and \
+            os.environ.get("ANVIL_MCP_NO_CIRCUITS") != "1"
+        self._cc: EngineClient | None = None
 
     def _notify(self, method: str, params: dict[str, Any]) -> None:
         if method == "study.progress":
@@ -124,7 +131,25 @@ class Server:
             return None
         return got.get("study", got) if isinstance(got, dict) else None
 
+    def _circuit_tools(self) -> list[dict[str, Any]]:
+        from .circuits import TOOLS
+
+        return TOOLS
+
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if name.startswith("circuits_"):
+            from . import circuits
+
+            if not self.circuits:
+                return _text({"error": {"kind": "not_supported", "message":
+                                        "anvil-circuits is not running"}}, error=True)
+            try:
+                if self._cc is None:
+                    self._cc = circuits.client()
+                    self._cc.connect()
+                return _text(circuits.call_tool(self._cc, name, dict(arguments or {})))
+            except EngineError as exc:
+                return _text({"error": exc.to_json()}, error=True)
         if name == "study_sweep":
             return self._sweep(arguments or {})
         if name == "view_snapshot":
@@ -290,7 +315,7 @@ class Server:
                 "instructions": "Tools drive the anvil engine (CONTRACT.md section 6).",
             }
         elif method == "tools/list":
-            result = {"tools": tool_list()}
+            result = {"tools": tool_list() + (self._circuit_tools() if self.circuits else [])}
         elif method == "tools/call":
             result = self.call_tool(params.get("name", ""), params.get("arguments") or {})
         elif method == "ping":

@@ -37,8 +37,10 @@ class EngineClient:
     """One WebSocket connection. Notifications that arrive while waiting go to `on_notify`."""
 
     def __init__(self, url: str | None = None, *, on_notify: Notify | None = None,
-                 timeout: float = 600.0, client_name: str | None = "cli") -> None:
+                 timeout: float = 600.0, client_name: str | None = "cli",
+                 hello: str = "engine.hello") -> None:
         self.url = engine_url(url)
+        self.hello = hello  # anvil-circuits answers circuits.hello on the same protocol
         # engine.hello names the edit source in the engine's history (section 15).
         self.client_name = client_name
         self.on_notify = on_notify
@@ -67,7 +69,7 @@ class EngineClient:
             ) from exc
         if self.client_name:
             try:
-                self.call("engine.hello", {"client": self.client_name})
+                self.call(self.hello, {"client": self.client_name})
             except EngineError as exc:
                 # An engine older than contract r13 has no engine.hello; edits then
                 # just carry no source. Anything else is a real failure.
