@@ -76,6 +76,12 @@ export function connectMotion() {
     if (m.mode !== 'computing') return;
     useMotion.setState((s) => (s.run?.id === m.run_id ? { run: { ...s.run, computing: { rate: m.rate, eta_s: m.eta_s, detail: m.detail } } } : {}));
   });
+  // concave parts collide as their hull until decomposition finishes (2e8e829): say when the real shapes are in use
+  client.on('assembly.collision_ready', (c: { instances?: string[]; ok?: boolean; detail?: string }) => {
+    const who = (c.instances ?? []).join(', ') || 'the parts';
+    toast(c.ok === false ? `Exact collision shapes for ${who} failed: ${c.detail ?? 'no detail'}; they keep colliding as their hull` : `Exact collision shapes for ${who} are ready; the next Play uses them`, c.ok === false ? 'error' : 'info');
+    useMotion.setState((s) => ({ warnings: s.warnings.filter((w) => !/convex hull/i.test(w)) }));
+  });
   client.on('motion.played', (p: { run_id: string }) => {
     useMotion.setState((s) => (s.run?.id === p.run_id ? { run: { ...s.run, playing: false } } : {}));
   });
