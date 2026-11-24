@@ -1236,8 +1236,8 @@ def build_order(doc: dict) -> tuple[list[dict], dict[str, str]]:
 # Per-part build cache. An edit used to rebuild EVERY part: three untouched 5120-triangle mesh parts
 # added ~15 s each to an edit of a fourth (anvil-19's measurement). A stale entry would be wrong geometry
 # that looks right, so the key holds everything a part build reads: the part document, every resolved
-# parameter value, the keys of the parts it reads (boolean tools, until-parts), the mesh files' mtimes,
-# the base directory of relative mesh paths, and the build123d/OCP versions. Geometry does not read the
+# parameter value, the keys of the parts it reads (boolean tools, until-parts), each mesh file's resolved
+# absolute path and mtime, and the build123d/OCP versions. Geometry does not read the
 # material. Bump BUILD_CACHE_VERSION whenever what a build produces changes.
 BUILD_CACHE_VERSION = 1
 _BUILD_CACHE: dict = {}
@@ -1271,7 +1271,10 @@ def _part_key(part: dict, params: dict, dep_keys: dict) -> str:
                 mtimes.append((path, None))
     pv = sorted((k, repr(getattr(v, "magnitude", v)), str(getattr(v, "units", ""))) for k, v in params.items())
     deps = sorted((d, dep_keys.get(d)) for d in _part_deps(part))
-    blob = json.dumps([part, pv, deps, mtimes, BASE_DIR, _versions()], sort_keys=True, default=str)
+    # BASE_DIR itself is not in the key: each mesh path above is already resolved against it, so a relative
+    # path still changes the key when the directory does, and absolute paths no longer go cold on a first
+    # "Save as" to a new directory (anvil-19: all four parts rebuilt, 31.1 s instead of 8 s)
+    blob = json.dumps([part, pv, deps, mtimes, _versions()], sort_keys=True, default=str)
     return hashlib.sha256(blob.encode()).hexdigest()
 
 

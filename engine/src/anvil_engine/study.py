@@ -2718,6 +2718,18 @@ class StudyRun:
             infos = [fields[n] for n in fnames]
             grid_info = min(infos, key=lambda i: len(i["sol"].times))
             times = list(grid_info["sol"].times)
+            if inner == sp.Symbol(fld) and len(fnames) == 1 and getattr(info["comp"], "ncomp", 1) == 1:
+                # the integral of the bare field is linear in its dofs: one weight vector, one dot per step
+                from .post import linear_weights
+
+                wv = linear_weights(vm.mesh, S.asm.basis.elem, facets, elements)
+                out = [complex(wv @ _field_at(S, t)) if np.iscomplexobj(S.U[0]) else float(wv @ _field_at(S, t))
+                       for t in times]
+                vals[sym.name] = np.array(out) if len(out) > 1 else out[0]
+                if len(times) > 1:
+                    self._series_times[sym.name] = times
+                    self._series_axis[sym.name] = grid_info.get("axis", "times")
+                continue
             for ti, t in enumerate(times):
                 U = _field_at(S, t)
                 env = self._env(st, known, ti if len(times) > 1 else None, t if len(times) > 1 else None)
@@ -2812,7 +2824,63 @@ class StudyRun:
                 raise StudyError(f"could not solve {', '.join(unknowns)} (nonlinear solver: {sol.message})", "solver")
             return x
 
+        def explicit_series():
+            """One unknown, residual linear in it (a*x + b), all inputs plain real scalars per step: evaluate
+            a and b for every step at once with one compiled function and return -b/a. A transient output
+            such as T_flange = mean(T, face) was solved symbolically at every step (204 solve_once calls,
+            most of a heat-sweep point's algebra time). Anything else returns None: the per-step path."""
+            if len(U) != 1 or len(residuals) != 1:
+                return None
+            r = sp.sympify(residuals[0])
+            x = U[0]
+            if r.has(sp.I) or any(isinstance(f_, sp.Function) and type(f_).__name__ in OPS
+                                  for f_ in sp.preorder_traversal(r)):
+                return None
+            a_ = sp.diff(r, x)
+            if a_.has(x):
+                return None  # nonlinear in the unknown
+            b_ = sp.expand(r - a_ * x)
+            syms = sorted((s_ for s_ in (a_.free_symbols | b_.free_symbols)), key=lambda s_: s_.name)
+            if any(s_.name in COORDS for s_ in syms):
+                return None
+            cols = []
+            for ti in range(nt):
+                env = self._env(st_all, known, ti, float(grid[ti]))
+                for n, v in extra.items():
+                    if isinstance(v, np.ndarray) and v.ndim == 2:
+                        return None
+                    env[n] = v[ti] if (isinstance(v, np.ndarray) and n not in vector_extra) else v
+                row = []
+                for s_ in syms:
+                    if s_.name not in env:
+                        return None
+                    v = env[s_.name]
+                    if np.ndim(v) or np.iscomplexobj(v):
+                        return None
+                    row.append(float(v))
+                cols.append(row)
+            arr = np.array(cols, dtype=float).T if syms else np.zeros((0, nt))
+            fa = sp.lambdify(syms, a_, "numpy")
+            fb = sp.lambdify(syms, b_, "numpy")
+            av = np.broadcast_to(np.asarray(fa(*arr), dtype=float), (nt,))
+            bv = np.broadcast_to(np.asarray(fb(*arr), dtype=float), (nt,))
+            if np.any(av == 0) or not np.all(np.isfinite(av)) or not np.all(np.isfinite(bv)):
+                return None
+            return (-bv / av).reshape(nt, 1)
+
         guess = np.array([_guess(self.quantities[n]) for n in unknowns])
+        if nt is not None:
+            try:
+                fast = explicit_series()
+            except Exception:
+                fast = None  # the per-step path below is the reference
+            if fast is not None:
+                axs = {self._series_axis.get(n, "times") for n in used_series}
+                axis = "modes" if "modes" in axs else "increments" if "increments" in axs else "times"
+                for n in unknowns:
+                    self._series_times[n] = list(grid)
+                    self._series_axis[n] = axis
+                return {n: fast[:, j] for j, n in enumerate(unknowns)}
         if nt is None:
             x = solve_once(subs_at(None), guess)
             return {n: (complex(v) if np.iscomplexobj(v) and np.imag(v) != 0 else float(np.real(v))) for n, v in zip(unknowns, x)}

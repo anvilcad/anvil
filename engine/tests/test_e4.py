@@ -1951,3 +1951,30 @@ def test_progress_also_on_a_sewing_cache_hit(tmp_path):
         assert p.built(pid).shape is not None
     starts = [prm["op"] for m, prm in sent if m == "engine.progress" and prm["phase"] == "start"]
     assert "build m2" in starts, starts       # m2 hit the sewing cache and still announced
+
+
+def test_build_cache_survives_a_new_base_dir_for_absolute_mesh_paths(tmp_path):
+    """anvil-19: a first "Save as" to a new directory rebuilt every mesh part (31.1 s instead of 8 s)
+    because the key held BASE_DIR. With an absolute mesh path the directory does not matter; with a
+    relative one it does, and the resolved path in the key already says so."""
+    import shutil
+
+    import numpy as np
+    from anvil_engine import geometry as G
+    from anvil_engine import topo_extract as TX
+    P = np.array([[0, 0, 0], [0.01, 0, 0], [0, 0.01, 0], [0, 0, 0.01]], float)
+    F = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+    d1, d2 = tmp_path / "one", tmp_path / "two"
+    d1.mkdir(); d2.mkdir()
+    TX.write_stl(str(d1 / "m.stl"), P, F)
+    shutil.copy2(d1 / "m.stl", d2 / "m.stl")              # same mtime, different directory
+    G._BUILD_CACHE.clear()
+    absolute = {"parts": [{"id": "a", "features": [{"op": "mesh_solid", "id": "k", "file": str(d1 / "m.stl")}]}]}
+    G.BASE_DIR = str(d1); b1 = G.build_all(absolute, {})
+    G.BASE_DIR = str(d2); b2 = G.build_all(absolute, {})
+    assert b2["a"] is b1["a"]                              # absolute path: the save directory is irrelevant
+    relative = {"parts": [{"id": "r", "features": [{"op": "mesh_solid", "id": "k", "file": "m.stl"}]}]}
+    G.BASE_DIR = str(d1); r1 = G.build_all(relative, {})
+    G.BASE_DIR = str(d2); r2 = G.build_all(relative, {})
+    assert r2["r"] is not r1["r"]                          # relative path: a different file, rebuilt
+    G.BASE_DIR = None

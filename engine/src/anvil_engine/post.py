@@ -131,6 +131,26 @@ def _basis(mesh, element, facets, elements, intorder, like=None):
     return b
 
 
+_WEIGHTS: dict = {}
+
+
+def linear_weights(mesh, element, facets, elements, intorder=2):
+    """w with integral(u, region) = w @ U for the field's own dofs U: the integral of a bare field is linear
+    in its dofs, so a per-step reduction (mean(T, face), a sweep's outputs) is one dot product instead of an
+    interpolation plus an expression evaluation per step (17 % of a heat-sweep point, measured). Built once
+    per (mesh, element, region), on the same cached basis and quadrature as integrate()."""
+    from skfem import LinearForm
+
+    b = _basis(mesh, element, facets, elements, intorder)
+    key = id(b)
+    hit = _WEIGHTS.get(key)
+    if hit is not None and hit[0] is b:
+        return hit[1]
+    w = LinearForm(lambda v, _w: v).assemble(b)
+    _WEIGHTS[key] = (b, w)
+    return w
+
+
 def integrate(e, mesh, element, U, facets, env, field, t=0.0, intorder=2, elements=None, more=None) -> float:
     """integral of scalar e over the volume (facets None; optionally only `elements`) or over facets.
     `more`: further fields on the same mesh, [(name, element, U)], interpolated at the same points.
