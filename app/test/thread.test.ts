@@ -29,4 +29,12 @@ describe('conversation (ux review)', () => {
     switchThread();
     expect(useStore.getState().ask.map((x) => x.question)).toEqual(['about a']);
   });
+  it('a new unsaved project starts empty (Ctrl+N used to carry the last answer over)', () => {
+    useStore.setState({ projectPath: null, project: proj('untitled'), ask: [] });
+    switchThread();
+    askStart('about the old untitled');
+    useStore.setState({ projectPath: null, project: proj('untitled') });
+    switchThread(); // same key (none): nothing swaps, so newProject must clear explicitly
+    expect(useStore.getState().ask.length).toBe(1);
+  });
 });
