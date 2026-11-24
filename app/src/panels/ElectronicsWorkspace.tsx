@@ -1,6 +1,7 @@
 import { useWorkspace, setStage, setWorkspace, STAGES, type StageId } from '../state/workspace';
 import { lazyPart } from '../lib/lazyPart';
 import { useStore, toast } from '../state/store';
+import { useElapsed, elapsedText } from '../lib/elapsed';
 import { LinkBadge } from './Layers';
 import type { Link } from '../rpc/types';
 import { useEffect, useRef, useState, Suspense } from 'react';
@@ -268,7 +269,7 @@ function BoardLinkSection({ links }: { links: Link[] }) {
         <button className="ghost-btn" disabled={!!busy} onClick={() => void go('plan', async () => setPlan(await linkPlan(args())))}>Preview</button>
         <button className="solid-btn" disabled={!!busy || !plan} title={plan ? 'Adds the board and its parts to the model as one step you can undo' : 'Preview first'} onClick={() => void go('push', async () => { const r = await linkPush(args(), cproj.name); setPlan(r); const n = (r.parts as unknown[]).length; setPushed({ verb: existing ? 'Updated' : 'Added', parts: n, values: Object.keys(r.parameters ?? {}).length, at: new Date().toLocaleTimeString() }); toast(`${existing ? 'Updated' : 'Added'} ${linkId}: ${n} parts in the model.`); })}>{existing ? 'Update the model' : 'Add to the model'}</button>
       </div>
-      {busy && <p className="muted">{busy === 'plan' ? 'Working out what goes in…' : busy === 'push' ? 'Writing to the model…' : 'Reading the study…'}</p>}
+      {busy && <p className="muted">{busy === 'plan' ? 'Working out what goes in…' : busy === 'push' ? 'Writing to the model…' : busy === 'study' ? 'Making the heat study…' : busy === 'couple' ? 'Working out the coupling…' : 'Reading the study…'}<BusyFor key={busy} /></p>}
       {/* the board lives in the Model workspace, so say what happened here and offer to go and look (manager: it looked like nothing happened) */}
       {pushed && !busy && (
         <p className="link-done">{pushed.verb} at {pushed.at}: {pushed.parts} parts and {pushed.values} power values are in the model as the layer "{linkId}". <button className="link" onClick={() => setWorkspace('model')}>Show it in the model</button></p>
@@ -328,3 +329,6 @@ function defaultSensor(t: LinkTemps): string { const k = Object.keys(t.component
 function defaultHeater(t: LinkTemps): string { return Object.entries(t.components).sort((a, b) => hot(b[1]) - hot(a[1]))[0]?.[0] ?? ''; }
 /** circuitsd gives T_mean_C (and T_max_C when the study has it): sort and pick on whichever is there */
 const hot = (c: { T_mean_C?: number; T_max_C?: number }) => c.T_max_C ?? c.T_mean_C ?? -Infinity;
+
+/** Elapsed seconds on a wait that has no total (shown after 5 s). Remounts per wait via its key. */
+function BusyFor() { const [t0] = useState(Date.now()); const e = useElapsed(t0, true); return e === null ? null : <> {elapsedText(e)}</>; }

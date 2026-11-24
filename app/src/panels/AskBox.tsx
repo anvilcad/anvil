@@ -8,6 +8,7 @@ import { rpc, useStore, toast, regionFaces, askStart, askAppend, askStep, applyP
 import { ask, research, advise, agentCall, type AskEvent } from '../ask/transport';
 import { GapsList, AdviceView } from './Advice';
 import { MakeView } from './MakeView';
+import { useElapsed, elapsedText } from '../lib/elapsed';
 import { useMode } from '../lib/words';
 import { Icon } from './Icon';
 import { describeStudyOp, describeCall } from '../lib/describe';
@@ -74,6 +75,7 @@ export function AskBox() {
   const entries = useStore((s) => s.ask);
   const drawerOpen = useStore((s) => s.askDrawer);
   const last = entries[entries.length - 1];
+  const elapsed = useElapsed(last?.started, last?.state === 'running');
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const question = q.trim();
@@ -92,7 +94,7 @@ export function AskBox() {
         <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about this model, e.g. how hot does the nozzle tip get after a minute?" aria-label="Ask the agent" />
         {last && !drawerOpen && (
         <div className="ask-line" role="status">
-          {last.state === 'running' && <><span className="ask-spin" aria-hidden /><span>{last.kind === 'research' ? 'Researching' : last.kind === 'advise' ? 'Looking for ways to get it' : 'Working'}{last.steps.length ? `, ${last.steps.length} ${last.steps.length === 1 ? 'step' : 'steps'}` : ''}</span>{lastNote && <span className="ask-note">{lastNote.slice(0, 120)}</span>}</>}
+          {last.state === 'running' && <><span className="ask-spin" aria-hidden /><span>{last.kind === 'research' ? 'Researching' : last.kind === 'advise' ? 'Looking for ways to get it' : 'Working'}{last.steps.length ? `, ${last.steps.length} ${last.steps.length === 1 ? 'step' : 'steps'}` : ''}{elapsed !== null ? `, ${elapsedText(elapsed)}` : ''}</span>{lastNote && <span className="ask-note">{lastNote.slice(0, 120)}</span>}</>}
           {last.state === 'done' && <span>Answer ready{last.proposals.some((c) => c.state === 'open') ? `, ${last.proposals.filter((c) => c.state === 'open').length} proposed ${last.proposals.filter((c) => c.state === 'open').length === 1 ? 'change' : 'changes'}` : ''}</span>}
           {last.state === 'error' && <span className="is-error">The agent run failed</span>}
           {last.state === 'unavailable' && <span className="is-unavailable">{last.text}</span>}
@@ -164,7 +166,7 @@ function AskEntryView({ entry: last, latest }: { entry: AskEntry; latest: boolea
           </figure>
         )}
         {last.state === 'running' && (
-          <p className="ask-status"><span className="ask-spin" aria-hidden />Working{last.steps.length ? `, ${last.steps.length} steps` : ''}{last.cancel && <button className="ghost-btn" onClick={() => last.cancel?.()}>Stop</button>}</p>
+          <p className="ask-status"><span className="ask-spin" aria-hidden />Working{last.steps.length ? `, ${last.steps.length} steps` : ''}<Elapsed since={last.started} />{last.cancel && <button className="ghost-btn" onClick={() => last.cancel?.()}>Stop</button>}</p>
         )}
         {last.state === 'unavailable' && <p className="ask-a is-unavailable">{last.text}</p>}
         {last.state === 'error' && <p className="ask-a is-error">{last.final || 'The agent run failed.'}</p>}
@@ -259,3 +261,5 @@ export function describeCircuitsCall(c: { method: string; params: unknown }): st
     default: return c.method;
   }
 }
+
+function Elapsed({ since }: { since?: number }) { const e = useElapsed(since, true); return e === null ? null : <>, {elapsedText(e)}</>; }

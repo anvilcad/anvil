@@ -31,7 +31,7 @@ export interface VectorView { arrows: boolean; deform: boolean; scale: number; /
 export interface SweepRun { study: string; params: string[]; total: number; points: import('../ask/transport').SweepPoint[]; final?: import('../ask/transport').SweepFinal; state: 'running' | 'done' | 'error' | 'unavailable'; error?: string; cancel?: () => void; stale?: boolean }
 export interface Toast { id: number; text: string; tone: 'info' | 'error' }
 export interface ProposalCard { p: import('../ask/transport').Proposal; state: 'open' | 'applying' | 'applied' | 'dismissed' | 'failed'; message?: string }
-export interface AskEntry { id: number; kind: 'ask' | 'research' | 'advise'; gaps?: import('../lib/workshop').Gap[]; advice?: import('../lib/workshop').Advice; plain?: string; make?: import('../ask/transport').MakeList; namedRegions?: { name: string; part: string; select?: string }[]; runId?: string; question: string; text: string; steps: string[]; final?: string; proposals: ProposalCard[]; state: 'running' | 'done' | 'unavailable' | 'error'; cancel?: () => void; snapshot?: string; marks?: { n: number; notes: string[] } }
+export interface AskEntry { id: number; started?: number; kind: 'ask' | 'research' | 'advise'; gaps?: import('../lib/workshop').Gap[]; advice?: import('../lib/workshop').Advice; plain?: string; make?: import('../ask/transport').MakeList; namedRegions?: { name: string; part: string; select?: string }[]; runId?: string; question: string; text: string; steps: string[]; final?: string; proposals: ProposalCard[]; state: 'running' | 'done' | 'unavailable' | 'error'; cancel?: () => void; snapshot?: string; marks?: { n: number; notes: string[] } }
 
 // Named planes, build123d conventions (contract section 9). Metres.
 export const NAMED_PLANES: Record<string, Frame> = {
@@ -511,7 +511,7 @@ export function askAppend(id: number, patch: Partial<AskEntry>, appendText?: str
 }
 export function askStart(question: string, kind: AskEntry['kind'] = 'ask') {
   const id = ++askSeq;
-  set((s) => ({ ask: [...s.ask, { id, kind, question, text: '', steps: [], proposals: [], state: 'running' as const }].slice(-ASK_LIMITS.entries) }));
+  set((s) => ({ ask: [...s.ask, { id, started: Date.now(), kind, question, text: '', steps: [], proposals: [], state: 'running' as const }].slice(-ASK_LIMITS.entries) }));
   return id;
 }
 export function askStep(id: number, step: string) { set((s) => ({ ask: s.ask.map((a) => (a.id === id ? { ...a, steps: [...a.steps, step].slice(-ASK_LIMITS.steps) } : a)) })); }
