@@ -98,3 +98,32 @@ def test_trim_sheet_and_board() -> None:
         "tracks": [1, 2], "nets": ["+12V", "GND"]}})
     assert b["footprints"][0] == {"id": "R1", "value": "47", "pad_nets": ["+12V", "GND"]}
     assert b["tracks"] == 2
+
+
+def test_circuits_project_resolves_link_source(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from anvil_agent import ask as A
+
+    (tmp_path / "electronics" / "blinky").mkdir(parents=True)
+    pro = tmp_path / "electronics" / "blinky" / "blinky.kicad_pro"
+    pro.write_text("{}")
+    doc = {"links": [{"id": "blinky", "service": "anvil-circuits",
+                      "source": {"file": "electronics/blinky/blinky.kicad_pcb"}},
+                     {"id": "other", "service": "elsewhere", "source": {"file": "x"}}]}
+
+    class Fake:
+        def __init__(self, *a, **k):  # type: ignore[no-untyped-def]
+            pass
+
+        def __enter__(self):  # type: ignore[no-untyped-def]
+            return self
+
+        def __exit__(self, *a):  # type: ignore[no-untyped-def]
+            return None
+
+        def call(self, m, p=None):  # type: ignore[no-untyped-def]
+            return {"document": doc, "path": str(tmp_path / "p.anvil.json")}
+
+    monkeypatch.setattr(A, "EngineClient", Fake)
+    assert A.circuits_project(None, None) == str(pro)
+    assert A.circuits_project(None, {"link": "blinky"}) == str(pro)
+    assert A.circuits_project(None, {"link": "nope"}) is None

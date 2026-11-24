@@ -147,6 +147,11 @@ class Server:
                 if self._cc is None:
                     self._cc = circuits.client()
                     self._cc.connect()
+                    # circuitsd sessions start with no project (one session per
+                    # connection): open the user's, resolved by the ask layer.
+                    proj = os.environ.get("ANVIL_CIRCUITS_PROJECT")
+                    if proj and name != "circuits_project_open":
+                        self._cc.call("project.open", {"path": proj})
                 return _text(circuits.call_tool(self._cc, name, dict(arguments or {})))
             except EngineError as exc:
                 return _text({"error": exc.to_json()}, error=True)

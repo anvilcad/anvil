@@ -53,8 +53,8 @@ def prompt(name: str) -> str:
 
 
 def mcp_config(url: str | None, hide_studies: list[str] | None = None,
-               fetch_ledger: str | None = None) -> str:
-    env = {"ANVIL_ENGINE_URL": engine_url(url)}
+               fetch_ledger: str | None = None, extra_env: dict[str, str] | None = None) -> str:
+    env = {"ANVIL_ENGINE_URL": engine_url(url), **(extra_env or {})}
     if fetch_ledger:
         env["ANVIL_MCP_FETCH_LEDGER"] = fetch_ledger
     if hide_studies:
@@ -77,7 +77,8 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
                transcript: str | None = None,
                on_proc: Callable[[subprocess.Popen[str]], None] | None = None,
                hide_studies: list[str] | None = None,
-               require_fetched_sources: bool = False) -> Event:
+               require_fetched_sources: bool = False,
+               mcp_env: dict[str, str] | None = None) -> Event:
     claude = shutil.which("claude")
     if claude is None:
         raise AskError("claude CLI not found on PATH")
@@ -102,7 +103,7 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
         ledger = str(Path(cwd) / ".fetched") if require_fetched_sources else None
         if ledger:
             Path(ledger).write_text("")
-        cmd[cmd.index("__MCP__")] = mcp_config(url, hide_studies, ledger)
+        cmd[cmd.index("__MCP__")] = mcp_config(url, hide_studies, ledger, mcp_env)
         proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, bufsize=1)
         assert proc.stdout is not None
@@ -230,6 +231,37 @@ def _preflight(url: str | None, project: str | None) -> dict[str, Any]:
             "workshop": (shop or {}).get("profile") if isinstance(shop, dict) else None}
 
 
+def circuits_project(url: str | None, where: Any) -> str | None:
+    """The user's anvil-circuits project for this ask (circuitsd sessions start empty).
+
+    where.link (contract 41) names the link; otherwise the project's only
+    anvil-circuits link. Its source.file is relative to the anvil project file
+    (contract 40); the KiCad project is the .kicad_pro beside it.
+    """
+    from pathlib import Path
+
+    try:
+        with EngineClient(url, client_name="agent") as c:
+            got = c.call("project.get") or {}
+    except EngineError:
+        return None
+    doc, ppath = got.get("document") or {}, got.get("path")
+    links = [lk for lk in doc.get("links") or [] if lk.get("service") == "anvil-circuits"]
+    want = where.get("link") if isinstance(where, dict) else None
+    pick = [lk for lk in links if lk.get("id") == want] if want else links
+    if len(pick) != 1 or not ppath:
+        return None
+    src = (pick[0].get("source") or {}).get("file")
+    if not src:
+        return None
+    f = (Path(ppath).parent / src).resolve()
+    for cand in ([f] if f.suffix == ".kicad_pro" else []) + [f.with_suffix(".kicad_pro")] + \
+            sorted(f.parent.glob("*.kicad_pro")):
+        if cand.exists():
+            return str(cand)
+    return None
+
+
 def _link_status(url: str | None, where: Any) -> str | None:
     if not isinstance(where, dict) or not where.get("link"):
         return None
@@ -340,6 +372,12 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
     if extra:
         question = f"{question}\n\n---\n{extra}"
     system = prompt("ask.md").replace("{contract}", contract_text())
+    from . import circuits as CI
+
+    cproj = circuits_project(url, where) if CI.available() else None
+    if cproj:
+        question += (f"\n\nThe user's circuit project ({cproj}) is open in your anvil-circuits "
+                     "session; the circuits_* tools work on it.")
 
     put: dict[str, dict[str, Any]] = {}
     naming: dict[str, dict[str, Any]] = {}
@@ -378,7 +416,8 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
 
     return run_claude(question, system, url=url, tools="", model=model, max_turns=max_turns,
                       on_event=tee, transcript=transcript, on_proc=on_proc,
-                      hide_studies=hide_studies)
+                      hide_studies=hide_studies,
+                      mcp_env={"ANVIL_CIRCUITS_PROJECT": cproj} if cproj else None)
 
 
 def _gaps(declared: list[dict[str, Any]], study_ids: list[str],
