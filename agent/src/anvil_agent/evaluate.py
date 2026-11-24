@@ -841,7 +841,7 @@ def load_cases(snap: Path | None = None) -> list[dict[str, Any]]:
 def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: str | None,
              json_out: bool, log: Callable[[str], None], engine_rev: str | None = "HEAD",
              engine_cap_mb: int | None = 3072, repeat: int = 1,
-             contract: str = "full") -> int:
+             contract: str = "agent") -> int:
     root = repo_root()
     # The agent subprocesses inherit this: full contract, or the trimmed one being measured.
     os.environ["ANVIL_CONTRACT_MODE"] = contract

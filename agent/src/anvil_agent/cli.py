@@ -182,8 +182,9 @@ def _build_parser() -> argparse.ArgumentParser:
     ep.add_argument("--engine-cap-mb", type=int, default=3072,
                     help="cgroup memory cap per private engine, swap off (default 3072; 0 = none)")
     ep.add_argument("--out", help="report directory (default agent/eval/reports)")
-    ep.add_argument("--contract", choices=("full", "trim"), default="full",
-                    help="contract in the agent's prompt: full, or trimmed (measurement)")
+    ep.add_argument("--contract", choices=("agent", "full"), default="agent",
+                    help="contract in the agent's prompt: the agents' copy (CR-ba-8, default) "
+                         "or the full file (measurement)")
     ep.add_argument("--rev", "--engine-rev", dest="engine_rev", default="HEAD",
                     help="measure the agent, engine, prompt and cases at this git revision "
                          "(default HEAD; uncommitted changes are not measured); '' for the "

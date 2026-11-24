@@ -126,12 +126,36 @@ def test_audience_text() -> None:
     assert "ENGINEER" in audience_text(None) and "ENGINEER" in audience_text("bogus")
 
 
-def test_trim_contract_keeps_language_drops_internals() -> None:
+def test_trim_contract_keeps_unmarked_drops_marked() -> None:
     from anvil_agent.ask import trim_contract
 
-    text = ("# c\n## 2. Units\nSI.\n## 11. Agent service\nwire.\n## 34. Tables: interp()\n"
-            "interp(T, a, b)\n## 51. Assembly\nbig.\n## Change log\n- r1\n")
-    t = trim_contract(text, ("11", "51"))
-    assert "## 2. Units" in t and "interp(T, a, b)" in t
-    assert "wire." not in t and "big." not in t and "- r1" not in t
-    assert "- 11. Agent service" in t and "- 51. Assembly" in t and "- Change log" in t
+    text = ("# c\n## 2. Units\nSI.\n## 11. Agent service\n<!-- audience: not-agent -->\nwire.\n"
+            "## 34. Tables\ninterp(T, a, b)\n## 99. New section\nfresh.\n## Change log\n- r1\n")
+    t = trim_contract(text)
+    assert "SI." in t and "interp(T, a, b)" in t and "fresh." in t   # default include
+    assert "wire." not in t and "- r1" not in t
+    assert "- 11. Agent service" in t and "- Change log" in t
+
+
+def test_no_marked_section_names_an_agent_method() -> None:
+    """CR-ba-8 guard: a not-agent mark must never hide a method the agents call."""
+    import re
+
+    from anvil_agent.ask import NOT_AGENT, contract_text
+    from anvil_agent.methods import METHODS
+
+    import os
+    os.environ["ANVIL_CONTRACT_MODE"] = "full"
+    try:
+        full = contract_text()
+    finally:
+        os.environ.pop("ANVIL_CONTRACT_MODE", None)
+    agent_methods = {m.name for m in METHODS if m.mcp}
+    bad = {}
+    for part in re.split(r"(?m)^(?=## )", full):
+        lines = part.splitlines()
+        if len(lines) > 1 and lines[1].strip() == NOT_AGENT:
+            named = {x for x in re.findall(r"`([a-z_]+\.[a-z_]+)", part) if x in agent_methods}
+            if named:
+                bad[lines[0]] = sorted(named)
+    assert not bad, f"marked not-agent but names agent methods: {bad}"

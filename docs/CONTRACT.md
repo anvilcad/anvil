@@ -4,6 +4,20 @@ This file is the boundary between the three parts of anvil. Each part is built
 by a different agent, and they meet only here. Change it deliberately: bump
 `contract_version`, note the change at the bottom, and tell the other builders.
 
+**What the agents read (CR-ba-8).** The ask, research and advise agents get
+this contract in their system prompt, so every byte is paid on every turn.
+Two things are left out of that copy:
+- the change log at the bottom, which is history;
+- any section marked by its owner with the line `<!-- audience: not-agent -->`
+  directly under its heading (another component's internals, such as an app
+  protocol or a packaging note).
+
+Everything else is included by default, so a new section never drops out
+silently. A left-out section is still listed by heading in the agent's copy.
+A test fails if a marked section names a method the agents call. Mark only
+your own sections. Measured on 8 eval cases x 2: no change in pass rate or
+latency, about 21 % lower cost with the larger trial trim.
+
 ```
             ┌──────────────┐   JSON-RPC 2.0 / WebSocket   ┌──────────────┐
             │  app/        │ ◄──────────────────────────► │  engine/     │
@@ -1594,6 +1608,7 @@ Read-only, not a history entry.
   That replaces the interim rule (a clean error).
 
 ## 47. time_convergence at about 1x memory (CR-31, r63)
+<!-- audience: not-agent -->
 
 The halved-step re-solve no longer keeps a second full transient. It streams, keeping only the series of
 the requested outputs and quantities read by requirements, plus the end state, and compares them on the
@@ -2002,6 +2017,7 @@ What changed between the CR and the running service (anvil-motion 99e11ca and la
 - Sweeps (M4; a separate CR).
 
 ## 52. The study language is a shared package: anvil-lang (r69)
+<!-- audience: not-agent -->
 
 - **What.** The study language's units, expressions, chemistry, mechanisms and materials database live in
   the package `anvil-lang` (repo BogdanStamenovic/anvil-lang, private): modules `anvil_lang.units`,
@@ -2259,3 +2275,4 @@ says what it changes:
 - v0 r71 (2026-11-24): section 53, engine.progress for long non-solve waits (mesh-solid builds), with measured typical durations.
 - v0 r72 (2026-11-24): section 54, conditions (parameter, constant, load, surface, gravity, exchange, time) on run.start, and sweeps (grid and boundary modes; every flip reported; untrusted points excluded from brackets; parallel 3 by default within anvil-motion's 1 GiB), CR-motion-2.
 - v0 r72a (2026-11-24): section 51.10, motion.mode/run.play (compute ahead, play back at any speed), declared free parts, requirement value and unit, metrics.
+- v0 r73 (2026-11-24): preamble, CR-ba-8: the agents' copy of the contract leaves out the change log and sections marked `<!-- audience: not-agent -->` (default include; listed by heading); sections 47 and 52 marked (11 and 20 stay in: the guard test found they name methods the agents call, e.g. the study_patch apply steps in 11).

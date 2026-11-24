@@ -50,30 +50,30 @@ def contract_text() -> str:
                 break
         else:
             raise AskError("cannot find docs/CONTRACT.md; set ANVIL_CONTRACT")
-    return trim_contract(text) if os.environ.get("ANVIL_CONTRACT_MODE") == "trim" else text
+    # CR-ba-8 (r73): agents get the contract minus the change log and the sections their
+    # owners marked not-agent. "full" keeps everything (measurement, debugging).
+    return text if os.environ.get("ANVIL_CONTRACT_MODE") == "full" else trim_contract(text)
 
 
-# Measurement only (manager, 2026-11-24): sections that are other components' internals,
-# replaced by a one-line index entry each. Not the default until the trim is measured.
-TRIM_SECTIONS = ("11", "20", "47", "51", "52")
+NOT_AGENT = "<!-- audience: not-agent -->"
 
 
-def trim_contract(text: str, drop: tuple[str, ...] | None = None) -> str:
-    """The contract without the listed sections and the change log, plus an index of what
-    was left out (so the model knows it exists and can say so)."""
-    drop = drop or tuple(x for x in os.environ.get("ANVIL_CONTRACT_TRIM", "").split(",") if x) \
-        or TRIM_SECTIONS
+def trim_contract(text: str) -> str:
+    """The agents' copy (contract preamble, CR-ba-8): drop the change log and every section
+    whose first line under the heading is the not-agent marker; list each by heading so the
+    model knows it exists. Default include: an unmarked section always stays."""
     parts = re.split(r"(?m)^(?=## )", text)
     kept, index = [], []
     for part in parts:
-        head = part.splitlines()[0] if part.strip() else ""
-        m = re.match(r"## (\d+)\.", head)
-        if head.startswith("## Change log") or (m and m.group(1) in drop):
+        lines = part.splitlines()
+        head = lines[0] if lines else ""
+        marked = len(lines) > 1 and lines[1].strip() == NOT_AGENT
+        if head.startswith("## Change log") or (head.startswith("## ") and marked):
             index.append(f"- {head.removeprefix('## ')}")
             continue
         kept.append(part)
-    return "".join(kept).rstrip() + ("\n\n## Not included here (other components' internals)\n"
-                                    + "\n".join(index) + "\n" if index else "")
+    return "".join(kept).rstrip() + ("\n\n## Not included here (history and other components' "
+                                    "internals)\n" + "\n".join(index) + "\n" if index else "")
 
 
 def prompt(name: str) -> str:
