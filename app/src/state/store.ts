@@ -169,6 +169,8 @@ export async function refreshAll() {
     const gone = Object.keys(get().meshes).filter((id) => !project.parts.some((p) => p.id === id));
     if (gone.length) set((s) => { const m = { ...s.meshes }; gone.forEach((g) => delete m[g]); return { meshes: m }; });
     await refreshStudies();
+    // a live fit (or an agent's camera) is kept across rebuilds; a project switch clears it first (ux review: the torch
+    // example opened framed for the previous project)
     if (!get().cameraWish) fitAll();
   } catch (e) { fail(e, 'loading project'); }
 }
@@ -643,20 +645,20 @@ function resetView() {
 }
 export async function newProject() {
   if (!(await settleUnsaved())) return;
-  try { await rpc('project.new', {}); resetView(); parkThread(); await refreshAll(); toast('New project'); } catch (e) { fail(e, 'new project'); }
+  try { await rpc('project.new', {}); resetView(); parkThread(); set({ cameraWish: null }); await refreshAll(); toast('New project'); } catch (e) { fail(e, 'new project'); }
 }
 export async function openProject() {
   if (!(await settleUnsaved())) return;
   const path = await bridge()?.openDialog?.();
   if (!path) return;
-  try { await rpc('project.open', { path }); resetView(); await refreshAll(); toast(`Opened ${path.split('/').pop()}`); } catch (e) { fail(e, 'open'); }
+  try { await rpc('project.open', { path }); resetView(); set({ cameraWish: null }); await refreshAll(); toast(`Opened ${path.split('/').pop()}`); } catch (e) { fail(e, 'open'); }
 }
 /** Open a bundled example as a temporary copy (Electron only); Save as keeps it somewhere real. */
 export async function openExample(name: string) {
   if (!(await settleUnsaved())) return;
   const path = await (bridge() as { example?: (n: string) => Promise<string | null> } | null)?.example?.(name);
   if (!path) { toast(`The ${name} example is not available here.`, 'error'); return; }
-  try { await rpc('project.open', { path }); resetView(); await refreshAll(); toast(`Opened the ${name} example (a copy; Save as to keep it)`); } catch (e) { fail(e, 'open the example'); }
+  try { await rpc('project.open', { path }); resetView(); set({ cameraWish: null }); await refreshAll(); toast(`Opened the ${name} example (a copy; Save as to keep it)`); } catch (e) { fail(e, 'open the example'); }
 }
 export async function saveProject(as = false): Promise<boolean> {
   let path = get().projectPath;

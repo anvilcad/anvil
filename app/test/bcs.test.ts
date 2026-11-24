@@ -46,3 +46,15 @@ describe('loads and supports (design note 1)', () => {
     expect(bcLabel(mass, true)).toBe('10 kg load (98.1 N) pushing down');
   });
 });
+
+describe('real study forms', () => {
+  it('finds the displacement field through a definition (rocket-wall: 0 = div(sig))', () => {
+    const rocket = {
+      quantities: [{ name: 'T', kind: 'field', unit: 'K' }, { name: 'u', kind: 'field', shape: 'vector', unit: 'm' }],
+      equations: [{ id: 'stress', expr: '0 = div(sig)' }],
+      definitions: [{ name: 'eps', expr: 'sym_grad(u) - alpha*(T - T0)*I' }, { name: 'sig', expr: 'lam*tr(eps)*I + 2*mu*eps' }],
+    };
+    expect(fieldOf(rocket, 'stress')?.name).toBe('u');
+    expect(classify({ equation: 'stress', on: 'nozzle.flange', type: 'dirichlet', expr: '0' }, rocket).kind).toBe('support');
+  });
+});

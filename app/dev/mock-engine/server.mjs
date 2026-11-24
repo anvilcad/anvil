@@ -442,11 +442,12 @@ export function createEngine({ log = () => {} } = {}) {
       const vol = d[0] * d[1] * d[2];
       const rho = DENSITY[p.material];
       const caps = { extrude: 'milling_2_5d', revolve: 'turning', fillet: 'edge_radius', chamfer: 'edge_chamfer', shell: 'thin_wall', sweep: 'multi_axis_or_printing', loft: 'multi_axis_or_printing' };
-      return { id: p.id, name: p.id, colour: p.color ?? null, material: p.material ? { id: p.material, name: p.material } : null,
-        volume: vol, mass: rho ? vol * rho : null, ...(rho ? {} : { mass_reason: p.material ? `no density for ${p.material} in the mock` : 'no material set' }),
-        area: 2 * (d[0] * d[1] + d[1] * d[2] + d[0] * d[2]), aabb: d.map((x) => x * 1000), obb: d.map((x) => x * 1000),
+      // the engine's field names as built (checked against 52e2144): mass_kg, oriented_bbox_mm, min_wall_estimate_mm, ...
+      return { id: p.id, name: p.id, color: p.color ?? null, material: p.material ? { id: p.material, name: p.material } : null,
+        volume_m3: vol, mass_kg: rho ? vol * rho : null, mass_note: rho ? null : p.material ? `no density for ${p.material} in the mock` : 'no material set',
+        surface_area_m2: 2 * (d[0] * d[1] + d[1] * d[2] + d[0] * d[2]), bbox_mm: d.map((x) => x * 1000), oriented_bbox_mm: d.map((x) => x * 1000),
         features: p.features.filter((f) => caps[f.op]).map((f) => ({ id: f.id, op: f.op, capability: f.distance && String(f.distance).startsWith('-') && f.op === 'extrude' ? 'pocket' : caps[f.op], params: {} })),
-        min_wall_estimate: { value: Math.min(...d) * 1000, unit: 'mm', spacing: '2 mm', note: 'mock: smallest box side' } };
+        min_wall_estimate_mm: Math.min(...d) * 1000, min_wall_sampling_mm: 2 };
     }),
     purchased: project.purchased ?? [],
   });

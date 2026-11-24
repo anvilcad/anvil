@@ -3,7 +3,7 @@ import { useExportOpen } from '../state/exportOpen';
 import { Icon } from './Icon';
 import { startRun } from './AskBox';
 import { rpc, useStore, toast } from '../state/store';
-import { FORMATS, bomCsv, boxText, bytesText, massText, processes, wallText, exportTargetText, type Bom, type ExportFile, type ExportFormat, type ExportTarget, type Purchased } from '../lib/bom';
+import { FORMATS, bomCsv, boxText, bytesText, massText, processes, stockBox, partWallText, exportTargetText, type Bom, type ExportFile, type ExportFormat, type ExportTarget, type Purchased } from '../lib/bom';
 
 // Export and bill of materials (contract section 38). One sheet, two tabs.
 const useExport = useExportOpen;
@@ -103,7 +103,7 @@ function ExportTab() {
             <li key={f.path}>
               <Icon name="check" size={14} />
               <span className="mono">{f.path}</span>
-              <span className="muted">{bytesText(f.bytes)}{f.triangles ? `, ${f.triangles.toLocaleString('en-US')} triangles` : ''}{f.tolerance ? `, ±${f.tolerance}` : ''}</span>
+              <span className="muted">{bytesText(f.bytes)}{f.triangles ? `, ${f.triangles.toLocaleString('en-US')} triangles` : ''}{f.tolerance ? `, ${f.tolerance}` : ''}</span>
               {(window as any).anvil?.reveal && <button className="link" onClick={() => void (window as any).anvil.reveal(f.path).then((ok: boolean) => !ok && toast('That file is not on this computer.'))}>Show in folder</button>}
             </li>
           ))}
@@ -129,12 +129,12 @@ function BomTab() {
         <tbody>
           {bom.parts.map((p) => (
             <tr key={p.id}>
-              <td>{p.colour && <i className="bom-swatch" style={{ background: p.colour }} />}{p.name ?? p.id}</td>
+              <td>{(p.color ?? p.colour) && <i className="bom-swatch" style={{ background: (p.color ?? p.colour)! }} />}{p.name ?? p.id}</td>
               <td>{p.material?.name ?? p.material?.id ?? <span className="muted">none set</span>}</td>
               <td>{massText(p)}</td>
-              <td>{boxText(p.obb ?? p.aabb)}</td>
+              <td>{boxText(stockBox(p))}</td>
               <td>{processes(p).map((x) => <span key={x} className="cap-chip">{x}</span>)}</td>
-              <td>{wallText(p.min_wall_estimate)}</td>
+              <td>{partWallText(p)}</td>
             </tr>
           ))}
           {!bom.parts.length && <tr><td colSpan={6} className="muted">No parts yet.</td></tr>}

@@ -14,16 +14,28 @@ export function bcType(t: string): 'dirichlet' | 'flux' | 'natural' {
   return 'natural';
 }
 
-type StudyLike = { equations?: { id: string; expr?: string }[]; quantities?: { name: string; kind?: string; shape?: string; unit?: string }[] };
+type StudyLike = { equations?: { id: string; expr?: string }[]; quantities?: { name: string; kind?: string; shape?: string; unit?: string }[]; definitions?: { name: string; expr?: string }[] };
+
+/** An equation's text with the definitions it uses expanded in (two levels): the real rocket study writes
+ *  "0 = div(sig)" with sig = ... sym_grad(u) ... as a definition, so the field is only visible through it. */
+export function expandedExpr(study: StudyLike, eqId: string): string {
+  let text = study.equations?.find((e) => e.id === eqId)?.expr ?? '';
+  for (let depth = 0; depth < 2; depth++) {
+    for (const d of study.definitions ?? []) {
+      if (d.expr && new RegExp(`(^|[^\\w])${d.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w]|$)`).test(text) && !text.includes(`{${d.name}}`)) text += ` {${d.name}} ${d.expr}`;
+    }
+  }
+  return text;
+}
 
 /** The field an equation solves for: the first field quantity its expression differentiates. */
 export function fieldOf(study: StudyLike, eqId: string): { name: string; shape?: string; unit?: string } | null {
-  const eq = study.equations?.find((e) => e.id === eqId);
-  if (!eq?.expr) return null;
+  const text = expandedExpr(study, eqId);
+  if (!text) return null;
   for (const q of study.quantities ?? []) {
     if (q.kind !== 'field') continue;
     const n = q.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (new RegExp(`(dt|grad|sym_grad|laplacian|div)\\(\\s*${n}\\s*\\)`).test(eq.expr)) return q;
+    if (new RegExp(`(dt|grad|sym_grad|laplacian|div)\\(\\s*${n}\\s*\\)`).test(text)) return q;
   }
   return null;
 }
@@ -40,7 +52,7 @@ export function vectorOf(expr: string): [number, number, number] | null {
 
 export function classify(bc: Bc, study: StudyLike): ClassifiedBc {
   const q = fieldOf(study, bc.equation);
-  const mech = q?.shape === 'vector' || /sym_grad|sigma/.test(study.equations?.find((e) => e.id === bc.equation)?.expr ?? '');
+  const mech = q?.shape === 'vector' || /sym_grad|sigma/.test(expandedExpr(study, bc.equation));
   const t = bcType(bc.type);
   const kind: BcKind = t === 'natural' ? 'none' : mech ? (t === 'dirichlet' ? 'support' : 'load') : t === 'dirichlet' ? 'fixed_value' : 'flux';
   let dir: ClassifiedBc['dir'] = null;

@@ -33,3 +33,13 @@ describe('bill of materials facts (contract section 38)', () => {
     expect(bytesText(2048)).toBe('2 kB');
   });
 });
+
+describe('the engine geometry.bom shape (as built)', () => {
+  it('reads mass_kg, oriented_bbox_mm and min_wall_estimate_mm', async () => {
+    const { massText, boxText, stockBox, partWallText } = await import('../src/lib/bom');
+    const p = { id: 'nozzle', mass_kg: 0.6119, oriented_bbox_mm: [66.3152, 66.3152, 105], bbox_mm: [66.5685, 66.5685, 105], min_wall_estimate_mm: 4.5231, min_wall_sampling_mm: 3.1728 };
+    expect(massText(p)).toBe('612 g');
+    expect(boxText(stockBox(p))).toBe('105 × 66.3 × 66.3 mm');
+    expect(partWallText(p)).toBe('≈ 4.52 mm (sampled every 3.17 mm)');
+  });
+});

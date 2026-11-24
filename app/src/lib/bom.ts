@@ -12,9 +12,12 @@ export const FORMATS: { f: ExportFormat; label: string; for: string }[] = [
 
 export interface BomFeature { id: string; op: string; capability: string; params?: Record<string, unknown> }
 export interface BomPart {
-  id: string; name?: string; colour?: string; material?: { id: string; name?: string } | null;
+  id: string; name?: string; colour?: string; color?: string | null; material?: { id: string; name?: string } | null;
   volume?: number; mass?: number | null; mass_reason?: string; area?: number;
   aabb?: unknown; obb?: unknown;
+  // the engine's names as built (a1cfac4/76c6516); the short ones above are the mock's first guess, kept as fallbacks
+  volume_m3?: number; mass_kg?: number | null; mass_note?: string | null; surface_area_m2?: number;
+  bbox_mm?: number[]; oriented_bbox_mm?: number[]; min_wall_estimate_mm?: number | null; min_wall_sampling_mm?: number;
   features?: BomFeature[];
   min_wall_estimate?: { value?: number | string; unit?: string; spacing?: number | string } | number | string | null;
 }
@@ -44,9 +47,19 @@ const mm = (x: number) => (x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.
 export function boxText(b: unknown): string { const d = boxDims(b); return d ? `${d.map(mm).join(' × ')} mm` : '—'; }
 
 export function massText(p: BomPart): string {
-  if (p.mass === null || p.mass === undefined) return p.mass_reason ? `unknown (${p.mass_reason})` : 'unknown';
-  return p.mass >= 1 ? `${p.mass.toPrecision(3)} kg` : `${(p.mass * 1000).toPrecision(3)} g`;
+  const m = p.mass_kg ?? p.mass;
+  const why = p.mass_note ?? p.mass_reason;
+  if (m === null || m === undefined) return why ? `unknown (${why})` : 'unknown';
+  return m >= 1 ? `${m.toPrecision(3)} kg` : `${(m * 1000).toPrecision(3)} g`;
 }
+/** The stock box: the oriented one when the engine gives it, else the axis-aligned one. */
+export const stockBox = (p: BomPart): unknown => p.oriented_bbox_mm ?? p.obb ?? p.bbox_mm ?? p.aabb;
+/** Thinnest wall with its sampling spacing, in mm (the engine's min_wall_estimate_mm), else the older shapes. */
+export function partWallText(p: BomPart): string {
+  if (typeof p.min_wall_estimate_mm === 'number') return `≈ ${mmText(p.min_wall_estimate_mm)} mm${p.min_wall_sampling_mm ? ` (sampled every ${mmText(p.min_wall_sampling_mm)} mm)` : ''}`;
+  return wallText(p.min_wall_estimate);
+}
+const mmText = (x: number) => (x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2)).replace(/\.0+$/, '');
 export function wallText(w: BomPart['min_wall_estimate']): string {
   if (w === null || w === undefined) return '—';
   if (typeof w === 'number') return `≈ ${mm(w * 1000)} mm`; // bare number: metres, like every engine length
@@ -60,7 +73,7 @@ const cell = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 /** CSV for a spreadsheet or an order: one row per made part, then one per bought part. */
 export function bomCsv(b: Bom): string {
   const rows = [['kind', 'name', 'material', 'qty', 'mass', 'stock size', 'processes', 'thinnest wall', 'spec / url']];
-  for (const p of b.parts) rows.push(['made', p.name ?? p.id, p.material?.name ?? p.material?.id ?? '', '1', massText(p), boxText(p.obb ?? p.aabb), processes(p).join('; '), wallText(p.min_wall_estimate), '']);
+  for (const p of b.parts) rows.push(['made', p.name ?? p.id, p.material?.name ?? p.material?.id ?? '', '1', massText(p), boxText(stockBox(p)), processes(p).join('; '), partWallText(p), '']);
   for (const x of b.purchased) rows.push(['bought', x.name, '', String(x.qty), '', '', '', '', [x.spec, x.url].filter(Boolean).join(' ')]);
   return rows.map((r) => r.map(cell).join(',')).join('\n') + '\n';
 }
