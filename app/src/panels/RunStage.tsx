@@ -1,5 +1,6 @@
 import { createElement, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import '@wokwi/elements'; // registers the wokwi-* custom elements (MIT); this module loads with the Electronics workspace only
+import { pinSide, routePoints, pathOf, type Side, type XY } from '../lib/route';
 import { useCircuits, wiringOp, clickPin, select, simInput, wiringUndo, wiringRedo, type DPart, type DWire } from '../state/circuits';
 
 type Pin = { name: string; x: number; y: number };
@@ -15,6 +16,7 @@ export function RunCanvas() {
   const selection = useCircuits((s) => s.selection);
   const pending = useCircuits((s) => s.pending);
   const [pins, setPins] = useState<Record<string, Pin[]>>({});
+  const [sizes, setSizes] = useState<Record<string, [number, number]>>({});
   const [drag, setDrag] = useState<{ id: string; dx: number; dy: number } | null>(null);
 
   // Delete / Backspace removes the selection; Ctrl+Z / Ctrl+Shift+Z go to the service's undo
@@ -33,14 +35,25 @@ export function RunCanvas() {
 
   if (!wiring) return <p className="empty">Reading the wiring…</p>;
   const posOf = (p: DPart) => (drag?.id === p.id ? { x: p.x + drag.dx, y: p.y + drag.dy } : { x: p.x, y: p.y });
-  const pinXY = (end: string): [number, number] | null => {
+  const pinAt = (end: string): { xy: XY; side: Side; key: string } | null => {
     const [pid, pin] = end.split(/:(.*)/s);
     const part = wiring.parts.find((p) => p.id === pid);
     const info = pins[pid]?.find((q) => q.name === pin);
     if (!part || !info) return null;
     const o = posOf(part);
-    return [o.x + info.x, o.y + info.y];
+    const [w, h] = sizes[pid] ?? [0, 0];
+    const side: Side = w && h ? pinSide(info.x, info.y, w, h) : 'up';
+    return { xy: [o.x + info.x, o.y + info.y], side, key: `${pid}/${side}` };
   };
+  // a wire's lane: its place among the wires leaving the same side of the same part
+  const laneCount: Record<string, number> = {};
+  const routes = wiring.wires.map((wire) => {
+    const a = pinAt(wire.from), b = pinAt(wire.to);
+    if (!a || !b) return { wire, d: null };
+    const lane = Math.max(laneCount[a.key] ?? 0, laneCount[b.key] ?? 0);
+    laneCount[a.key] = (laneCount[a.key] ?? 0) + 1; laneCount[b.key] = (laneCount[b.key] ?? 0) + 1;
+    return { wire, d: pathOf(routePoints(a.xy, a.side, b.xy, b.side, lane)) };
+  });
   const w = Math.max(900, ...wiring.parts.map((p) => p.x + 320));
   const h = Math.max(560, ...wiring.parts.map((p) => p.y + 260));
   return (
@@ -48,24 +61,21 @@ export function RunCanvas() {
       <div className="run-sheet" style={{ width: w, height: h }} onPointerDown={(e) => { if (e.target === e.currentTarget) select(null); }}>
         {wiring.parts.map((p) => (
           <PartBox key={p.id} part={p} pos={posOf(p)} running={running} selected={selection?.kind === 'diagram_part' && selection.id === p.id}
-            pending={pending} onPins={(list) => setPins((m) => (m[p.id] === list ? m : { ...m, [p.id]: list }))}
+            pending={pending} onPins={(list, size) => { setPins((m) => (m[p.id] === list ? m : { ...m, [p.id]: list })); setSizes((m) => ({ ...m, [p.id]: size })); }}
             onDrag={(dx, dy) => setDrag({ id: p.id, dx, dy })}
             onDrop={(dx, dy) => { setDrag(null); if (dx || dy) void wiringOp({ op: 'part.move', id: p.id, x: Math.round(p.x + dx), y: Math.round(p.y + dy) }); }} />
         ))}
         <svg className="run-wires" width={w} height={h}>
-          {wiring.wires.map((wire) => <Wire key={wire.id} wire={wire} a={pinXY(wire.from)} b={pinXY(wire.to)} selected={selection?.kind === 'wire' && selection.id === wire.id} />)}
+          {routes.map(({ wire, d }) => <Wire key={wire.id} wire={wire} d={d} selected={selection?.kind === 'wire' && selection.id === wire.id} />)}
         </svg>
       </div>
     </div>
   );
 }
 
-function Wire({ wire, a, b, selected }: { wire: DWire; a: [number, number] | null; b: [number, number] | null; selected: boolean }) {
-  if (!a || !b) return null;
-  // leave both pins vertically and turn at the midpoint: header pins sit in a row, so a horizontal-first
-  // route would run along the header over the neighbouring pins (and hide their click targets)
-  const my = Math.round((a[1] + b[1]) / 2);
-  const d = `M${a[0]},${a[1]} L${a[0]},${my} L${b[0]},${my} L${b[0]},${b[1]}`;
+function Wire({ wire, d, selected }: { wire: DWire; d: string | null; selected: boolean }) {
+  // routed in lib/route.ts: out of each pin the way it faces, a stub clear of the part, one turn
+  if (!d) return null;
   return (
     <g className={`wire${selected ? ' is-sel' : ''}`} onPointerDown={(e) => { e.stopPropagation(); select({ kind: 'wire', id: wire.id }); }}>
       <path d={d} className="wire-hit" />
@@ -77,7 +87,7 @@ function Wire({ wire, a, b, selected }: { wire: DWire; a: [number, number] | nul
 
 function PartBox({ part, pos, running, selected, pending, onPins, onDrag, onDrop }: {
   part: DPart; pos: { x: number; y: number }; running: boolean; selected: boolean; pending: string | null;
-  onPins: (p: Pin[]) => void; onDrag: (dx: number, dy: number) => void; onDrop: (dx: number, dy: number) => void;
+  onPins: (p: Pin[], size: [number, number]) => void; onDrag: (dx: number, dy: number) => void; onDrop: (dx: number, dy: number) => void;
 }) {
   const ref = useRef<HTMLElement | null>(null);
   const led = useCircuits((s) => s.leds[part.id]);
@@ -87,11 +97,12 @@ function PartBox({ part, pos, running, selected, pending, onPins, onDrag, onDrop
   // pins come from the element itself, once it is defined and laid out
   useLayoutEffect(() => {
     let live = true;
-    if (CUSTOM_PINS[part.type]) { setPinList(CUSTOM_PINS[part.type]); onPins(CUSTOM_PINS[part.type]); return; }
+    if (CUSTOM_PINS[part.type]) { setPinList(CUSTOM_PINS[part.type]); onPins(CUSTOM_PINS[part.type], [110, 64]); return; }
     void customElements.whenDefined(part.type).then(() => requestAnimationFrame(() => {
       const info = ((ref.current as any)?.pinInfo ?? []) as Pin[];
       const list = info.map((q) => ({ name: q.name, x: q.x, y: q.y }));
-      if (live) { setPinList(list); onPins(list); }
+      const el = ref.current as HTMLElement | null;
+      if (live) { setPinList(list); onPins(list, [el?.offsetWidth ?? 0, el?.offsetHeight ?? 0]); }
     }));
     return () => { live = false; };
   }, [part.type]);
