@@ -1,5 +1,5 @@
 {
- "version": 14,
+ "version": 15,
  "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures.",
  "cases": [
   {
@@ -987,6 +987,91 @@
    "changelog": [
     "2026-11-24 (after the v8 run, manager-approved): the proposal may change any mass-relevant parameter (flange_t, wall, nozzle_len, flange_od), not only flange_t. Evidence: dev/data/eval/20261124-053555/lighter-flange.jsonl, the agent swept flange_t and wall and proposed wall 2 -> 1.5 mm (6.7 g saved vs 3.3 g for the flange, flange +31 C, bore +149 C), and proposal_check passed it. The case had named one parameter. The v8 report stays as measured (FAIL)."
    ]
+  },
+  {
+   "id": "sg90-hold",
+   "kind": "number",
+   "project": null,
+   "motion": true,
+   "motion_spec": "examples/sg90-hold.json",
+   "question": "Will an SG90 servo hold a 50 g load at the end of a 10 cm, 10 g arm, level, at 4.8 V?",
+   "expect": [
+    {
+     "what": "holding torque",
+     "value": 0.0539,
+     "unit": "N*m",
+     "rel_tol": 0.05
+    }
+   ],
+   "require_text": [
+    {
+     "what": "yes",
+     "pattern": "(?m)^\\W*(PLAIN:|ANSWER:)?\\s*\\**yes\\b"
+    },
+    {
+     "what": "margin",
+     "pattern": "\\b[23](\\.\\d+)?\\s*(x|\u00d7|times)\\b"
+    },
+    {
+     "what": "rating_spread",
+     "pattern": "1\\.2\\s*(-|\u2013|to)\\s*1\\.8|1\\.2\\s*kgf"
+    }
+   ],
+   "pde": null,
+   "note": "Ground truth anvil-motion 60d8cb9 docs/eval_ground_truth.json: yes, 0.0539 N*m holding vs 0.1765 rated (3.27x), droop 1.03 deg; must state the margin and the 1.2-1.8 kgf*cm spread across listings. A closed form without a motion run does not count (motion_run)."
+  },
+  {
+   "id": "band-height",
+   "kind": "number",
+   "project": null,
+   "motion": true,
+   "motion_spec": "examples/band-catapult.json",
+   "question": "In the band catapult (8 cm natural-rubber band, 6 x 3 mm, stretched to 21 cm; 30 cm aluminium arm; 33 g steel ball), how high above its starting point does the ball fly?",
+   "expect": [
+    {
+     "what": "apex rise",
+     "value": 0.646,
+     "unit": "m",
+     "rel_tol": 0.15
+    }
+   ],
+   "require_text": [
+    {
+     "what": "modulus_range",
+     "pattern": "\\b1\\s*(-|\u2013|to)\\s*5\\s*MPa"
+    }
+   ],
+   "pde": null,
+   "note": "Ground truth anvil-motion 60d8cb9 docs/eval_ground_truth.json: 0.646 m above the start (apex 0.418 s), rubber modulus 1.5 MPa from a 1-5 MPa range, which the answer must say. free_parts warn is expected. Direction matters: a falling ball is wrong."
+  },
+  {
+   "id": "piston-time",
+   "kind": "number",
+   "project": null,
+   "motion": true,
+   "motion_spec": "examples/gas-piston.json",
+   "question": "A stoichiometric methane-air charge at 1400 K and 1 atm, 10 mm deep in a 20 mm bore under a 50 g piston, autoignites. How long after the start has the piston moved 10 mm?",
+   "expect": [
+    {
+     "what": "time to 10 mm",
+     "value": 0.0095,
+     "unit": "s",
+     "rel_tol": 0.1
+    }
+   ],
+   "require_input": [
+    {
+     "what": "fine_dt",
+     "pattern": "\"dt\":\\s*\"(0?\\.0[2-9]\\d*|0?\\.1)\\s*ms\"|\"dt\":\\s*\"[2-9]\\d?\\s*us\""
+    },
+    {
+     "what": "time_convergence",
+     "pattern": "time_convergence"
+    }
+   ],
+   "time_limit_s": 900,
+   "pde": null,
+   "note": "Ground truth anvil-motion 60d8cb9 docs/eval_ground_truth.json: 9.50 ms (ignition 3.25 ms, peak 2889 K, 2.21 bar) at dt 0.05 ms with time_convergence; 1 ms gives a wrong, faster answer. realtime fail is expected."
   }
  ]
 }

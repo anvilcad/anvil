@@ -105,6 +105,43 @@ def _numbers(results: list[dict[str, Any]]) -> list[tuple[float, str, str]]:
     return out
 
 
+def _motion_runs(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]],
+                                                        list[dict[str, Any]]]:
+    """(run results, studies) from the agent's own motion_run calls (anvil-motion)."""
+    calls = {e.get("id"): e for e in events if e.get("type") == "tool_call"
+             and e.get("tool") == "motion_run"}
+    runs, studies = [], [((c.get("input") or {}).get("study") or {}) for c in calls.values()]
+    for e in events:
+        if e.get("type") != "tool_result" or e.get("id") not in calls or e.get("is_error"):
+            continue
+        try:
+            runs.append(json.loads(e.get("output") or ""))
+        except (json.JSONDecodeError, TypeError):
+            continue
+    return runs, studies
+
+
+def _motion_as_results(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Motion run results in the engine-result shape _numbers reads. No derived numbers:
+    the agent computes what was asked (a requirement or metric), as for FEM studies."""
+    out = []
+    for k, r in enumerate(runs):
+        sc: dict[str, Any] = {}
+        for q in r.get("requirements") or []:
+            if isinstance(q.get("value"), (int, float)):
+                sc[f"req:{q.get('name')}"] = {"value": q["value"], "unit": q.get("unit") or ""}
+        for expr, v in (r.get("metrics") or {}).items():
+            if isinstance(v, (int, float)):
+                sc[f"metric:{expr}"] = {"value": v, "unit": ""}
+        for name, s in (r.get("series") or {}).items():
+            for part in ("final", "max", "min"):
+                if isinstance((s or {}).get(part), (int, float)):
+                    sc[f"{name}[{part}]"] = {"value": s[part], "unit": s.get("unit") or ""}
+        out.append({"study": f"motion:{r.get('run_id', k)}", "status": r.get("status"),
+                    "scalars": sc, "checks": r.get("checks") or []})
+    return out
+
+
 def _match(ureg: Any, exp: dict[str, Any], nums: list[tuple[float, str, str]]) -> dict[str, Any]:
     target = exp["value"]
     best: dict[str, Any] | None = None
@@ -294,7 +331,8 @@ def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
                snap: Path | None, limit_s: float, rss: _PeakRss,
                hide: list[str] | None = None, mode: str = "ask",
                audience: str | None = None,
-               data: Path | None = None) -> tuple[dict[str, Any],
+               data: Path | None = None,
+               motion_spec: str | None = None) -> tuple[dict[str, Any],
                                                                           list[dict[str, Any]]]:
     """`anvil ask --json` as a subprocess from the snapshot; returns (final, events)."""
     import sys
@@ -308,6 +346,10 @@ def _run_agent(question: str, *, url: str, model: str | None, transcript: Path,
     if data is not None:
         # The dry run copies materials from ANVIL_DATA: the case's, not the user's.
         env["ANVIL_DATA"] = str(data)
+    if motion_spec:
+        # The agent's motion session loads this assembly (reference studies stripped).
+        repo = Path(os.environ.get("ANVIL_MOTION_REPO", "/mnt/anvil/anvil-motion"))
+        env["ANVIL_MOTION_SPEC"] = str(repo / motion_spec)
     eng_bin = repo_root() / "engine" / ".venv" / "bin" / "anvil-engine"
     if eng_bin.exists():
         env["ANVIL_ENGINE_BIN"] = str(eng_bin)
@@ -428,7 +470,8 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
                                    limit_s=float(case.get("time_limit_s", 1500)), rss=rss,
                                    hide=case.get("hide_studies"),
                                    mode=case.get("mode", "ask"),
-                                   audience=case.get("audience"), data=data)
+                                   audience=case.get("audience"), data=data,
+                                   motion_spec=case.get("motion_spec"))
         put: dict[str, dict[str, Any]] = {}
         init: dict[str, Any] = {}
         for ev in events:
@@ -532,6 +575,8 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
            results: list[dict[str, Any]], *, events: list[dict[str, Any]] | None = None,
            peak: dict[str, Any] | None = None, seconds: float | None = None) -> dict[str, Any]:
     ureg = _ureg()
+    m_runs, m_studies = _motion_runs(events or [])
+    results = list(results) + _motion_as_results(m_runs)
     text = final.get("text", "") if final.get("type") == "final" else ""
     # "First line" means the ANSWER line of the fixed answer format when there is one:
     # a v7 run put a one-line preamble before it and stated the reading in ANSWER.
@@ -756,6 +801,17 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
                if c.get("name") == f"req:{want['id']}"]
         crit["requirement"] = want["status"] in got
         detail["requirement_checks"] = got
+    if case.get("motion"):
+        # anvil-motion graders' notes: the study is the method (a closed form without a
+        # run does not count); phrases the answer must carry; inputs the study must use.
+        crit["motion_run"] = any(r.get("status") == "ok" for r in m_runs)
+        for rt in case.get("require_text") or []:
+            crit[f"says_{rt['what']}"] = bool(re.search(rt["pattern"], text, re.IGNORECASE))
+        for ri in case.get("require_input") or []:
+            crit[f"uses_{ri['what']}"] = any(re.search(ri["pattern"], json.dumps(st))
+                                            for st in m_studies)
+        detail["motion_runs"] = [{"status": r.get("status"), "requirements": r.get("requirements"),
+                                  "metrics": r.get("metrics")} for r in m_runs]
     if case.get("require_expr"):
         # Structural: the study the agent wrote uses the construct the case is about.
         crit["uses_" + re.sub(r"\W", "", case["require_expr"])] = any(

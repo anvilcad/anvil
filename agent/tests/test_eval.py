@@ -420,3 +420,19 @@ def test_eval_status_line_while_cases_run(monkeypatch, tmp_path) -> None:  # typ
     ticks = [ln for ln in lines if ln.startswith("  … ")]
     assert ticks and "running: slab" in ticks[0]
     assert any("about" in t and "min left" in t for t in ticks)  # ETA once one case is done
+
+
+def test_motion_case_scoring() -> None:
+    import json
+    c = case("sg90-hold")
+    run = {"run_id": "r1", "status": "ok", "checks": [{"name": "energy_balance", "status": "pass"}],
+           "requirements": [{"name": "holds", "status": "pass", "value": 0.0539,
+                             "unit": "kg*m^2/s^2"}], "series": {}}
+    ev = [{"type": "tool_call", "id": "a", "tool": "motion_run", "input": {"study": {"id": "s"}}},
+          {"type": "tool_result", "id": "a", "tool": "motion_run", "is_error": False,
+           "output": json.dumps(run)}]
+    t = ("PLAIN: Yes, it holds with about 3.3 times margin.\nANSWER: Yes: 0.0539 N*m against a "
+         "rated 0.1765 N*m; listings range 1.2-1.8 kgf*cm.")
+    r = _score(c, final(t), [], [], events=ev)
+    assert r["pass"], r["criteria"]
+    assert not _score(c, final(t), [], [], events=[])["criteria"]["motion_run"]  # no run
