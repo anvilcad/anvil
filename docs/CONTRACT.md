@@ -1409,7 +1409,7 @@ existing ops.
   "kind": "pcb",
   "source": {"file": "electronics/blinky/blinky.kicad_pcb",
              "hash": "sha256:3f1c...", "label": "blinky rev B"},
-  "parts": ["blinky.pcb", "blinky.U1", "blinky.D1"],
+  "parts": ["blinky_pcb", "blinky_U1", "blinky_D1"],
   "parameters": ["P_blinky_U1", "P_blinky_D1"],
   "basis": {"P_blinky_U1": "estimate", "P_blinky_D1": "spice"},
   "status": "fresh",
@@ -1686,3 +1686,4 @@ was killed at its 3.0 GiB cap, against 2.26 GiB for the plain run.
 - v0 r64 (2026-11-24): section 48, pattern and mirror ops.
 - v0 r61a (2026-11-24): section 45 narrowed at implementation: no field reductions (no fields kept after a solve); $region placeholder; named SI units.
 - v0 r62a (2026-11-24): section 46 as built: one operation per listed face; coplanar multi-match strings keep their joint push and refs.
+- v0 r65 (2026-11-24): section 40 example uses underscore part ids (study expressions cannot name dotted part ids), from anvil-circuits-13.
