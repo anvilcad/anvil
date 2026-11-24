@@ -216,8 +216,6 @@ def call_tool(c: EngineClient, name: str, a: dict[str, Any]) -> Any:
     if name in _LINK:
         # circuitsd talks to an engine itself (default 7878); point it at the agent's,
         # which differs in evals (private ports) and with a non-default engine.
-        if name == "circuits_link_plan":
-            return c.call("link.plan", a)  # a dry run against the board only, no engine
         return c.call(_LINK[name], {**a, "engine": os.environ.get("ANVIL_ENGINE_URL",
                                                                   "ws://127.0.0.1:7878")})
     if name == "circuits_power":

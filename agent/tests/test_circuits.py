@@ -137,6 +137,6 @@ def test_link_tools_pass_the_agents_engine(cc, monkeypatch) -> None:  # type: ig
     assert r == {"method": "link.temperatures", "engine": "ws://127.0.0.1:17970",
                  "link_id": "heater"}
     assert circuits.call_tool(cc, "circuits_link_plan", {"link_id": "h", "source": "run"})[
-        "engine"] is None
+        "engine"] == "ws://127.0.0.1:17970"
     assert circuits.call_tool(cc, "circuits_link_study", {"link_id": "h"})["method"] == \
         "link.study_template"
