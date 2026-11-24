@@ -1048,9 +1048,18 @@ hardening.
 - **Load path, loads that depend on `t`:** with no transient field, loads
   or boundary values that depend on `t` follow the study's time grid. This
   is how loading then unloading is expressed.
-- **Cutback on a time grid:** a step on a driver's or the study's time grid
-  cannot be cut back (the driving field exists only at its own steps). A
-  failure there is kind `solver` and names the time.
+- **Cutback on a time grid (r48):** a step on a driver's or the study's
+  time grid is cut back like a ramp increment, up to 5 halvings. Within a
+  cut step the driving fields are interpolated linearly in time; that is
+  an approximation and the result says so. A failure after 5 halvings is
+  kind `solver` and names the time.
+- **Cutbacks are reported:** `results.plasticity[].cutback_steps` lists
+  each output step that needed one, with its time, the number of halvings
+  and the smallest substep. A user must see where the solver had to
+  subdivide; it is often the physics speaking.
+- **Inexact linear solves:** when the tangent is solved iteratively, the
+  linear tolerance is tied to `solver.newton.tol`, so tightening it
+  tightens the answer.
 - **Method:** radial return at quadrature points, consistent tangent, a
   global Newton iteration per increment, P2 tetrahedra.
 - **Cutback:** when an increment's Newton fails, that increment is halved,
@@ -1188,3 +1197,4 @@ then a hold, or a ramp then a dwell:
 - v0 r45 (2026-11-23): section 32: t-dependent load path, no cutback on a time grid, limit-load message on ramps, history 10 doubles; section 33: bdf2 is the default time scheme.
 - v0 r46 (2026-11-23): section 34: interp() tables with clamp reporting (interp_range check) and sources (CR-23).
 - v0 r47 (2026-11-23): section 35: segmented time grids, BE restart at boundaries, step-jump warning, optional time_convergence check (CR-24).
+- v0 r48 (2026-11-24): section 32: time-grid steps cut back with linearly interpolated drivers, reported per step; iterative tangent tolerance tied to newton tol.
