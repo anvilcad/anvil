@@ -239,6 +239,7 @@ function BoardLinkSection({ links }: { links: Link[] }) {
   const progress = useStore((s) => (study ? s.progress[study] : undefined));
   const wiring = useCircuits((s) => s.wiring);
   const [busy, setBusy] = useState<string | null>(null);
+  const [pushed, setPushed] = useState<{ verb: string; parts: number; values: number; at: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   // read the supplies when a button is pressed: the Power section above may have changed them since this drew
   const args = () => {
@@ -265,9 +266,13 @@ function BoardLinkSection({ links }: { links: Link[] }) {
       <label className="power-in">Leave out parts under<span><input value={minMw} onChange={(e) => setMinMw(e.target.value.replace(/[^\d.]/g, ''))} aria-label="Minimum power in milliwatts" style={{ width: 50 }} /> mW</span></label>
       <div className="run-controls">
         <button className="ghost-btn" disabled={!!busy} onClick={() => void go('plan', async () => setPlan(await linkPlan(args())))}>Preview</button>
-        <button className="solid-btn" disabled={!!busy || !plan} title={plan ? 'Adds the board and its parts to the model as one step you can undo' : 'Preview first'} onClick={() => void go('push', async () => { const r = await linkPush(args(), cproj.name); setPlan(r); toast(`${existing ? 'Updated' : 'Added'} ${linkId}: ${(r.parts as unknown[]).length} parts in the model.`); })}>{existing ? 'Update the model' : 'Add to the model'}</button>
+        <button className="solid-btn" disabled={!!busy || !plan} title={plan ? 'Adds the board and its parts to the model as one step you can undo' : 'Preview first'} onClick={() => void go('push', async () => { const r = await linkPush(args(), cproj.name); setPlan(r); const n = (r.parts as unknown[]).length; setPushed({ verb: existing ? 'Updated' : 'Added', parts: n, values: Object.keys(r.parameters ?? {}).length, at: new Date().toLocaleTimeString() }); toast(`${existing ? 'Updated' : 'Added'} ${linkId}: ${n} parts in the model.`); })}>{existing ? 'Update the model' : 'Add to the model'}</button>
       </div>
       {busy && <p className="muted">{busy === 'plan' ? 'Working out what goes in…' : busy === 'push' ? 'Writing to the model…' : 'Reading the study…'}</p>}
+      {/* the board lives in the Model workspace, so say what happened here and offer to go and look (manager: it looked like nothing happened) */}
+      {pushed && !busy && (
+        <p className="link-done">{pushed.verb} at {pushed.at}: {pushed.parts} parts and {pushed.values} power values are in the model as the layer "{linkId}". <button className="link" onClick={() => setWorkspace('model')}>Show it in the model</button></p>
+      )}
       {err && <p className="ws-error">{err}</p>}
       {plan && (
         <div className="link-plan">
