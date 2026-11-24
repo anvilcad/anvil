@@ -46,15 +46,21 @@ Contract: r59 to r64, r61a, r62a, r66, r67 (sections 39.1 and 44 to 50).
 1. **Re-run anvil-ba's beginner-bracket eval case** to confirm `05548a4`: mesh_convergence must either
    refine at a smaller factor or report not_run, never die with MemoryError. Transcript:
    `agent/dev/data/eval/20261124-060347/beginner-bracket.jsonl`.
-2. **Bracket manifold repair inflates material** (result below: 2728 of 11059 elements added). Replace
-   "add the elements around a pinch" with splitting pinched vertices and edges in the surface, then
-   re-run the bracket. After that the 4-probe mass search (about 2 h; schedule it early in a session).
-3. **Measure time_convergence memory on the rocket wall plastic study.** It was OOM-killed at 3 GiB
+2. **Verification of large parts stalls in the general solver's AMG-CG.** The bracket re-run at 07:08
+   failed verification: residual 5.19e-07 after 501 iterations against ITER_TOL 1e-10, on the ordinary
+   elasticity solve of the extracted part (about 85k unknowns). The 06:35 run of a nearly identical part
+   verified. Same remedy family as 2172021 (scaled AMG, more iterations, a realistic tolerance), measured
+   against the direct solve. This is the general solver path, so it affects any large vector study.
+3. **Measure how much VOLUME the manifold repair adds** on the bracket. The element count (2728 wide rule,
+   2723 narrow rule) is the number of pinches a tet threshold produces, not proof of inflation: the narrow
+   rule adds one element per pinch and barely changed the count. Report the rho >= 0.5 set's volume next
+   to the repaired one. Then the 4-probe mass search (about 2 h; schedule it early in a session).
+4. **Measure time_convergence memory on the rocket wall plastic study.** It was OOM-killed at 3 GiB
    before `3dad32d`. The saving is the point of CR-31 and is unmeasured.
-4. **The "both" rocket variant** (f_melt 0.5 and sy_scale 0.87) stalls in the plastic tangent PCG.
+5. **The "both" rocket variant** (f_melt 0.5 and sy_scale 0.87) stalls in the plastic tangent PCG.
    Try a line-searched direct solve when the budget allows (manager's note). Do not loosen the
    tolerance.
-5. **Install smoke test**: STEP read-back after tessellation goes into the ownbox install check.
+6. **Install smoke test**: STEP read-back after tessellation goes into the ownbox install check.
 
 ## Bracket topology result
 
@@ -69,13 +75,16 @@ the 3 GiB cap.
 | Volume fraction / c_opt over c_solid | 0.396 / 2.956 |
 | Grey fraction | 0.031 (crisp projection); not converged by the 0.01 change criterion |
 | Surface | 4950 -> 2474 triangles, decimation error 0.32 mm (bound 1.5 mm), closed, 1 piece |
-| Manifold repair | **2728 elements added** (about a quarter of the design: the part is heavier than the optimum) |
+| Manifold repair | 2728 elements added. Re-run at 07:08 with the narrow rule (one densest element per pinch): 2723. The count is the number of pinches, not a volume share; the added volume is unmeasured |
 | Verification | 14392 elements; max von Mises 6.26 MPa; max displacement 9.8 um; 113 s |
 | Mapped regions | bracket.wall area ratio 0.998 (12 faces), bracket.shelf 1.0 (1 face) |
 
 Not available: the verified-to-optimiser compliance ratio. The driver did not print the optimiser's
 absolute compliance. The validate estimate (460 s) was 2.4x low here, because the scaled-AMG path is
 slower per iteration than the direct path it was calibrated on.
+
+Re-run at 07:08 (narrow repair, otherwise identical): 1101 s, peak 1.51 GiB, the same vf / ratio / grey and
+surface, but verification FAILED in the general AMG-CG (next step 2).
 
 Earlier attempts, same night: plain AMG-CG stalled at 3.8 mm (residual 4.7e-4) and at 4.6 mm (8.6e-7).
 That led to 2172021.

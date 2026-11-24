@@ -2378,7 +2378,8 @@ class StudyRun:
                               "thresholded_volume_m3": float(np.asarray(q["basis"].dx).sum(axis=1)[
                                   np.isin(q["tets"], keep)].sum()),
                               "threshold": 0.5, "surface_pieces": TX.components(Fp),
-                              "manifold_repair_elements": int(getattr(TX.threshold_surface, "repaired", 0))}
+                              "manifold_repair_elements": int(getattr(TX.threshold_surface, "repaired", 0)),
+                              "manifold_repair_narrow": int(getattr(TX.threshold_surface, "repaired_narrow", 0))}
         except Exception as err:
             rep["surface"] = {"error": f"surface extraction failed: {err}"}
         return info

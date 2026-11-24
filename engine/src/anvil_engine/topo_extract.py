@@ -81,7 +81,39 @@ def threshold_surface(mesh, tets: np.ndarray, density: np.ndarray, thr: float = 
     # manifold repair: elements touching only along an edge leave edges shared by 4 boundary triangles,
     # which do not sew into a valid shell; add the design elements around such edges (a few rounds)
     added = 0
-    tset = set(int(x) for x in tets)
+    dens = {int(k_): float(d_) for k_, d_ in zip(tets, density)}
+    T4 = mesh.t[:, tets].T
+    # first the narrow rule: per pinch, add only the densest element that contains it (the optimiser's own
+    # choice of bridge), repeated; adding every element around a pinch put 2728 of 11059 elements back on
+    # the reviewer's bracket. The wide rule below remains the fallback, so the surface always closes.
+    for _ in range(60):
+        tri = boundary_faces(mesh.t[:, keep], mesh.p)
+        e = np.sort(np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), axis=1)
+        ue, cnt = np.unique(e, axis=0, return_counts=True)
+        bad = [tuple(x) for x in ue[cnt > 2]]
+        bvs = [int(v) for v in _pinched_vertices(tri)]
+        if not bad and not bvs:
+            break
+        kset = set(int(x) for x in keep)
+        picks = set()
+        items = [("e", b_) for b_ in bad] + [("v", v_) for v_ in bvs]
+        for kind, it in items:
+            best, bd = None, -1.0
+            for k_, tt in zip(tets, T4):
+                k_ = int(k_)
+                if k_ in kset:
+                    continue
+                s4 = set(int(v) for v in tt)
+                hit = (it[0] in s4 and it[1] in s4) if kind == "e" else (it in s4)
+                if hit and dens[k_] > bd:
+                    best, bd = k_, dens[k_]
+            if best is not None:
+                picks.add(best)
+        if not picks:
+            break
+        keep = np.union1d(keep, np.array(sorted(picks), dtype=np.int64))
+        added += len(picks)
+    narrow = added
     for _ in range(10):
         tri = boundary_faces(mesh.t[:, keep], mesh.p)
         e = np.sort(np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), axis=1)
@@ -92,7 +124,6 @@ def threshold_surface(mesh, tets: np.ndarray, density: np.ndarray, thr: float = 
             break
         badset = set(map(tuple, bad))
         bvs = set(int(v) for v in badv)
-        T4 = mesh.t[:, tets].T
         cand = []
         for k_, tt in zip(tets, T4):
             s4 = set(int(v) for v in tt)
@@ -104,6 +135,7 @@ def threshold_surface(mesh, tets: np.ndarray, density: np.ndarray, thr: float = 
         keep = np.union1d(keep, new)
         added += len(new)
     threshold_surface.repaired = added
+    threshold_surface.repaired_narrow = narrow
     t = mesh.t[:, keep]
     tri = boundary_faces(t, mesh.p)
     # fixed vertices: those on the design domain's boundary (faces of ALL design elements)

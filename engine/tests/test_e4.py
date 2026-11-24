@@ -1234,6 +1234,7 @@ def test_topology_surface_to_part_round_trip(tmp_path):
     vm = mesh_parts([p.built(part["part"])], 0.002, 1.0)
     record("topology_round_trip", triangles=sf["triangles"], triangles_in=dec["triangles_in"],
            dec_error_mm=dec["error_m"] * 1e3, faces=part["faces"], repaired=sf["manifold_repair_elements"],
+           repaired_narrow=sf.get("manifold_repair_narrow"),
            grey=tp["grey_fraction"], c_opt=tp["compliance"], c_verified=ver["compliance"],
            vm_MPa=ver["max_von_mises_Pa"] / 1e6, u_mm=ver["max_displacement_m"] * 1e3,
            verify_s=ver["seconds"], part_volume_mm3=part["volume_m3"] * 1e9, tets=int(vm.mesh.nelements))
@@ -1664,3 +1665,17 @@ def test_refine_factor_counts_the_measured_base_growth(tmp_path):
     r._base_growth = int(avail / 3.0)                # fits at r ~ 1.37
     f, why = r._refine_factor(base)
     assert f is not None and 1.2 <= f < 1.6 and "measured growth" in why
+
+
+def test_manifold_repair_adds_one_bridge_per_pinch():
+    """Two solid blocks touching only along an edge: the surface pinches there and cannot be sewn. The
+    narrow repair adds the densest element across the pinch (one), not every element around it (the wide
+    rule put 2728 of 11059 elements back on the reviewer's bracket)."""
+    from skfem import MeshTet
+    from anvil_engine import topo_extract as TX
+    m = MeshTet.init_tensor(np.linspace(0, 2, 3), np.linspace(0, 2, 3), np.linspace(0, 1, 2))
+    c = m.p[:, m.t].mean(axis=1)
+    dens = np.where(((c[0] < 1) & (c[1] < 1)) | ((c[0] > 1) & (c[1] > 1)), 1.0, 0.1)
+    P, F, keep = TX.threshold_surface(m, np.arange(m.t.shape[1]), dens, 0.5, smooth=0)
+    assert TX.is_closed(F) and len(TX._pinched_vertices(F)) == 0
+    assert TX.threshold_surface.repaired_narrow == TX.threshold_surface.repaired == 1
