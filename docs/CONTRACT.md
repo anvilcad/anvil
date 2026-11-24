@@ -1455,6 +1455,21 @@ updates.
   routes electronics questions to anvil-circuits tools once they exist.
 - Link updates remain proposals only (section 40).
 
+## 42. Agents may name faces (2026-11-24)
+
+**Reverses** the earlier rule that an agent may name only faces the user
+marked. Evidence: both blind reviewers never got a single "will it hold"
+answer, because every study stalled on a "name these faces → Apply"
+handshake.
+- Naming a face is metadata, not a model change. An agent connection may
+  `region.set` a NEW region name on any face.
+- It may never redefine or delete an existing region, and never touch
+  locked parts.
+- Each such region is recorded in history (undoable, source agent), listed
+  in the answer ("I named bracket.wall_face and bracket.load_face"), and
+  highlighted on request.
+- Everything else that changes the model stays proposal-only.
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -1514,3 +1529,4 @@ updates.
 - v0 r54 (2026-11-24): section 41, optional user context (workspace, stage, selection, link) on agent.ask/advise.
 - v0 r55 (2026-11-24): section 41, the field is renamed `where` (agent.advise already has `context`); where wins over ui.state (CR-ba-7).
 - v0 r56 (2026-11-24): section 37: purchased.get/set named; workshop requirements only for projects naming a workshop; min_wall is an estimate with its sampling spacing.
+- v0 r57 (2026-11-24): section 42, agents may create NEW region names on any face (no redefinition, no locked parts); reverses the marked-faces-only rule, on reviewer evidence.
