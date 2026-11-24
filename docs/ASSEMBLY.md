@@ -87,6 +87,20 @@ candidates, run head to head on identical cases:
   applied at the real contact surfaces. Anything unrecognised falls back to A.
   The user sees no difference: still no joint tool, no names.
 
+**Speed is a requirement**, in Bogdan's words (15:51 UTC): "whatever you think
+is best just it needs to stay fast." The choice between A and B is ours. These
+bars, measured on archserver (Ryzen 5 5600), decide it:
+
+| What | Bar |
+|---|---|
+| Play, on an assembly of up to 20 parts with firmware co-simulation | at least 1x real time (the default view never runs slow-motion) |
+| `place.preview` while dragging a part | at most 30 ms per call (30 Hz drag) |
+| Play pressed to the first motion on screen (model build included) | at most 1 s; cache the built model between runs |
+| Change a slider (load, grease, voltage) to the new run starting | at most 1 s |
+
+A candidate that misses a bar loses that case even if it is more accurate.
+If both miss, report it; do not quietly lower the bar.
+
 Cases: a ball in a socket, a pin in a hole (exact fit, and with 0.1 mm
 clearance), a slider in a channel, and the pendulum and four-bar from M2.
 Measure the accuracy against the analytic answers, the real-time factor, and
