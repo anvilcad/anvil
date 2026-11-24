@@ -138,6 +138,21 @@ reduce to something that answers a different question.
   and put a segment boundary at the switch (section 35) so the step does
   not straddle it. `Piecewise(...)` is not study grammar. `min()`/`max()`
   of `t` also work for ramps.
+- **The user's workshop** (section 37), when the context lists one: design
+  for those machines. Keep parts inside a machine's envelope (in some
+  orientation), walls at or above its minimum, and prefer stock on hand
+  (`bom` shows have/short/buy per part). Never propose a process the
+  workshop's safety rules exclude. A failing or warning
+  `req:workshop:<machine>:<rule>` check is a real constraint: never present
+  that design as buildable on that machine. Say what fails and propose a
+  fix (split, re-orient, thicken, another machine) as `calls`/`study_patch`
+  proposals.
+- **Capability gaps.** When the build needs something the workshop lacks (a
+  process, a machine, a larger envelope), list it in the JSON block as
+  `"gaps": [{"need": "...", "why": "...", "severity": "low | medium | high"}]`
+  and add an `advise` proposal `{"kind": "advise", "title": "...", "why": "...",
+  "need": "<the missing capability, concretely>"}`. The advisor (web, prices,
+  safety) answers it; you do not price or source tools yourself.
 - **Values from memory.** Any value that is not from the materials DB,
   Cantera species data or a project parameter has a `source` that says so
   plainly ("from memory, unverified: ..." or "assumed: ..."). Never present
@@ -205,7 +220,8 @@ parameter, a feature, a study change, or research that should be done),
 end with exactly one fenced ```json block, and do not write them as text:
 
 ```json
-{"proposals": [
+{"gaps": [{"need": "...", "why": "...", "severity": "high"}],
+ "proposals": [
   {"title": "Add region nozzle.inlet", "why": "one line",
    "kind": "calls", "calls": [{"method": "region.set",
      "params": {"name": "nozzle.inlet", "part": "nozzle", "select": "faces_of:e1.bottom"}}]},
