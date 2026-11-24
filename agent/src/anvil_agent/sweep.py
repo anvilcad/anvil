@@ -47,6 +47,15 @@ def _split(q: Any) -> tuple[float, str]:
     return float(m.group(1)), m.group(2)
 
 
+def _same(a: Any, b: Any) -> bool:
+    try:
+        va, ua = _split(a)
+        vb, ub = _split(b)
+        return ua == ub and abs(va - vb) <= 1e-12 * max(abs(va), abs(vb), 1.0)
+    except Exception:  # noqa: BLE001 - not a quantity: compare as text
+        return str(a).strip() == str(b).strip()
+
+
 def parse_spec(spec: str) -> tuple[str, str | None]:
     """NAME=low:high[:n], or a bare NAME / NAME=:n that uses the input's own `range`."""
     if "=" not in spec:
@@ -153,6 +162,9 @@ def sweep(client: EngineClient, study_id: str, specs: list[str], *,
             n = rng[1:] if rng else ""
             rng = f"{declared[0]}:{declared[1]}" + (f":{n}" if n else "")
         vals = values_for(rng, current)
+        # A value equal to the current one is the baseline solve again: skip it (the live
+        # lighter-flange run spent 2 of 5 solves re-solving the baseline this way).
+        vals = [v for v in vals if not _same(v, current)]
         params.append({"name": name, "baseline": current, "values": vals, "project": project})
         plan += [((f"project:{name}" if project else name), v) for v in vals]
 
@@ -240,6 +252,7 @@ def _point_outputs(raw: dict[str, Any]) -> dict[str, dict[str, Any]]:
         if isinstance(o.get("value"), (int, float)):
             out[name] = {"value": float(o["value"]), "unit": unit}
             continue
+        # min over time is usually the initial state (20 C): only on request (see caller).
         for key, label in (("final", name), ("max", f"max({name})"), ("min", f"min({name})")):
             if isinstance(o.get(key), (int, float)):
                 out[label] = {"value": float(o[key]), "unit": unit}
@@ -294,7 +307,8 @@ def _engine_sweep(client: EngineClient, study_id: str, plan: list[tuple[str | No
                  "error": raw.get("error"),
                  "failed_checks": [c["name"] for c in raw.get("checks") or []
                                    if c.get("status") == "fail"],
-                 "outputs": _point_outputs(raw.get("outputs") or {}),
+                 "outputs": {k: v for k, v in _point_outputs(raw.get("outputs") or {}).items()
+                             if not k.startswith("min(") or k in (outputs or [])},
                  "convergence": conv, "inherits_from": raw.get("inherits_from")}
         if pname and pname.startswith("project:"):
             point["what_if"] = True
@@ -309,6 +323,7 @@ def _engine_sweep(client: EngineClient, study_id: str, plan: list[tuple[str | No
     points.sort(key=lambda p: p["k"])
     return {"study": study_id, "points": points, "sweep_id": sid,
             "status": done.get("status"), "engine_sweep": True,
+            "workers": done.get("workers"), "per_point_peak": done.get("per_point_peak"),
             "convergence": {"checked": [p["k"] for p in points if p["convergence"] == "checked"],
                             "inherited": [p["k"] for p in points
                                           if p["convergence"] == "inherited"],
