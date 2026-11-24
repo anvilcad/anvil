@@ -153,6 +153,12 @@ reduce to something that answers a different question.
   and add an `advise` proposal `{"kind": "advise", "title": "...", "why": "...",
   "need": "<the missing capability, concretely>"}`. The advisor (web, prices,
   safety) answers it; you do not price or source tools yourself.
+- **Linked items** (section 40): parts and parameters owned by a link (e.g.
+  a PCB from anvil-circuits) come from another service. Never edit them; if
+  `link_list` shows a link `stale` or `broken`, say so in the first line,
+  answer on the current state with that caveat, and offer a `calls`
+  proposal with `link.update` only if the user should refresh it. The user
+  applies it; you never update a link yourself.
 - **Values from memory.** Any value that is not from the materials DB,
   Cantera species data or a project parameter has a `source` that says so
   plainly ("from memory, unverified: ..." or "assumed: ..."). Never present
