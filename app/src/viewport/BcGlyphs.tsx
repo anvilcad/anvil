@@ -83,10 +83,16 @@ function Glyph({ c, p, n, s, L }: { c: ClassifiedBc; p: [number, number, number]
   const q = new THREE.Quaternion().setFromUnitVectors(UP, d);
   return (
     <group>
-      <Line points={[tail, head]} color={color} lineWidth={c.kind === 'flux' ? 1.6 : 2.4} dashed={c.kind === 'flux'} dashSize={s * 0.6} gapSize={s * 0.4} depthTest={false} />
-      <mesh position={tip.clone().addScaledVector(d, -s * 0.45).toArray() as [number, number, number]} quaternion={q} raycast={() => null}>
+      {/* a dark halo under every arrow: amber on a hot heatmap was invisible (real rocket result) */}
+      <Line points={[tail, head]} color="#0b0d10" lineWidth={(c.kind === 'flux' ? 1.6 : 2.4) + 2.5} depthTest={false} transparent opacity={0.85} renderOrder={6} />
+      <Line points={[tail, head]} color={color} lineWidth={c.kind === 'flux' ? 1.6 : 2.4} dashed={c.kind === 'flux'} dashSize={s * 0.6} gapSize={s * 0.4} depthTest={false} transparent opacity={1} renderOrder={7} />
+      <mesh position={tip.clone().addScaledVector(d, -s * 0.45).toArray() as [number, number, number]} quaternion={q} raycast={() => null} renderOrder={7}>
         <coneGeometry args={[s * 0.4, s * 0.9, 12]} />
-        <meshBasicMaterial color={color} depthTest={false} />
+        <meshBasicMaterial color={color} depthTest={false} transparent opacity={1} />
+      </mesh>
+      <mesh position={tip.clone().addScaledVector(d, -s * 0.45).toArray() as [number, number, number]} quaternion={q} scale={1.35} raycast={() => null} renderOrder={6}>
+        <coneGeometry args={[s * 0.4, s * 0.9, 12]} />
+        <meshBasicMaterial color="#0b0d10" depthTest={false} transparent opacity={0.85} />
       </mesh>
     </group>
   );

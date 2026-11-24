@@ -1,4 +1,4 @@
-import { word } from '../lib/words';
+import { word, useMode } from '../lib/words';
 import { useState } from 'react';
 import { useRequirements, useReqs, putRequirement, deleteRequirement, setLock, useLocks, type Requirement } from '../state/reqs';
 import { isLocked, lockLabel } from '../lib/locks';
@@ -29,18 +29,37 @@ export function RequirementsSection() {
   );
 }
 
+/** The engine's detail ("max(T, nozzle) = 1302.19 (SI) <= ... ; margin +2.69%; max(T, nozzle) at t = 1.2 s (study x)")
+ *  in a sentence: met or not, by how much, and when the worst moment was. Null when the detail has no margin. */
+export function plainReqDetail(status: string, detail: string | undefined): string | null {
+  if (!detail) return null;
+  const m = /margin\s*([-+]?\d*\.?\d+)\s*%/.exec(detail);
+  if (!m) return null;
+  const pct = Math.abs(parseFloat(m[1]));
+  const pctText = pct >= 10 ? pct.toFixed(0) : pct.toFixed(1);
+  const t = /at t\s*=\s*([^\s(;]+\s*\w*)/.exec(detail)?.[1]?.trim();
+  const when = t ? ` (worst moment: ${t})` : '';
+  if (status === 'pass') return `Met, with ${pctText}% to spare${when}.`;
+  if (status === 'fail') return `Not met: ${pctText}% over the limit${when}.`;
+  if (status === 'warn') return `Close to the limit: ${pctText}% margin${when}.`;
+  return null;
+}
+
 function ReqRow({ r }: { r: Requirement }) {
   const st = useReqs((s) => s.status[r.id]);
+  const plain = (useMode((m) => m.mode) ?? 'plain') === 'plain';
   const s = st?.status ?? (r.expr ? 'not_run' : 'guidance');
   return (
     <li className={`req req-${s}`}>
       <span className="req-dot" aria-hidden />
       <div className="req-body">
         <span className="req-text">{r.text}</span>
-        {r.expr && <code className="req-expr">{r.expr}</code>}
+        {r.expr && !plain && <code className="req-expr">{r.expr}</code>}
         {/* the engine's value is a bare SI number; its detail names the quantity, the limit and the margin */}
         <span className="req-meta">{WORD[s] ?? s}{typeof st?.value === 'string' ? `: ${st.value}` : ''} · {r.kind} · {r.hard ? 'hard' : 'soft'}</span>
-        {st?.detail && st.detail !== r.text && <span className="req-detail">{st.detail}</span>}
+        {st?.detail && st.detail !== r.text && (plain && plainReqDetail(s, st.detail)
+          ? <span className="req-detail req-plain" title={`${r.expr ?? ''}\n${st.detail}`}>{plainReqDetail(s, st.detail)}</span>
+          : <span className="req-detail">{st.detail}</span>)}
       </div>
       <button className="icon-btn req-del" title="Remove this requirement" aria-label={`Remove requirement ${r.text}`} onClick={() => void deleteRequirement(r.id)}><Icon name="trash" size={14} /></button>
     </li>

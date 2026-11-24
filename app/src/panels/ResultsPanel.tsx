@@ -41,13 +41,13 @@ export function ResultsPanel() {
   const expanded = useStore((s) => s.resultsDrawer);
   const setExpanded = (v: boolean) => useStore.setState({ resultsDrawer: v, ...(v ? { askDrawer: false } : {}) });
   const [confirmDel, setConfirmDel] = useState(false);
+  const outdated = useStore((s) => checksOutdated(s.result, s.engineChecksVersion));
   if (!studies.length || sketching) return null;
   const failing = result ? result.checks.filter((c) => c.status === 'fail') : [];
   const flagged = !!result && (result.status !== 'ok' || failing.length > 0);
   const field = activeField ? fields[activeField] : null;
 
   const errText = result?.error ? (typeof result.error === 'string' ? result.error : `${result.error.message ?? 'unknown error'}${result.error.kind ? ` (${result.error.kind})` : ''}`) : '';
-  const outdated = useStore((s) => checksOutdated(s.result, s.engineChecksVersion));
   const notRunChecks = result ? result.checks.filter((c) => c.status === 'not_run') : [];
   const notRun = notRunChecks.length;
   const warned = result ? result.checks.filter((c) => c.status === 'warn') : [];
