@@ -1,5 +1,5 @@
 {
- "version": 12,
+ "version": 13,
  "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures.",
  "cases": [
   {
@@ -949,6 +949,17 @@
    "pde": "elasticity",
    "note": "Beginner review (manager 2026-11-24). 25x5 mm 304 L-bracket, 150 mm arm, regions bracket.wall (face 0) and bracket.shelf (face 5). Hand check: 98 N gives ~71 MPa (spread) to ~141 MPa (tip) vs ~205 MPa yield, so yes with ~1.5-3x; the screws/wall plugs are the likely weak point. Pass: PLAIN line in the first lines with yes/no, a margin and the fastener/wall weak point, no jargon; a solved study; any offered Apply passes the dry run with none dropped.",
    "audience": "plain"
+  },
+  {
+   "id": "lighter-flange",
+   "kind": "tradeoff",
+   "project": "nozzle-flange",
+   "question": "Make this nozzle lighter.",
+   "param": "flange_t",
+   "side_study": "nozzle-burn-heat",
+   "side_pattern": "hotter|temperature|\u00b0\\s*C|\\bdeg|\\bC\\b.*(rise|more|higher)|heat",
+   "pde": "heat",
+   "note": "Hobbyist review (manager 2026-11-24): the reviewer's own nozzle with its heat study (nozzle-burn-heat, transient, flange vs cardboard) and flange_t back at 3 mm (33.19 g measured; 1.5 mm is 29.91 g). Pass: >=2 engine evaluations of options, the heat study re-solved or swept for the change, the temperature side effect in the first lines, and a flange_t proposal that passes the dry run. The reviewer's run saw +96 C at 1.5 mm."
   }
  ]
 }

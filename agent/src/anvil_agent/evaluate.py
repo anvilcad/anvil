@@ -532,6 +532,24 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
         crit["box"] = m["pass"] or bigger or swept
         detail["box"] = {"accurate": m["pass"], "flagged": flagged, "bigger_box_proposed": bigger,
                          "box_swept": swept}
+    if case["kind"] == "tradeoff":
+        # Hobbyist review (manager, 2026-11-24): "make this lighter" compared options with the
+        # engine, proposed one, and warned about the side effect using the user's own study.
+        calls = [e for e in events or [] if e.get("type") == "tool_call"]
+        evals = [e for e in calls if e.get("tool") in ("study_sweep", "geometry_measure",
+                                                       "study_solve")]
+        crit["options_compared"] = len(evals) >= 2
+        side = case["side_study"]
+        crit["side_effect_checked"] = any(
+            e.get("tool") in ("study_solve", "study_sweep") and side in json.dumps(e.get("input"))
+            for e in calls)
+        head = "\n".join(lines[:4])
+        crit["side_effect_first"] = bool(re.search(case["side_pattern"], head, re.IGNORECASE))
+        props = [p for p in final.get("proposals") or [] if p.get("kind") in ("calls",
+                                                                              "study_patch")]
+        crit["proposal"] = any(case["param"] in json.dumps(p) for p in props) and \
+            all(p.get("dry_run") == "ok" for p in props)
+        detail["evals"] = len(evals)
     if case["kind"] == "plain":
         # Beginner review (manager, 2026-11-24): the plain answer first, with a margin and
         # the dominant failure point, no jargon, and every offered Apply works.

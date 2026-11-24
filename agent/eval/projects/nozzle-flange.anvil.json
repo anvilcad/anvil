@@ -1,0 +1,353 @@
+{
+ "contract_version": 0,
+ "name": "nozzle-flange",
+ "parameters": {
+  "inlet_d": "20 mm",
+  "throat_d": "8 mm",
+  "exit_d": "12 mm",
+  "nozzle_len": "40 mm",
+  "wall": "2 mm",
+  "flange_od": "29 mm",
+  "flange_t": "3 mm",
+  "throat_z": "15 mm"
+ },
+ "parts": [
+  {
+   "id": "nozzle",
+   "material": "steel-304",
+   "features": [
+    {
+     "op": "sketch",
+     "id": "s1",
+     "plane": "XZ",
+     "shapes": [
+      {
+       "type": "polygon",
+       "points": [
+        [
+         "inlet_d/2",
+         "0 mm"
+        ],
+        [
+         "throat_d/2",
+         "throat_z"
+        ],
+        [
+         "exit_d/2",
+         "nozzle_len"
+        ],
+        [
+         "exit_d/2 + wall",
+         "nozzle_len"
+        ],
+        [
+         "throat_d/2 + wall",
+         "throat_z"
+        ],
+        [
+         "inlet_d/2 + wall - (inlet_d - throat_d)/2*flange_t/throat_z",
+         "flange_t"
+        ],
+        [
+         "flange_od/2",
+         "flange_t"
+        ],
+        [
+         "flange_od/2",
+         "0 mm"
+        ]
+       ]
+      },
+      {
+       "type": "line",
+       "a": [
+        "0 mm",
+        "0 mm"
+       ],
+       "b": [
+        "0 mm",
+        "nozzle_len"
+       ]
+      }
+     ]
+    },
+    {
+     "op": "revolve",
+     "id": "r1",
+     "sketch": "s1",
+     "axis": "s1.line[0]",
+     "angle": "360 deg"
+    }
+   ]
+  }
+ ],
+ "regions": {
+  "nozzle.bore_conv": {
+   "part": "nozzle",
+   "select": "faces_of:r1.side.0"
+  },
+  "nozzle.bore_div": {
+   "part": "nozzle",
+   "select": "faces_of:r1.side.1"
+  },
+  "nozzle.exit": {
+   "part": "nozzle",
+   "select": "faces_of:r1.side.2"
+  },
+  "nozzle.outer_div": {
+   "part": "nozzle",
+   "select": "faces_of:r1.side.3"
+  },
+  "nozzle.outer_conv": {
+   "part": "nozzle",
+   "select": "faces_of:r1.side.4"
+  },
+  "nozzle.flange_top": {
+   "part": "nozzle",
+   "select": "faces_of:r1.side.5"
+  },
+  "nozzle.flange_od": {
+   "part": "nozzle",
+   "select": "faces_of:r1.side.6"
+  },
+  "nozzle.chamber_face": {
+   "part": "nozzle",
+   "select": "faces_of:r1.side.7"
+  }
+ },
+ "studies": [
+  {
+   "id": "nozzle-burn-heat",
+   "question": "How hot does the nozzle get with ~1500 C exhaust for a 3 s burn; flange temperature (where it touches the cardboard motor tube) at end of burn and 10 s after?",
+   "parameters": {
+    "t_burn": {
+     "value": 3,
+     "unit": "s"
+    },
+    "tau_sw": {
+     "value": 0.02,
+     "unit": "s"
+    }
+   },
+   "constants": [
+    {
+     "name": "T_gas",
+     "value": "1773.15 K",
+     "range": [
+      "1573.15 K",
+      "1973.15 K"
+     ],
+     "source": "user: exhaust around 1500 C"
+    },
+    {
+     "name": "h_gas",
+     "value": "1500 W/(m**2*K)",
+     "range": [
+      "500 W/(m**2*K)",
+      "5000 W/(m**2*K)"
+     ],
+     "source": "assumed: order-of-magnitude bore film coefficient for a small hobby rocket nozzle (Bartz-type estimates span ~0.5-5 kW/m2K); not looked up"
+    },
+    {
+     "name": "h_ch",
+     "value": "300 W/(m**2*K)",
+     "range": [
+      "100 W/(m**2*K)",
+      "1000 W/(m**2*K)"
+     ],
+     "source": "assumed: chamber-side (inlet face) film coefficient, lower than bore; not looked up"
+    },
+    {
+     "name": "h_air",
+     "value": "10 W/(m**2*K)",
+     "range": [
+      "5 W/(m**2*K)",
+      "25 W/(m**2*K)"
+     ],
+     "source": "assumed: natural convection to still air, typical textbook range"
+    },
+    {
+     "name": "T_air",
+     "value": "293.15 K",
+     "source": "assumed: 20 C ambient"
+    }
+   ],
+   "quantities": [
+    {
+     "name": "T",
+     "kind": "field",
+     "unit": "K",
+     "region": "nozzle",
+     "initial": "293.15 K"
+    },
+    {
+     "name": "T_flange",
+     "kind": "scalar",
+     "unit": "K"
+    },
+    {
+     "name": "T_bore",
+     "kind": "scalar",
+     "unit": "K"
+    }
+   ],
+   "definitions": [
+    {
+     "name": "on_burn",
+     "expr": "(1 + tanh((t_burn - t)/tau_sw))/2"
+    }
+   ],
+   "equations": [
+    {
+     "id": "heat",
+     "kind": "pde",
+     "region": "nozzle",
+     "expr": "rho*cp*dt(T) = div(k*grad(T))"
+    },
+    {
+     "id": "flange",
+     "kind": "algebraic",
+     "region": "nozzle",
+     "expr": "T_flange = mean(T, nozzle.flange_od)"
+    },
+    {
+     "id": "bore",
+     "kind": "algebraic",
+     "region": "nozzle",
+     "expr": "T_bore = mean(T, nozzle.bore_div)"
+    }
+   ],
+   "boundary_conditions": [
+    {
+     "equation": "heat",
+     "on": "nozzle.bore_conv",
+     "type": "flux",
+     "expr": "on_burn*h_gas*(T_gas - T) + (1 - on_burn)*h_air*(T_air - T)"
+    },
+    {
+     "equation": "heat",
+     "on": "nozzle.bore_div",
+     "type": "flux",
+     "expr": "on_burn*h_gas*(T_gas - T) + (1 - on_burn)*h_air*(T_air - T)"
+    },
+    {
+     "equation": "heat",
+     "on": "nozzle.chamber_face",
+     "type": "flux",
+     "expr": "on_burn*h_ch*(T_gas - T) + (1 - on_burn)*h_air*(T_air - T)"
+    },
+    {
+     "equation": "heat",
+     "on": "nozzle.exit",
+     "type": "flux",
+     "expr": "h_air*(T_air - T)"
+    },
+    {
+     "equation": "heat",
+     "on": "nozzle.outer_div",
+     "type": "flux",
+     "expr": "h_air*(T_air - T)"
+    },
+    {
+     "equation": "heat",
+     "on": "nozzle.outer_conv",
+     "type": "flux",
+     "expr": "h_air*(T_air - T)"
+    },
+    {
+     "equation": "heat",
+     "on": "nozzle.flange_top",
+     "type": "flux",
+     "expr": "h_air*(T_air - T)"
+    },
+    {
+     "equation": "heat",
+     "on": "nozzle.flange_od",
+     "type": "insulated"
+    }
+   ],
+   "time": {
+    "segments": [
+     {
+      "end": "3 s",
+      "steps": 30
+     },
+     {
+      "end": "13 s",
+      "steps": 20
+     }
+    ]
+   },
+   "solver": {
+    "mesh_size": "1 mm"
+   },
+   "outputs": [
+    {
+     "quantity": "T",
+     "viz": "heatmap",
+     "display_unit": "degC"
+    },
+    {
+     "quantity": "T_flange",
+     "viz": "value",
+     "display_unit": "degC"
+    },
+    {
+     "quantity": "T_bore",
+     "viz": "value",
+     "display_unit": "degC"
+    }
+   ],
+   "checks": [
+    "units",
+    "energy_balance",
+    "mesh_convergence"
+   ]
+  },
+  {
+   "id": "nozzle-mass",
+   "question": "Make the nozzle lighter (flange looks overbuilt); keep bore and throat. Nozzle mass vs flange size.",
+   "quantities": [
+    {
+     "name": "m_nozzle",
+     "kind": "scalar",
+     "unit": "g"
+    },
+    {
+     "name": "V_nozzle",
+     "kind": "scalar",
+     "unit": "mm**3"
+    }
+   ],
+   "equations": [
+    {
+     "id": "vol",
+     "kind": "algebraic",
+     "region": "nozzle",
+     "expr": "V_nozzle = volume(nozzle)"
+    },
+    {
+     "id": "mass",
+     "kind": "algebraic",
+     "region": "nozzle",
+     "expr": "m_nozzle = rho*V_nozzle"
+    }
+   ],
+   "outputs": [
+    {
+     "quantity": "m_nozzle",
+     "viz": "value",
+     "display_unit": "g"
+    },
+    {
+     "quantity": "V_nozzle",
+     "viz": "value",
+     "display_unit": "mm**3"
+    }
+   ],
+   "checks": [
+    "units"
+   ]
+  }
+ ]
+}

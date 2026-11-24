@@ -313,3 +313,16 @@ def test_plain_case_scoring() -> None:
     assert not _score(c, jargon, [], res, events=[])["criteria"]["no_jargon"]
     ev = [{"type": "error", "message": "dropped proposal 'x': it was tried on a copy of ..."}]
     assert not _score(c, good, [], res, events=ev)["criteria"]["apply_clean"]
+
+
+def test_tradeoff_case_scoring() -> None:
+    c = case("lighter-flange")
+    ev = [{"type": "tool_call", "tool": "study_sweep",
+           "input": {"study": "nozzle-burn-heat", "params": ["flange_t=1.5 mm:3 mm:4"]}},
+          {"type": "tool_call", "tool": "geometry_measure", "input": {"part": "nozzle"}}]
+    fin = {**final("PLAIN: Done, 3.3 g lighter, but the flange runs about 96 C hotter.\nANSWER: x"),
+           "proposals": [{"kind": "calls", "dry_run": "ok", "calls": [
+               {"method": "param.set", "params": {"name": "flange_t", "value": "1.5 mm"}}]}]}
+    r = _score(c, fin, [], [], events=ev)
+    assert r["pass"], r["criteria"]
+    assert not _score(c, fin, [], [], events=ev[1:])["criteria"]["side_effect_checked"]
