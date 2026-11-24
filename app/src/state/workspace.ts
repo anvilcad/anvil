@@ -33,9 +33,8 @@ export function linkText(s: LinkStatus, detail?: string): string {
       : `broken${detail ? `: ${detail}` : ': the source is missing or cannot be read'}`;
 }
 /** Owned items a user edited since; the next Update leaves them alone. */
-export function overrideCount(link: { id: string }, parts: { origin?: { link: string; override?: boolean } }[], params: Record<string, unknown> = {}): number {
-  // a parameter's origin sits on its value object ({value, unit, source, origin}); a bare string has none
-  const o = (v: unknown) => (v && typeof v === 'object' ? (v as { origin?: { link: string; override?: boolean } }).origin : undefined);
+export function overrideCount(link: { id: string }, parts: { origin?: { link: string; override?: boolean } }[], paramMeta: Record<string, { origin?: { link: string; override?: boolean } }> = {}): number {
+  // parameter ownership is in parameter_meta (anvil-f8's build of section 40), not on the value
   return parts.filter((p) => p.origin?.link === link.id && p.origin.override).length
-    + Object.values(params).filter((v) => o(v)?.link === link.id && o(v)?.override).length;
+    + Object.values(paramMeta).filter((m) => m.origin?.link === link.id && m.origin.override).length;
 }

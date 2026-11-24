@@ -18,3 +18,11 @@ describe('segmented time grids (r47)', () => {
     expect(wantsLogTime([0, 1, 2, 3, 60])).toBe(false);
   });
 });
+
+describe('percent units', () => {
+  it('shows % for percent', async () => {
+    const { fmtUnit } = await import('../src/lib/format');
+    expect(fmtUnit('percent')).toBe('%');
+    expect(fmtUnit('percent/s')).toBe('%/s');
+  });
+});

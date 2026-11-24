@@ -22,7 +22,7 @@ describe('links (contract section 40)', () => {
   });
   it('counts overridden parts and parameters of this link only', () => {
     const parts = [{ origin: { link: 'blinky', ref: 'U1', override: true } }, { origin: { link: 'blinky', ref: 'D1' } }, { origin: { link: 'other', ref: 'X', override: true } }, {}];
-    const params = { P_U1: { value: 0.2, unit: 'W', origin: { link: 'blinky', ref: 'U1', override: true } }, L: '10 mm' };
-    expect(overrideCount({ id: 'blinky' }, parts, params)).toBe(2);
+    const meta = { P_U1: { origin: { link: 'blinky', ref: 'U1', override: true }, source: 'anvil-circuits:blinky#U1' }, L: {} };
+    expect(overrideCount({ id: 'blinky' }, parts, meta)).toBe(2);
   });
 });

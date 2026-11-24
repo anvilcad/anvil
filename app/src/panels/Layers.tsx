@@ -69,7 +69,7 @@ const NO_LINKS: Link[] = [];
 function LinkLayer({ link }: { link: Link }) {
   const project = useStore((s) => s.project);
   const shown = useView((v) => link.parts.some((p) => (v.parts[p] ?? 'shown') !== 'hidden'));
-  const overrides = overrideCount(link, project?.parts ?? [], project?.parameters ?? {});
+  const overrides = overrideCount(link, project?.parts ?? [], project?.parameter_meta ?? {});
   const toggle = () => { for (const p of link.parts) setPartMode(p, shown ? 'hidden' : 'shown'); };
   const del = async (keep: boolean) => {
     try { await rpc('link.delete', { id: link.id, keep_items: keep }); toast(keep ? `Detached ${link.id}: its parts stay, and no longer update.` : `Deleted ${link.id} and the parts it made.`); }

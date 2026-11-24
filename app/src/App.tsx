@@ -23,6 +23,7 @@ import { useWorkshop, toggleWorkshop } from './state/workshop';
 const ExportSheet = lazyPart(() => import('./panels/ExportSheet').then((m) => ({ default: m.ExportSheet })), 'ExportSheet');
 import { useExportOpen, openExport } from './state/exportOpen';
 import { useWorkspace, nextWorkspace } from './state/workspace';
+import { word, planeName, useMode, setMode } from './lib/words';
 import { WorkspaceTabs } from './panels/Workspaces';
 const ElectronicsWorkspace = lazyPart(() => import('./panels/ElectronicsWorkspace').then((m) => ({ default: m.ElectronicsWorkspace })), 'ElectronicsWorkspace');
 import { viewFrom, cyclePick, fmtMeasureQty, newProject, openProject, saveProject, undo, redo, useStore, finishSketch, cancelSketch, undoSketchShape, fitAll, startSketch, NAMED_PLANES } from './state/store';
@@ -35,6 +36,7 @@ export function App() {
   const exportOpen = useExportOpen((s) => s.open);
   const workspace = useWorkspace((s) => s.active);
   const model = workspace === 'model';
+  const mode = useMode((s) => s.mode); // re-render labels when the mode changes
   const status = useStore((s) => s.status);
   const client = useStore((s) => s.client);
   const sketch = useStore((s) => s.sketch);
@@ -60,6 +62,7 @@ export function App() {
       {(model || askDrawer) && <Boundary name={askDrawer ? 'answer' : drawer ? 'result details' : 'model panel'}>{askDrawer ? <AskDrawer /> : drawer ? <ResultsDrawer /> : <ModelPanel />}</Boundary>}
       {model && <Boundary name="results bar"><ResultsPanel /></Boundary>}
       <AskBox />
+      {mode === null && <FirstRun />}
       {model && <HistoryButtons />}
       <div className={`conn conn-${status}`} title={client?.url}>
         <span className="conn-dot" />{status === 'open' ? 'Engine connected' : status === 'connecting' ? 'Connecting to engine…' : `Engine offline · retrying ${client?.url ?? ''}`}
@@ -67,7 +70,7 @@ export function App() {
       {model && !sketch && (tool === 'select' || tool === 'measure') && <PickHint />}
       {model && !sketch && tool === 'measure' && <MeasureReadout />}
       {model && !sketch && tool === 'move' && <div className="mode-pill">Moving {activePart ?? 'nothing'}<span>Drag an arrow to move, a ring to rotate. Shift: fine steps, Alt: no snapping. Double-click an arrow or ring to type a value.</span></div>}
-      {model && sketch && <div className="mode-pill">Sketching on {sketch.plane}<span>Enter to finish, Esc to cancel</span></div>}
+      {model && sketch && <div className="mode-pill">{word('sketching')} {planeName(sketch.plane)}<span>Enter to finish, Esc to cancel</span></div>}
       {model && !sketch && tool !== 'move' && tool !== 'measure' && selection?.pick && (
         <div className="pick-info">
           <span className="pick-ref">{selection.pick.ref}</span>
@@ -203,4 +206,20 @@ function useKeys() {
     window.addEventListener('keydown', h);
     return () => { window.removeEventListener('keydown', h); window.removeEventListener('pointerdown', down, true); };
   }, []);
+}
+
+/** Asked once (r58): the answer picks plain or engineering words; the project menu switches later. */
+function FirstRun() {
+  return (
+    <div className="keysheet-scrim">
+      <section className="keysheet first-run" role="dialog" aria-label="Welcome">
+        <h2>Have you used CAD before?</h2>
+        <p>anvil can talk like a workshop or like an engineering tool. It is the same app underneath: the numbers and checks do not change, only the words. You can switch any time in the project menu.</p>
+        <div className="first-run-choices">
+          <button className="solid-btn" autoFocus onClick={() => setMode('plain')}>No: keep it simple<small>Draw, pull up, "will it hold?"</small></button>
+          <button className="ghost-btn" onClick={() => setMode('engineer')}>Yes: engineering words<small>Sketch, extrude, studies, parameters</small></button>
+        </div>
+      </section>
+    </div>
+  );
 }

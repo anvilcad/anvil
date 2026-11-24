@@ -12,12 +12,14 @@ import { useWorkshop, toggleWorkshop, loadWorkshop } from '../state/workshop';
 import { workshopSummary } from '../lib/workshop';
 import { openExport } from '../state/exportOpen';
 import { LayersSection } from './Layers';
+import { useWord, useMode, paramLabel, setMode, modeNow, planeName } from '../lib/words';
 
 const NO_ERRORS = {} as Record<string, { kind: string; message: string }>;
 const valueText = (v: Value) => (typeof v === 'string' ? v : `${v.value} ${v.unit === '1' ? '' : v.unit}`.trim());
 
 /** Right-hand sheet: parameters on top, then each part's feature history. */
 export function ModelPanel() {
+  const w = useWord();
   const project = useStore((s) => s.project);
   const activePart = useStore((s) => s.activePart);
   const [newPart, setNewPart] = useState(false);
@@ -44,6 +46,7 @@ export function ModelPanel() {
               <button role="menuitem" onClick={() => { setMenu(false); void saveProject(true); }}>Save as…<kbd>Ctrl+Shift+S</kbd></button>
               <button role="menuitem" onClick={() => { setMenu(false); openExport('export'); }}>Export…<kbd>Ctrl+E</kbd></button>
               <button role="menuitem" onClick={() => { setMenu(false); openExport('bom'); }}>Bill of materials</button>
+              <button role="menuitem" onClick={() => { setMenu(false); setMode(modeNow() === 'plain' ? 'engineer' : 'plain'); }}>{modeNow() === 'plain' ? 'Use engineering words' : 'Use plain words'}</button>
               <p className="popover-note">{path ? path : 'Not saved yet'}</p>
             </div>
           )}
@@ -51,13 +54,13 @@ export function ModelPanel() {
       </header>
       <RequirementsSection />
       <section className="sheet-section">
-        <h2>Parameters</h2>
-        <Params params={project.parameters} />
+        <h2>{w('parameters')}</h2>
+        <Params params={project.parameters} labels={project.parameter_labels} />
       </section>
       <LayersSection />
       <section className="sheet-section sheet-grow">
         <div className="section-row">
-          <h2>History</h2>
+          <h2>{w('history')}</h2>
           <ColorModeToggle />
           <button className="ghost-btn" onClick={() => setNewPart(true)}><Icon name="plus" size={14} />Part</button>
         </div>
@@ -71,13 +74,15 @@ export function ModelPanel() {
   );
 }
 
-function Params({ params }: { params: Record<string, Value> }) {
+function Params({ params, labels }: { params: Record<string, Value>; labels?: Record<string, { label?: string; group?: string }> }) {
   const [adding, setAdding] = useState(false);
+  const plain = (useMode((s) => s.mode) ?? 'plain') === 'plain';
   return (
     <div className="params">
       {Object.entries(params).map(([k, v]) => (
         <label key={k} className="param">
-          <span className="param-name">{k}</span>
+          {/* plain mode: "Arm length", the name in the tooltip; engineering: the name, the label beside it */}
+          <span className="param-name" title={labels?.[k]?.label ? `${k}: ${labels[k].label}` : k}>{plain ? paramLabel(k, labels) : k}{!plain && labels?.[k]?.label && <small className="param-label"> {labels[k].label}</small>}</span>
           <LockToggle target={`param:${k}`} />
           <InlineEdit value={valueText(v)} onCommit={(nv) => setParam(k, nv)} ariaLabel={`Parameter ${k}`} />
         </label>
@@ -308,14 +313,18 @@ function setPath(o: any, k: string, v: string) {
   if (b === undefined) return { ...o, [a]: v };
   const arr = [...(o[a] ?? ['0 mm', '0 mm'])]; arr[Number(b)] = v; return { ...o, [a]: arr };
 }
+// plain mode (r58): shop words for the same operations; the op itself is unchanged
+const PLAIN_OPS: Record<string, string> = { sketch: 'Drawing', extrude: 'Pull up', revolve: 'Spin around', fillet: 'Round the edges', chamfer: 'Bevel the edges', shell: 'Hollow out', boolean: 'Combine', sweep: 'Sweep along a path', loft: 'Blend between shapes', hole: 'Hole', mesh_solid: 'Shape' };
 function opLabel(f: Feature) {
-  if (f.op === 'extrude' && f.mode === 'cut') return 'Cut';
+  const plain = modeNow() === 'plain';
+  if (f.op === 'extrude' && f.mode === 'cut') return plain ? 'Cut away' : 'Cut';
   if (f.op === 'extrude' && f.mode === 'new_part') return 'New part';
   if (f.op === 'extrude' && f.on) return String(f.distance ?? '').trim().startsWith('-') ? 'Push' : 'Pull';
+  if (plain && PLAIN_OPS[f.op]) return PLAIN_OPS[f.op];
   return f.op[0].toUpperCase() + f.op.slice(1);
 }
 function summary(f: Feature): string {
-  if (f.op === 'sketch') { const s = (f.shapes as any[]) ?? []; return `${s.length} ${s.length === 1 ? 'shape' : 'shapes'} on ${f.plane}`; }
+  if (f.op === 'sketch') { const s = (f.shapes as any[]) ?? []; return `${s.length} ${s.length === 1 ? 'shape' : 'shapes'} on ${planeName(String(f.plane))}`; }
   if (f.op === 'revolve') return `${f.angle ?? '360 deg'} about ${typeof f.axis === 'string' ? f.axis : 'axis'}`;
   if (f.op === 'boolean' && typeof f.tool === 'string') return `${f.mode ?? 'union'} with ${f.tool}`;
   if (f.op === 'extrude' && (f.direction || f.until || f.through_all || f.draft)) {

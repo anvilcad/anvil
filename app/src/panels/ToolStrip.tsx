@@ -1,3 +1,4 @@
+import { useWord } from '../lib/words';
 import { useState } from 'react';
 import { useStore, startSketch, finishSketch, cancelSketch, undoSketchShape, fitAll, NAMED_PLANES, type Tool } from '../state/store';
 import { Icon } from './Icon';
@@ -8,6 +9,7 @@ let kv = 0; onKeymapChange(() => { kv++; });
 import { useView, toggleXray, toggleCut, toggleIsolate } from '../state/view';
 
 export function ToolStrip() {
+  const w = useWord();
   useSyncExternalStore(onKeymapChange, () => kv); // re-render tooltips after a remap
   const sketch = useStore((s) => s.sketch);
   const tool = useStore((s) => s.tool);
@@ -32,18 +34,18 @@ export function ToolStrip() {
         <ToolButton icon="circle" label="Circle" hint={k('sketch.circle')} active={tool === 'circle'} onClick={() => setTool('circle')} />
         <ToolButton icon="line" label="Line" hint={k('sketch.line')} active={tool === 'line'} onClick={() => setTool('line')} />
         <div className="toolstrip-sep" />
-        <ToolButton icon="undo" label="Undo last shape" hint={k('sketch.undo')} disabled={!sketch.shapes.length} onClick={undoSketchShape} />
-        <ToolButton icon="check" label="Finish sketch" hint={k('sketch.finish')} primary onClick={() => void finishSketch()} />
-        <ToolButton icon="close" label="Cancel sketch" hint={k('sketch.cancel')} onClick={cancelSketch} />
+        <ToolButton icon="undo" label={w('undoShape')} hint={k('sketch.undo')} disabled={!sketch.shapes.length} onClick={undoSketchShape} />
+        <ToolButton icon="check" label={w('finishSketch')} hint={k('sketch.finish')} primary onClick={() => void finishSketch()} />
+        <ToolButton icon="close" label={w('cancelSketch')} hint={k('sketch.cancel')} onClick={cancelSketch} />
       </nav>
     );
   }
   return (
     <nav className="toolstrip" aria-label="Tools">
-      <ToolButton icon="select" label="Select and push/pull" hint={k('tool.select')} active={tool === 'select'} onClick={() => setTool('select')} />
-      <ToolButton icon="move" label="Move or rotate the active part" hint={k('tool.move')} active={tool === 'move'} onClick={() => setTool(tool === 'move' ? 'select' : 'move')} />
+      <ToolButton icon="select" label={w('select')} hint={k('tool.select')} active={tool === 'select'} onClick={() => setTool('select')} />
+      <ToolButton icon="move" label={w('move')} hint={k('tool.move')} active={tool === 'move'} onClick={() => setTool(tool === 'move' ? 'select' : 'move')} />
       <div className="toolstrip-anchor">
-        <ToolButton icon="sketch" label={facePlane ? `Sketch on ${facePlane.ref}` : 'Sketch on a plane'} hint={k('tool.sketch')} onClick={onSketch} />
+        <ToolButton icon="sketch" label={facePlane ? `${w('sketchOn')} ${facePlane.ref}` : w('sketchPlane')} hint={k('tool.sketch')} onClick={onSketch} />
         {planeMenu && (
           <div className="popover" role="menu">
             <p className="popover-note">Pick a plane, or select a flat face first to sketch on it.</p>
@@ -58,8 +60,8 @@ export function ToolStrip() {
       <ToolButton icon="fit" label="Fit view" hint={k('view.fit')} onClick={fitAll} />
       <ToolButton icon="keys" label="Keyboard shortcuts" hint={k('help.keys')} onClick={toggleKeySheet} />
       <div className="toolstrip-sep" />
-      <ToolButton icon="xray" label="X-ray: see through every part" hint={k('view.xray')} active={xray} onClick={toggleXray} />
-      <ToolButton icon="section" label="Section the model" hint={k('view.section')} active={cut} onClick={toggleCut} />
+      <ToolButton icon="xray" label={w('xray')} hint={k('view.xray')} active={xray} onClick={toggleXray} />
+      <ToolButton icon="section" label={w('section')} hint={k('view.section')} active={cut} onClick={toggleCut} />
       <ToolButton icon="isolate" label={isolate ? `Show all parts (isolating ${isolate})` : activePart ? `Isolate ${activePart}` : 'Isolate the active part'} hint={k('view.isolate')} active={!!isolate} disabled={!isolate && !activePart} onClick={() => toggleIsolate()} />
     </nav>
   );

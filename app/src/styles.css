@@ -733,3 +733,28 @@ button.part-swatch { border: 0; padding: 0; }
 .sdim-label { opacity: .55; margin-right: 4px; font-size: .85em; }
 .mode-pill { top: 56px; } /* below the workspace tabs (ux review: the tabs covered it) */
 .elx-tech { margin-top: 10px; font-size: 12px; color: var(--faint); } .elx-tech summary { cursor: pointer; }
+.param-label { color: var(--faint); font-size: 11.5px; margin-left: 4px; }
+.ask-plain { font-size: 15.5px; font-weight: 500; margin: 2px 0; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+.ask-details summary { cursor: pointer; color: var(--muted); font-size: 13px; margin: 4px 0; }
+.ask-named { font-size: 12.5px; color: var(--muted); }
+.chip-btn { background: var(--raise); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; margin: 0 4px 4px 0; font-size: 12px; color: var(--text); }
+.make { border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 12px; background: var(--raise); }
+.make header { display: flex; justify-content: space-between; align-items: center; }
+.make h3 { margin: 0; font-size: 14px; }
+.make h4 { margin: 8px 0 2px; font-size: 12.5px; color: var(--muted); font-weight: 500; }
+.make ul, .make ol { margin: 0; padding-left: 20px; font-size: 13.5px; }
+.make-why { color: var(--faint); }
+.make-notes { color: var(--muted); margin-top: 6px !important; }
+@media print {
+  body.printing-make * { visibility: hidden; }
+  body.printing-make .make[data-print], body.printing-make .make[data-print] * { visibility: visible; color: #000; background: none; }
+  body.printing-make .make[data-print] { position: absolute; left: 0; top: 0; width: 100%; border: 0; }
+  body.printing-make .make[data-print] button { display: none; }
+}
+.results-line.explain { font-size: 14px; color: var(--text); } .explain-unverified { color: #f0c674; font-size: 12px; margin-left: 6px; }
+.keysheet.first-run { width: min(560px, 100%); }
+.first-run h2 { margin: 0 0 8px; font-size: 19px; }
+.first-run p { color: var(--muted); margin: 0 0 16px; }
+.first-run-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.first-run-choices button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 14px; border: 1px solid var(--line); font-size: 14.5px; }
+.first-run-choices small { font-size: 12px; opacity: .75; font-weight: 400; }

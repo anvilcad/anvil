@@ -1,6 +1,7 @@
 // App state. The engine owns the model; this store only caches what the
 // engine last said plus purely visual state (selection, tool, camera wishes).
 import { create } from 'zustand';
+import { modeNow } from '../lib/words';
 import { EngineClient, RpcError } from '../rpc/client';
 import { stepsOf, fieldGroups, phaseBlob } from '../lib/results';
 import type { EdgePick, Frame, Pick, Project, Result, Study, StudySummary, Tessellation, UiCommand, Vec3 } from '../rpc/types';
@@ -30,7 +31,7 @@ export interface VectorView { arrows: boolean; deform: boolean; scale: number; /
 export interface SweepRun { study: string; params: string[]; total: number; points: import('../ask/transport').SweepPoint[]; final?: import('../ask/transport').SweepFinal; state: 'running' | 'done' | 'error' | 'unavailable'; error?: string; cancel?: () => void; stale?: boolean }
 export interface Toast { id: number; text: string; tone: 'info' | 'error' }
 export interface ProposalCard { p: import('../ask/transport').Proposal; state: 'open' | 'applying' | 'applied' | 'dismissed' | 'failed'; message?: string }
-export interface AskEntry { id: number; kind: 'ask' | 'research' | 'advise'; gaps?: import('../lib/workshop').Gap[]; advice?: import('../lib/workshop').Advice; runId?: string; question: string; text: string; steps: string[]; final?: string; proposals: ProposalCard[]; state: 'running' | 'done' | 'unavailable' | 'error'; cancel?: () => void; snapshot?: string; marks?: { n: number; notes: string[] } }
+export interface AskEntry { id: number; kind: 'ask' | 'research' | 'advise'; gaps?: import('../lib/workshop').Gap[]; advice?: import('../lib/workshop').Advice; plain?: string; make?: import('../ask/transport').MakeList; namedRegions?: { name: string; part: string; select?: string }[]; runId?: string; question: string; text: string; steps: string[]; final?: string; proposals: ProposalCard[]; state: 'running' | 'done' | 'unavailable' | 'error'; cancel?: () => void; snapshot?: string; marks?: { n: number; notes: string[] } }
 
 // Named planes, build123d conventions (contract section 9). Metres.
 export const NAMED_PLANES: Record<string, Frame> = {
@@ -129,7 +130,13 @@ export async function connect(url: string) {
   });
   c.on('project.changed', (p: { parts?: string[]; reason?: string }) => void onProjectChanged(p));
   c.on('study.progress', (p: { id: string; fraction: number; message?: string }) => set((s) => ({ progress: { ...s.progress, [p.id]: { fraction: p.fraction, message: p.message } } })));
-  c.on('study.done', (p: { id: string }) => { set((s) => { const pr = { ...s.progress }; delete pr[p.id]; return { progress: pr }; }); void refreshStudies(); if (p.id === get().activeStudy) void loadResult(p.id); });
+  c.on('study.done', (p: { id: string; status?: string }) => {
+    set((s) => { const pr = { ...s.progress }; delete pr[p.id]; return { progress: pr }; });
+    void refreshStudies();
+    if (p.id === get().activeStudy) void loadResult(p.id);
+    // plain mode: two plain sentences about the result (not for cancelled or failed runs)
+    if (p.status !== 'cancelled' && p.status !== 'error' && modeNow() === 'plain') void import('./explain').then((m) => m.requestExplain(p.id));
+  });
   c.on('ui.command', (p: UiCommand) => void applyUiCommand(p));
   c.connect();
 }

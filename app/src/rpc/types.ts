@@ -22,6 +22,10 @@ export interface Project {
   regions: Record<string, Region>;
   studies: string[];
   links?: Link[];
+  /** r58: human labels for parameters ({name: {label, group?}}); values stay plain quantities */
+  parameter_labels?: Record<string, { label?: string; group?: string }>;
+  /** section 40 as built (anvil-f8): a parameter's link ownership and source sit beside its value */
+  parameter_meta?: Record<string, { origin?: Origin; source?: string }>;
 }
 
 export interface FeatureError { kind: string; message: string }

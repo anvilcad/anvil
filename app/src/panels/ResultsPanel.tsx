@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, Suspense } from 'react';
 import { lazyPart } from '../lib/lazyPart';
 import { startRun } from './AskBox';
+import { word, useMode } from '../lib/words';
+import { useExplain } from '../state/explain';
 import { useStore, selectStudy, solveStudy, cancelSolve, deleteStudy, setSection, fetchSection, clearProbes, backToModelResult, parentStudy, type SectionState } from '../state/store';
 import type { PlotSeries } from './Plot';
 import { ResourcesSection } from './Resources';
@@ -22,6 +24,7 @@ import type { Check } from '../rpc/types';
  * part of this knows what the quantities mean.
  */
 export function ResultsPanel() {
+  useMode((s) => s.mode);
   const studies = useStore((s) => s.studies);
   const active = useStore((s) => s.activeStudy);
   const result = useStore((s) => s.result);
@@ -82,7 +85,7 @@ export function ResultsPanel() {
         )}
         {progress && <div className="progress" role="progressbar" aria-valuenow={Math.round(progress.fraction * 100)}><span style={{ width: `${progress.fraction * 100}%` }} /></div>}
         {progress && active && <button className="ghost-btn danger solve-cancel" onClick={() => void cancelSolve(active)} title="Stop this solve; the last finished result stays">Cancel</button>}
-        {!result && !progress && <span className="results-hint">Not solved yet</span>}
+        {!result && !progress && <span className="results-hint">{word('notSolved')}</span>}
         {field && !progress && (
           <>
             <FieldPicker fields={fields} active={activeField!} />
@@ -100,11 +103,12 @@ export function ResultsPanel() {
           )}
           {result && <button className="icon-btn" aria-label={expanded ? 'Collapse' : 'Details'} title={expanded ? 'Close details' : 'Checks, values and plots'} onClick={() => setExpanded(!expanded)}><Icon name={expanded ? 'close' : 'details'} size={16} /></button>}
           <button className="solid-btn" disabled={!!progress || !active} onClick={() => active && void solveStudy(active)}>
-            {progress ? `${Math.round(progress.fraction * 100)}%` : result ? 'Solve again' : 'Solve'}
+            {progress ? `${Math.round(progress.fraction * 100)}%` : result ? word('solveAgain') : word('solve')}
           </button>
         </div>
       </div>
       {field && <SectionBar blob={field.blob} />}
+      {active && <ExplainLine study={active} />}
       {stale && result && <p className="results-line stale">The model changed since this was solved. Solve again to update it.</p>}
       {invalid && invalid.study === active && (
         <div className="results-invalid" role="alert">
@@ -382,5 +386,16 @@ export function ResultsDrawer() {
         {result.resources && <ResourcesSection r={result.resources} />}
       </div>
     </aside>
+  );
+}
+
+/** The agent's plain reading of this result (plain mode), with an honest marker when a number is unverified. */
+function ExplainLine({ study }: { study: string }) {
+  const e = useExplain((s) => s[study]);
+  if (!e || e.state === 'failed') return null;
+  return (
+    <p className="results-line explain" aria-live="polite">
+      {e.state === 'running' ? <span className="muted">Putting this into words…</span> : <>{e.text}{e.unverified && <span className="explain-unverified" title="A number in this sentence matches nothing in the result; check the details"> unverified</span>}</>}
+    </p>
   );
 }

@@ -120,6 +120,8 @@ ipcMain.handle('anvil:config', () => ({
   engineUrl: process.env.ANVIL_ENGINE_URL || 'ws://127.0.0.1:7878',
   agentUrl: process.env.ANVIL_AGENT_URL || 'ws://127.0.0.1:7879',
   circuitsUrl: process.env.ANVIL_CIRCUITS_URL || 'ws://127.0.0.1:7880',
+  // ANVIL_MODE=plain|engineer presets the words (tests, screenshots) and skips the first-run question
+  mode: process.env.ANVIL_MODE || null,
   // DEV ONLY: ANVIL_INJECT_ASK=file.json loads a recorded agent answer into the Ask drawer (tests of proposal cards)
   injectAsk: process.env.ANVIL_INJECT_ASK ? JSON.parse(fs.readFileSync(process.env.ANVIL_INJECT_ASK, 'utf8')) : null,
   injectSweep: process.env.ANVIL_INJECT_SWEEP ? JSON.parse(fs.readFileSync(process.env.ANVIL_INJECT_SWEEP, 'utf8')) : null,

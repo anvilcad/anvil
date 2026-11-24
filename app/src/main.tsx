@@ -10,6 +10,7 @@ import { App } from './App';
 import { connect, useStore, applyUiCommand, askStart, askAppend, refreshAll, toast } from './state/store';
 import { setAgentUrl } from './ask/transport';
 import { setCircuitsUrl } from './state/circuits';
+import { setMode } from './lib/words';
 
 async function boot() {
   const qs = new URLSearchParams(location.search);
@@ -17,6 +18,8 @@ async function boot() {
   const url = qs.get('engine') || cfg?.engineUrl || 'ws://127.0.0.1:7878';
   setAgentUrl(qs.get('agent') || cfg?.agentUrl || 'ws://127.0.0.1:7879');
   setCircuitsUrl(qs.get('circuits') || cfg?.circuitsUrl || 'ws://127.0.0.1:7880');
+  const presetMode = qs.get('mode') || cfg?.mode;
+  if (presetMode === 'plain' || presetMode === 'engineer') setMode(presetMode);
   await connect(url);
   // dev/test handle: lets a test harness inspect state and replay ui commands
   (window as any).__anvil = { useStore, applyUiCommand };
@@ -24,7 +27,7 @@ async function boot() {
     // DEV ONLY (ANVIL_INJECT_ASK): a recorded answer, labelled as such in the question line
     const a = cfg.injectAsk;
     const id = askStart(`[recorded, dev fixture] ${a.question}`);
-    askAppend(id, { state: 'done', runId: a.run_id, final: a.final?.text ?? '', proposals: (a.final?.proposals ?? []).map((p: any) => ({ p, state: 'open' })) });
+    askAppend(id, { state: 'done', runId: a.run_id, final: a.final?.text ?? '', plain: a.final?.plain, make: a.final?.make, proposals: (a.final?.proposals ?? []).map((p: any) => ({ p, state: 'open' })) });
     useStore.setState({ askDrawer: true });
   }
   if (cfg?.injectSweep) {

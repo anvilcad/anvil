@@ -11,7 +11,8 @@ export function fmtNum(x: number, sig = 4): string {
 /** Pretty-print a unit string: kg/s, mm**2 -> mm², degC -> °C */
 export function fmtUnit(u: string): string {
   if (!u || u === '1') return '';
-  return u.replace(/\*\*2/g, '²').replace(/\*\*3/g, '³').replace(/\^2/g, '²').replace(/\^3/g, '³')
+  if (/^\s*(percent|pct)\s*$/i.test(u)) return '%';
+  return u.replace(/\bpercent\b/g, '%').replace(/\*\*2/g, '²').replace(/\*\*3/g, '³').replace(/\^2/g, '²').replace(/\^3/g, '³')
     .replace(/degC/g, '°C').replace(/degF/g, '°F').replace(/\*/g, '·');
 }
 export const mm = (m: number) => `${Number((m * 1000).toFixed(3))} mm`;

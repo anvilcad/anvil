@@ -1,3 +1,4 @@
+import { word } from '../lib/words';
 import { useState } from 'react';
 import { useRequirements, useReqs, putRequirement, deleteRequirement, setLock, useLocks, type Requirement } from '../state/reqs';
 import { isLocked, lockLabel } from '../lib/locks';
@@ -15,7 +16,7 @@ export function RequirementsSection() {
   return (
     <section className="sheet-section">
       <div className="section-row">
-        <h2>Requirements{failingHard > 0 && <span className="req-flag"> {failingHard} hard not met</span>}</h2>
+        <h2>{word('requirements')}{failingHard > 0 && <span className="req-flag"> {failingHard} hard not met</span>}</h2>
         <button className="ghost-btn" onClick={() => setAdding(true)} disabled={!supported} title={supported ? 'Add a requirement' : 'This engine does not keep requirements yet'}><Icon name="plus" size={14} />Requirement</button>
       </div>
       {!supported && <p className="muted req-note">This engine does not evaluate requirements yet.</p>}

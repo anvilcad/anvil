@@ -4,9 +4,11 @@ import { touches, isLocked, lockLabel } from '../lib/locks';
 import { useMarkup, syncMarks, setMarkTool, toggleMarkup } from '../state/markup';
 import { keyHint } from '../lib/keymap';
 import { useEffect, useRef, useState, Suspense } from 'react';
-import { rpc, useStore, toast, askStart, askAppend, askStep, applyProposal, dismissProposal, type AskEntry, type ProposalCard } from '../state/store';
+import { rpc, useStore, toast, regionFaces, askStart, askAppend, askStep, applyProposal, dismissProposal, type AskEntry, type ProposalCard } from '../state/store';
 import { ask, research, advise, agentCall, type AskEvent } from '../ask/transport';
 import { GapsList, AdviceView } from './Advice';
+import { MakeView } from './MakeView';
+import { useMode } from '../lib/words';
 import { Icon } from './Icon';
 import { describeStudyOp, describeCall } from '../lib/describe';
 const Markdown = lazyPart(() => import('../lib/markdown').then((m) => ({ default: m.Markdown })), 'Markdown');
@@ -33,7 +35,7 @@ function handler(id: number) {
   return (ev: AskEvent) => {
     if (ev.kind === 'started') askAppend(id, { runId: ev.runId });
     else if (ev.kind === 'unavailable') askAppend(id, { state: 'unavailable', text: ev.text });
-    else if (ev.kind === 'done') { askAppend(id, { state: ev.ok ? 'done' : 'error', final: ev.text, proposals: (ev.proposals ?? []).map((p) => ({ p, state: 'open' as const })), gaps: ev.gaps, advice: ev.advice }); useStore.setState({ askDrawer: true, resultsDrawer: false }); }
+    else if (ev.kind === 'done') { askAppend(id, { state: ev.ok ? 'done' : 'error', final: ev.text, proposals: (ev.proposals ?? []).map((p) => ({ p, state: 'open' as const })), gaps: ev.gaps, advice: ev.advice, plain: ev.plain, make: ev.make, namedRegions: ev.namedRegions }); useStore.setState({ askDrawer: true, resultsDrawer: false }); }
     else if (ev.kind === 'step') {
       askStep(id, ev.text);
       // contract 23.2: the engine refuses agent edits to locked items; say so where the user looks
@@ -129,9 +131,27 @@ export function AskDrawer() {
   );
 }
 
+/** The agent's one-line verdict (r58): final.plain, or a leading "PLAIN:" line in the text; returns the rest of the text too. */
+export function plainOf(final: string | undefined, plain?: string): { plain: string | null; rest: string } {
+  const text = final ?? '';
+  const m = /^\s*PLAIN:\s*(.+)$/m.exec(text);
+  return { plain: plain ?? m?.[1]?.trim() ?? null, rest: m ? text.replace(m[0], '').trim() : text };
+}
+
 function AskEntryView({ entry: last, latest }: { entry: AskEntry; latest: boolean }) {
   const [showSteps, setShowSteps] = useState(false);
-  const sections = last.final ? splitFinal(last.final).filter((x) => !(x.key === 'PROPOSAL' && last.proposals.length)) : [];
+  const plainMode = (useMode((s) => s.mode) ?? 'plain') === 'plain';
+  const { plain, rest } = plainOf(last.final, last.plain);
+  const sections = rest ? splitFinal(rest).filter((x) => !(x.key === 'PROPOSAL' && last.proposals.length)) : [];
+  const engineering = (
+    <div className="ask-final">
+      {sections.map((s, i) => (
+        s.key === 'ANSWER' || s.key === ''
+          ? <div key={i} className="ask-answer"><Suspense fallback={<p>{s.body}</p>}><Markdown text={s.body} /></Suspense></div>
+          : <div key={i} className="ask-sec"><span>{LABEL[s.key]}</span><Suspense fallback={<p>{s.body}</p>}><Markdown text={s.body} /></Suspense></div>
+      ))}
+    </div>
+  );
   return (
     <article className={`ask-entry${latest ? ' is-latest' : ''}`}>
         <p className="ask-q"><span className="ask-kind">{last.kind === 'research' ? 'Research' : last.kind === 'advise' ? 'Tool advice' : 'You asked'}</span>{last.question}</p>
@@ -148,15 +168,14 @@ function AskEntryView({ entry: last, latest }: { entry: AskEntry; latest: boolea
         )}
         {last.state === 'unavailable' && <p className="ask-a is-unavailable">{last.text}</p>}
         {last.state === 'error' && <p className="ask-a is-error">{last.final || 'The agent run failed.'}</p>}
-        {last.state === 'done' && (
-          <div className="ask-final">
-            {sections.map((s, i) => (
-              s.key === 'ANSWER' || s.key === ''
-                ? <div key={i} className="ask-answer"><Suspense fallback={<p>{s.body}</p>}><Markdown text={s.body} /></Suspense></div>
-                : <div key={i} className="ask-sec"><span>{LABEL[s.key]}</span><Suspense fallback={<p>{s.body}</p>}><Markdown text={s.body} /></Suspense></div>
-            ))}
-          </div>
-        )}
+        {last.state === 'done' && plain && <p className="ask-plain">{plain}</p>}
+        {last.state === 'done' && last.make && <MakeView make={last.make} />}
+        {last.state === 'done' && (plainMode && plain ? <details className="ask-details"><summary>The engineering behind it</summary>{engineering}</details> : engineering)}
+        {last.state === 'done' && last.namedRegions?.length ? (
+          <p className="ask-named">Faces the agent named:{' '}
+            {last.namedRegions.map((r) => <button key={r.name} className="chip-btn" title="Show it on the model; Ctrl+Z undoes the naming" onClick={() => { const faces = regionFaces(r.name); useStore.setState({ highlights: faces.length ? [{ faces, color: '#f0c674', label: r.name }] : [] }); if (!faces.length) toast(`${r.name} has no faces on the model now`); }}>{r.name}</button>)}
+          </p>
+        ) : null}
         {last.state === 'done' && last.advice && <AdviceView a={last.advice} />}
         {last.state === 'done' && last.gaps && <GapsList gaps={last.gaps} onAdvise={(need) => startRun('advise', need)} />}
         {last.state === 'done' && last.proposals.length > 0 && (
