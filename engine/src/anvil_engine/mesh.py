@@ -157,7 +157,13 @@ def mesh_parts(builts: list[Built], size: float | None = None, refine: float = 1
                 if not tris:
                     continue
                 up, _ = gmsh.model.getAdjacencies(2, st)
-                surf.append((np.vstack(tris), sorted({vol_part[int(v)] for v in up if int(v) in vol_part})))
+                # a sample of the surface's interior nodes, for the post-mesh geometry check (exo-trial M23:
+                # some were 1.37 mm off the part's faces, so the mesher's surface is not always the B-rep)
+                _nt, inner, _ = gmsh.model.mesh.getNodes(2, st, includeBoundary=False)
+                inner = np.asarray(inner, dtype=float).reshape(-1, 3)
+                if len(inner) > 5:
+                    inner = inner[np.linspace(0, len(inner) - 1, 5).astype(int)]
+                surf.append((np.vstack(tris), sorted({vol_part[int(v)] for v in up if int(v) in vol_part}), inner))
         finally:
             gmsh.finalize()
     used = np.unique(tets)
@@ -169,7 +175,7 @@ def mesh_parts(builts: list[Built], size: float | None = None, refine: float = 1
     key = {tuple(c): i for i, c in enumerate(fac.T)}
     ext: dict = {}
     inter: dict = {}
-    for tris, parts in surf:
+    for tris, parts, inner in surf:
         tr = np.sort(remap[tris], axis=1)
         ids = np.array([key.get(tuple(r), -1) for r in tr], dtype=np.int64)
         if (ids < 0).any():
@@ -182,7 +188,7 @@ def mesh_parts(builts: list[Built], size: float | None = None, refine: float = 1
         for pi in parts:
             fi = _face_containing(builts[pi], pt, h0)
             if fi is None:
-                raise RuntimeError(f"a meshed surface of part {builts[pi].part!r} matches none of its faces")
+                raise RuntimeError(_unmatched(builts[pi], tris, a, b_, c, ar, pt))
             owners.append((builts[pi].part, fi))
         if len(owners) == 1:
             k = owners[0]
@@ -197,7 +203,26 @@ def mesh_parts(builts: list[Built], size: float | None = None, refine: float = 1
     return VolMesh(m, names, part_tets, ext, inter, h0 / refine, tet_part)
 
 
-def _face_containing(built: Built, pt: Vector, h: float) -> int | None:
+def _unmatched(built: Built, tris, a, b_, c, ar, centroid: Vector) -> str:
+    """Name the surface that matched no face, so the message says where to look (exo-trial M23)."""
+    area = float(ar.sum()) / 2
+    cen = ((a + b_ + c) / 3 * ar).sum(axis=1) / max(float(ar.sum()), 1e-300)
+    pt = Vector(*cen)
+    near = []
+    for i, f in enumerate(built.faces):
+        try:
+            near.append((f.distance_to(pt), i, str(f.geom_type).split(".")[-1].lower()))
+        except Exception:  # noqa: BLE001 - a face OCC cannot measure is simply not a candidate
+            continue
+    near.sort()
+    refs = built.refs if len(built.refs) == len(built.faces) else [""] * len(built.faces)
+    close = "; ".join(f"face {i}{' ' + refs[i] if refs[i] else ''} ({gt}) {d * 1e3:.3g} mm away"
+                      for d, i, gt in near[:2])
+    return (f"a meshed surface of part {built.part!r} matches none of its faces: area {area * 1e6:.4g} mm2, "
+            f"centroid ({', '.join(f'{v * 1e3:.4g}' for v in cen)}) mm, {len(tris)} triangles; nearest: {close}")
+
+
+def _face_containing(built: Built, pt: Vector, h: float, tol: float | None = None) -> int | None:
     best, bd = None, None
     for i, f in enumerate(built.faces):
         try:
@@ -207,7 +232,8 @@ def _face_containing(built: Built, pt: Vector, h: float) -> int | None:
         if bd is None or d < bd:
             best, bd = i, d
     # a triangle centroid on a curved face sits off the true surface by the chord sag
-    return best if bd is not None and bd < max(1e-6, 0.05 * h) else None
+    lim = tol if tol is not None else max(1e-6, 0.05 * h)
+    return best if bd is not None and bd < lim else None
 
 
 @dataclass

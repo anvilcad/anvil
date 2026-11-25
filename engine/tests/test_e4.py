@@ -2469,3 +2469,25 @@ def test_lumped_speed_paths(tmp_path):
     assert abs(r["scalars"]["v"]["value"] - 2 * math.cos(6.0)) < 1e-9
     assert any("2000 steps in" in m and "steps/s" in m for m in msgs), msgs[-5:]
     assert StudyRun.__dict__.get("_grid_array") is not None
+
+
+def test_unmatched_mesh_surface_is_named(tmp_path):
+    """exo-trial M23: "a meshed surface of part 'hip_plate' matches none of its faces" said nothing about
+    which surface. The message now gives its area, centroid, triangle count and the nearest faces with
+    their distance. (Unit test: a fake surface 1 mm above a box's top face; no meshing.)"""
+    import numpy as np
+
+    from helpers import box_project
+    from anvil_engine import mesh as M
+    p = box_project(tmp_path)
+    part = p.doc["parts"][0]["id"]
+    b = p.built(part)
+    bb = b.shape.bounding_box()
+    z = bb.max.Z + 1e-3
+    a = np.array([[bb.min.X], [bb.min.Y], [z]])
+    b_ = np.array([[bb.max.X], [bb.min.Y], [z]])
+    c = np.array([[bb.min.X], [bb.max.Y], [z]])
+    ar = np.linalg.norm(np.cross((b_ - a).T, (c - a).T), axis=1)
+    msg = M._unmatched(b, np.zeros((1, 3), dtype=int), a, b_, c, ar, None)
+    assert f"part {part!r} matches none of its faces" in msg and "1 triangles" in msg, msg
+    assert "mm2" in msg and "centroid (" in msg and "(plane) 1 mm away" in msg, msg
