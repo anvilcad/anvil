@@ -56,10 +56,37 @@ def lint_study(study: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+_MAT_SRC = re.compile(r"^materials:([^#\s]+)#([^@\s]+)(@\S+)?")
+
+
+def copied_materials(study: dict[str, Any]) -> list[dict[str, Any]]:
+    """A constant whose value was copied from the materials database stays that value when
+    the part's material changes (exo-trial M25: studies kept PETG's yield after a switch to
+    6061, and the safety factors compared against the wrong limit)."""
+    out = []
+    for c in study.get("constants") or []:
+        m = _MAT_SRC.match(str(c.get("source") or ""))
+        if not m:
+            continue
+        mat, prop, row = m.group(1), m.group(2), m.group(3)
+        out.append({
+            "where": f"constant {c.get('name')}",
+            "kind": "copied_material",
+            "message": f"{c.get('name')} copies {prop} of {mat}"
+                       + (f" (row {row[1:]})" if row else "")
+                       + "; if the part's material changes, this value will not follow",
+            "hint": "use the material's own symbol (resolved from each part's material) unless "
+                    "you need one specific row; then say in the answer that it is pinned to "
+                    f"{mat}",
+            "source": "agent lint",
+        })
+    return out
+
+
 def with_lint(validate_reply: Any, study: dict[str, Any] | None) -> Any:
     if not isinstance(validate_reply, dict) or not study:
         return validate_reply
-    extra = lint_study(study)
+    extra = lint_study(study) + copied_materials(study)
     if extra:
         validate_reply = {**validate_reply,
                           "warnings": list(validate_reply.get("warnings") or []) + extra}

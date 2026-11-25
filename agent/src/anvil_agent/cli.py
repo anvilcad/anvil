@@ -510,7 +510,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     def log(message: str) -> None:
-        if not args.quiet:
+        # --json means machine-readable: progress lines are off (on stderr, but agent shells
+        # often merge the streams; exo-trial M24). -v brings them back.
+        if not args.quiet and not (getattr(args, "json", False)
+                                   and not getattr(args, "verbose", False)):
             print(message, file=sys.stderr, flush=True)
 
     # The engine broadcasts progress to every client (the app needs it). A command prints

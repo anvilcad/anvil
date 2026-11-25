@@ -159,3 +159,15 @@ def test_no_marked_section_names_an_agent_method() -> None:
             if named:
                 bad[lines[0]] = sorted(named)
     assert not bad, f"marked not-agent but names agent methods: {bad}"
+
+
+def test_copied_material_constants_are_flagged() -> None:
+    """exo-trial M25: a copied material value does not follow a material change."""
+    from anvil_agent.lint import copied_materials
+
+    st = {"constants": [
+        {"name": "sigma_y", "value": "50 MPa", "source": "materials:petg#sigma_y@14"},
+        {"name": "h", "value": "10 W/(m**2*K)", "source": "assumed: still air"}]}
+    w = copied_materials(st)
+    assert len(w) == 1 and w[0]["kind"] == "copied_material"
+    assert "sigma_y copies sigma_y of petg (row 14)" in w[0]["message"]

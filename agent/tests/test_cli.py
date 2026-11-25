@@ -59,7 +59,10 @@ def test_round_trip(capsys: pytest.CaptureFixture[str], engine_url: str, torch_p
     assert code == 0 and res["status"] == "ok"
     # 1e-4 kg/s * 45.7 MJ/kg (mock seed) = 4.57 kW
     assert res["scalars"]["Q"] == {"value": pytest.approx(4.57), "unit": "kW"}
-    assert "[done ]" in err
+    # exo-trial M24: with --json, progress is off unless -v (agent shells merge stderr in).
+    assert "[done ]" not in err and json.loads(out)["status"] == "ok"
+    _, _, err_v = run(capsys, engine_url, "study", "solve", "fuel", "--json", "-v")
+    assert "[done ]" in err_v
 
 
 def test_dimension_error_is_reported(capsys: pytest.CaptureFixture[str], engine_url: str,
