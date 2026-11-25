@@ -110,7 +110,10 @@ METHODS: tuple[Method, ...] = (
          Arg("time_index", "int", required=False)),
     ),
     Method("study.delete", "Delete a study and its results", (Arg("id"),)),
-    Method("study.validate", "Check units, symbols and scope without solving", (Arg("id"),)),
+    Method("study.validate", "Check units, symbols and scope without solving. Takes a stored "
+           "study id, or a study document (a .json file, @file, - for stdin, or inline JSON)",
+           (Arg("id", help="stored study id, or a study document: FILE.json, @FILE, -, or "
+                           "inline JSON"),)),
     Method("study.solve", "Solve a study (streams study.progress)", (Arg("id"),)),
     Method("study.result", "Return a study's results document", (Arg("id"),)),
     Method(

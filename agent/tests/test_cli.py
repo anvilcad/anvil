@@ -204,3 +204,19 @@ def test_render_feature_ops() -> None:
     assert '{"op": "extrude", "sketch": "s1"}' in one and "12 mm" in one
     with pytest.raises(_UsageError, match="no feature op 'extruder'"):
         render_ops(ref, "extruder")
+
+
+def test_study_document_detection(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """exo-trial F1: a study document passed to study validate is read, not looked up."""
+    import json as _json
+
+    from anvil_agent.cli import _study_document
+
+    doc = {"id": "s", "equations": []}
+    f = tmp_path / "s.json"
+    f.write_text(_json.dumps(doc))
+    assert _study_document("heat") is None                       # an id
+    assert _study_document(_json.dumps(doc)) == doc               # inline
+    assert _study_document(str(f)) == doc                         # a .json file
+    assert _study_document("@" + str(f)) == doc                   # @file
+    assert _study_document(_json.dumps({"study": doc})) == doc    # study.get's shape

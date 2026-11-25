@@ -202,6 +202,58 @@ def _engine_lifecycle(args: argparse.Namespace, log: Any) -> int:
     return 0
 
 
+def _study_document(arg: str) -> dict[str, Any] | None:
+    """A study document given where an id is expected: inline JSON, @file, -, or a file.
+    None means the argument is an id (exo-trial F1: a document got "no study '{...}'")."""
+    text = None
+    if arg.lstrip().startswith("{"):
+        text = arg
+    elif arg == "-":
+        text = sys.stdin.read()
+    elif arg.startswith("@"):
+        text = Path(arg[1:]).expanduser().read_text()
+    elif arg.endswith(".json") and Path(arg).expanduser().is_file():
+        text = Path(arg).expanduser().read_text()
+    if text is None:
+        return None
+    try:
+        doc = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"anvil: error: the study document is not valid JSON: {exc}") from None
+    if isinstance(doc, dict) and isinstance(doc.get("study"), dict):
+        doc = doc["study"]
+    if not isinstance(doc, dict):
+        raise SystemExit("anvil: error: a study document must be a JSON object")
+    return doc
+
+
+def _validate_document(args: argparse.Namespace, doc: dict[str, Any], given: str = "") -> int:
+    """Validate a document without storing it. Needs an engine that takes study.validate
+    {study}; an older one gets a precise next step instead of storing behind the user's back."""
+    from .lint import with_lint
+
+    try:
+        with EngineClient(args.url) as client:
+            result = client.call("study.validate", {"study": doc})
+    except EngineError as exc:
+        if exc.code == -32602 or "unexpected keyword" in str(exc) or "missing" in str(exc):
+            sid = doc.get("id", "ID")
+            src = given if given.endswith(".json") else "FILE.json"
+            print("anvil: study validate: this engine checks stored studies only. Store it, "
+                  f"then validate it:\n  anvil study put {src}\n  anvil study validate "
+                  f"{sid}", file=sys.stderr)
+            return 2
+        print(f"anvil: study validate: {exc}", file=sys.stderr)
+        return 1
+    result = with_lint(result, doc)
+    if args.json:
+        print(json.dumps(result))
+    else:
+        print(json.dumps(result, indent=2))
+    errs = (result or {}).get("errors") if isinstance(result, dict) else None
+    return 1 if errs else 0
+
+
 def build_params(method: Method, ns: argparse.Namespace) -> dict[str, Any]:
     if method.open_params:
         raw = getattr(ns, "params", None)
@@ -585,6 +637,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (_UsageError, OSError) as exc:
         print(f"anvil: error: {exc}", file=sys.stderr)
         return 2
+
+    if method_name == "study.validate" and args.group != "call":
+        doc = _study_document(str(params.get("id", "")))
+        if doc is not None:
+            return _validate_document(args, doc, str(params.get("id", "")))
 
     try:
         with EngineClient(args.url, on_notify=on_notify) as client:
