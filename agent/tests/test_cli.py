@@ -220,3 +220,12 @@ def test_study_document_detection(tmp_path) -> None:  # type: ignore[no-untyped-
     assert _study_document(str(f)) == doc                         # a .json file
     assert _study_document("@" + str(f)) == doc                   # @file
     assert _study_document(_json.dumps({"study": doc})) == doc    # study.get's shape
+
+
+def test_progress_from_other_clients_is_not_printed(capsys) -> None:  # type: ignore[no-untyped-def]
+    """exo-trial batch 7: broadcasts from another client's solve must not show."""
+    from anvil_agent.cli import _ids_of_interest
+
+    assert _ids_of_interest({"id": "heat"}) == {"heat"}
+    assert _ids_of_interest({"study": {"id": "s2", "equations": []}}) == {"s2"}
+    assert _ids_of_interest({"name": "x"}) == {"\0none"}

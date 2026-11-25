@@ -135,6 +135,16 @@ def _feature_ops(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ids_of_interest(params: dict[str, Any]) -> set[str]:
+    """The study ids a command acts on, so it prints only their progress. An empty set
+    (a command about no study) prints none: a sentinel id nothing matches."""
+    ids = {str(params[k]) for k in ("id", "study") if isinstance(params.get(k), str)}
+    st = params.get("study")
+    if isinstance(st, dict) and st.get("id"):
+        ids.add(str(st["id"]))
+    return ids or {"\0none"}
+
+
 def _engine_lifecycle(args: argparse.Namespace, log: Any) -> int:
     from . import services
     from .desktop import DesktopError, check_owner, owner, repo_root, resolve_ports
@@ -503,7 +513,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not args.quiet:
             print(message, file=sys.stderr, flush=True)
 
+    # The engine broadcasts progress to every client (the app needs it). A command prints
+    # only progress for what it asked about; other clients' shows with -v, marked as such
+    # (exo-trial batch 7: a `study put` showed someone else's solve).
+    mine: set[str] = set()
+
     def on_notify(method: str, params: dict[str, Any]) -> None:
+        if method in ("study.progress", "study.done") and mine and \
+                str(params.get("id", "")) not in mine:
+            if args.verbose:
+                log(f"<- (another client) {method} {params.get('id', '')}: "
+                    f"{params.get('message', params.get('status', ''))}")
+            return
         if method == "study.progress":
             frac = params.get("fraction")
             pct = f"{100 * frac:5.1f}%" if isinstance(frac, (int, float)) else "     "
@@ -656,6 +677,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             method_name = args.method
             params = build_params(BY_NAME[method_name], args)
         params = absolutize_paths(params)
+        mine.update(_ids_of_interest(params))
     except (_UsageError, OSError) as exc:
         print(f"anvil: error: {exc}", file=sys.stderr)
         return 2
