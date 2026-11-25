@@ -694,9 +694,17 @@ class Project:
 
     # ---------------------------------------------------------------- autosave
     def session_dir(self) -> Path:
+        """The autosave directory: $ANVIL_SESSION_DIR, else $ANVIL_DATA/session. Several engines on one
+        machine set their own (anvil engine start --port N uses $ANVIL_DATA/sessions/<port>) and keep sharing
+        $ANVIL_DATA's materials database and mechanisms."""
+        import os
+
         from .materials import data_dir
 
-        d = data_dir() / "session"
+        env = os.environ.get("ANVIL_SESSION_DIR")
+        d = Path(env).expanduser() if env else data_dir() / "session"
+        if env and not d.is_absolute():
+            raise StudyError(f"ANVIL_SESSION_DIR must be an absolute path, got {env!r}", "validation")
         d.mkdir(parents=True, exist_ok=True)
         return d
 

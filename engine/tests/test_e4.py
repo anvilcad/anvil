@@ -2125,3 +2125,17 @@ def test_relative_paths_are_refused(tmp_path, monkeypatch):
     G._BUILD_CACHE.clear()
     b = G.build_all({"parts": [{"id": "m", "features": [{"op": "mesh_solid", "id": "k", "file": "x.stl"}]}]}, {})
     assert "not saved yet" in str(b["m"].errors)
+
+
+def test_session_dir_follows_anvil_session_dir(tmp_path, monkeypatch):
+    """anvil-ba: several engines on one $ANVIL_DATA overwrote each other's autosave. ANVIL_SESSION_DIR gives
+    each its own session while the materials database stays shared; relative values are refused."""
+    from helpers import box_project
+    p = box_project(tmp_path)
+    monkeypatch.setenv("ANVIL_SESSION_DIR", str(tmp_path / "sessions" / "17878"))
+    assert p.session_dir() == tmp_path / "sessions" / "17878" and p.session_dir().is_dir()
+    monkeypatch.setenv("ANVIL_SESSION_DIR", "relative/dir")
+    with pytest.raises(Exception, match="absolute"):
+        p.session_dir()
+    monkeypatch.delenv("ANVIL_SESSION_DIR")
+    assert p.session_dir().name == "session"
