@@ -1825,6 +1825,9 @@ class StudyRun:
                 size = self._default_mesh_size(parts)["h"]
             try:
                 self._meshes[key] = mesh_parts([self.project.built(p_) for p_ in parts], size, refine)
+                if getattr(self._meshes[key], "note", ""):
+                    # how the mesh had to be made (M23: curvature sizing off) reaches the user, once per mesh
+                    self.issues.warn(f"mesh {', '.join(parts)}", self._meshes[key].note)
             except MemoryError as err:
                 raise StudyError(f"{err}: over the memory budget; use a coarser mesh_size", "budget") from err
             except Exception as err:

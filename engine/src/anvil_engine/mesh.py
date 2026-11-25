@@ -33,6 +33,8 @@ class VolMesh:
     size: float
     tet_part: np.ndarray = field(default=None)
     contacts: list = field(default_factory=list)  # split interfaces (see split_interfaces)
+    geometry_offset: tuple | None = None  # (max node distance to the B-rep in m, "part 'x' face i ref")
+    note: str = ""  # how the mesh was made when it differs from the default (curvature sizing off)
 
     def contact_facets(self) -> np.ndarray:
         if not self.contacts:
@@ -73,7 +75,80 @@ def mesh_part(built: Built, size: float | None = None, refine: float = 1.0) -> V
     return mesh_parts([built], size, refine)
 
 
+# exo-trial M23 (2026-11-25): with curvature sizing on, gmsh placed some surface nodes OUTSIDE the face they
+# mesh (hip_plate's thin crescent e5.bottom: nodes on its plane but 1.37 mm beyond its boundary, OCC's face
+# classifier says OUT), so "a meshed surface matches none of its faces"; meshes that did not trip that check
+# could carry such an offset silently. Every mesh is now checked against the B-rep; on a mismatch it is
+# redone without curvature sizing (verified clean on hip_plate), and failing that it is an error naming the face.
+OFFSET_TOL_FRACTION = 1e-3  # of the mesh size: interior surface nodes lie on the CAD surface (gmsh: parametric)
+
+
 def mesh_parts(builts: list[Built], size: float | None = None, refine: float = 1.0) -> VolMesh:
+    first_err = None
+    for curvature in (16, 0):
+        try:
+            vm = _mesh_parts_once(builts, size, refine, curvature)
+        except RuntimeError as err:
+            if "matches none of its faces" not in str(err) or curvature == 0:
+                raise
+            first_err = err
+            continue
+        bad = vm.geometry_offset
+        if bad is None or bad[0] <= OFFSET_TOL_FRACTION * vm.size:
+            if curvature == 0:
+                why = str(first_err) if first_err else (
+                    "with curvature sizing, mesh nodes lay up to "
+                    f"{vm.retry_from[0] * 1e3:.3g} mm off {vm.retry_from[1]}" if getattr(vm, "retry_from", None) else "")
+                vm.note = f"meshed without curvature sizing: {why}".strip()
+            return vm
+        if curvature == 0:
+            raise RuntimeError(f"the mesh does not follow the part's geometry: nodes lie {bad[0] * 1e3:.3g} mm off "
+                               f"{bad[1]} (tolerance {OFFSET_TOL_FRACTION * vm.size * 1e3:.3g} mm), even without "
+                               "curvature sizing; a sliver face there is the usual cause: change the geometry or "
+                               "mesh_size")
+        retry_from = bad
+        vm2 = None
+        try:
+            vm2 = _mesh_parts_once(builts, size, refine, 0)
+        except RuntimeError as err:
+            raise RuntimeError(f"{err} (retried without curvature sizing after nodes lay {bad[0] * 1e3:.3g} mm off "
+                               f"{bad[1]})") from err
+        b2 = vm2.geometry_offset
+        if b2 is not None and b2[0] > OFFSET_TOL_FRACTION * vm2.size:
+            raise RuntimeError(f"the mesh does not follow the part's geometry: nodes lie {b2[0] * 1e3:.3g} mm off "
+                               f"{b2[1]} even without curvature sizing; change the geometry there or mesh_size")
+        vm2.note = (f"meshed without curvature sizing: with it, nodes lay {retry_from[0] * 1e3:.3g} mm off "
+                    f"{retry_from[1]}")
+        return vm2
+    raise AssertionError("unreachable")
+
+
+def _geometry_offset(builts: list[Built], surf) -> tuple[float, str] | None:
+    """The largest distance from a sampled interior surface node to the nearest face of the part(s) the
+    surface bounds, with that face named; None when there is nothing to sample."""
+    worst = None
+    for _tris, parts, inner in surf:
+        for pi in parts:
+            bt = builts[pi]
+            for q in inner:
+                v = Vector(*q)
+                best = None
+                for i, f in enumerate(bt.faces):
+                    try:
+                        d = f.distance_to(v)
+                    except Exception:  # noqa: BLE001 - a face OCC cannot measure is not a candidate
+                        continue
+                    if best is None or d < best[0]:
+                        best = (d, i)
+                if best is None:
+                    continue
+                if worst is None or best[0] > worst[0]:
+                    ref = bt.refs[best[1]] if best[1] < len(bt.refs) else f"face {best[1]}"
+                    worst = (best[0], f"part {bt.part!r} face {best[1]} {ref}")
+    return worst
+
+
+def _mesh_parts_once(builts: list[Built], size: float | None, refine: float, curvature: int) -> VolMesh:
     import gmsh
     from build123d import Compound
 
@@ -124,7 +199,7 @@ def mesh_parts(builts: list[Built], size: float | None = None, refine: float = 1
             gmsh.option.setNumber("Mesh.MeshSizeMax", h0)
             gmsh.option.setNumber("Mesh.MeshSizeMin", h0 / 20)
             gmsh.option.setNumber("Mesh.MeshSizeFactor", 1.0 / refine)
-            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 16)
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", curvature)
             gmsh.option.setNumber("Mesh.Optimize", 1)
             try:
                 gmsh.model.mesh.generate(3)
@@ -175,6 +250,12 @@ def mesh_parts(builts: list[Built], size: float | None = None, refine: float = 1
     key = {tuple(c): i for i, c in enumerate(fac.T)}
     ext: dict = {}
     inter: dict = {}
+    offset = _geometry_offset(builts, surf)
+    if offset is not None and offset[0] > OFFSET_TOL_FRACTION * (h0 / refine) and curvature:
+        # off the B-rep: the caller retries without curvature sizing; face matching would only fail here
+        vm_off = VolMesh(MeshTet(), [], {}, {}, {}, h0 / refine)
+        vm_off.geometry_offset = offset
+        return vm_off
     for tris, parts, inner in surf:
         tr = np.sort(remap[tris], axis=1)
         ids = np.array([key.get(tuple(r), -1) for r in tr], dtype=np.int64)
@@ -186,7 +267,7 @@ def mesh_parts(builts: list[Built], size: float | None = None, refine: float = 1
         pt = Vector(*((a[:, j] + b_[:, j] + c[:, j]) / 3))
         owners = []
         for pi in parts:
-            fi = _face_containing(builts[pi], pt, h0)
+            fi = _face_of_surface(builts[pi], inner, pt, h0)
             if fi is None:
                 raise RuntimeError(_unmatched(builts[pi], tris, a, b_, c, ar, pt))
             owners.append((builts[pi].part, fi))
@@ -200,7 +281,24 @@ def mesh_parts(builts: list[Built], size: float | None = None, refine: float = 1
             raise RuntimeError("a surface bounds more than two parts")
     names = [b.part for b in builts]
     part_tets = {n: np.nonzero(tet_part == k)[0] for k, n in enumerate(names)}
-    return VolMesh(m, names, part_tets, ext, inter, h0 / refine, tet_part)
+    vm_ = VolMesh(m, names, part_tets, ext, inter, h0 / refine, tet_part)
+    vm_.geometry_offset = offset
+    return vm_
+
+
+def _face_of_surface(built: Built, inner: np.ndarray, centroid: Vector, h: float) -> int | None:
+    """The face a meshed surface lies on: a majority vote of its sampled interior nodes, which the geometry
+    check has just shown to lie on the B-rep (so the vote cannot hide a mismatch); the largest triangle's
+    centroid only for a surface with no interior node. A centroid alone fails on a coarse curved face: the
+    chord sag put it 3.57 mm inside hip_plate's c6 cylinder once curvature sizing was off (M23)."""
+    votes: dict[int, int] = {}
+    for q in inner:
+        fi = _face_containing(built, Vector(*q), h, tol=max(1e-7, OFFSET_TOL_FRACTION * h))
+        if fi is not None:
+            votes[fi] = votes.get(fi, 0) + 1
+    if votes:
+        return max(votes, key=votes.get)
+    return _face_containing(built, centroid, h)
 
 
 def _unmatched(built: Built, tris, a, b_, c, ar, centroid: Vector) -> str:

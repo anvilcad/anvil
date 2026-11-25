@@ -2905,3 +2905,32 @@ def test_hole_thread_tag_and_bonds(tmp_path):
         A.bond_set(p, i1, ["e1.top"], i2, ["e1.top"], "glued")
     with pytest.raises(Exception, match="matches no face"):
         A.bond_set(p, i1, ["nope"], i2, ["e1.top"], "bonded")
+
+
+def test_mesh_follows_the_geometry(tmp_path):
+    """exo-trial M23: with curvature sizing, gmsh put nodes of hip_plate's thin crescent face e5.bottom
+    1.37 mm OUTSIDE the face (on its plane; OCC's classifier says OUT), so meshing failed with "a meshed
+    surface matches none of its faces"; a mesh that did not trip that could carry such an offset silently.
+    Every mesh is now checked against the B-rep (sampled interior surface nodes); on a mismatch it is redone
+    without curvature sizing, and the result says so. Fixture: the trial's hip_plate, b1 removed."""
+    import json
+    import pathlib
+
+    from helpers import box_project
+    from anvil_engine import mesh as M
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    src = pathlib.Path(__file__).parent / "data" / "m23_hip_plate.anvil.json"
+    dst = tmp_path / "hp.anvil.json"
+    dst.write_text(src.read_text())
+    p = Project(MaterialsDB(str(tmp_path / "m.db")))
+    p.open(str(dst))
+    vm = M.mesh_part(p.built("hip_plate"), 0.0045)
+    assert vm.geometry_offset[0] <= M.OFFSET_TOL_FRACTION * vm.size, vm.geometry_offset
+    assert vm.note.startswith("meshed without curvature sizing") and "e5.bottom" in vm.note, vm.note
+    assert vm.mesh.t.shape[1] > 1000
+    (tmp_path / "box").mkdir()
+    b = box_project(tmp_path / "box")
+    vb = M.mesh_part(b.built("bar"))
+    assert vb.note == "" and vb.geometry_offset[0] <= M.OFFSET_TOL_FRACTION * vb.size
+    assert json.loads(src.read_text())["parts"][0]["id"] == "hip_plate"

@@ -1,0 +1,193 @@
+{
+ "name": "m23-hip-plate",
+ "parameters": {
+  "plate_r_bot": "42 mm",
+  "abd_z_belt": "70 mm",
+  "plate_w": "110 mm",
+  "m4_d": "4.5 mm",
+  "plate_t": "3.18 mm",
+  "abd2_bore_d": "8.2 mm",
+  "m4_bc": "60 mm",
+  "abd2_mid": "64 mm",
+  "abd2_r": "8 mm",
+  "bore_d": "40 mm"
+ },
+ "parts": [
+  {
+   "id": "hip_plate",
+   "material": "al-6061-t6",
+   "features": [
+    {
+     "op": "sketch",
+     "id": "s1",
+     "plane": "XZ",
+     "shapes": [
+      {
+       "type": "rect",
+       "c": [
+        "0 mm",
+        "(abd_z_belt - abd2_r)/2"
+       ],
+       "w": "plate_w",
+       "h": "abd_z_belt - abd2_r"
+      }
+     ]
+    },
+    {
+     "op": "extrude",
+     "id": "e1",
+     "sketch": "s1",
+     "distance": "plate_t"
+    },
+    {
+     "op": "sketch",
+     "id": "s3",
+     "plane": "XZ",
+     "shapes": [
+      {
+       "type": "circle",
+       "c": [
+        "0 mm",
+        "0 mm"
+       ],
+       "r": "plate_r_bot"
+      }
+     ]
+    },
+    {
+     "op": "extrude",
+     "id": "e3",
+     "sketch": "s3",
+     "distance": "plate_t"
+    },
+    {
+     "op": "sketch",
+     "id": "s2",
+     "plane": "XZ",
+     "shapes": [
+      {
+       "type": "circle",
+       "c": [
+        "0 mm",
+        "0 mm"
+       ],
+       "r": "bore_d/2"
+      },
+      {
+       "type": "circle",
+       "c": [
+        "m4_bc/2",
+        "0 mm"
+       ],
+       "r": "m4_d/2"
+      },
+      {
+       "type": "circle",
+       "c": [
+        "-m4_bc/2",
+        "0 mm"
+       ],
+       "r": "m4_d/2"
+      },
+      {
+       "type": "circle",
+       "c": [
+        "0 mm",
+        "m4_bc/2"
+       ],
+       "r": "m4_d/2"
+      },
+      {
+       "type": "circle",
+       "c": [
+        "0 mm",
+        "-m4_bc/2"
+       ],
+       "r": "m4_d/2"
+      }
+     ]
+    },
+    {
+     "op": "extrude",
+     "id": "c1",
+     "sketch": "s2",
+     "distance": "plate_t",
+     "mode": "cut",
+     "through_all": true,
+     "direction": "both"
+    },
+    {
+     "op": "sketch",
+     "id": "s4",
+     "plane": "XZ",
+     "shapes": [
+      {
+       "type": "rect",
+       "c": [
+        "0 mm",
+        "abd_z_belt - abd2_r/2"
+       ],
+       "w": "abd2_mid",
+       "h": "abd2_r"
+      }
+     ]
+    },
+    {
+     "op": "extrude",
+     "id": "e4",
+     "sketch": "s4",
+     "distance": "plate_t"
+    },
+    {
+     "op": "sketch",
+     "id": "s5",
+     "plane": "YZ",
+     "shapes": [
+      {
+       "type": "circle",
+       "c": [
+        "-plate_t/2",
+        "abd_z_belt"
+       ],
+       "r": "abd2_r"
+      }
+     ]
+    },
+    {
+     "op": "extrude",
+     "id": "e5",
+     "sketch": "s5",
+     "distance": "abd2_mid/2",
+     "direction": "both",
+     "distance2": "abd2_mid/2"
+    },
+    {
+     "op": "sketch",
+     "id": "s6",
+     "plane": "YZ",
+     "shapes": [
+      {
+       "type": "circle",
+       "c": [
+        "-plate_t/2",
+        "abd_z_belt"
+       ],
+       "r": "abd2_bore_d/2"
+      }
+     ]
+    },
+    {
+     "op": "extrude",
+     "id": "c6",
+     "sketch": "s6",
+     "distance": "abd2_mid/2",
+     "mode": "cut",
+     "through_all": true,
+     "direction": "both"
+    }
+   ]
+  }
+ ],
+ "studies": [],
+ "_source": "exo-trial design/exo.anvil.json hip_plate (2026-11-25), b1 removed: gmsh with curvature sizing put nodes 1.37 mm outside face e5.bottom (M23)"
+}
