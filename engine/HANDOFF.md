@@ -13,7 +13,7 @@ git history; its still-open items are carried into "Open" below.
   fields, 14 last-digit or wording changes, no physics change. Everything after it (`a12b1c5` M17,
   `7cd3921` OpenBLAS, `8d123fe` M2) passed the light suite plus analytic (130 / 132 / 134), not the full
   suite. **Run a full oracle at the next main before an installed user updates.**
-- anvil-lang is pinned at `c6f5d19` (FDM plastics, material classes).
+- anvil-lang is pinned at `20a05fa` (FDM plastics incl. PA-CF, material classes with their sources).
 - Ports: 7878/7879 belong to the INSTALLED anvil (trial users). Dev engines use 17878 or private ports.
 - Tools that must survive a reboot live in `/mnt/anvil/f8-tools`: `recdiff.py` (records diff with the noise
   list, written before the runs), `base-ae7a343/` (the committed records used as the last baseline),
@@ -40,6 +40,8 @@ git history; its still-open items are carried into "Open" below.
 | a12b1c5 | M17: every RPC param checked against its handler's signature; part.* take "part" (gated: app 123 calls, agent replay 1,653, live 7 cases, 0 refused) |
 | 7cd3921 | An OpenBLAS allocation failure (it prints and carries on) is reported as out of memory, never a later symptom |
 | 8d123fe | M2: unknown material ids refused with suggestions; FDM plastics seeded; BOM carries the material class |
+| 733f320 | TPU95-HF rows split into their own record (anvil-ba's finding); upgrades drop moved seed rows |
+| 5ebc4fe | PA-CF seeded (three sheets, every value checked against the PDF text); materials.set_class {id, class, source} |
 
 Contract revisions written: r77 (motion recorded runs), r78 (seat ids `a~b` and one sign), r79 (bonds, threads).
 
@@ -47,11 +49,8 @@ Contract revisions written: r77 (motion recorded runs), r78 (seat ids `a~b` and 
 
 From the trial: **nothing open on the engine side.**
 
-1. **PA-CF (carbon nylon) material records.** Not seeded: `anvil research` could read no datasheet (PDFs
-   unreadable, manufacturer pages 402/403/429). Waits on anvil-ba's PDF reading; then seed it in
-   anvil-lang like the other FDM plastics (X-Y/Z pairs, a hand spot-check of a few values).
-2. **A full oracle** at the next main (see State).
-3. Carried from 2026-11-24, still unmeasured:
+1. **A full oracle** at the next main (see State).
+2. Carried from 2026-11-24, still unmeasured:
    - the VOLUME the topology manifold repair adds (the 2,728-element count is pinches, not volume);
    - time_convergence memory on the rocket wall plastic study (OOM at 3 GiB before 3dad32d);
    - the "both" rocket variant (f_melt 0.5, sy_scale 0.87) stalls in the plastic tangent PCG;
@@ -65,7 +64,7 @@ From the trial: **nothing open on the engine side.**
   against 15,700); the study warns, and mesh_convergence judges it.
 - Material records are typical values from one manufacturer per material (mostly Polymaker), not design
   allowables; print settings change them.
-- PA6/66 copolymer is seeded; PA12 and PA-CF are not.
+- Neat PA12 is not seeded (PA12-CF is: Bambu PAHT-CF). TPU95 has no tensile-strength row (only its HF sibling has one).
 - study.eval cannot reduce fields: the server keeps no solution fields after a solve.
 - The vertex extreme of a P2 field is 0.080 K low on the heater board (exact for P1, the default).
 - Organic topology parts are mesh solids; fillets and booleans on them may fail.
