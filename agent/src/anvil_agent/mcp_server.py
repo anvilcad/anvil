@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
 from . import __version__
@@ -73,6 +75,17 @@ def tool_list() -> list[dict[str, Any]]:
             "source": {"type": "string"}, "citation": {"type": "string"},
             "licence": {"type": "string"}, "thermo_url": {"type": "string"},
             "transport_url": {"type": "string"}}}})
+    tools.append({
+        "name": "document_fetch",
+        "description": "Research sessions only. Read a PDF (a datasheet, a standard, a paper) "
+                       "that WebFetch cannot: returns the text per page, each with a `cite` "
+                       "URL ending #page=N. Cite rows from it as '<cite> (Table 2, X-Y)'. "
+                       "Long documents: read page 1 first, then ask for the pages you need "
+                       "(pages: '3-5,8'). A site that refuses (403, 429) is a block: find "
+                       "the document elsewhere or put the property in not_found.",
+        "inputSchema": {"type": "object", "required": ["url"], "additionalProperties": False,
+                        "properties": {"url": {"type": "string"},
+                                       "pages": {"type": "string"}}}})
     tools.append({
         "name": "params_set",
         "description": "Agent-layer tool, ONE call for many parameters: {params: {name: value | "
@@ -401,6 +414,22 @@ class Server:
             except EngineError as exc:
                 return _text({"error": exc.to_json()}, error=True)
             return _text(match(facts or {}, (shop or {}).get("profile")))
+        if name == "document_fetch":
+            if self.ledger is None:
+                return _text({"error": "document_fetch is for research sessions"}, error=True)
+            from .documents import DocumentError, read
+            from .sources import norm
+
+            a = arguments or {}
+            try:
+                res = read(str(a.get("url", "")), pages=a.get("pages"),
+                           scratch=Path(self.ledger).parent / "documents")
+            except (DocumentError, ValueError, subprocess.TimeoutExpired) as exc:
+                return _text({"error": str(exc)}, error=True)
+            # Read means fetched: rows may cite it (sources.ledger_has).
+            with open(self.ledger, "a") as fh:
+                fh.write(norm(res["url"]) + "\n")
+            return _text(res)
         if name == "mechanism_fetch":
             if self.ledger is None:
                 return _text({"error": "mechanism_fetch is for research sessions"}, error=True)
@@ -432,7 +461,7 @@ class Server:
             # the engine then fails with a Python error (exo-trial, geometry.measure x2).
             args = {k: _json_or(v) for k, v in args.items()}
         if m.name == "materials.put" and self.ledger is not None:
-            refusal = self._unfetched_source(args)
+            refusal = self._unfetched_source(args) or self._research_check(args)
             if refusal:
                 return _text({"error": {"kind": "validation", "message": refusal}}, error=True)
         if m.name == "region.set":
@@ -520,8 +549,23 @@ class Server:
                     "put the property in not_found if you have none")
         if not ledger_has(self.ledger, url):
             return (f"{url} was not fetched in this session. Open it with WebFetch and read "
-                    "the value off the page first; a search snippet or memory is not a source")
+                    "the value off the page first (a PDF: document_fetch); a search snippet or "
+                    "memory is not a source")
         return None
+
+    def _research_check(self, args: dict[str, Any]) -> str | None:
+        from .research_checks import check
+
+        rec = args.get("record") or {}
+        try:
+            got = self.client.call("materials.get", {"id": rec.get("material_id"),
+                                                     "all_rows": True}) or {}
+        except EngineError:
+            got = {}  # a new material: nothing to be consistent with yet
+        rows = [{**e, "property": prop}
+                for prop, v in (got.get("properties") or {}).items()
+                for e in (v if isinstance(v, list) else [v]) if isinstance(e, dict)]
+        return check(rec, rows)
 
     def _region_guard(self, args: dict[str, Any]) -> str | None:
         """An agent may NAME any face with a NEW region name (contract r57, section 42).

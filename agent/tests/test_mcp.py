@@ -9,7 +9,7 @@ from anvil_agent.ask import SourceAudit
 from anvil_agent.mcp_server import tool_list
 from anvil_agent.methods import METHODS
 
-AGENT_TOOLS = {"study_sweep", "view_snapshot", "mechanism_fetch", "bom", "proposal_check", "study_run", "params_set", "features_add", "assembly_seat"}  # agent-layer tools, not engine methods
+AGENT_TOOLS = {"study_sweep", "view_snapshot", "mechanism_fetch", "document_fetch", "bom", "proposal_check", "study_run", "params_set", "features_add", "assembly_seat"}  # agent-layer tools, not engine methods
 
 
 def test_tool_names_are_claude_safe() -> None:
@@ -91,7 +91,8 @@ def test_research_put_requires_fetched_url(engine_url: str, tmp_path) -> None:  
     import os
     ledger = tmp_path / "fetched"
     ledger.write_text("example.org/fetched-page\n")
-    rec = {"material_id": "m", "kind": "solid", "property": "k", "value": 1, "unit": "W/(m*K)"}
+    rec = {"material_id": "m", "kind": "solid", "property": "k", "value": 1, "unit": "W/(m*K)",
+           "conditions": {"grade": "test grade M"}}
     msgs = [{"jsonrpc": "2.0", "id": i, "method": "tools/call",
              "params": {"name": "materials_put", "arguments": {"record": {**rec, "source": src}}}}
             for i, src in ((1, "https://www.example.org/fetched-page/ (table 2)"),
@@ -200,3 +201,58 @@ def test_cut_transport_handles_crlf_and_reports() -> None:
     kept, dropped = cut_transport(b"H2 1 38.0\r\nEND\r\nH2 H2 -9.9 2.0\r\nENDDIFF\r\n")
     assert kept.endswith(b"END\r\n") and dropped == 2
     assert cut_transport(b"H2 1 38.0\nEND\n") == (b"H2 1 38.0\nEND\n", 0)
+
+
+def test_research_document_fetch_and_grade_checks(engine_url: str, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """A PDF read through document_fetch can be cited; M2's mistakes are refused."""
+    import http.server
+    import os
+    import threading
+
+    from test_documents import SHEET
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(SHEET)))
+            self.end_headers()
+            self.wfile.write(SHEET)
+
+        def log_message(self, *a: object) -> None:
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}/copa.pdf"
+    ledger = tmp_path / "fetched"
+    ledger.write_text("")
+    copa = "Polymaker PolyMide CoPA (PA6/PA66 copolymer, NOT PA12)"
+
+    def put(i: int, mid: str, grade: str, prop: str = "E") -> dict:
+        return {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {
+            "name": "materials_put", "arguments": {"record": {
+                "material_id": mid, "kind": "solid", "property": prop, "value": 2703,
+                "unit": "MPa", "conditions": {"grade": grade},
+                "source": f"{url}#page=2 (Mechanical, X-Y)"}}}}
+
+    msgs = [put(1, "pa-copa-fdm", copa),  # before the fetch: not a source yet
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+             "params": {"name": "document_fetch", "arguments": {"url": url}}},
+            put(3, "pa12-fdm", copa), put(4, "pa-copa-fdm", copa),
+            put(5, "pa-copa-fdm", "Polymaker PolyMide PA6-CF", "rho")]
+    env = {**os.environ, "ANVIL_MCP_FETCH_LEDGER": str(ledger)}
+    try:
+        p = subprocess.run([sys.executable, "-m", "anvil_agent", "--url", engine_url, "mcp"],
+                           input="".join(json.dumps(m) + "\n" for m in msgs), env=env,
+                           capture_output=True, text=True, timeout=60, check=False)
+    finally:
+        srv.shutdown()
+    r = {x["id"]: x["result"] for x in map(json.loads, p.stdout.splitlines())}
+    text = {i: r[i]["content"][0]["text"] for i in r}
+    assert r[1]["isError"] and "document_fetch" in text[1]
+    if "cannot read PDFs" in text[2]:
+        return  # no extractor on this machine: the rest needs the read
+    assert not r[2]["isError"] and json.loads(text[2])["pages_total"] == 2
+    assert r[3]["isError"] and "NOT PA12" in text[3]
+    assert not r[4]["isError"], text[4]
+    assert r[5]["isError"] and "another grade" in text[5]
