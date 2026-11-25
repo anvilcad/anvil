@@ -1,7 +1,7 @@
 import { useEffect, useState, Suspense } from 'react';
 import { lazyPart } from '../lib/lazyPart';
 import { useStore } from '../state/store';
-import { useMotion, connectMotion, motionUrl, addInstance, deleteInstance, setGrounded, setSurface, startRun, pauseRun, resumeRun, stopRun, seekRun, clearLive, loadAssembly, applyRemedy, playRun, movingOf, otherOf, startPlay, stepRun, restartRun, replayWithInputs } from '../state/motion';
+import { useMotion, connectMotion, motionUrl, addInstance, deleteInstance, setGrounded, setSurface, startRun, pauseRun, resumeRun, stopRun, seekRun, clearLive, loadAssembly, applyRemedy, playRun, movingOf, otherOf, checkClearance, useClearance, seatUnit, type Seat, startPlay, stepRun, restartRun, replayWithInputs } from '../state/motion';
 import { useLive } from '../state/live';
 import { isTypingTarget } from '../lib/bindings';
 import { LiveControls, LiveWatch } from './LivePanel';
@@ -71,6 +71,7 @@ export function AssemblySheet() {
               </span>
               )}
               {surfaces.some((c) => c.verified === false) && <p className="muted asm-unverified">* a placeholder value, not yet a cited record</p>}
+              {s.freedoms.length > 0 && <ClearanceCheck seat={s} />}
             </div>
           );
         })}
@@ -177,5 +178,37 @@ function RunSection() {
       )}
       <SweepSection study={study} />
     </section>
+  );
+}
+
+/** "Does it hit anything over its travel?" (motion seat.clearance): the seat swept with every other joint held. */
+function ClearanceCheck({ seat }: { seat: Seat }) {
+  const st = useClearance((c) => c.bySeat[seat.id]);
+  const status = useMotion((m) => m.status);
+  const [open, setOpen] = useState(false);
+  const [from, setFrom] = useState(''), [to, setTo] = useState('');
+  const unit = seatUnit(seat);
+  const r = st?.result;
+  return (
+    <div className="asm-clear">
+      <div className="cond-row">
+        <button className="ghost-btn" disabled={status !== 'open' || st?.running} onClick={() => void checkClearance(seat, from, to)}
+          title={`Turn ${movingOf(seat)} through its travel with everything else held, and find where it first touches something`}>
+          {st?.running ? 'Checking…' : 'Check clearance'}
+        </button>
+        <button className="link" onClick={() => setOpen(!open)}>{open ? 'its full travel' : 'a range…'}</button>
+      </div>
+      {open && (
+        <div className="cond-row">
+          <input className="cond-num" inputMode="decimal" placeholder="from" value={from} aria-label="From" onChange={(e) => setFrom(e.target.value)} />
+          <span className="muted">to</span>
+          <input className="cond-num" inputMode="decimal" placeholder="to" value={to} aria-label="To" onChange={(e) => setTo(e.target.value)} />
+          <span className="muted">{unit === 'deg' ? '°' : 'mm'} (empty: its limits)</span>
+        </div>
+      )}
+      {st?.error && <p className="asm-warn">{st.error}</p>}
+      {r && <p className={r.first_contact ? 'asm-clear-hit' : 'asm-clear-ok'}>{r.summary ?? (r.first_contact ? 'It touches something in that range.' : 'Clear over that range.')}</p>}
+      {r && (r.first_contact || r.min) && <p className="muted asm-clear-note">Marked in the view. Gaps under about 1 mm are within the collision shapes' own accuracy: read them as touching or nearly.</p>}
+    </div>
   );
 }

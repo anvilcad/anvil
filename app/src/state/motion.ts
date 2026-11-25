@@ -261,3 +261,40 @@ export async function replayWithInputs() {
   if (!r) return;
   await rerun({ replay_inputs: r.id });
 }
+
+// ---- clearance (anvil-motion 44f5614, exo-trial M18): sweep one seat through a range, find the first contact ----
+export interface ClearanceResult {
+  seat: string; from: number; to: number; steps: number; summary?: string;
+  first_contact?: { value: number; pair: [string, string]; at_mm: [number, number, number] } | null;
+  min?: { mm: number; value: number; pair: [string, string]; at_mm: [number, number, number] } | null;
+}
+export interface ClearanceState { running: boolean; result?: ClearanceResult; error?: string }
+export const useClearance = create<{ bySeat: Record<string, ClearanceState>; mark: { seat: string; at_mm: [number, number, number]; touching: boolean } | null }>(() => ({ bySeat: {}, mark: null }));
+
+/** A seat turns (deg) or slides (mm): the unit its range is typed in. */
+export const seatUnit = (s: Pick<Seat, 'kind' | 'freedoms'>) => (s.freedoms.some((f) => f.kind === 'rot') || /hinge|cylindrical|ball/.test(s.kind) ? 'deg' : 'mm');
+/** The request: a typed number gets the seat's unit; empty means the seat's own limits (the service default). */
+export function clearanceParams(seatId: string, unit: 'deg' | 'mm', from: string, to: string): Record<string, unknown> {
+  const p: Record<string, unknown> = { seat: seatId };
+  const val = (t: string) => { const x = t.trim(); if (!x) return undefined; return /[a-z°]/i.test(x) ? x.replace(/\s*°/, ' deg') : `${x} ${unit}`; };
+  const f = val(from), t = val(to);
+  if (f !== undefined) p.from = f;
+  if (t !== undefined) p.to = t;
+  return p;
+}
+/** Where to put the marker: the first contact if there is one, else the closest approach. */
+export function clearanceMark(r: ClearanceResult): { at_mm: [number, number, number]; touching: boolean } | null {
+  if (r.first_contact?.at_mm) return { at_mm: r.first_contact.at_mm, touching: true };
+  if (r.min?.at_mm) return { at_mm: r.min.at_mm, touching: false };
+  return null;
+}
+export async function checkClearance(seat: Seat, from = '', to = '') {
+  const set = (st: ClearanceState) => useClearance.setState((s) => ({ bySeat: { ...s.bySeat, [seat.id]: st } }));
+  set({ running: true });
+  try {
+    const r = await mrpc<ClearanceResult>('seat.clearance', { ...clearanceParams(seat.id, seatUnit(seat), from, to), revision: useMotion.getState().assembly?.revision });
+    set({ running: false, result: r });
+    const m = clearanceMark(r);
+    useClearance.setState({ mark: m ? { seat: seat.id, ...m } : null });
+  } catch (e) { set({ running: false, error: (e as Error).message }); }
+}

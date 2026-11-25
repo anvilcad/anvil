@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
 import { useStore } from '../state/store';
 import { colorOf } from '../state/view';
-import { useMotion, movingOf, previewPlace, dragTo, commitLive, type Pose, type Freedom, type Instance } from '../state/motion';
+import { useMotion, useClearance, movingOf, previewPlace, dragTo, commitLive, type Pose, type Freedom, type Instance } from '../state/motion';
 import { partGeometry, edgeGeometry, M2MM } from './meshes';
 import { palette } from '../theme';
 
@@ -31,6 +31,7 @@ export function AssemblyLayer() {
       {ghost && meshes[asm.instances.find((i) => i.id === ghost.instance)?.part ?? ''] && (
         <InstanceMesh inst={asm.instances.find((i) => i.id === ghost.instance)!} pose={ghost.pose} ghost />
       )}
+      <ClearanceMarker />
       {sel && !sel.grounded && (freedoms.length
         ? freedoms.map((f, k) => <FreedomHandle key={k} inst={sel} pose={poseOf(sel)} f={f} />)
         : <FreeMove inst={sel} pose={poseOf(sel)} />)}
@@ -160,5 +161,17 @@ function FreeMove({ inst, pose }: { inst: Instance; pose: Pose }) {
         );
       })}
     </group>
+  );
+}
+
+/** The first contact (red) or the closest approach (amber) from the last clearance check. */
+function ClearanceMarker() {
+  const mark = useClearance((c) => c.mark);
+  if (!mark) return null;
+  return (
+    <mesh position={mark.at_mm} renderOrder={9} raycast={() => null}>
+      <sphereGeometry args={[2.5, 16, 12]} />
+      <meshBasicMaterial color={mark.touching ? '#e5484d' : '#ffc850'} depthTest={false} transparent opacity={0.9} />
+    </mesh>
   );
 }

@@ -885,3 +885,7 @@ button.part-swatch { border: 0; padding: 0; }
 .sweep-table tr.is-untrusted td { opacity: 0.6; }
 .sweep-table .req-pass { color: #3fb950; } .sweep-table .req-fail { color: #ffb3b5; }
 .sweep-view { overflow-x: auto; }
+.asm-clear { margin-top: 6px; }
+.asm-clear-hit { color: #ffb3b5; margin: 4px 0 0; font-size: 12px; }
+.asm-clear-ok { color: #3fb950; margin: 4px 0 0; font-size: 12px; }
+.asm-clear-note { font-size: 11px; margin: 2px 0 0; }

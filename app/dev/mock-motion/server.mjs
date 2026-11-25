@@ -67,6 +67,18 @@ wss.on('connection', (ws) => {
       const pose = seat ? { pos: cur.pose.pos, quat: yawQuat(yawOf(target_pose.quat)) } : target_pose;
       return { poses: { [instance]: pose }, residual: 0, at_limit: [], revision: a.revision, stale: revision !== undefined && revision < a.revision };
     },
+    // MOCK seat.clearance (44f5614's shape, no geometry): a fixed obstacle 30 deg into the travel
+    'seat.clearance': ({ seat, to }) => {
+      const sweep = seatsOf(need()).find((x) => x.id === seat);
+      if (!sweep) throw new RpcError(`no seat ${seat}`);
+      const lo = 0, hi = typeof to === 'string' ? (parseFloat(to) * Math.PI) / 180 : (to ?? Math.PI / 2);
+      const hit = Math.PI / 6;
+      const touch = hit <= hi;
+      return { seat, from: lo, to: hi, steps: 31, pairs_checked: 1, samples: [],
+        first_contact: touch ? { value: hit, pair: [sweep.b, sweep.a], at_mm: [15, 0, 20] } : null,
+        min: { mm: touch ? 0 : 4.2, value: touch ? hit : hi, pair: [sweep.b, sweep.a], at_mm: [15, 0, 20] },
+        summary: touch ? `MOCK: ${sweep.b} touches ${sweep.a} at 30.00 deg (swept 0.0 to ${((hi * 180) / Math.PI).toFixed(1)} deg)` : `MOCK: clear over 0.0 to ${((hi * 180) / Math.PI).toFixed(1)} deg: closest 4.20 mm` };
+    },
     'motion.study_validate': () => ({ issues: [{ severity: 'warn', message: 'MOCK: nothing validated' }] }),
     'run.start': ({ study, realtime = true }) => {
       const a = need();

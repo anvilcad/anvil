@@ -50,3 +50,22 @@ describe('playback speed', () => {
     expect(playSpeed(0.1, 0.02)).toBe(0.1);
   });
 });
+
+import { clearanceParams, clearanceMark, seatUnit } from '../src/state/motion';
+describe('seat clearance (44f5614)', () => {
+  it('types a bare number in the seat unit, keeps units given, leaves empty to the seat limits', () => {
+    expect(clearanceParams('shin~thigh', 'deg', '0', '120')).toEqual({ seat: 'shin~thigh', from: '0 deg', to: '120 deg' });
+    expect(clearanceParams('shin~thigh', 'deg', '', '')).toEqual({ seat: 'shin~thigh' });
+    expect(clearanceParams('slide', 'mm', '-5', '2 cm')).toEqual({ seat: 'slide', from: '-5 mm', to: '2 cm' });
+    expect(clearanceParams('s', 'deg', '90°', '')).toEqual({ seat: 's', from: '90 deg' });
+  });
+  it('marks the first contact, else the closest approach', () => {
+    const hit = { seat: 's', from: 0, to: 1, steps: 3, first_contact: { value: 0.1, pair: ['arm', 'roof'] as [string, string], at_mm: [1, 2, 3] as [number, number, number] }, min: { mm: 0, value: 0.1, pair: ['arm', 'roof'] as [string, string], at_mm: [9, 9, 9] as [number, number, number] } };
+    expect(clearanceMark(hit)).toEqual({ at_mm: [1, 2, 3], touching: true });
+    expect(clearanceMark({ ...hit, first_contact: null })).toEqual({ at_mm: [9, 9, 9], touching: false });
+  });
+  it('a hinge is swept in degrees, a slide in mm', () => {
+    expect(seatUnit({ kind: 'hinge', freedoms: [{ kind: 'rot' } as any] })).toBe('deg');
+    expect(seatUnit({ kind: 'slider', freedoms: [{ kind: 'trans' } as any] })).toBe('mm');
+  });
+});
