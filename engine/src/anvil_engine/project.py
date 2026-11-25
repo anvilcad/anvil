@@ -337,6 +337,9 @@ class Project:
 
     def feature_add(self, part: str, feature: dict, after: str | None = None) -> dict:
         self._touch_owned("part", part)
+        from . import feature_schema
+
+        feature_schema.validate(feature)  # the same schema engine.feature_ops publishes
         if feature.get("op") == "extrude" and feature.get("mode") == "new_part":
             return self._extrude_new_part(part, feature)
         with self.lock:
@@ -456,6 +459,9 @@ class Project:
                     f.pop(k, None)
                 else:
                     f[k] = v
+            from . import feature_schema
+
+            feature_schema.validate(f)  # the feature as it will be, after the patch
             self._try(new, part, fid)
             return {"id": fid}
 

@@ -2139,3 +2139,52 @@ def test_session_dir_follows_anvil_session_dir(tmp_path, monkeypatch):
         p.session_dir()
     monkeypatch.delenv("ANVIL_SESSION_DIR")
     assert p.session_dir().name == "session"
+
+
+def test_feature_schema_matches_the_ops_and_validates(tmp_path):
+    """engine.feature_ops is generated from the schema feature.add validates against. Drift guard: the
+    fields each op (and its helpers) reads in geometry.py must equal the schema's fields, op by op, and the
+    op lists must match. Bad input gets a clear error. (The examples are not built here: each needs its
+    own context, a sketch to extrude or an edge to fillet.)"""
+    import ast
+    import inspect
+
+    from helpers import box_project
+    from anvil_engine import feature_schema as FS
+    from anvil_engine import geometry as G
+    helpers = {"extrude": ["_extrude_tail"], "hole": ["_hole_at"], "pattern": ["_copy_features"],
+               "mirror": ["_copy_features"], "fillet": ["_edges_for"], "chamfer": ["_edges_for"]}
+
+    def reads(fn_name):
+        src = inspect.getsource(getattr(G.PartBuilder, fn_name))
+        tree = ast.parse(src.replace("\n    ", "\n").lstrip())
+        keys = set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get" and \
+                    isinstance(n.func.value, ast.Name) and n.func.value.id == "feat" and n.args and \
+                    isinstance(n.args[0], ast.Constant):
+                keys.add(n.args[0].value)
+            if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name) and n.value.id == "feat" and \
+                    isinstance(n.slice, ast.Constant):
+                keys.add(n.slice.value)
+            if isinstance(n, ast.Compare) and isinstance(n.left, ast.Constant) and \
+                    any(isinstance(c, ast.Name) and c.id == "feat" for c in n.comparators):
+                keys.add(n.left.value)
+        return keys
+    for op, spec in FS.OPS.items():
+        read = reads(f"op_{op}") | set().union(*[reads(h) for h in helpers.get(op, [])])
+        assert read - FS.GENERIC == set(spec["fields"]), (op, sorted(read), sorted(spec["fields"]))
+    ops = {n[3:] for n in dir(G.PartBuilder) if n.startswith("op_")}
+    assert ops == set(FS.OPS), sorted(ops ^ set(FS.OPS))
+    ref = FS.reference()
+    assert set(ref["ops"]) == ops and "length" in ref["kinds"]
+    # validation
+    p = box_project(tmp_path)
+    for bad, msg in (({"op": "extrude", "sketch": "s1", "distnace": "2 mm"}, "unknown field"),
+                     ({"op": "fillet"}, "missing required"), ({"op": "frobnicate"}, "unknown feature op"),
+                     ({"op": "extrude", "sketch": "s1", "on": "e1.top", "distance": "1 mm"}, "exactly one of"),
+                     ({"op": "pattern", "of": ["e1"], "count": 2.5, "spacing": "1 mm"}, "an integer")):
+        with pytest.raises(Exception, match=msg):
+            p.feature_add("bar", bad)
+    with pytest.raises(Exception, match="unknown field"):
+        p.feature_update("bar", "e1", {"distnace": "3 mm"})

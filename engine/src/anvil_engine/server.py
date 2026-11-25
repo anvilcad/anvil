@@ -769,6 +769,13 @@ class Engine:
     def m_ui_state(self):
         return self.ui_state
 
+    def m_engine_feature_ops(self):
+        """Every feature op with its fields, kinds, defaults and an example: the schema feature.add validates
+        against, so a client's reference (anvil feature ops) cannot drift from the engine."""
+        from . import feature_schema
+
+        return feature_schema.reference()
+
     def m_engine_info(self):
         from . import solver as LS
 
