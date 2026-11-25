@@ -2309,3 +2309,22 @@ def test_time_block_dt_and_unknown_fields(tmp_path):
         st["time"] = tb
         v = StudyRun(p, st).validate()
         assert not v["valid"] and any(msg in e["message"] for e in v["errors"]), (tb, v["errors"])
+
+
+def test_algebraic_equation_in_t(tmp_path):
+    """exo-trial F4: `t` validated in a lumped algebraic equation, then the solve died with an internal
+    NameError (t was never substituted: without a series input there was no time grid)."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path)
+    st = {"id": "tt", "kind": "lumped", "constants": [{"name": "c1", "value": "1 s", "source": "test"}],
+          "quantities": [{"name": "qa", "kind": "scalar", "unit": "s", "initial": "0 s"},
+                         {"name": "qb", "kind": "scalar", "unit": "s"}],
+          "equations": [{"id": "a", "kind": "ode", "expr": "dt(qa) = t/c1"},
+                        {"id": "b", "kind": "algebraic", "expr": "qb = 2*t"}],
+          "time": {"end": "1 s", "dt": "0.1 s"}}
+    r = StudyRun(p, st).solve()
+    assert abs(r["scalars"]["qb"]["value"] - 2.0) < 1e-12
+    assert abs(r["scalars"]["qa"]["value"] - 0.5) < 1e-9
+    qb = r["scalars"]["qb"]["series"]["values"]
+    assert abs(qb[5] - 1.0) < 1e-12  # 2*t at t = 0.5 s: evaluated per step, not once

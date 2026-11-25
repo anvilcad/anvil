@@ -2778,6 +2778,16 @@ class StudyRun:
         used_series = [n for n in series if any(sp.Symbol(n) in r.free_symbols for r in residuals)]
         nt = None
         grid = None
+        tsym = COORDS["t"]
+        uses_t = any(tsym in r.free_symbols for r in residuals)
+        if uses_t and not used_series:
+            # exo-trial F4: `t` validated but was never substituted (no series input meant no grid), so the
+            # solve died with an internal NameError. An equation in t is evaluated on the study's time grid.
+            if tgrid is None:
+                raise StudyError(f"{', '.join(unknowns)}: the equation uses t but the study has no time block",
+                                 "validation")
+            grid = np.asarray(tgrid)
+            nt = len(grid)
         if used_series:
             grids = [np.asarray(self._series_times.get(n, tgrid)) for n in used_series]
             grid = min(grids, key=len)
@@ -2797,6 +2807,11 @@ class StudyRun:
                 else:
                     env[n] = v
             sub = {}
+            if uses_t:
+                if grid is None or ti is None:
+                    raise StudyError(f"{', '.join(unknowns)}: the equation uses t but has no time to evaluate at",
+                                     "validation")
+                sub[tsym] = sp.Float(float(grid[ti]))
             for r in residuals:
                 for s in r.free_symbols:
                     if s.name in unknowns or s.name in COORDS:
