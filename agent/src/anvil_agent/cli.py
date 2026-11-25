@@ -389,13 +389,19 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="bill of materials matched against the workshop profile (have/short/buy)")
 
     swp = sub.add_parser("sweep", parents=leaf,
-                         help="one-at-a-time sensitivity sweep of a study (scratch copies, cleaned up)")
+                         help="sensitivity sweep of a study: one input at a time, or a grid of "
+                              "every combination (--grid)")
     swp.add_argument("study")
     swp.add_argument("--param", action="append", required=True, metavar="NAME=low:high[:n]",
                      help="study parameter or constant to vary; repeatable")
     swp.add_argument("--output", action="append", metavar="NAME",
                      help="output to report (scalar name, or max(FIELD)); default all")
     swp.add_argument("--keep", action="store_true", help="keep the scratch studies")
+    swp.add_argument("--grid", action="store_true",
+                     help="every combination of two or more --param axes (a joint range; a "
+                          "2-D table for two axes) instead of one input at a time")
+    swp.add_argument("--workers", type=int, default=None, metavar="N",
+                     help="points solved at once (default: the engine picks from free memory)")
 
     ep = sub.add_parser("eval", parents=leaf,
                         help="run the ask eval suite blind against private engines and score it")
@@ -574,18 +580,34 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         try:
             with EngineClient(args.url, on_notify=progress) as client:
-                rep = sweep(client, args.study, args.param, outputs=args.output, keep=args.keep,
-                            on_point=point, on_start=start)
+                if args.grid:
+                    from .sweep import grid_sweep
+
+                    rep = grid_sweep(client, args.study, args.param, outputs=args.output,
+                                     workers=args.workers, on_start=start)
+                else:
+                    rep = sweep(client, args.study, args.param, outputs=args.output,
+                                keep=args.keep, on_point=point, on_start=start,
+                                workers=args.workers)
         except (SweepError, EngineError) as exc:
             print(f"anvil: sweep: {exc}", file=sys.stderr)
             return 1
         if args.json:
             print(json.dumps(rep))
         else:
+            from .sweep import render_table
+
             for row in rep["summary"]:
                 print(row["text"])
-                for prm, sw in sorted(row["swing_by_param"].items(), key=lambda x: -x[1]):
+                for prm, sw in sorted((row.get("swing_by_param") or {}).items(),
+                                      key=lambda x: -x[1]):
                     print(f"    {prm:<16} swing {sw:.4g} {row['unit']}")
+                if row.get("table"):
+                    print(render_table(row))
+            unchecked = [p for p in rep["points"] if p.get("note")]
+            if unchecked:
+                print(f"{len(unchecked)} point(s) not convergence-checked (inherited from the "
+                      "checked ones); check one before relying on it alone")
         bad = [p for p in rep["points"] if p.get("status") not in ("ok",)]
         if bad:
             log(f"anvil: sweep: {len(bad)} of {len(rep['points'])} variants not ok: "

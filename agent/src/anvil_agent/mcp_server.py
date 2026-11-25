@@ -152,7 +152,10 @@ def tool_list() -> list[dict[str, Any]]:
                        "description": "NAME=low:high[:n], e.g. 'h_flame=35:150' (unit of the "
                                       "current value) or 'T_flame=1700 K:2250 K:3'"},
             "outputs": {"type": "array", "items": {"type": "string"},
-                        "description": "scalar names or max(FIELD); default all"}},
+                        "description": "scalar names or max(FIELD); default all"},
+            "grid": {"type": "boolean", "description": "every combination of 2+ params (a "
+                     "joint range, combined extremes included) instead of one at a time"},
+            "workers": {"type": "integer", "description": "points at once; default auto"}},
             "additionalProperties": False}})
     return tools
 
@@ -461,20 +464,29 @@ class Server:
             "isError": False}
 
     def _sweep(self, args: dict[str, Any]) -> dict[str, Any]:
-        from .sweep import SweepError, sweep
+        from .sweep import SweepError, grid_sweep, sweep
 
         if self.hidden and args.get("id") in self.hidden:
             return _text({"error": {"kind": "validation", "message":
                                     "that study id is not available in this session"}}, error=True)
         try:
-            rep = sweep(self.client, str(args.get("id")), list(args.get("params") or []),
-                        outputs=args.get("outputs") or None)
+            if args.get("grid"):
+                rep = grid_sweep(self.client, str(args.get("id")),
+                                 list(args.get("params") or []),
+                                 outputs=args.get("outputs") or None,
+                                 workers=args.get("workers"))
+            else:
+                rep = sweep(self.client, str(args.get("id")), list(args.get("params") or []),
+                            outputs=args.get("outputs") or None, workers=args.get("workers"))
         except (SweepError, EngineError) as exc:
             return _text({"error": str(exc)}, error=True)
-        return _text({"summary": rep["summary"],
-                      "points": [{k: p.get(k) for k in ("param", "value", "status",
-                                                        "failed_checks", "outputs")}
-                                 for p in rep["points"]]})
+        # The convergence state and its note MUST reach the model (contract 56 rule 5): an
+        # earlier version dropped them here, so an inherited point looked like a checked one.
+        keep = ("k", "param", "value", "values", "status", "failed_checks", "outputs",
+                "convergence", "note", "error")
+        return _text({"summary": rep["summary"], "sweep_id": rep.get("sweep_id"),
+                      "convergence": rep.get("convergence"),
+                      "points": [{k: p[k] for k in keep if k in p} for p in rep["points"]]})
 
     def _unfetched_source(self, args: dict[str, Any]) -> str | None:
         from .sources import first_url, ledger_has

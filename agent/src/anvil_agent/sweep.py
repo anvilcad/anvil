@@ -137,7 +137,8 @@ def _outputs(result: dict[str, Any], wanted: list[str] | None) -> dict[str, dict
 def sweep(client: EngineClient, study_id: str, specs: list[str], *,
           outputs: list[str] | None = None, keep: bool = False,
           on_point: Callable[[dict[str, Any]], None] | None = None,
-          on_start: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+          on_start: Callable[[dict[str, Any]], None] | None = None,
+          workers: int | None = None) -> dict[str, Any]:
     got = client.call("study.get", {"id": study_id})
     base = got["study"] if isinstance(got, dict) and "study" in got else got
     plan: list[tuple[str | None, Any]] = [(None, None)]
@@ -172,7 +173,7 @@ def sweep(client: EngineClient, study_id: str, specs: list[str], *,
         raise SweepError(f"{len(plan)} solves requested; the cap is {MAX_VARIANTS} (baseline "
                          "included). Sweep fewer inputs or fewer points; each solve can be heavy.")
     if engine_sweeps(client):
-        rep_ = _engine_sweep(client, study_id, plan, outputs, on_point, on_start)
+        rep_ = _engine_sweep(client, study_id, plan, outputs, on_point, on_start, workers)
         rep_["params"] = params
         rep_["summary"] = summarize(rep_["points"])
         return rep_
@@ -264,7 +265,8 @@ def _point_outputs(raw: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def _engine_sweep(client: EngineClient, study_id: str, plan: list[tuple[str | None, Any]],
                   outputs: list[str] | None,
                   on_point: Callable[[dict[str, Any]], None] | None,
-                  on_start: Callable[[dict[str, Any]], None] | None) -> dict[str, Any]:
+                  on_start: Callable[[dict[str, Any]], None] | None,
+                  workers: int | None = None) -> dict[str, Any]:
     """One study.sweep request (contract 56): the engine checks convergence at the baseline,
     the extremes and requirement limits, and runs points in parallel within its budget."""
     reqs = []
@@ -292,7 +294,7 @@ def _engine_sweep(client: EngineClient, study_id: str, plan: list[tuple[str | No
     try:
         sid = (client.call("study.sweep", {"id": study_id, "points": reqs,
                                            **({"outputs": outputs} if outputs else {}),
-                                           "parallel": "auto"}) or {}).get("sweep_id")
+                                           "parallel": workers or "auto"}) or {}).get("sweep_id")
         done = client.wait_for("study.sweep_done", lambda p: p.get("sweep_id") == sid)
     finally:
         client.on_notify = prev
@@ -359,3 +361,175 @@ def summarize(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
                              + ("; one-at-a-time, combined extremes not explored"
                                 if len(per) > 1 else "")})
     return rows
+
+
+MAX_GRID = 25
+
+
+def _axis(client: EngineClient, base: dict[str, Any], study_id: str, spec: str
+          ) -> dict[str, Any]:
+    """One grid axis: its name, current value, values (the current one kept: a grid needs
+    the full product), and whether it is a project parameter (a what-if override)."""
+    name, rng = parse_spec(spec)
+    current, project = _get(base, name), False
+    if current is None:
+        proj = (client.call("project.get").get("document") or {}).get("parameters") or {}
+        if name not in proj:
+            raise SweepError(f"{name} is not a parameter or constant of study {study_id} "
+                             "or of the project")
+        current, project = proj[name], True
+    if rng is None or rng.startswith(":"):
+        declared = _range_of(base, name)
+        if project or declared is None or len(declared) != 2:
+            raise SweepError(f"{name}: give NAME=low:high[:n]")
+        n = rng[1:] if rng else ""
+        rng = f"{declared[0]}:{declared[1]}" + (f":{n}" if n else "")
+    return {"name": name, "baseline": current, "values": values_for(rng, current),
+            "project": project}
+
+
+def grid_sweep(client: EngineClient, study_id: str, specs: list[str], *,
+               outputs: list[str] | None = None, workers: int | None = None,
+               on_point: Callable[[dict[str, Any]], None] | None = None,
+               on_start: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+    """Every combination of two or more axes (exo-trial batch 5). Unlike one-at-a-time,
+    combined extremes are explored, so the reported range is a joint one."""
+    import itertools
+
+    if len(specs) < 2:
+        raise SweepError("a grid needs two or more --param axes; use the default mode for one")
+    got = client.call("study.get", {"id": study_id})
+    base = got["study"] if isinstance(got, dict) and "study" in got else got
+    axes = [_axis(client, base, study_id, s) for s in specs]
+    combos = [dict(zip([a["name"] for a in axes], vals))
+              for vals in itertools.product(*[a["values"] for a in axes])]
+    combos = [c for c in combos if not all(_same(c[a["name"]], a["baseline"]) for a in axes)]
+    plan: list[dict[str, Any]] = [{}, *combos]
+    if len(plan) > MAX_GRID:
+        raise SweepError(f"{len(plan)} solves (baseline included); the grid cap is {MAX_GRID}. "
+                         "Use fewer values per axis (NAME=low:high:3).")
+    project_axes = {a["name"] for a in axes if a["project"]}
+    t0 = time.monotonic()
+    raw_points: list[dict[str, Any]] = []
+    meta: dict[str, Any] = {}
+    if engine_sweeps(client):
+        prev = client.on_notify
+
+        def progress(method: str, params: dict[str, Any]) -> None:
+            if method == "study.sweep_progress" and on_start:
+                done = int(params.get("done", 0))
+                el = time.monotonic() - t0
+                on_start({"k": int((params.get("point") or {}).get("index", done)),
+                          "n": len(plan), "param": None, "value": None,
+                          "elapsed_s": round(el), "running": params.get("running"),
+                          "eta_s": round(el / done * (len(plan) - done)) if done else None})
+            if prev:
+                prev(method, params)
+
+        client.on_notify = progress
+        try:
+            sid = (client.call("study.sweep", {
+                "id": study_id, "points": [{"overrides": o} for o in plan],
+                **({"outputs": outputs} if outputs else {}),
+                "parallel": workers if workers else "auto"}) or {}).get("sweep_id")
+            done_ = client.wait_for("study.sweep_done", lambda p: p.get("sweep_id") == sid)
+        finally:
+            client.on_notify = prev
+        meta = {"sweep_id": sid, "status": done_.get("status"), "engine_sweep": True,
+                "workers": done_.get("workers"), "per_point_peak": done_.get("per_point_peak")}
+        for r in done_.get("points") or []:
+            raw_points.append({"k": int(r.get("index", len(raw_points))),
+                               "status": "ok" if r.get("status") == "ok" else "error",
+                               "error": r.get("error"),
+                               "convergence": r.get("convergence", "checked"),
+                               "outputs": {k: v for k, v in
+                                           _point_outputs(r.get("outputs") or {}).items()
+                                           if not k.startswith("min(") or k in (outputs or [])}})
+    else:
+        made: list[str] = []
+        try:
+            for k, combo in enumerate(plan):
+                if on_start:
+                    el = time.monotonic() - t0
+                    on_start({"k": k, "n": len(plan), "param": None, "value": None,
+                              "elapsed_s": round(el),
+                              "eta_s": round(el / k * (len(plan) - k)) if k else None})
+                st = copy.deepcopy(base)
+                st["id"] = f"{study_id}~grid-{k}"
+                for name, v in combo.items():
+                    if name not in project_axes:
+                        _set(st, name, v)
+                over = {n: v for n, v in combo.items() if n in project_axes} or None
+                client.call("study.put", {"study": st})
+                made.append(st["id"])
+                try:
+                    res = client.solve(st["id"], over)
+                    raw_points.append({"k": k, "status": res.get("status"),
+                                       "convergence": "checked",
+                                       "outputs": _outputs(res, outputs)})
+                except EngineError as exc:
+                    raw_points.append({"k": k, "status": "error", "error": str(exc),
+                                       "outputs": {}})
+        finally:
+            for sid_ in made:
+                try:
+                    client.call("study.delete", {"id": sid_})
+                except EngineError:
+                    pass
+    points = []
+    for rp in sorted(raw_points, key=lambda p: p["k"]):
+        combo = plan[rp["k"]] if rp["k"] < len(plan) else {}
+        values = {a["name"]: combo.get(a["name"], a["baseline"]) for a in axes}
+        pt = {**rp, "values": values, "n": len(plan)}
+        if rp.get("convergence", "checked") != "checked":
+            pt["note"] = NOT_CHECKED
+        points.append(pt)
+        if on_point:
+            on_point(pt)
+    return {"study": study_id, "mode": "grid", "axes": axes, "points": points,
+            "summary": grid_summary(axes, points), **meta}
+
+
+def grid_summary(axes: list[dict[str, Any]], points: list[dict[str, Any]]
+                 ) -> list[dict[str, Any]]:
+    """Per output: the joint range over the grid, and for two axes a 2-D table."""
+    names = sorted({k for p in points for k in (p.get("outputs") or {})})
+    rows = []
+    for name in names:
+        vals = [(p["values"], p["outputs"][name]) for p in points if name in p.get("outputs", {})]
+        if not vals:
+            continue
+        nums = [v["value"] for _, v in vals]
+        unit = vals[0][1].get("unit", "")
+        lo = min(vals, key=lambda x: x[1]["value"])
+        hi = max(vals, key=lambda x: x[1]["value"])
+        fmt = lambda d: ", ".join(f"{k}={v}" for k, v in d.items())  # noqa: E731
+        row: dict[str, Any] = {
+            "output": name, "unit": unit, "min": min(nums), "max": max(nums),
+            "text": f"{name} {min(nums):.4g}–{max(nums):.4g} {unit} over the grid (a joint "
+                    f"range: combined extremes included); lowest at {fmt(lo[0])}, highest at "
+                    f"{fmt(hi[0])}"}
+        if len(axes) == 2:
+            a, b = axes[0]["name"], axes[1]["name"]
+            av = list(dict.fromkeys(str(v[a]) for v, _ in vals))
+            bv = list(dict.fromkeys(str(v[b]) for v, _ in vals))
+            cell = {(str(v[a]), str(v[b])): o["value"] for v, o in vals}
+            row["table"] = {"rows": a, "cols": b, "row_values": av, "col_values": bv,
+                            "cells": [[cell.get((x, y)) for y in bv] for x in av]}
+        rows.append(row)
+    return rows
+
+
+def render_table(row: dict[str, Any]) -> str:
+    t = row.get("table")
+    if not t:
+        return ""
+    w = max([len(str(x)) for x in t["row_values"]] + [len(t["rows"])]) + 1
+    cw = max([len(str(y)) for y in t["col_values"]] + [10])
+    head = f"{t['rows'] + ' \\\\ ' + t['cols']:<{w + 4}}" + "".join(
+        f"{y:>{cw + 2}}" for y in t["col_values"])
+    lines = [f"{row['output']} [{row['unit']}]", head]
+    for x, cells in zip(t["row_values"], t["cells"]):
+        lines.append(f"{x:<{w + 4}}" + "".join(
+            f"{(f'{c:.4g}' if isinstance(c, (int, float)) else '-'):>{cw + 2}}" for c in cells))
+    return "\n".join(lines)

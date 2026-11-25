@@ -140,3 +140,61 @@ def test_engine_sweep_path_marks_unchecked_points() -> None:
     assert rep["points"][0]["outputs"]["max(T_flange)"] == {"value": 427.0, "unit": "degC",
                                                            "t": 13.0}
     assert rep["summary"] and rep["convergence"]["inherited"] == [p["k"] for p in mid]
+
+
+def test_grid_sweep_and_table_on_the_engine_path() -> None:
+    """exo-trial batch 5: every combination of two axes, a joint range, a 2-D table."""
+    from anvil_agent.sweep import NOT_CHECKED, grid_sweep, render_table
+
+    study = {"id": "g", "constants": [{"name": "a", "value": "1 W"}, {"name": "b", "value": "2 W"}]}
+
+    class Fake:
+        on_notify = None
+
+        def call(self, m, p=None):  # type: ignore[no-untyped-def]
+            if m == "study.get":
+                return {"study": study}
+            if m == "engine.info":
+                return {"methods": ["study.sweep"]}
+            if m == "study.sweep":
+                self.req = p
+                return {"sweep_id": "sw"}
+            raise AssertionError(m)
+
+        def wait_for(self, method, match, timeout=None):  # type: ignore[no-untyped-def]
+            pts = []
+            for i, pt in enumerate(self.req["points"]):
+                o = pt["overrides"]
+                a = float(str(o.get("a", "1 W")).split()[0])
+                b = float(str(o.get("b", "2 W")).split()[0])
+                pts.append({"index": i, "status": "ok", "checks": [],
+                            "convergence": "checked" if i < 3 else "inherited",
+                            "outputs": {"Q": {"value": a + 10 * b, "unit": "W"}}})
+            return {"sweep_id": "sw", "status": "ok", "points": pts}
+
+    c = Fake()
+    rep = grid_sweep(c, "g", ["a=1 W:3 W:3", "b=2 W:4 W:2"], workers=2)  # type: ignore[arg-type]
+    assert c.req["parallel"] == 2
+    assert len(c.req["points"]) == 1 + 3 * 2 - 1           # baseline once, not twice
+    row = rep["summary"][0]
+    assert row["min"] == 21.0 and row["max"] == 43.0 and "joint range" in row["text"]
+    t = row["table"]
+    assert t["rows"] == "a" and t["cols"] == "b" and len(t["cells"]) == 3
+    assert "Q [W]" in render_table(row)
+    assert any(p.get("note") == NOT_CHECKED for p in rep["points"])
+
+
+def test_mcp_sweep_output_keeps_convergence_notes(monkeypatch) -> None:
+    """The not-convergence-checked note must reach the model (it was dropped once)."""
+    from anvil_agent import mcp_server as M
+    from anvil_agent import sweep as S
+
+    fake = {"summary": [], "sweep_id": "sw", "convergence": {"inherited": [1]},
+            "points": [{"k": 1, "param": "h", "value": "2 mm", "status": "ok", "outputs": {},
+                        "convergence": "inherited", "note": S.NOT_CHECKED}]}
+    monkeypatch.setattr(S, "sweep", lambda *a, **k: fake)
+    srv = M.Server.__new__(M.Server)
+    srv.hidden = set()
+    srv.client = None  # type: ignore[assignment]
+    out = json.loads(srv._sweep({"id": "x", "params": ["h=1 mm:3 mm"]})["content"][0]["text"])
+    assert out["sweep_id"] == "sw" and out["points"][0]["note"] == S.NOT_CHECKED
