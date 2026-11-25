@@ -34,7 +34,40 @@ CAPABILITY_MACHINES: dict[str, set[str]] = {
     "pocket": {"cnc_mill", "printer_fdm", "printer_resin"},
     "multi_axis_or_printing": {"printer_fdm", "printer_resin"},
     "printing_or_casting": {"printer_fdm", "printer_resin", "furnace"},
+    # A plain extrusion: sawn and faced from bar, or printed (plastics only, by class).
+    "cut_from_bar_stock": {"cnc_mill", "lathe", "hand", "printer_fdm", "printer_resin"},
 }
+
+# Which material classes each machine kind can work (engine 8d123fe: geometry.bom gives
+# material.class). A printer cannot make a steel part however its features look; a
+# furnace casts metal. A kind not listed works any class. A material with no class (a
+# user's own, until set) is not filtered: the line says the class is unknown instead.
+MACHINE_CLASSES: dict[str, set[str]] = {
+    "printer_fdm": {"polymer", "elastomer", "composite"},
+    "printer_resin": {"polymer"},
+    "furnace": {"metal"},
+}
+
+# Preferred way to make a part of each class, in order: plastics print when a printer
+# exists, else machine; metals machine (a furnace only for casting, which the BOM does
+# not choose). The first route whose machines the workshop has wins.
+ROUTES: dict[str, list[tuple[str, set[str]]]] = {
+    "polymer": [("print", {"printer_fdm", "printer_resin"}), ("machine", {"cnc_mill", "lathe"})],
+    "elastomer": [("print", {"printer_fdm"}), ("machine", {"cnc_mill", "lathe"})],
+    "composite": [("print", {"printer_fdm"}), ("machine", {"cnc_mill", "lathe"})],
+    "metal": [("machine", {"cnc_mill", "lathe"}), ("hand", {"hand"})],
+}
+
+
+def route(cls: str | None, kinds: set[str]) -> dict[str, Any]:
+    if cls is None:
+        return {"route": None, "machines": [], "why": "material class unknown"}
+    for name, ms in ROUTES.get(cls, []):
+        if ms & kinds:
+            return {"route": name, "machines": sorted(ms & kinds)}
+    return {"route": None, "machines": [],
+            "why": f"no machine in the workshop makes {cls} parts"}
+
 
 _DIM = re.compile(r"([-+]?\d+(?:\.\d+)?)\s*(mm|cm|m|in)\b", re.IGNORECASE)
 _TO_MM = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4}
@@ -76,8 +109,10 @@ def match(facts: dict[str, Any], profile: dict[str, Any] | None) -> dict[str, An
     stock = list(profile.get("stock") or [])
     rows, gaps = [], []
     for part in facts.get("parts") or []:
-        mat = (part.get("material") or {}).get("id") if isinstance(part.get("material"), dict) \
-            else part.get("material")
+        m = part.get("material")
+        mat = m.get("id") if isinstance(m, dict) else m
+        cls = (m.get("class") or None) if isinstance(m, dict) else None
+        usable = {k for k in kinds if cls is None or cls in MACHINE_CLASSES.get(k, {cls})}
         need = _obb_mm(part)
         fits = [s for s in stock if s.get("material_id") == mat and (s.get("qty") or 0) > 0
                 and covers(size_mm(s.get("size", "")), need)]
@@ -88,17 +123,22 @@ def match(facts: dict[str, Any], profile: dict[str, Any] | None) -> dict[str, An
             cap = f.get("capability")
             if not cap:
                 continue
-            able = sorted(CAPABILITY_MACHINES.get(cap, set()) & kinds)
+            fit = CAPABILITY_MACHINES.get(cap, set()) & kinds
+            able = sorted(fit & usable)
             caps.append({"feature": f.get("id"), "capability": cap, "machines": able})
             if not able:
+                why = (f"no machine in the workshop provides {cap}" if not fit else
+                       f"{cap} needs {' or '.join(sorted(fit))}, which cannot work "
+                       f"{mat} ({cls})")
                 gaps.append({"need": f"{cap} for {part.get('id')}/{f.get('id')}",
-                             "why": f"no machine in the workshop provides {cap}",
-                             "severity": "high"})
-        rows.append({"part": part.get("id"), "material": mat, "mass_kg": part.get("mass"),
+                             "why": why, "severity": "high"})
+        rows.append({"part": part.get("id"), "material": mat, "material_class": cls,
+                     "mass_kg": part.get("mass"),
                      "stock_needed_mm": [round(d + ALLOWANCE_MM, 1) for d in sorted(need,
                                                                                    reverse=True)],
                      "stock": status,
                      "stock_match": fits[0] if fits else None,
+                     "make": route(cls, kinds),
                      "min_wall_estimate": part.get("min_wall_estimate"),
                      "capabilities": caps})
     have_parts = {str(p.get("name", "")).strip().lower(): p for p in profile.get("parts") or []}
@@ -113,4 +153,6 @@ def match(facts: dict[str, Any], profile: dict[str, Any] | None) -> dict[str, An
     return {"parts": rows, "purchased": bought, "gaps": gaps,
             "allowance_mm": ALLOWANCE_MM,
             "note": "stock match: same material, size covers the oriented bounding box plus "
-                    f"{ALLOWANCE_MM} mm per dimension in some orientation"}
+                    f"{ALLOWANCE_MM} mm per dimension in some orientation; machines are "
+                    "matched to the material's class (printers: plastics; furnace: metal), "
+                    "and a material_class of null means unknown, so not filtered"}

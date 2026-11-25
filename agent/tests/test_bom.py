@@ -31,3 +31,41 @@ def test_match_stock_capabilities_and_purchased() -> None:
     assert caps["turning"] == [] and any("turning" in g["need"] for g in rep["gaps"])
     st = {b["name"]: b["status"] for b in rep["purchased"]}
     assert st == {"608 Bearing": "short", "M3 screw": "buy"}
+
+
+def test_material_class_routes_and_filters_machines() -> None:
+    facts = {"parts": [
+        {"id": "steel-plate", "material": {"id": "steel-304", "class": "metal"},
+         "obb": {"size": [50, 50, 5]}, "features": [{"id": "p1", "capability": "pocket"}]},
+        {"id": "clip", "material": {"id": "petg-fdm", "class": "polymer"},
+         "obb": {"size": [30, 10, 5]}, "features": [{"id": "p1", "capability": "pocket"}]},
+        {"id": "own", "material": {"id": "my-alloy"}, "obb": {"size": [10, 10, 10]},
+         "features": [{"id": "p1", "capability": "pocket"}]}]}
+    printer_only = {"machines": [{"id": "mk4", "kind": "printer_fdm"}]}
+    rep = match(facts, printer_only)
+    by = {r["part"]: r for r in rep["parts"]}
+    # A printer cannot pocket a steel part: that is a gap, and it says why.
+    assert by["steel-plate"]["capabilities"][0]["machines"] == []
+    gap = next(g for g in rep["gaps"] if "steel-plate" in g["need"])
+    assert gap["why"] == "pocket needs printer_fdm, which cannot work steel-304 (metal)"
+    assert by["steel-plate"]["make"]["route"] is None
+    assert by["clip"]["make"] == {"route": "print", "machines": ["printer_fdm"]}
+    assert by["clip"]["capabilities"][0]["machines"] == ["printer_fdm"]
+    # No class: not filtered, and the route says the class is unknown.
+    assert by["own"]["material_class"] is None
+    assert by["own"]["capabilities"][0]["machines"] == ["printer_fdm"]
+    assert by["own"]["make"]["why"] == "material class unknown"
+    both = {"machines": [{"id": "mk4", "kind": "printer_fdm"}, {"id": "m", "kind": "cnc_mill"}]}
+    by = {r["part"]: r for r in match(facts, both)["parts"]}
+    assert by["steel-plate"]["make"] == {"route": "machine", "machines": ["cnc_mill"]}
+    assert by["clip"]["make"]["route"] == "print"
+
+
+def test_plain_extrusion_prints_in_plastic_only() -> None:
+    facts = {"parts": [
+        {"id": "clip", "material": {"id": "petg-fdm", "class": "polymer"}, "obb": {"size": [9, 9, 9]},
+         "features": [{"id": "e1", "capability": "cut_from_bar_stock"}]},
+        {"id": "plate", "material": {"id": "steel-304", "class": "metal"}, "obb": {"size": [9, 9, 9]},
+         "features": [{"id": "e1", "capability": "cut_from_bar_stock"}]}]}
+    rep = match(facts, {"machines": [{"id": "mk4", "kind": "printer_fdm"}]})
+    assert [g["need"] for g in rep["gaps"]] == ["cut_from_bar_stock for plate/e1"]
