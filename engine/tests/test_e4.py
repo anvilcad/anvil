@@ -2152,19 +2152,22 @@ def test_feature_schema_matches_the_ops_and_validates(tmp_path):
     from helpers import box_project
     from anvil_engine import feature_schema as FS
     from anvil_engine import geometry as G
-    helpers = {"extrude": ["_extrude_tail"], "hole": ["_hole_at"], "pattern": ["_copy_features"],
+    helpers = {"extrude": ["_extrude_tail", "_extrude_new_part"], "hole": ["_hole_at"], "pattern": ["_copy_features"],
                "mirror": ["_copy_features"], "fillet": ["_edges_for"], "chamfer": ["_edges_for"]}
 
+    from anvil_engine.project import Project
+
     def reads(fn_name):
-        src = inspect.getsource(getattr(G.PartBuilder, fn_name))
+        owner = Project if fn_name == "_extrude_new_part" else G.PartBuilder
+        src = inspect.getsource(getattr(owner, fn_name))
         tree = ast.parse(src.replace("\n    ", "\n").lstrip())
         keys = set()
         for n in ast.walk(tree):
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get" and \
-                    isinstance(n.func.value, ast.Name) and n.func.value.id == "feat" and n.args and \
+                    isinstance(n.func.value, ast.Name) and n.func.value.id in ("feat", "feature") and n.args and \
                     isinstance(n.args[0], ast.Constant):
                 keys.add(n.args[0].value)
-            if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name) and n.value.id == "feat" and \
+            if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name) and n.value.id in ("feat", "feature") and \
                     isinstance(n.slice, ast.Constant):
                 keys.add(n.slice.value)
             if isinstance(n, ast.Compare) and isinstance(n.left, ast.Constant) and \
@@ -2188,3 +2191,63 @@ def test_feature_schema_matches_the_ops_and_validates(tmp_path):
             p.feature_add("bar", bad)
     with pytest.raises(Exception, match="unknown field"):
         p.feature_update("bar", "e1", {"distnace": "3 mm"})
+
+
+def test_saved_project_with_unknown_fields_opens(tmp_path):
+    """manager-18: strict validation must never stop a user's saved work from opening. A saved file whose
+    features carry unknown keys (an old typo, a label) opens and rebuilds; the keys are kept and reported
+    as warnings. An unrelated edit to such a feature succeeds; a NEW unknown key in an edit is refused."""
+    import asyncio
+    import json
+
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    src = box_project(tmp_path)
+    doc = json.loads(json.dumps(src.doc))
+    part = doc["parts"][0]
+    ext = next(f for f in part["features"] if f["op"] == "extrude")
+    ext["distnace"] = "9 mm"
+    ext["label"] = "base plate"
+    path = tmp_path / "old.anvil.json"
+    path.write_text(json.dumps(doc))
+    eng = Engine(src)
+
+    class WS:
+        anvil_client = "ui"
+
+    def call(method, **params):
+        r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
+        assert "error" not in r, r
+        return r["result"]
+    r = call("project.open", path=str(path))
+    msgs = [w["message"] for w in r.get("warnings", [])]
+    assert any("unknown field 'distnace', ignored" in m for m in msgs), msgs
+    assert any("'label'" in m for m in msgs), msgs
+    f = next(x for x in eng.p.doc["parts"][0]["features"] if x["id"] == ext["id"])
+    assert f["distnace"] == "9 mm" and f["label"] == "base plate"  # kept
+    assert not eng.p.built(part["id"]).errors
+    eng.p.feature_update(part["id"], ext["id"], {"distance": "6 mm"})  # unrelated edit: fine
+    with pytest.raises(Exception, match="unknown field"):
+        eng.p.feature_update(part["id"], ext["id"], {"heigth": "1 mm"})
+
+
+def test_new_part_from_one_profile(tmp_path):
+    """anvil-19: a new part pulled from ONE profile of a two-profile sketch ({sketch, profile, mode new_part},
+    contract 23.4). The old engine ignored `profile` and extruded every profile."""
+    from helpers import box_project
+    p = box_project(tmp_path)
+    part = p.doc["parts"][0]["id"]
+    p.feature_add(part, {"op": "sketch", "id": "s9", "plane": "XY",
+                         "shapes": [{"type": "circle", "r": "2 mm", "c": ["50 mm", "0 mm"]},
+                                    {"type": "rect", "w": "4 mm", "h": "4 mm", "c": ["70 mm", "0 mm"]}]})
+    vols = {}
+    for k in (0, 1):
+        r = p.feature_add(part, {"op": "extrude", "sketch": "s9", "profile": k, "distance": "10 mm",
+                                 "mode": "new_part", "new_part_id": f"pulled{k}"})
+        b = p.built(r["part"])
+        assert not b.errors, b.errors
+        vols[k] = b.shape.volume * 1e9  # m^3 -> mm^3
+    assert abs(vols[0] - 3.14159265 * 4 * 10) < 0.5 and abs(vols[1] - 160) < 0.5, vols
+    with pytest.raises(Exception, match="no profile 5"):
+        p.feature_add(part, {"op": "extrude", "sketch": "s9", "profile": 5, "distance": "1 mm",
+                             "mode": "new_part"})

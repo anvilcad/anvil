@@ -454,14 +454,15 @@ class Project:
             f = next((x for x in pd.get("features", []) if x.get("id") == fid), None)
             if f is None:
                 raise G.GeometryError(f"no feature {fid!r} in {part!r}")
+            from . import feature_schema
+
+            legacy = set(feature_schema.unknown_fields(f)) - set(patch)  # saved stray keys: kept, not refused
             for k, v in patch.items():
                 if v is None:
                     f.pop(k, None)
                 else:
                     f[k] = v
-            from . import feature_schema
-
-            feature_schema.validate(f)  # the feature as it will be, after the patch
+            feature_schema.validate(f, tolerate=legacy)  # the feature as it will be, after the patch
             self._try(new, part, fid)
             return {"id": fid}
 

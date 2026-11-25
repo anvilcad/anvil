@@ -551,7 +551,19 @@ class PartBuilder:
             base = self.sketches[sk]
             if not base:
                 raise GeometryError(f"{fid}: sketch {sk!r} has no closed profile")
-            self.consumed |= {(sk, k) for k in range(len(base))}
+            picked = range(len(base))
+            if feat.get("profile") is not None:  # 23.4 {sketch, profile}: one profile (or several) of the sketch
+                pr = feat["profile"]
+                picked = [pr] if isinstance(pr, int) and not isinstance(pr, bool) else pr
+                if not isinstance(picked, list) or not picked or \
+                        not all(isinstance(k, int) and not isinstance(k, bool) for k in picked):
+                    raise GeometryError(f"{fid}: profile is an index or a list of indices into {sk!r}'s profiles")
+                bad = [k for k in picked if not 0 <= k < len(base)]
+                if bad:
+                    raise GeometryError(f"{fid}: {sk!r} has {len(base)} profile(s) (0..{len(base) - 1}); "
+                                        f"no profile {bad[0]}")
+                base = [base[k] for k in picked]
+            self.consumed |= {(sk, k) for k in picked}
             edges = self.sketch_edges[sk]
             normal = self.sketch_normals.get(sk) or base[0].normal_at(base[0].center())
         elif "on" in feat:

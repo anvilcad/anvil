@@ -89,7 +89,13 @@ class Engine:
         except json.JSONDecodeError as e:
             raise RpcError(f"{path} is not JSON: {e}") from e
         self.changed("part")
-        return self.p.get()
+        from . import feature_schema
+
+        out = self.p.get()
+        warnings = feature_schema.open_warnings(self.p.doc)
+        if warnings:
+            out = {**out, "warnings": warnings}
+        return out
 
     def m_project_save(self, path: str | None = None):
         return {"path": self.p.save(path)}

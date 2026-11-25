@@ -44,6 +44,11 @@ OPS: dict[str, dict] = {
         "doc": "Push a sketch's profiles, or existing faces, along their normal.",
         "fields": {
             "sketch": {"kind": "string", "required": False, "doc": "the sketch to extrude (or give `on`)"},
+            "profile": {"kind": "object", "required": False, "default": "all",
+                        "doc": "with sketch: which profile(s), an index or a list of indices "
+                               "(<sketch>.profile[k] numbering)"},
+            "new_part_id": {"kind": "string", "required": False,
+                            "doc": "with mode new_part: the new part's id (default <part>-<sketch>, made unique)"},
             "on": {"kind": "object", "required": False,
                    "doc": "a face ref or a list of face refs to push/pull instead of a sketch; each face "
                           "moves along its own normal"},
@@ -62,6 +67,8 @@ OPS: dict[str, dict] = {
         },
         "one_of": [["sketch", "on"]],
         "example": {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "5 mm"},
+        "example_new_part": {"op": "extrude", "sketch": "s1", "profile": 1, "distance": "5 mm",
+                             "mode": "new_part"},
     },
     "revolve": {
         "doc": "Revolve a sketch's profiles about an axis.",
@@ -172,8 +179,27 @@ OPS: dict[str, dict] = {
 }
 
 
-def validate(feat: dict) -> None:
-    """Structural checks for feature.add / feature.update input; values are checked by the build itself."""
+def unknown_fields(feat: dict) -> list[str]:
+    """Keys this op does not read (an unknown op reports nothing here; the build reports it)."""
+    spec = OPS.get(feat.get("op")) if isinstance(feat, dict) else None
+    return sorted(set(feat) - set(spec["fields"]) - GENERIC) if spec else []
+
+
+def open_warnings(doc: dict) -> list[dict]:
+    """A saved project always opens: unknown fields in it are kept and reported, never fatal (manager-18,
+    exo-trial). Strictness applies only to new edits."""
+    out = []
+    for part in doc.get("parts", []) or []:
+        for f in part.get("features", []) or []:
+            for k in unknown_fields(f):
+                out.append({"where": f"{part.get('id')}.{f.get('id')}",
+                            "message": f"{f.get('op')} {f.get('id')}: unknown field {k!r}, ignored"})
+    return out
+
+
+def validate(feat: dict, tolerate: set | frozenset = frozenset()) -> None:
+    """Structural checks for feature.add / feature.update input; values are checked by the build itself.
+    `tolerate`: unknown keys already in a saved feature (an update must not fail on keys it did not add)."""
     from .geometry import GeometryError
 
     if not isinstance(feat, dict):
@@ -184,7 +210,7 @@ def validate(feat: dict) -> None:
                             "(engine.feature_ops lists their fields)")
     spec = OPS[op]
     known = set(spec["fields"]) | GENERIC
-    unknown = sorted(set(feat) - known)
+    unknown = sorted(set(feat) - known - set(tolerate))
     if unknown:
         raise GeometryError(f"{op}: unknown field(s) {', '.join(unknown)}; {op} takes "
                             f"{', '.join(sorted(spec['fields']))}")
