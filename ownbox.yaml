@@ -36,8 +36,11 @@ install:
       - cd app && npm run setup
       # Also here so existing installs get the icon and are offered electronics once.
       - install/desktop.sh install
-      - install/companion.sh anvil-circuits ANVIL_ELECTRONICS "electronics (schematics, circuit simulation, microcontroller emulation)" "several GB and 10+ minutes (less if KiCad is already installed)"
-      - install/companion.sh anvil-motion ANVIL_MOTION "motion (assemblies that move, with fits, friction and servos driven by firmware)" "about 360 MB and a minute"
+      - install/companion.sh --update anvil-circuits ANVIL_ELECTRONICS "electronics (schematics, circuit simulation, microcontroller emulation)" "several GB and 10+ minutes (less if KiCad is already installed)"
+      - install/companion.sh --update anvil-motion ANVIL_MOTION "motion (assemblies that move, with fits, friction and servos driven by firmware)" "about 360 MB and a minute"
+      # anvil-lang is a pinned dependency of anvil and anvil-motion, so it moves with
+      # them; this only updates its standalone CLI if someone installed it.
+      - install/companion.sh --update-only anvil-lang
       # No service restart step: installed, nothing runs persistently.
       # `anvil desktop` starts the engine and agent service on demand and stops
       # them when the window closes, so the next launch runs the new code.
