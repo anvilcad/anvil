@@ -350,7 +350,9 @@ def bom(project) -> dict:
         wall = G.min_wall_estimate(b)
         out.append({
             "id": pid, "name": p.get("name", pid), "color": p.get("color"),
-            "material": {"id": mat_id, "name": (mrow or {}).get("name") if isinstance(mrow, dict) else None},
+            # class (metal, polymer, ...) is what routes a part to a process (exo-trial M22); None = unknown
+            "material": {"id": mat_id, "name": (mrow or {}).get("name") if isinstance(mrow, dict) else None,
+                         "class": (mrow or {}).get("class") if isinstance(mrow, dict) else None},
             "volume_m3": vol, "mass_kg": vol * rho if rho else None,
             # M22: never a bare None for the user to print as "None kg"
             "mass_note": None if rho else (f"mass unknown: no density for {mat_id}" if mat_id

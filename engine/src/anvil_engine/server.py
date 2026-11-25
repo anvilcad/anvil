@@ -119,7 +119,7 @@ class Engine:
         from . import feature_schema
 
         out = self.p.get()
-        warnings = feature_schema.open_warnings(self.p.doc)
+        warnings = feature_schema.open_warnings(self.p.doc) + self.p.material_warnings()
         if warnings:
             out = {**out, "warnings": warnings}
         return out

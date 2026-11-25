@@ -647,7 +647,39 @@ class Project:
         self._bump()
         self.stale |= set(self.results)
 
+    def _known_material(self, material: str | None):
+        """exo-trial M2/M5: a part's material "petg" resolved to nothing with no error, and Ask then used an
+        unverified density; research had created "petg-fdm". An id that is not in the materials database is an
+        error, with the closest ids as suggestions."""
+        if material is None:
+            return
+        if not isinstance(material, str) or not material.strip():
+            raise StudyError("material is a material id from the materials database, or null", "validation")
+        if self.db.get(material) is not None:
+            return
+        import difflib
+
+        ids = sorted({r["id"] for r in self.db.search("")} if hasattr(self.db, "search") else [])
+        near = difflib.get_close_matches(material, ids, n=3, cutoff=0.5) or \
+            [i for i in ids if material.lower() in i.lower() or i.lower().startswith(material.lower())][:3]
+        hint = f"; did you mean {', '.join(repr(n) for n in near)}?" if near else \
+            "; materials.search lists the ids (anvil research adds a cited record)"
+        raise StudyError(f"no material {material!r} in the materials database{hint}", "validation")
+
+    def material_warnings(self) -> list[dict]:
+        """Parts whose material id is not in the database: reported on open (a saved file always opens)."""
+        out = []
+        for part in self.doc.get("parts", []) or []:
+            m = part.get("material")
+            if m and self.db.get(m) is None:
+                try:
+                    self._known_material(m)
+                except StudyError as err:
+                    out.append({"where": f"parts.{part.get('id')}.material", "message": str(err)})
+        return out
+
     def part_add(self, pid: str, material: str | None = None) -> dict:
+        self._known_material(material)
         with self.lock:
             if self.is_part(pid):
                 raise G.GeometryError(f"part {pid!r} exists")
@@ -801,6 +833,7 @@ class Project:
         return {"ok": True}
 
     def part_set_material(self, pid: str, material: str) -> dict:
+        self._known_material(material)
         self._touch_owned("part", pid)
         with self.lock:
             self.part_doc(pid)["material"] = material

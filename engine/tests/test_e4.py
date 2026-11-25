@@ -3083,3 +3083,42 @@ def test_results_index_a_series_without_an_axis(tmp_path, monkeypatch):
     r = StudyRun(p, _plastic_box_study()).solve()
     s = r["scalars"]["d_max"]["series"]
     assert r["status"] == "ok" and s["increments"] == [float(i) for i in range(len(s["values"]))], s
+
+
+def test_unknown_material_ids_are_refused_with_suggestions(tmp_path):
+    """exo-trial M2/M5: a part's material "petg" resolved to nothing with no error (Ask then used an
+    unverified density), while research had made "petg-fdm". An unknown id is refused at part.add and
+    part.set_material, with the closest ids; a saved project with one still opens, with a warning."""
+    import json
+
+    from helpers import box_project
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    p = box_project(tmp_path)  # petg-fdm is a seeded record now (anvil-lang c6f5d19)
+    with pytest.raises(Exception, match=r"no material 'petg' in the materials database; did you mean 'petg-fdm'"):
+        p.part_set_material("bar", "petg")
+    with pytest.raises(Exception, match="no material 'unobtainium'"):
+        p.part_add("x", "unobtainium")
+    assert not p.is_part("x")
+    p.part_set_material("bar", "petg-fdm")
+    p.part_add("y", None)
+    doc = json.loads(json.dumps(p.doc))
+    doc["parts"][0]["material"] = "petg"
+    f = tmp_path / "old.anvil.json"
+    f.write_text(json.dumps(doc))
+    q = Project(MaterialsDB(str(p.db.path)))
+    q.open(str(f))
+    w = q.material_warnings()
+    assert w and w[0]["where"] == "parts.bar.material" and "did you mean 'petg-fdm'" in w[0]["message"], w
+
+
+def test_bom_reports_the_material_class(tmp_path):
+    """exo-trial M22: routing needs to know what a material is. The BOM carries its class."""
+    from helpers import box_project
+    from anvil_engine import export as X
+    p = box_project(tmp_path)
+    p.part_set_material("bar", "petg-fdm")
+    rows = {r["id"]: r for r in X.bom(p)["parts"]}
+    assert rows["bar"]["material"]["class"] == "polymer" and rows["bar"]["mass_kg"] > 0, rows["bar"]["material"]
+    p.part_set_material("bar", "steel-304")
+    assert {r["id"]: r for r in X.bom(p)["parts"]}["bar"]["material"]["class"] == "metal"
