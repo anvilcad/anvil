@@ -29,7 +29,14 @@ def split(expr: str):
     raise StudyError(f"requirement {expr!r} needs a comparison ({', '.join(OPS)})")
 
 
-def _literal(text: str, params):
+def _literal(text: str, params, symtab=None):
+    """A quantity literal ("0.5 s", "2*wall"), or None. Text that names one of the study's own symbols is
+    never a literal: pint would read a quantity named `qa` as quecto-annum (3.16e-23 s), and a requirement
+    `qa < 0.5 s` passed on that (found with exo-trial F3)."""
+    if symtab:
+        own = set(re.findall(r"[A-Za-z_]\w*", text)) & (set(symtab) - set(params or {}))
+        if own:
+            return None
     try:
         q = quantity(text, params)
     except Exception:
@@ -75,7 +82,7 @@ def _time_forms(text: str, ctx, red: dict) -> str:
 
 def _side(text: str, ctx) -> tuple[float, object]:
     """(SI value, dimensionality) of one side."""
-    q = _literal(text, ctx.params)
+    q = _literal(text, ctx.params, getattr(ctx, "symtab", None))
     if q is not None and not re.search(r"\b(mass|max|min|area|volume|length|mean)\(", text):
         b = Q_(q.magnitude, q.units).to_base_units()
         return float(b.magnitude), q.dimensionality
@@ -126,7 +133,7 @@ def evaluate(req: dict, ctx) -> dict:
         vb, db = _side(b, ctx)
         lit_unit = None
         for side in (b, a):
-            q = _literal(side, ctx.params)
+            q = _literal(side, ctx.params, getattr(ctx, "symtab", None))
             if q is not None and not re.search(r"\b(mass|max|min|area|volume|length|mean)\(", side):
                 lit_unit = str(q.units)
                 break
@@ -215,8 +222,14 @@ class SolveCtx(GeometryCtx):
         self.solved = run
         self.base = results_run
         self.notes: list[str] = []
+        from anvil_lang.units import si_unit
+
         for n, v in results_run["scalars"].items():
-            unit = run.base[n].unit if n in run.base else ""
+            # a solved quantity is not in run.base (parameters/constants); its unit comes from its declaration,
+            # in SI like the stored value. With "" a bare `qa < 0.5 s` compared 1 (dimensionless) against
+            # seconds and passed with a meaningless value (found with exo-trial F3).
+            q = getattr(run, "quantities", {}).get(n) or {}
+            unit = run.base[n].unit if n in run.base else (str(si_unit(q["unit"])) if q.get("unit") else "")
             self.symtab[n] = Sym(n, "scalar", unit, (), float(v[-1] if isinstance(v, np.ndarray) else v))
 
     def series_extreme(self, fn: str, inner: str):

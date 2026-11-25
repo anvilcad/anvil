@@ -145,6 +145,12 @@ class StudyRun:
     # ================================================================ validate
     def validate(self) -> dict:
         self.issues, self.base, self.eqs, self.bcs, self.order, self.quantities = Issues(), {}, [], [], [], {}
+        kind = self.study.get("kind")
+        if kind is not None and kind not in STUDY_KINDS:
+            # exo-trial F2: an unknown kind validated and solved "ok" with nothing computed
+            self.issues.err("study.kind", f"unknown study kind {kind!r}; kinds: "
+                                          f"{', '.join(k for k in STUDY_KINDS if k)} (or leave kind out)")
+            return {"id": self.sid, "valid": False, "errors": self.issues.errors, "warnings": []}
         if self.study.get("kind") == "motion":  # section 51.4: stored by the engine, run by anvil-motion
             self.issues.err("study", "a motion study is validated and run by the motion service "
                                      "(motion.study_validate / run.start at ws://127.0.0.1:7881)",
@@ -153,6 +159,16 @@ class StudyRun:
         self.ifaces = []
         self._mixture_docs, self.mixtures, self.implicit_units, self.reactor_outputs = {}, {}, {}, {}
         I = self.issues
+        if kind == "lumped":
+            fieldy = [e.get("id") for e in self.study.get("equations", []) or []
+                      if isinstance(e, dict) and e.get("kind") in ("pde", "eigen")]
+            if fieldy:
+                I.err("study.kind", f"a lumped study has no field equations, but {', '.join(map(str, fieldy))} "
+                                    "are pde/eigen; drop kind or the field equations")
+        for k, r in enumerate(self.study.get("requirements") or []):
+            if not (isinstance(r, dict) and r.get("id") and r.get("expr")):
+                I.err(f"requirements[{k}]", "a study requirement is {id, expr} (e.g. {\"id\": \"peak\", "
+                                            "\"expr\": \"max(T) < 350 K\"}); it is checked as req:<id>")
         self._definitions()
         try:
             self._symbols()
@@ -3068,6 +3084,11 @@ class StudyRun:
             except Exception as err:
                 wk = [{"name": "req:workshop", "status": "not_run", "detail": f"cannot evaluate: {err}"}]
         reqs = [r for r in self.project.doc.get("requirements", []) if r.get("expr")]
+        # exo-trial F3: a study's own requirements were silently ignored. They are evaluated like the
+        # project's performance requirements, always (they belong to this study), as req:<id> checks.
+        own = [{**r, "kind": "performance", "_own": True} for r in (self.study.get("requirements") or [])
+               if isinstance(r, dict) and r.get("expr")]
+        reqs = reqs + own
         if not reqs:
             return wk
         from .requirements import SolveCtx, evaluate
@@ -3078,7 +3099,7 @@ class StudyRun:
             return [{"name": f"req:{r['id']}", "status": "not_run", "detail": f"cannot evaluate: {err}"} for r in reqs]
         out = []
         for r in reqs:
-            if r.get("kind", "geometry") == "performance" and not ctx.uses(r):
+            if r.get("kind", "geometry") == "performance" and not r.get("_own") and not ctx.uses(r):
                 continue
             ev = evaluate(r, ctx)
             c = {"name": f"req:{r['id']}", "status": ev["status"], "detail": ev.get("detail", "")}
@@ -3730,6 +3751,23 @@ def _eval_ops(e):
         raise NotSupported(f"an algebraic equation that is a vector: {e}")
     return e
 
+
+# Study kinds (engine.study_kinds publishes this table; validate refuses any other kind).
+STUDY_KINDS: dict = {
+    "lumped": {"doc": "Scalar quantities only (algebraic equations and ODEs in time); no field (pde/eigen) "
+                      "equations. Leaving kind out runs the same study: lumped only adds that check.",
+               "example": {"id": "rc", "kind": "lumped",
+                           "constants": [{"name": "R", "value": "1 kohm", "source": "datasheet"},
+                                         {"name": "C", "value": "1 uF", "source": "datasheet"},
+                                         {"name": "V0", "value": "5 V", "source": "supply"}],
+                           "quantities": [{"name": "v", "kind": "scalar", "unit": "V", "initial": "0 V"}],
+                           "equations": [{"id": "charge", "kind": "ode", "expr": "dt(v) = (V0 - v)/(R*C)"}],
+                           "time": {"end": "5 ms", "dt": "10 us"}}},
+    "motion": {"doc": "Assemblies that move (joints, fits, friction, servos driven by firmware). Stored by "
+                      "the engine, validated and run by the motion service, not by study.validate/solve."},
+}
+STUDY_KINDS_NOTE = ("kind is optional: without it the engine runs whatever the equations say (fields, "
+                    "lumped scalars, eigen, reactors).")
 
 TIME_KEYS = {"end", "steps", "dt", "segments"}
 SEGMENT_KEYS = {"end", "steps", "dt"}

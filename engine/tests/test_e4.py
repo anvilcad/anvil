@@ -2328,3 +2328,29 @@ def test_algebraic_equation_in_t(tmp_path):
     assert abs(r["scalars"]["qa"]["value"] - 0.5) < 1e-9
     qb = r["scalars"]["qb"]["series"]["values"]
     assert abs(qb[5] - 1.0) < 1e-12  # 2*t at t = 0.5 s: evaluated per step, not once
+
+
+def test_study_kinds_and_study_requirements(tmp_path):
+    """exo-trial F2: an unknown kind validated and solved ok with nothing computed; F3: a study's own
+    requirements were silently ignored. Found with F3: a quantity named `qa` was read by the requirement
+    parser as quecto-annum (3.16e-23 s), so `qa < 0.5 s` passed with qa = 1 s."""
+    from helpers import box_project
+    from anvil_engine.study import STUDY_KINDS, StudyRun
+    p = box_project(tmp_path)
+    st = {"id": "k", "constants": [{"name": "c1", "value": "1 s", "source": "test"}],
+          "quantities": [{"name": "qa", "kind": "scalar", "unit": "ms", "initial": "0 s"}],
+          "equations": [{"id": "a", "kind": "ode", "expr": "dt(qa) = 1"}], "time": {"end": "1 s", "dt": "0.1 s"}}
+    v = StudyRun(p, {**st, "kind": "bogus"}).validate()
+    assert not v["valid"] and "unknown study kind 'bogus'; kinds: lumped, motion" in v["errors"][0]["message"]
+    assert StudyRun(p, {**st, "kind": "lumped"}).validate()["valid"] and StudyRun(p, st).validate()["valid"]
+    assert set(STUDY_KINDS) == {"lumped", "motion"}
+    pde = {**st, "kind": "lumped", "equations": st["equations"] + [{"id": "h", "kind": "pde", "expr": "0 = 1"}]}
+    assert any("no field equations" in e["message"] for e in StudyRun(p, pde).validate()["errors"])
+    bad = StudyRun(p, {**st, "requirements": [{"expr": "qa < 1 s"}]}).validate()
+    assert any("{id, expr}" in e["message"] for e in bad["errors"])
+    reqs = [{"id": "r1", "expr": "qa < 0.5 s"}, {"id": "r2", "expr": "qa <= 2000 ms"},
+            {"id": "r3", "expr": "max(qa) > 0.9 s"}]
+    r = StudyRun(p, {**st, "requirements": reqs}).solve()
+    got = {c["name"]: c for c in r["checks"] if c["name"].startswith("req:")}
+    assert got["req:r1"]["status"] == "fail" and abs(got["req:r1"]["value_si"] - 1.0) < 1e-9, got["req:r1"]
+    assert got["req:r2"]["status"] == "pass" and got["req:r3"]["status"] == "pass"

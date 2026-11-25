@@ -775,6 +775,14 @@ class Engine:
     def m_ui_state(self):
         return self.ui_state
 
+    def m_engine_study_kinds(self):
+        """The study kinds study.validate accepts, each with a doc (and an example where it runs here)."""
+        import copy
+
+        from .study import STUDY_KINDS, STUDY_KINDS_NOTE
+
+        return {"kinds": copy.deepcopy(STUDY_KINDS), "note": STUDY_KINDS_NOTE}
+
     def m_engine_feature_ops(self):
         """Every feature op with its fields, kinds, defaults and an example: the schema feature.add validates
         against, so a client's reference (anvil feature ops) cannot drift from the engine."""
