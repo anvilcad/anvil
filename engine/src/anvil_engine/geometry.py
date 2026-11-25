@@ -230,6 +230,7 @@ class Built:
     profiles: list = field(default_factory=list)  # (ref, Face) of unconsumed sketch profiles
     consumed_by: str | None = None  # "<part>#<feature>" when used as a boolean tool
     open_wires: list = field(default_factory=list)  # Edges
+    hole_threads: dict = field(default_factory=dict)  # hole feature id -> "M4x0.7"
     # "c"-positioned holes: fid -> distances from the centre to the hole face's straight edges (section 44)
     hole_positions: dict = field(default_factory=dict)
 
@@ -790,6 +791,13 @@ class PartBuilder:
         self._combine(tool, feat.get("mode", "add"), fid)
 
     def op_hole(self, feat, fid):
+        th = feat.get("thread")
+        if th is not None:
+            # a geometry fact about the hole (contract r79): a hole drawn at nominal size cannot be told from a
+            # plain fit, so the thread is named; anvil-motion treats a shaft in it as screwed in (exo-trial M20)
+            if not (isinstance(th, str) and re.fullmatch(r"M\d+(\.\d+)?x\d+(\.\d+)?", th)):
+                raise GeometryError(f"{fid}: thread is a metric thread like \"M4x0.7\" (size x pitch, mm), not {th!r}")
+            self.__dict__.setdefault("hole_threads", {})[fid] = th
         base = self.resolve_faces(feat["on"])
         f0 = base[0]
         fr = face_frame(f0)
@@ -1238,7 +1246,8 @@ def build_part(part: dict, params: dict, other: dict[str, Any], upto: str | None
         _progress(b.__dict__["_progress_op"], "done", f"built part {part['id']!r}",
                   elapsed_s=round(_time.time() - b.__dict__["_progress_t0"], 1))
     return Built(part["id"], b.body, faces, refs, errors=errors, sketches=b.sketches, feature_ids=b.feature_ids,
-                 profiles=b.profiles(), open_wires=[e for w in b.open_wires.values() for e in w], hole_positions=getattr(b, "hole_pos", {}))
+                 profiles=b.profiles(), open_wires=[e for w in b.open_wires.values() for e in w], hole_positions=getattr(b, "hole_pos", {}),
+                 hole_threads=dict(getattr(b, "hole_threads", {})))
 
 
 def build_order(doc: dict) -> tuple[list[dict], dict[str, str]]:
@@ -1739,8 +1748,12 @@ def face_info(built: Built) -> list[dict]:
     from OCP.BRepAdaptor import BRepAdaptor_Surface
 
     out = []
+    threads = getattr(built, "hole_threads", {}) or {}
     for i, (f, ref) in enumerate(zip(built.faces, built.refs)):
         rec: dict = {"ref": ref, "index": i, "area": float(f.area)}
+        head = ref.split(".")
+        if len(head) > 1 and head[0] in threads and head[1] == "wall":
+            rec["thread"] = threads[head[0]]  # r79: the hole's named thread, on its wall
         gt = f.geom_type
         s = face_sample_point(f)
         n = f.normal_at(s).normalized()

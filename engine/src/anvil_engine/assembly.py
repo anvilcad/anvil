@@ -20,7 +20,46 @@ def _asm(doc) -> dict:
     a.setdefault("revision", 0)
     a.setdefault("instances", [])
     a.setdefault("surfaces", [])
+    a.setdefault("bonds", [])
     return a
+
+
+BOND_KINDS = ("bonded", "welded")
+
+
+def bond_set(project, instance_a: str, faces_a: list, instance_b: str, faces_b: list,
+             kind: str | None = None) -> dict:
+    """Bond faces of two instances (contract r79, exo-trial M20): a physical fact about two faces, set like
+    grease, not a joint type; anvil-motion fixes the pair. kind "bonded" | "welded"; null removes the bond
+    between exactly these faces. Stored as {instance_a, faces_a, instance_b, faces_b, kind}, the shape
+    anvil-motion reads. Faces must exist; whether they touch is motion's to report (it knows the poses)."""
+    from . import geometry as G
+
+    if kind is not None and kind not in BOND_KINDS:
+        raise StudyError(f"kind is one of {', '.join(BOND_KINDS)}, or null to remove the bond; not {kind!r}")
+    if instance_a == instance_b:
+        raise StudyError("a bond joins two different instances")
+    for nm, fs in (("faces_a", faces_a), ("faces_b", faces_b)):
+        if not isinstance(fs, list) or not fs or not all(isinstance(f, str) for f in fs):
+            raise StudyError(f"{nm} is a non-empty list of face refs")
+    with project.lock:
+        a = _asm(project.doc)
+        for inst, fs in ((instance_a, faces_a), (instance_b, faces_b)):
+            it = _inst(a, inst)
+            built = project.built(it["part"])
+            for f in fs:
+                if not G.select_faces(built, f):
+                    raise StudyError(f"face {f!r} matches no face of part {it['part']!r} (instance {inst})")
+
+        def same(bd):
+            return {(bd["instance_a"], tuple(bd["faces_a"])), (bd["instance_b"], tuple(bd["faces_b"]))} == \
+                {(instance_a, tuple(faces_a)), (instance_b, tuple(faces_b))}
+        keep = [bd for bd in a["bonds"] if not same(bd)]
+        if kind is not None:
+            keep.append({"instance_a": instance_a, "faces_a": list(faces_a), "instance_b": instance_b,
+                         "faces_b": list(faces_b), "kind": kind})
+        a["bonds"] = keep
+        return {"bonds": len(keep), "revision": _bump(project, a)}
 
 
 def _pose(pose) -> dict:

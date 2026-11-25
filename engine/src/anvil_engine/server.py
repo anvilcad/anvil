@@ -269,6 +269,12 @@ class Engine:
 
         return self._asm_changed(A.set_grounded(self.p, id, grounded))
 
+    def m_assembly_bond_set(self, instance_a: str, faces_a: list, instance_b: str, faces_b: list,
+                            kind: str | None = None):
+        from . import assembly as A
+
+        return self._asm_changed(A.bond_set(self.p, instance_a, faces_a, instance_b, faces_b, kind))
+
     def m_assembly_surface_set(self, instance: str, faces: list, condition: str | None = None,
                                record: str | None = None, source: str | None = None):
         from . import assembly as A
@@ -883,7 +889,7 @@ MUTATING = {"project.new", "project.open", "project.save", "param.set", "param.d
             "study.put", "study.delete", "requirements.put", "requirements.delete", "locks.set", "purchased.set",
             "param.set_label", "link.put", "link.update", "link.delete", "link.reset_override",
             "topology.make_part", "assembly.instance_add", "assembly.instance_set_pose",
-            "assembly.instance_delete", "assembly.set_grounded", "assembly.surface_set"}
+            "assembly.instance_delete", "assembly.set_grounded", "assembly.surface_set", "assembly.bond_set"}
 
 
 def lock_targets(method: str, p: dict) -> list[str]:

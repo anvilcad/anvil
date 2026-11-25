@@ -2874,3 +2874,34 @@ def test_progress_carries_the_request_that_started_it(tmp_path):
         time.sleep(0.05)
     mine = [p for m, p in sent if m in ("study.sweep_progress", "study.sweep_done")]
     assert mine and all(p.get("request_id") == 4242 and p.get("client") == "cli" for p in mine), mine
+
+
+def test_hole_thread_tag_and_bonds(tmp_path):
+    """exo-trial M20 (contract r79): a hole drawn at nominal size cannot be told from a plain fit, so a hole
+    may name its thread ("M4x0.7"), carried on its wall faces in geometry.faces; anvil-motion screws a shaft
+    into it. assembly.bond_set stores bonded/welded faces in the shape motion reads; null removes."""
+    from helpers import box_project
+    from anvil_engine import assembly as A
+    from anvil_engine import geometry as G
+    p = box_project(tmp_path)
+    p.feature_add("bar", {"op": "hole", "id": "h1", "on": "e1.top", "d": "3.3 mm", "through": True,
+                          "c": ["0 mm", "0 mm"], "thread": "M4x0.7"})
+    faces = G.face_info(p.built("bar"))
+    walls = [f for f in faces if f["ref"].startswith("h1.wall")]
+    assert walls and all(f.get("thread") == "M4x0.7" for f in walls), walls
+    assert not any("thread" in f for f in faces if not f["ref"].startswith("h1.wall"))
+    with pytest.raises(Exception, match='a metric thread like "M4x0.7"'):
+        p.feature_add("bar", {"op": "hole", "id": "h2", "on": "e1.top", "d": "3 mm", "through": True,
+                              "c": ["10 mm", "0 mm"], "thread": "1/4-20"})
+    i1 = A.instance_add(p, "bar", {"pos": [0, 0, 0]})["id"]
+    i2 = A.instance_add(p, "bar", {"pos": [0, 0, 0.005]})["id"]
+    A.bond_set(p, i1, ["e1.top"], i2, ["e1.bottom"] if G.select_faces(p.built("bar"), "e1.bottom") else ["s1.profile[0]"], "welded")
+    bonds = A.get(p)["assembly"]["bonds"]
+    assert len(bonds) == 1 and bonds[0]["kind"] == "welded" and bonds[0]["instance_a"] == i1, bonds
+    assert set(bonds[0]) == {"instance_a", "faces_a", "instance_b", "faces_b", "kind"}
+    A.bond_set(p, i1, ["e1.top"], i2, bonds[0]["faces_b"], None)
+    assert A.get(p)["assembly"]["bonds"] == []
+    with pytest.raises(Exception, match="kind is one of bonded, welded"):
+        A.bond_set(p, i1, ["e1.top"], i2, ["e1.top"], "glued")
+    with pytest.raises(Exception, match="matches no face"):
+        A.bond_set(p, i1, ["nope"], i2, ["e1.top"], "bonded")

@@ -112,6 +112,8 @@ OPS: dict[str, dict] = {
                           "inward from two straight edges of the face, so it follows them"},
             "depth": {"kind": "length", "required": False, "doc": "omit (or through: true) for through"},
             "through": {"kind": "bool", "required": False},
+            "thread": {"kind": "string", "required": False,
+                       "doc": "a metric thread, e.g. \"M4x0.7\": the hole is tapped (motion screws a shaft in it)"},
         },
         "example": {"op": "hole", "id": "h1", "on": "e1.top", "d": "3 mm", "through": True,
                     "at": {"from": [{"edge": "edge:e1.side.0&e1.top", "distance": "8 mm"},
