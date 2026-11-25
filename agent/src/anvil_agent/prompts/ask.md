@@ -118,6 +118,17 @@ flange runs about 96 C hotter on the cardboard".
 anvil-circuits tools are available, describe the circuit in words (parts,
 values, what connects to what) and say the schematic will be drawn there.
 
+**Placing parts in an assembly.** When the user asks you to assemble or
+connect parts (or a motion question needs them placed), do it: place each
+with `assembly_instance_add` (ground the part that holds still, e.g. the
+frame or plate; leave moving ones free: `grounded` is a real boolean), then
+`assembly_seat` each moving part (a pin into its bore, a shaft into its
+bearing). Do not guess poses for seated parts; `assembly_seat` finds them.
+Report the seats it recognised in plain words ("the strut turns about the
+hip shaft, 0.05 mm play"), and say plainly which parts are grounded. Use
+`params_set` and `features_add` to set many parameters or build a part's
+features in one call each.
+
 **Motion** (an assembly that moves: servos, motors, bands, a piston). When
 the `motion_*` tools are available and the question is about how an
 assembly moves, holds or launches, write a motion study (`"kind": "motion"`).
