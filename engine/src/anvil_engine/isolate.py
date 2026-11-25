@@ -135,6 +135,33 @@ def _child(conn, payload, study, budget, parent=None):
         os._exit(0)
 
 
+def solve_in_process(project, study: dict, lock=None, overrides: dict | None = None) -> dict:
+    """A what-if solve on a private copy of the project, in this process: for studies without field
+    equations, where a spawned child (~470 MB of interpreter and libraries, measured) costs far more than
+    the solve itself (milliseconds). Same copy and overrides as solve_in_child; no memory cap of its own."""
+    import copy
+
+    from .study import StudyRun
+
+    if lock is not None:
+        with lock:
+            payload = {"doc": copy.deepcopy(project.doc), "studies": copy.deepcopy(project.studies),
+                       "path": project.path, "db_path": str(project.db.path)}
+    else:
+        payload = {"doc": copy.deepcopy(project.doc), "studies": copy.deepcopy(project.studies),
+                   "path": project.path, "db_path": str(project.db.path)}
+    if overrides:
+        payload["doc"].setdefault("parameters", {}).update(copy.deepcopy(overrides))
+    return StudyRun(_rebuild(payload), study).solve()
+
+
+def has_fields(study: dict | None) -> bool:
+    """Field (FEM) work: a pde or eigen equation, or a field quantity."""
+    st = study or {}
+    return any(isinstance(e, dict) and e.get("kind") in ("pde", "eigen") for e in st.get("equations", []) or []) \
+        or any(isinstance(q, dict) and q.get("kind") == "field" for q in st.get("quantities", []) or [])
+
+
 def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | None = None,
                    handle: dict | None = None, budget: float | None = None):
     """(results, blobs, sections) or raises StudyError (kind budget on a kill)."""

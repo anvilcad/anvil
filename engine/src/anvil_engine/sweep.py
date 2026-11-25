@@ -1,6 +1,8 @@
 """study.sweep: the engine runs a parameter sweep as one request (contract section 56, CR-33).
 
-Every point is an isolated solve child (as a what-if), up to `workers` at a time, each with budget/workers.
+Points of a study with field equations are isolated solve children (as what-ifs), up to `workers` at a time,
+each with budget/workers. A study without them runs its points in this process, one after another: a point
+takes milliseconds and a child ~470 MB (exo-trial batch 5(a)); an explicit parallel=N still uses children.
 The convergence rule (shared with motion's sweeps, section 54):
   1. checked: the baseline (no overrides), each swept parameter's two extremes, the points nearest each
      requirement's limit (or both points of a flip), and any point named in sweep_check;
@@ -68,6 +70,11 @@ class Sweep:
         self.status = "running"
         self.per_point_peak = None
         self.workers = 1
+        # exo-trial batch 5(a): a study without field equations runs its points here, one after another (a
+        # point takes milliseconds; each child costs ~470 MB). An explicit parallel=N is honoured as children.
+        from .isolate import has_fields
+
+        self.in_process = parallel == "auto" and not has_fields(engine.p.studies.get(sid))
 
     # ---------------------------------------------------------------- planning
     def _split(self, ov: dict) -> tuple[dict, dict]:
@@ -122,8 +129,14 @@ class Sweep:
         try:
             if pov:
                 self.e.p.check_overrides(pov)
-            res, _b, _s = solve_in_child(self.e.p, self._study_for(sov, with_conv), lambda f, m: None,
-                                         lock=self.e.p.lock, overrides=pov or None, handle=h, budget=budget)
+            if self.in_process:
+                from .isolate import solve_in_process
+
+                res = solve_in_process(self.e.p, self._study_for(sov, with_conv), lock=self.e.p.lock,
+                                       overrides=pov or None)
+            else:
+                res, _b, _s = solve_in_child(self.e.p, self._study_for(sov, with_conv), lambda f, m: None,
+                                             lock=self.e.p.lock, overrides=pov or None, handle=h, budget=budget)
             p.update(status="ok", checks=res.get("checks", []), requirements=[
                 c for c in res.get("checks", []) if str(c.get("name", "")).startswith("req:")],
                 outputs=summarise(res, self.outputs),
@@ -170,6 +183,15 @@ class Sweep:
 
         checked = self.checked_indices()
         order = sorted(range(len(self.points)), key=lambda i: (i not in checked, i))
+        if self.in_process:
+            self.workers = 1
+            for i in order:
+                if self.cancelled:
+                    break
+                self._run_point(i, i in checked, None)
+            self._finish_rule(checked, None)
+            self._done()
+            return
         # the first checked point alone: its measured peak sizes the workers for the rest
         first = order[0]
         self._run_point(first, first in checked, None)
@@ -243,6 +265,7 @@ class Sweep:
         keep = ("index", "overrides", "status", "error", "checks", "requirements", "convergence", "inherits_from",
                 "outputs")
         return {"sweep_id": self.id, "study": self.sid, "status": self.status, "workers": self.workers,
+                "mode": "in_process" if self.in_process else "children",
                 "per_point_peak": self.per_point_peak,
                 "points": [{k: p[k] for k in keep if k in p} for p in self.points]}
 

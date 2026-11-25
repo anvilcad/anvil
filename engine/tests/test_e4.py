@@ -2400,3 +2400,37 @@ def test_unit_named_study_names(tmp_path):
     req = {c["name"]: c for c in r["checks"] if c["name"].startswith("req:")}
     assert req["req:cool"]["status"] == "pass" and abs(req["req:cool"]["value_si"] - 40) < 1e-6, req
     assert req["req:hot"]["status"] == "fail" and abs(req["req:hot"]["value_si"] - 40) < 1e-6, req
+
+
+def test_sweep_without_fields_runs_in_process(tmp_path):
+    """exo-trial batch 5(a): a sweep of an algebraic study spawned a ~470 MB child per point (up to 4 at
+    once) for a 12 ms solve. Without field equations, "auto" runs the points in this process; an explicit
+    parallel=N keeps children; field studies keep children. Values are the same either way."""
+    import os
+
+    from helpers import box_project
+    from anvil_engine.server import Engine
+    from anvil_engine.sweep import Sweep
+    eng = Engine(box_project(tmp_path))
+    eng.notify = lambda *a, **k: None
+    eng.p.studies["alg"] = {"id": "alg", "parameters": {"r": {"value": 2.0, "unit": ""}},
+                            "constants": [{"name": "c", "value": "3 m", "source": "t"}],
+                            "quantities": [{"name": "xo", "kind": "scalar", "unit": "m"}],
+                            "equations": [{"id": "e", "kind": "algebraic", "expr": "xo = r*c"}]}
+    pts = [{"overrides": {"r": str(v)}} for v in (1, 2, 3)]
+    spawned = []
+    import anvil_engine.isolate as iso
+    real = iso.solve_in_child
+    iso.solve_in_child = lambda *a, **k: (spawned.append(1), real(*a, **k))[1]  # sweep imports it per call
+    try:
+        sw = Sweep(eng, "alg", pts, ["xo"], "auto")
+        sw.run()
+        assert sw.report()["mode"] == "in_process" and not spawned
+        assert [p["outputs"]["xo"]["value"] for p in sorted(sw.points, key=lambda p: p["index"])] == [3.0, 6.0, 9.0]
+        assert Sweep(eng, "alg", pts, ["xo"], 2).in_process is False  # explicit parallel: children
+        from anvil_engine.isolate import has_fields
+        assert has_fields({"equations": [{"kind": "pde"}]}) and has_fields({"quantities": [{"kind": "field"}]})
+        assert not has_fields(eng.p.studies["alg"])
+    finally:
+        iso.solve_in_child = real
+    assert os.getpid()
