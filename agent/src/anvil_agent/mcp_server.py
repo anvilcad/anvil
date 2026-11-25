@@ -329,7 +329,8 @@ class Server:
             self.client.call("assembly.instance_set_pose", {"id": inst, "pose": target})
             self._motion_session()          # the revision moved: re-read before listing
             seats = [st for st in (self._mc.call("seats.list") or [])
-                     if inst in (st.get("a"), st.get("b"))]
+                     # by the record's fields, never by parsing the id (contract r78)
+                     if inst in (st.get("a"), st.get("b"), st.get("moving"), st.get("other"))]
         except EngineError as exc:
             return _text({"error": exc.to_json()}, error=True)
         words = [str(st.get("description")) for st in seats if st.get("description")] or \
