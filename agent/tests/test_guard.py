@@ -168,6 +168,7 @@ def test_copied_material_constants_are_flagged() -> None:
     st = {"constants": [
         {"name": "sigma_y", "value": "50 MPa", "source": "materials:petg#sigma_y@14"},
         {"name": "h", "value": "10 W/(m**2*K)", "source": "assumed: still air"}]}
+    st["constants"].append({"name": "E", "source": "materials:petg#E@3"})  # a reference
     w = copied_materials(st)
-    assert len(w) == 1 and w[0]["kind"] == "copied_material"
+    assert len(w) == 1 and w[0]["kind"] == "copied_material"      # only the copy
     assert "sigma_y copies sigma_y of petg (row 14)" in w[0]["message"]

@@ -66,7 +66,9 @@ def copied_materials(study: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     for c in study.get("constants") or []:
         m = _MAT_SRC.match(str(c.get("source") or ""))
-        if not m:
+        # No value = a reference, resolved at solve time (engine symbols.lookup_source):
+        # that is the right way to pin a row. Only a value plus the citation is a copy.
+        if not m or c.get("value") in (None, ""):
             continue
         mat, prop, row = m.group(1), m.group(2), m.group(3)
         out.append({
@@ -75,9 +77,9 @@ def copied_materials(study: dict[str, Any]) -> list[dict[str, Any]]:
             "message": f"{c.get('name')} copies {prop} of {mat}"
                        + (f" (row {row[1:]})" if row else "")
                        + "; if the part's material changes, this value will not follow",
-            "hint": "use the material's own symbol (resolved from each part's material) unless "
-                    "you need one specific row; then say in the answer that it is pinned to "
-                    f"{mat}",
+            "hint": "drop the value and keep the source: a constant with no value and source "
+                    f"materials:{mat}#{prop}{row or ''} is looked up at solve time instead of "
+                    "copied; better, use the material's own symbol so it follows the part",
             "source": "agent lint",
         })
     return out
