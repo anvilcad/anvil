@@ -54,6 +54,33 @@ def _parse_any(text: str) -> Any:
         return text
 
 
+# Parameters that name a file or directory on this machine. The engine runs in its own
+# cwd (an ownbox install: ~/.local/share/ownbox/tools/anvil/engine), so a relative path
+# must become absolute HERE, against the user's cwd. A trial user's
+# `project save --path design/x.anvil.json` landed inside the install (2026-11-25).
+PATH_KEYS = {"path", "file", "spec_file", "project", "dir", "directory", "out", "output",
+             "dest", "destination", "mechanism_file", "source_file"}
+
+
+def absolutize_paths(params: Any, cwd: Path | None = None) -> Any:
+    """Top-level relative paths under a PATH_KEYS key made absolute. Top level only:
+    nested ones can be relative on purpose (a link's source.file is relative to the
+    project file, contract section 40)."""
+    if not isinstance(params, dict):
+        return params
+    base = cwd or Path.cwd()
+    out = dict(params)
+    for k, v in params.items():
+        if k in PATH_KEYS and isinstance(v, str) and v and not _is_url(v):
+            p = Path(v).expanduser()
+            out[k] = str(p if p.is_absolute() else (base / p).resolve())
+    return out
+
+
+def _is_url(v: str) -> bool:
+    return "://" in v[:16]
+
+
 def build_params(method: Method, ns: argparse.Namespace) -> dict[str, Any]:
     if method.open_params:
         raw = getattr(ns, "params", None)
@@ -403,9 +430,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             method_name = args.method
             params = build_params(BY_NAME[method_name], args)
-        if method_name == "project.open" and Path(params.get("path", "")).exists():
-            # The engine may run in another cwd; send it an absolute path.
-            params["path"] = str(Path(params["path"]).resolve())
+        params = absolutize_paths(params)
     except (_UsageError, OSError) as exc:
         print(f"anvil: error: {exc}", file=sys.stderr)
         return 2

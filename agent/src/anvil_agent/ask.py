@@ -299,8 +299,8 @@ def _preflight(url: str | None, project: str | None) -> dict[str, Any]:
     """Open the project if asked; return what the user put around the question."""
     with EngineClient(url, client_name="agent") as c:
         if project:
-            path = Path(project)
-            c.call("project.open", {"path": str(path.resolve()) if path.exists() else project})
+            # Absolute against the user's cwd, always: the engine's cwd is elsewhere.
+            c.call("project.open", {"path": str(Path(project).expanduser().resolve())})
         doc = (c.call("project.get") or {}).get("document") or {}
         ann = _optional(c, "annotations.list") or {}
         reqs = _optional(c, "requirements.list")

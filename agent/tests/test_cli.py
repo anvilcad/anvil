@@ -130,3 +130,25 @@ def test_materials_get_all_rows(capsys: pytest.CaptureFixture[str], engine_url: 
     assert code == 0 and isinstance(json.loads(out)["properties"]["k"], list)
     code, out, _ = run(capsys, engine_url, "--json", "materials", "get", "brass-c360")
     assert code == 0 and isinstance(json.loads(out)["properties"]["k"], dict)
+
+
+def test_relative_paths_are_sent_absolute(tmp_path, monkeypatch, engine_url) -> None:  # type: ignore[no-untyped-def]
+    """A trial user's `project save --path design/x.anvil.json` landed in the engine's cwd."""
+    import json as _json
+
+    from anvil_agent.cli import absolutize_paths, main
+
+    assert absolutize_paths({"path": "design/x.anvil.json"}, tmp_path) == \
+        {"path": str(tmp_path / "design/x.anvil.json")}
+    assert absolutize_paths({"path": "/abs/x"}, tmp_path) == {"path": "/abs/x"}
+    assert absolutize_paths({"link": {"source": {"file": "e/b.kicad_pcb"}}}, tmp_path) == \
+        {"link": {"source": {"file": "e/b.kicad_pcb"}}}        # nested: relative on purpose
+    assert absolutize_paths({"spec_file": "https://x.org/a"}, tmp_path)["spec_file"].startswith("https")
+
+    # End to end through the CLI against the mock engine: save then open, both relative.
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "design").mkdir()
+    assert main(["--url", engine_url, "-q", "project", "new", "--name", "rel"]) == 0
+    assert main(["--url", engine_url, "-q", "project", "save", "--path", "design/x.anvil.json"]) == 0
+    assert (tmp_path / "design" / "x.anvil.json").exists()
+    assert main(["--url", engine_url, "-q", "project", "open", "design/x.anvil.json"]) == 0
