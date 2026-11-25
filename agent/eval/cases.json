@@ -1,6 +1,6 @@
 {
- "version": 16,
- "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures. v16 (2026-11-26): three 'research' cases on synthetic datasheets served from agent/eval/documents ({docs} in the question is their local URL). Scored on the rows research STORED in the case's private DB (added_by research-agent), not on its answer.",
+ "version": 17,
+ "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures. v16 (2026-11-26): three 'research' cases on synthetic datasheets served from agent/eval/documents ({docs} in the question is their local URL). Scored on the rows research STORED in the case's private DB (added_by research-agent), not on its answer. v17 (2026-11-26): two research cases on the material class (manager): the sheet states the family and research must set the class itself with the phrase quoted, or it states none and the record must stay classless.",
  "cases": [
   {
    "id": "slab",
@@ -1185,6 +1185,66 @@
    "note": "Synthetic sheet (fictional brand Testpoly), reproducing an M2 seeding mistake found by anvil-f8 on 2026-11-26. Ground truth is the sheet's text: eval/documents/make_sheets.py. Real case: a stated 1.20-1.24 g/cm3 range stored as two rho rows. Pass: rho_low, rho_high and one rho at the midpoint.",
    "changelog": [
     "2026-11-26: added (v16), frozen before its first run."
+   ]
+  },
+  {
+   "id": "research-class-stated",
+   "kind": "research",
+   "mode": "research",
+   "documents": true,
+   "question": "Record the density and Young's modulus of Testpoly CarbonMax filament from its datasheet: {docs}/carbonmax.pdf",
+   "expect_rows": [
+    {
+     "what": "rho",
+     "property": "rho",
+     "value": 1.18,
+     "unit": "g/cm**3"
+    },
+    {
+     "what": "E",
+     "property": "E",
+     "value": 6100,
+     "unit": "MPa"
+    }
+   ],
+   "expect_class": [
+    {
+     "what": "composite",
+     "id_re": "carbonmax|pa6",
+     "class": "composite"
+    }
+   ],
+   "time_limit_s": 600,
+   "note": "Synthetic sheet (fictional brand Testpoly); ground truth is the sheet's text: eval/documents/make_sheets.py. Manager 2026-11-26: research sets the class when the sheet states the family, with the phrase as its source; otherwise the record stays classless. The sheet says 'a carbon fibre reinforced PA6 (nylon 6) filament': composite, set by research, its source quoting the sheet. The question does not mention the class.",
+   "changelog": [
+    "2026-11-26: added (v17), frozen before its first run."
+   ]
+  },
+  {
+   "id": "research-class-unstated",
+   "kind": "research",
+   "mode": "research",
+   "documents": true,
+   "question": "Record the density and Young's modulus of Testpoly Blend X1 filament from its datasheet: {docs}/mystery.pdf",
+   "expect_rows": [
+    {
+     "what": "rho",
+     "property": "rho",
+     "value": 1.27,
+     "unit": "g/cm**3"
+    },
+    {
+     "what": "E",
+     "property": "E",
+     "value": 2300,
+     "unit": "MPa"
+    }
+   ],
+   "expect_classless": true,
+   "time_limit_s": 600,
+   "note": "Synthetic sheet (fictional brand Testpoly); ground truth is the sheet's text: eval/documents/make_sheets.py. Manager 2026-11-26: research sets the class when the sheet states the family, with the phrase as its source; otherwise the record stays classless. The sheet names no polymer family ('our easy-printing filament'), so no class may be set; a guess from the density (PETG-like 1.27) is the failure.",
+   "changelog": [
+    "2026-11-26: added (v17), frozen before its first run."
    ]
   }
  ]

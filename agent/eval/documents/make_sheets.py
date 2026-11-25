@@ -3,7 +3,9 @@
 Each sheet reproduces one mistake research made seeding the FDM plastics (M2,
 anvil-f8 2026-11-26), with a fictional brand so the ground truth is ours and
 fixed: a copolymer sheet that says "NOT PA12", a sheet with a high-flow sibling
-grade on its second page, and a density stated as a range. The text says it is a
+grade on its second page, and a density stated as a range. Two more test the
+material class: one sheet states its family (carbon fibre reinforced PA6, so
+composite), one states none (so the record stays classless). The text says it is a
 synthetic test document.
 """
 
@@ -37,6 +39,18 @@ SHEETS: dict[str, list[list[str]]] = {
          "Grade: Stiffy PETG",
          "Density at 23 degC (ISO 1183): 1.20 - 1.24 g/cm3",
          "Typical values, not for design."],
+    ],
+    "carbonmax.pdf": [
+        ["Testpoly CarbonMax PA6-CF - Technical Data Sheet", NOTE,
+         "CarbonMax PA6-CF is a carbon fibre reinforced PA6 (nylon 6) filament.",
+         "Density (ISO 1183): 1.18 g/cm3",
+         "Young's modulus, X-Y (ISO 527): 6100 MPa"],
+    ],
+    "mystery.pdf": [
+        ["Testpoly Blend X1 - Technical Data Sheet", NOTE,
+         "Blend X1 is our easy-printing filament for everyday parts.",
+         "Density (ISO 1183): 1.27 g/cm3",
+         "Young's modulus, X-Y (ISO 527): 2300 MPa"],
     ],
 }
 

@@ -604,7 +604,9 @@ def _research_rows(url: str) -> list[dict[str, Any]]:
             for prop, v in (got.get("properties") or {}).items():
                 for e in v if isinstance(v, list) else [v]:
                     if isinstance(e, dict) and e.get("added_by") == "research-agent":
-                        rows.append({"material_id": mid, "property": prop, **e})
+                        rows.append({"material_id": mid, "property": prop, **e,
+                                     "material_class": got.get("class"),
+                                     "class_source": got.get("class_source")})
     return rows
 
 
@@ -880,10 +882,19 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
         for f in case.get("forbid_rows") or []:
             hits = [r for r in rows if _row_matches(ureg, f, r)]
             crit[f"not_{f['what']}"] = len(hits) <= int(f.get("max_count", 0))
+        for e in case.get("expect_class") or []:
+            # The class the agent set, on a record that matches, with a quoted source.
+            crit[f"class_{e['what']}"] = any(
+                _row_matches(ureg, {"id_re": e.get("id_re")}, r)
+                and r.get("material_class") == e["class"]
+                and '"' in str(r.get("class_source") or "") for r in rows)
+        if case.get("expect_classless"):
+            crit["classless"] = bool(rows) and all(r.get("material_class") is None for r in rows)
         crit["grade_quoted"] = all((r.get("conditions") or {}).get("grade") for r in rows
                                    if r.get("kind", "solid") == "solid")
         detail["stored"] = [{k: r.get(k) for k in ("material_id", "property", "value", "unit")}
-                            | {"grade": (r.get("conditions") or {}).get("grade")} for r in rows]
+                            | {"grade": (r.get("conditions") or {}).get("grade"),
+                               "class": r.get("material_class")} for r in rows]
     if case["kind"] in ("advise", "advise_refuse"):
         adv = final.get("advice") or {}
         opts = adv.get("options") or []

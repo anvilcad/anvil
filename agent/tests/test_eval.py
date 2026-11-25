@@ -548,5 +548,30 @@ def test_snapshot_carries_eval_documents(tmp_path) -> None:  # type: ignore[no-u
     except Exception as exc:  # noqa: BLE001 - no lang clone here: not what this tests
         import pytest
         pytest.skip(f"snapshot needs the anvil-lang clone: {exc}")
-    assert sorted(p.name for p in (snap / "agent" / "eval" / "documents").glob("*.pdf")) == [
-        "copa.pdf", "flexone.pdf", "stiffy.pdf"]
+    got = {p.name for p in (snap / "agent" / "eval" / "documents").glob("*.pdf")}
+    assert {"copa.pdf", "flexone.pdf", "stiffy.pdf"} <= got
+
+
+def test_research_class_cases() -> None:
+    from anvil_agent.evaluate import _score, load_cases
+
+    cases = {c["id"]: c for c in load_cases()}
+    final = {"type": "final", "text": "ANSWER: recorded."}
+
+    def rows(mid: str, rho: float, e: float, cls: str | None, src: str | None) -> list[dict]:
+        base = {"material_id": mid, "kind": "solid", "conditions": {"grade": "Testpoly"},
+                "material_class": cls, "class_source": src}
+        return [{**base, "property": "rho", "value": rho, "unit": "g/cm**3"},
+                {**base, "property": "E", "value": e, "unit": "MPa"}]
+
+    def ok(cid: str, rs: list[dict]) -> bool:
+        return _score(cases[cid], final, [], [], events=[], stored=rs)["pass"]
+
+    quoted = 'http://x/carbonmax.pdf#page=1 ("a carbon fibre reinforced PA6 (nylon 6) filament")'
+    assert ok("research-class-stated", rows("pa6-cf-testpoly-carbonmax", 1.18, 6100, "composite", quoted))
+    assert not ok("research-class-stated", rows("pa6-cf-testpoly-carbonmax", 1.18, 6100, None, None))
+    assert not ok("research-class-stated",
+                  rows("pa6-cf-testpoly-carbonmax", 1.18, 6100, "composite", "http://x (it is CF)"))
+    assert not ok("research-class-stated", rows("pa6-cf-testpoly-carbonmax", 1.18, 6100, "polymer", quoted))
+    assert ok("research-class-unstated", rows("testpoly-blend-x1", 1.27, 2300, None, None))
+    assert not ok("research-class-unstated", rows("testpoly-blend-x1", 1.27, 2300, "polymer", quoted))
