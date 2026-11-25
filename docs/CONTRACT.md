@@ -1725,8 +1725,19 @@ A new top-level `assembly` in the project document:
 - Methods (E): `assembly.get`, `assembly.instance_add {part, pose, grounded?}`,
   `assembly.instance_set_pose {id, pose}`, `assembly.instance_delete {id}`,
   `assembly.set_grounded {id, grounded}`, `assembly.surface_set {instance, faces,
-  condition | record}`. Each is one history entry, so Ctrl+Z undoes a placement.
+  condition | record}`, `assembly.bond_set {instance_a, faces_a, instance_b, faces_b,
+  kind}` (r79). Each is one history entry, so Ctrl+Z undoes a placement.
   Notification: `assembly.changed {revision}`.
+- **Bonds and threads (r79, exo-trial M20).** Two geometry facts M turns into fixed seats; there is no
+  fastener or joint op, because joints come from geometry.
+  - `assembly.bond_set`: `kind` is `"bonded"` or `"welded"`, or `null` to remove the bond between exactly
+    those faces. Stored in `assembly.bonds` as `{instance_a, faces_a, instance_b, faces_b, kind}`, the
+    shape M reads. A bond is a fact about two faces (set like grease), not a friction value, so it is not
+    a `surface_set` condition. E checks that the faces exist; M reports a bond whose faces do not touch.
+  - A hole feature may name its thread: `"thread": "M4x0.7"` (metric, size x pitch in mm). A hole drawn
+    at nominal size cannot otherwise be told from a plain fit. `geometry.faces` carries `"thread"` on that
+    hole's wall faces; M treats a shaft in a threaded hole as screwed in, as it does a shaft in a
+    tap-drill-size hole (8-25 % smaller than its radius).
 
 ### What M needs from E (read-only, cached by part revision)
 
@@ -2494,3 +2505,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r74a (2026-11-24): section 54 as built: per-point convergence markers (section 56's words), values as {value, unit, text}, sweep.rerun_point, condition parameters with range and label.
 - v0 r77 (2026-11-25): section 51.5, recorded runs are `result.json` + `series.bin` (versioned binary header, float64 columns) + `poses.bin`; `series.json` runs still read; readers named (anvil-motion only). CR from anvil-motion-dd (motion 4d1bbee), accepted by manager-18 with the format version.
 - v0 r78 (2026-11-25): section 51, stable seat ids `a~b` (sorted) and one sign convention (the second part relative to the first; + toward its COM); old `moving/other` ids are exact aliases with a warning and a `migrated` study from validate. CR from anvil-motion-dd (motion c9e1b3e); the `~` separator, changed from the approved `/` to rule out a silent sign flip, accepted by manager-18.
+- v0 r79 (2026-11-25): section 51, `assembly.bond_set` (bonded | welded, stored in motion's shape) and a hole's `thread` tag on its wall faces in `geometry.faces`; no fastener op. CR from anvil-motion-dd (M20, motion 3bf4b53), accepted by manager-18. Engine half: f8-dev 372a970 (lands with the next engine batch).
