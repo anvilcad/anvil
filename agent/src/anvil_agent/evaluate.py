@@ -897,7 +897,10 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
     # Transcripts go next to the report when an --out is given: tests pass a temporary
     # directory, and with the fixed repo path every test run left an empty run directory
     # in dev/data/eval (53 of them by 2026-11-25).
-    runs = (Path(out_dir) / "transcripts" / stamp if out_dir
+    # Absolute: the snapshot inside it goes on the case engines' PYTHONPATH, and they run in
+    # another cwd. A relative --out made the pinned anvil-lang copy unreachable, the engines
+    # imported the installed one, and the lang_rev guard failed all 34 cases (2026-11-25).
+    runs = (Path(out_dir).resolve() / "transcripts" / stamp if out_dir
             else root / "agent" / "dev" / "data" / "eval" / stamp)
     runs.mkdir(parents=True, exist_ok=True)
     base.mkdir(parents=True, exist_ok=True)
