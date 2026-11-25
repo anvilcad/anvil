@@ -106,8 +106,21 @@ class Project:
             self._invalidate()
             self.history, self.cursor, self.saved_revision = [], 0, None
 
+    @staticmethod
+    def _absolute(path: str, what: str) -> Path:
+        """A client path must be absolute (a leading ~ is fine): a relative one would resolve against the
+        engine's own working directory, which for an installed anvil is its ownbox checkout (exo-trial: a
+        CLI-relative path wrote a project file inside it)."""
+        if not isinstance(path, str) or not path.strip():
+            raise StudyError(f"{what}: a path is required", "validation")
+        p = Path(path).expanduser()
+        if not p.is_absolute():
+            raise StudyError(f"{what}: path must be absolute, got {path!r} (a relative path would resolve "
+                             f"against the engine's working directory, not yours)", "validation")
+        return p.resolve()
+
     def open(self, path: str):
-        p = Path(path).expanduser().resolve()
+        p = self._absolute(path, "project.open")
         doc = json.loads(p.read_text())
         studies, files = {}, {}
         for s in doc.get("studies", []):
@@ -129,7 +142,7 @@ class Project:
 
     def save(self, path: str | None = None) -> str:
         with self.lock:
-            p = Path(path).expanduser().resolve() if path else self.path
+            p = self._absolute(path, "project.save") if path else self.path
             if p is None:
                 raise StudyError("project has no path; pass one", "validation")
             doc = copy.deepcopy(self.doc)

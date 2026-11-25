@@ -2092,3 +2092,36 @@ def test_study_sweep_failed_point_is_partial_and_cancel_stops(tmp_path):
     d2 = wait_done(r2["sweep_id"])
     assert d2["status"] == "cancelled"
     assert sum(1 for pt in d2["points"] if pt.get("status") == "ok") < 10
+
+
+def test_relative_paths_are_refused(tmp_path, monkeypatch):
+    """exo-trial: a relative project path was resolved against the engine's cwd and wrote inside the ownbox
+    checkout. project.open/save refuse relative paths; a relative mesh file in an unsaved project is an
+    error, not a read from the engine's cwd. Absolute and ~ paths still work."""
+    import asyncio
+
+    from helpers import box_project
+    from anvil_engine import geometry as G
+    from anvil_engine.server import Engine, dispatch
+    monkeypatch.chdir(tmp_path)
+    p = box_project(tmp_path)
+    eng = Engine(p)
+
+    class WS:
+        anvil_client = "ui"
+
+    def call(method, **params):
+        r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
+        return r.get("result", r.get("error"))
+    for m in ("project.save", "project.open"):
+        e = call(m, path="rel/x.anvil.json")
+        assert "path must be absolute" in e["message"], e
+    assert not (tmp_path / "rel").exists()
+    ok = call("project.save", path=str(tmp_path / "abs.anvil.json"))
+    assert ok["path"].endswith("abs.anvil.json")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert call("project.save", path="~/home.anvil.json")["path"] == str(tmp_path / "home.anvil.json")
+    G.BASE_DIR = None
+    G._BUILD_CACHE.clear()
+    b = G.build_all({"parts": [{"id": "m", "features": [{"op": "mesh_solid", "id": "k", "file": "x.stl"}]}]}, {})
+    assert "not saved yet" in str(b["m"].errors)

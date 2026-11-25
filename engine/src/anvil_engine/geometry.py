@@ -1009,7 +1009,12 @@ class PartBuilder:
         f = feat.get("file")
         if not f:
             raise GeometryError(f"{fid}: mesh_solid needs a file")
-        path = f if os.path.isabs(f) else os.path.join(BASE_DIR or ".", f)
+        if not os.path.isabs(f) and not BASE_DIR:
+            # relative files are relative to the PROJECT file; an unsaved project has none, and "." would be
+            # the engine's own working directory (an installed anvil's checkout)
+            raise GeometryError(f"{fid}: mesh file {f!r} is relative but the project is not saved yet; save "
+                                "the project first or give an absolute path")
+        path = f if os.path.isabs(f) else os.path.join(BASE_DIR, f)
         if not os.path.exists(path):
             raise GeometryError(f"{fid}: mesh file {f!r} not found")
         key = (path, os.path.getmtime(path))
@@ -1264,7 +1269,7 @@ def _part_key(part: dict, params: dict, dep_keys: dict) -> str:
     mtimes = []
     for f in part.get("features", []):
         if f.get("op") == "mesh_solid" and f.get("file"):
-            path = f["file"] if os.path.isabs(f["file"]) else os.path.join(BASE_DIR or ".", f["file"])
+            path = f["file"] if os.path.isabs(f["file"]) else os.path.join(BASE_DIR or "<unsaved>", f["file"])
             try:
                 mtimes.append((path, os.path.getmtime(path)))
             except OSError:

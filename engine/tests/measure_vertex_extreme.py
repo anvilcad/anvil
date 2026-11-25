@@ -34,7 +34,7 @@ if which == "board":
 else:
     from anvil_engine.project import Project
     from anvil_engine.materials import MaterialsDB
-    p = Project(MaterialsDB(tempfile.mktemp())); p.open("examples/rocket/rocket.anvil.json")
+    p = Project(MaterialsDB(tempfile.mktemp())); p.open(str(pathlib.Path(__file__).resolve().parents[1] / "examples/rocket/rocket.anvil.json"))
     s = json.loads(json.dumps(p.studies["rocket-wall"]))
     s["solver"]["mesh_size"] = sys.argv[2] + " mm"
     r = StudyRun(p, s); r.solve()
