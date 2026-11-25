@@ -105,9 +105,49 @@ def _die_with_parent(parent: int):
     threading.Thread(target=watch, daemon=True, name="parent-watchdog").start()
 
 
+BLAS_OOM = b"Memory allocation still failed"  # OpenBLAS prints this and carries on: it never raises
+
+
+class _Stderr:
+    """Capture fd 2 for the solve and echo it back to the log afterwards. OpenBLAS reports a failed buffer
+    allocation only by printing; the computation then continues in a broken state (anvil-ba's live run,
+    2026-11-26: beginner-bracket died later with an unrelated TypeError). Seeing the line is the only signal."""
+
+    def __enter__(self):
+        import tempfile as _tf
+
+        self.f = _tf.TemporaryFile()
+        self.saved = os.dup(2)
+        os.dup2(self.f.fileno(), 2)
+        return self
+
+    def text(self) -> bytes:
+        os.dup2(self.saved, 2)
+        self.f.seek(0)
+        out = self.f.read()
+        if out:
+            os.write(2, out)  # the log keeps everything it would have had
+        return out
+
+    def __exit__(self, *exc):
+        try:
+            os.dup2(self.saved, 2)
+            os.close(self.saved)
+        finally:
+            self.f.close()
+        return False
+
+
+def _blas_oom(budget) -> dict:
+    return {"kind": "budget", "message": f"out of memory: the linear algebra library (OpenBLAS) could not allocate "
+                                         f"its buffers under the {budget / 2**30:.2f} GiB budget, so nothing computed "
+                                         "after that can be trusted; raise the budget or use a coarser mesh_size"}
+
+
 def _child(conn, payload, study, budget, parent=None):
     if parent:
         _die_with_parent(parent)
+    cap = _Stderr()
     try:
         project = _rebuild(payload)
         _preload()
@@ -116,7 +156,19 @@ def _child(conn, payload, study, budget, parent=None):
         from .study import StudyRun
 
         run = StudyRun(project, study)
-        res = run.solve(lambda f, m: conn.send(("progress", f, m)))
+        with cap:
+            try:
+                if os.environ.get("ANVIL_TEST_FAKE_BLAS_OOM"):  # tests only: OpenBLAS's line, as it prints it
+                    os.write(2, b"OpenBLAS error: Memory allocation still failed after 10 retries, giving up.\n")
+                res = run.solve(lambda f, m: conn.send(("progress", f, m)))
+            except Exception:
+                if BLAS_OOM in cap.text():
+                    conn.send(("err", _blas_oom(budget)))  # the cause, not what it broke later
+                    return
+                raise
+            if BLAS_OOM in cap.text():
+                conn.send(("err", _blas_oom(budget)))
+                return
         res.setdefault("resources", {})["solve_threads"] = _blas_threads()
         conn.send(("ok", res, run.blobs, run.sections))
     except StudyError as e:

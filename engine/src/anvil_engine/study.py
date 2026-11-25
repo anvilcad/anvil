@@ -3486,7 +3486,12 @@ class StudyRun:
                     entry["modes"] = vv.tolist()
                 else:
                     key = "increments" if getattr(self, "_series_axis", {}).get(n) == "increments" else "times"
-                    entry["series"] = {key: [float(x) for x in (tt if tt is not None else run["tgrid"])],
+                    axis = tt if tt is not None else run["tgrid"]
+                    if axis is None or len(axis) != len(v):
+                        # a series with no recorded axis (a static study: no time grid) is indexed, never a
+                        # TypeError that hides what went wrong (beginner-bracket, 2026-11-26)
+                        key, axis = ("increments" if key == "increments" else "index"), list(range(len(v)))
+                    entry["series"] = {key: [float(x) for x in axis],
                                        "values": np.asarray(conv(v), dtype=float).tolist()}
             scalars[shown] = entry
         fields, blobs, sections = {}, {}, {}

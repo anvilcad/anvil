@@ -3030,3 +3030,56 @@ def test_mesh_convergence_falls_back_to_a_coarser_mesh(tmp_path, monkeypatch):
     mc = next(c for c in r["checks"] if c["name"] == "mesh_convergence")
     assert mc.get("compared_with") == "coarser" and "checked against a COARSER mesh (0.62x)" in mc["detail"], mc
     assert "MemoryError: Unable to allocate 64.0 MiB" in mc["detail"] and mc["status"] in ("pass", "warn", "fail")
+
+
+def _plastic_box_study():
+    return {"id": "pl", "constants": [{"name": "E", "value": "200 GPa", "source": "t"},
+                                      {"name": "nu", "value": "0.3", "source": "t"},
+                                      {"name": "sigma_y", "value": "205 MPa", "source": "t"},
+                                      {"name": "tau", "value": "1 MPa", "source": "t"}],
+            "quantities": [{"name": "u", "kind": "field", "shape": "vector", "unit": "m", "region": "bar"},
+                           {"name": "d_max", "kind": "scalar", "unit": "mm"}],
+            "equations": [{"id": "elastic", "kind": "pde", "region": "bar", "expr": "0 = div(sig_p)",
+                           "plasticity": {"stress": "sig_p", "E": "E", "nu": "nu", "yield": "sigma_y",
+                                          "increments": 2, "outputs": {"von_mises": "svm"}}},
+                          {"id": "dmax", "kind": "algebraic", "expr": "d_max = max(u, bar)"}],
+            "boundary_conditions": [{"equation": "elastic", "on": "bar.bottom", "type": "dirichlet", "expr": "[0, 0, 0]"},
+                                    {"equation": "elastic", "on": "bar.top", "type": "traction", "expr": "[tau, 0, 0]"}],
+            "solver": {"mesh_size": "5 mm"}}
+
+
+def test_blas_allocation_failure_is_out_of_memory(tmp_path, monkeypatch):
+    """anvil-ba's live run (2026-11-26): under a 1.5 GiB cap OpenBLAS printed "Memory allocation still failed
+    after 10 retries, giving up" and carried on; the solve died later with an unrelated TypeError in _results.
+    OpenBLAS never raises, so the child watches its stderr: the line means "out of memory", reported as the
+    budget error it is, never a later symptom. (Forced with a test-only env var that prints OpenBLAS's line.)"""
+    from helpers import box_project
+    from anvil_engine.expr import StudyError
+    from anvil_engine.isolate import solve_in_child
+    p = box_project(tmp_path)
+    p.studies["pl"] = _plastic_box_study()
+    monkeypatch.setenv("ANVIL_TEST_FAKE_BLAS_OOM", "1")
+    with pytest.raises(StudyError) as ei:
+        solve_in_child(p, p.studies["pl"], lambda f, m: None)
+    assert ei.value.kind == "budget" and "OpenBLAS) could not allocate its buffers" in str(ei.value), ei.value
+    monkeypatch.delenv("ANVIL_TEST_FAKE_BLAS_OOM")
+    res, _b, _s = solve_in_child(p, p.studies["pl"], lambda f, m: None)
+    assert res["status"] == "ok" and res["scalars"]["d_max"]["series"]["increments"]
+
+
+def test_results_index_a_series_without_an_axis(tmp_path, monkeypatch):
+    """The other half: a series whose axis was never recorded, in a static study (no time grid), is reported
+    on an index axis; before, _results raised TypeError: 'NoneType' object is not iterable."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path)
+    real = StudyRun._run
+
+    def lost_axes(self, refine, progress):
+        out = real(self, refine, progress)
+        self._series_times.clear()  # the state the broken run left behind
+        return out
+    monkeypatch.setattr(StudyRun, "_run", lost_axes)
+    r = StudyRun(p, _plastic_box_study()).solve()
+    s = r["scalars"]["d_max"]["series"]
+    assert r["status"] == "ok" and s["increments"] == [float(i) for i in range(len(s["values"]))], s
