@@ -292,7 +292,9 @@ export async function checkClearance(seat: Seat, from = '', to = '') {
   const set = (st: ClearanceState) => useClearance.setState((s) => ({ bySeat: { ...s.bySeat, [seat.id]: st } }));
   set({ running: true });
   try {
-    const r = await mrpc<ClearanceResult>('seat.clearance', { ...clearanceParams(seat.id, seatUnit(seat), from, to), revision: useMotion.getState().assembly?.revision });
+    // a free hinge has no limits to sweep between (the service then asks for a range): one full turn by default
+    const free = !from.trim() && !to.trim() && seatUnit(seat) === 'deg' && !seat.freedoms.some((f) => f.range);
+    const r = await mrpc<ClearanceResult>('seat.clearance', { ...clearanceParams(seat.id, seatUnit(seat), free ? '-180' : from, free ? '180' : to), revision: useMotion.getState().assembly?.revision });
     set({ running: false, result: r });
     const m = clearanceMark(r);
     useClearance.setState({ mark: m ? { seat: seat.id, ...m } : null });

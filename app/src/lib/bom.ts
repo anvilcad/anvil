@@ -15,6 +15,8 @@ export interface BomPart {
   id: string; name?: string; colour?: string; color?: string | null; material?: { id: string; name?: string } | null;
   volume?: number; mass?: number | null; mass_reason?: string; area?: number;
   aabb?: unknown; obb?: unknown;
+  /** the engine's reason a part has no BOM facts, e.g. "no geometry" (a part with no features yet) */
+  error?: string;
   // the engine's names as built (a1cfac4/76c6516); the short ones above are the mock's first guess, kept as fallbacks
   volume_m3?: number; mass_kg?: number | null; mass_note?: string | null; surface_area_m2?: number;
   bbox_mm?: number[]; oriented_bbox_mm?: number[]; min_wall_estimate_mm?: number | null; min_wall_sampling_mm?: number;

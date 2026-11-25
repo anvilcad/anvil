@@ -130,8 +130,8 @@ function BomTab() {
           {bom.parts.map((p) => (
             <tr key={p.id}>
               <td>{(p.color ?? p.colour) && <i className="bom-swatch" style={{ background: (p.color ?? p.colour)! }} />}{p.name ?? p.id}</td>
-              <td>{p.material?.name ?? p.material?.id ?? <span className="muted">none set</span>}</td>
-              <td>{massText(p)}</td>
+              <td>{p.error ? <span className="muted">{p.error === 'no geometry' ? 'no shape yet' : p.error}</span> : p.material?.name ?? p.material?.id ?? <span className="muted">none set</span>}</td>
+              <td>{p.error ? '—' : massText(p)}</td>
               <td>{boxText(stockBox(p))}</td>
               <td>{processes(p).map((x) => <span key={x} className="cap-chip">{x}</span>)}</td>
               <td>{partWallText(p)}</td>

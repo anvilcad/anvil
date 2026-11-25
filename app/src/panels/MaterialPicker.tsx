@@ -67,7 +67,8 @@ export function MaterialPicker({ part, current, onClose }: { part: string; curre
         <button className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="close" size={14} /></button>
       </div>
       <ul className="matpick-list">
-        {hits?.map((h) => (
+        {/* surface records (friction between two materials, anvil-lang 3197c2d) are not something a part is made of */}
+        {hits?.filter((h) => h.kind !== 'surface').map((h) => (
           <li key={h.id} className={`${h.id === open ? 'is-open' : ''} ${h.id === current ? 'is-current' : ''}`}>
             <button className="matpick-row" onClick={() => setOpen(open === h.id ? null : h.id)}>
               <span className="matpick-name">{h.name ?? h.id}</span>
