@@ -33,6 +33,8 @@ def _si(v, params):
     try:
         q = quantity(v, params)
         return float(q.to_base_units().magnitude)
+    except NameError:
+        raise  # a bug, never a fallback (silent-except audit, F14)
     except Exception:
         return None
 
@@ -75,6 +77,9 @@ class Sweep:
         from .isolate import has_fields
 
         self.in_process = parallel == "auto" and not has_fields(engine.p.studies.get(sid))
+        from .server import _origin
+
+        self.origin = _origin()  # who started it: stamped on every progress notification (batch 7)
 
     # ---------------------------------------------------------------- planning
     def _split(self, ov: dict) -> tuple[dict, dict]:
@@ -155,7 +160,8 @@ class Sweep:
                 done = sum(1 for q in self.points if "status" in q)
             self.e.notify("study.sweep_progress", {"sweep_id": self.id, "done": done, "total": len(self.points),
                                                    "running": len(self.handles),
-                                                   "point": {"index": idx, "overrides": p["overrides"]}})
+                                                   "point": {"index": idx, "overrides": p["overrides"]},
+                                                   **self.origin})
 
     def _plan_workers(self) -> int:
         """Rule: min(points, floor(min(budget, available - headroom) / per-point peak), cores / threads)."""
@@ -259,7 +265,7 @@ class Sweep:
     def _done(self) -> None:
         sts = [p.get("status") for p in self.points]
         self.status = ("cancelled" if self.cancelled else "ok" if all(s == "ok" for s in sts) else "partial")
-        self.e.notify("study.sweep_done", self.report())
+        self.e.notify("study.sweep_done", {**self.report(), **self.origin})
 
     def report(self) -> dict:
         keep = ("index", "overrides", "status", "error", "checks", "requirements", "convergence", "inherits_from",

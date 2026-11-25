@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextvars
+import inspect
 import base64
 import json
 import logging
@@ -38,6 +40,7 @@ class Engine:
         self.loop: asyncio.AbstractEventLoop | None = None
         self.ui_state: dict = {"selection": [], "camera": None}
         self.solving: dict[str, threading.Thread] = {}
+        self.epoch = 0  # +1 on every project.open/new: a solve keeps the epoch it started in
         self.handles: dict[str, dict] = {}  # study id -> {"proc": child process, "cancelled": bool}
 
     def _autosave(self, blobs=False):
@@ -76,14 +79,38 @@ class Engine:
         self.notify("project.changed", {"parts": listed, "reason": reason, "revision": self.p.revision})
 
     # ---------------------------------------------------------------- methods
+    def _busy(self) -> dict:
+        """What is running now: solves (by study id) and sweeps (by sweep id)."""
+        solves = sorted(sid for sid, t in self.solving.items() if t.is_alive())
+        sweeps = sorted(k for k, sw in self.__dict__.get("sweeps", {}).items() if sw.status == "running")
+        return {"busy": bool(solves or sweeps), "solving": solves, "sweeps": sweeps,
+                "project": str(self.p.path) if self.p.path else None, "epoch": self.epoch}
+
+    def m_engine_busy(self):
+        """engine.busy: the running solves and sweeps (anvil study status)."""
+        return self._busy()
+
+    def _refuse_if_busy(self, what: str):
+        # exo-trial F20: project.open during a solve left the solving client reporting cancelled/StopIteration
+        # for neighbouring studies, and the finishing solve wrote into whichever project was open by then
+        b = self._busy()
+        if b["busy"]:
+            running = [f"a solve of {s!r}" for s in b["solving"]] + [f"sweep {s!r}" for s in b["sweeps"]]
+            raise RpcError(f"{', '.join(running)} is running on this project; wait for it or cancel it "
+                           f"(study.cancel / study.sweep_cancel) before {what}", "busy", data=b)
+
     def m_project_new(self, name: str = "untitled"):
+        self._refuse_if_busy("project.new")
         self.p.new(name)
+        self.epoch += 1
         self.changed("part")
         return self.p.get()
 
     def m_project_open(self, path: str):
+        self._refuse_if_busy("project.open")
         try:
             self.p.open(path)
+            self.epoch += 1
         except FileNotFoundError as e:
             raise RpcError(f"no such file: {path}") from e
         except json.JSONDecodeError as e:
@@ -106,6 +133,16 @@ class Engine:
     def m_param_set_label(self, name: str, label: str, group: str | None = None):
         r = self.p.param_set_label(name, label, group)
         self.changed("param", [])
+        return r
+
+    def m_param_delete(self, name: str):
+        r = self.p.param_delete(name)
+        self.changed("param", [])
+        return r
+
+    def m_project_set_workshop(self, workshop: str | None = None):
+        r = self.p.set_workshop(workshop)
+        self.changed("part", [])
         return r
 
     def m_param_set(self, name: str, value):
@@ -276,17 +313,37 @@ class Engine:
     def m_geometry_pick_edge(self, part: str, edge_index: int):
         return G.pick_edge(self.p.built(part), int(edge_index))
 
+    def _measured(self, part: str | None, instance: str | None, where: str):
+        """(Built, frame): a part in its own frame, or an assembly instance moved by its pose (exo-trial M19:
+        measure ignored poses, so a part posed at +110 deg measured the same as unposed)."""
+        if (part is None) == (instance is None):
+            raise RpcError(f"{where}: give part (its own frame) or instance (posed in the assembly), not "
+                           f"{'both' if part else 'neither'}", "validation")
+        if part is not None:
+            return self.p.built(part), f"part {part} (its own frame)"
+        from . import assembly
+
+        it = next((i for i in assembly.get(self.p)["assembly"].get("instances", []) if i["id"] == instance), None)
+        if it is None:
+            raise RpcError(f"{where}: no instance {instance!r} in the assembly", "validation")
+        return G.posed(self.p.built(it["part"]), it["pose"]), f"instance {instance} (assembly frame)"
+
     def m_geometry_measure(self, part: str | None = None, faces: list[int] | None = None, region: str | None = None,
-                           a: dict | None = None, b: dict | None = None):
+                           a: dict | None = None, b: dict | None = None, instance: str | None = None):
         if a is not None or b is not None:
             if not (a and b):
                 raise RpcError("cross-part measure needs both a and b")
-            ea = G.resolve_entity(self.p.built(a["part"]), a.get("face"), a.get("edge"))
-            eb = G.resolve_entity(self.p.built(b["part"]), b.get("face"), b.get("edge"))
-            return G.measure_pair(ea, eb)
-        if part is None:
-            raise RpcError("geometry.measure needs part, or a and b")
-        b = self.p.built(part)
+            ba, fa = self._measured(a.get("part"), a.get("instance"), "a")
+            bb, fb = self._measured(b.get("part"), b.get("instance"), "b")
+            ea = G.resolve_entity(ba, a.get("face"), a.get("edge"))
+            eb = G.resolve_entity(bb, b.get("face"), b.get("edge"))
+            out = G.measure_pair(ea, eb)
+            if "assembly" in fa or "assembly" in fb:
+                if "assembly" not in fa or "assembly" not in fb:
+                    raise RpcError("a and b must both be instances (assembly frame) or both parts", "validation")
+            return {**out, "frame": f"a: {fa}; b: {fb}"}
+        b, frame = self._measured(part, instance, "geometry.measure")
+        part = b.part
         mat = self.p.part_material(part)
         rho = None
         if mat:
@@ -295,7 +352,7 @@ class Engine:
         idx = faces
         if region:
             idx = self.p.region_faces(region, part)
-        return G.measure(b, rho, idx)
+        return {**G.measure(b, rho, idx), "frame": frame}
 
     def m_study_put(self, study: dict):
         r = self.p.study_put(study)
@@ -360,6 +417,9 @@ class Engine:
         if id in self.solving and self.solving[id].is_alive():
             raise RpcError(f"study {id!r} is already solving", "solver")
 
+        epoch = self.epoch
+        origin = _origin()
+
         def work():
             from .isolate import solve_in_child
 
@@ -368,8 +428,16 @@ class Engine:
             try:
                 res, blobs, sections = solve_in_child(
                     self.p, self.p.studies[id],
-                    lambda f, m: self.notify("study.progress", {"id": id, "fraction": round(f, 4), "message": m}),
+                    lambda f, m: self.notify("study.progress", {"id": id, "fraction": round(f, 4), "message": m,
+                                                                 **origin}),
                     lock=self.p.lock, handle=handle)
+                if self.epoch != epoch:
+                    # another project was opened meanwhile (refused now, but never write into it)
+                    log.warning("solve %s finished after a project change; result discarded", id)
+                    self.notify("study.done", {**origin, "id": id, "status": "discarded",
+                                               "error": {"kind": "busy", "message": "the project changed while "
+                                                         "this study solved; its result was not written"}})
+                    return
                 sl = _study_stale_links(self.p, self.p.studies[id])
                 if sl:
                     res["stale_links"] = sl
@@ -382,24 +450,24 @@ class Engine:
                 self.p.sections[id] = sections
                 self.p.stale.discard(id)
                 self._autosave(blobs=True)
-                self.notify("study.done", {"id": id, "status": res["status"]})
+                self.notify("study.done", {**origin, "id": id, "status": res["status"]})
             except StudyError as e:
                 if e.kind == "cancelled":
                     self.p.results[id] = {"study": id, "status": "cancelled", "scalars": {}, "fields": {},
                                           "checks": []}
-                    self.notify("study.done", {"id": id, "status": "cancelled"})
+                    self.notify("study.done", {**origin, "id": id, "status": "cancelled"})
                     return
                 if getattr(e, "trace", None):
                     log.error("solve %s failed in the child:\n%s", id, e.trace)
                 self.p.results[id] = {"study": id, "status": "error", "error": e.to_dict(), "scalars": {},
                                       "fields": {}, "checks": []}
-                self.notify("study.done", {"id": id, "status": "error", "error": e.to_dict()})
+                self.notify("study.done", {**origin, "id": id, "status": "error", "error": e.to_dict()})
             except Exception as e:
                 log.exception("solve %s", id)
                 err = {"kind": "internal", "message": f"{type(e).__name__}: {e}"}
                 self.p.results[id] = {"study": id, "status": "error", "error": err, "scalars": {}, "fields": {},
                                       "checks": []}
-                self.notify("study.done", {"id": id, "status": "error", "error": err})
+                self.notify("study.done", {**origin, "id": id, "status": "error", "error": err})
 
         t = threading.Thread(target=work, name=f"solve-{id}", daemon=True)
         self.solving[id] = t
@@ -667,10 +735,13 @@ class Engine:
 
     # export and BOM facts (contract section 38): read-only
     def m_geometry_export(self, target="all", format: str = "stl", tolerance=None, units: str = "mm",
-                          split: bool = False, inline: bool = False):
+                          split: bool = False, inline: bool = False, path: str | None = None,
+                          overwrite: bool = False):
         from . import export
 
-        return export.export(self.p, target, format, tolerance, units, split, inline)
+        if not isinstance(overwrite, bool):
+            raise RpcError(f"overwrite must be true or false, got {overwrite!r}", "validation")
+        return export.export(self.p, target, format, tolerance, units, split, inline, path, overwrite)
 
     def m_geometry_bom(self):
         from . import export
@@ -806,7 +877,8 @@ for _ui in ("camera", "highlight", "select", "show_result"):
     METHODS[f"ui.{_ui}"] = f"ui:{_ui}"
 
 
-MUTATING = {"project.new", "project.open", "project.save", "param.set", "feature.add", "feature.update",
+MUTATING = {"project.new", "project.open", "project.save", "param.set", "param.delete", "project.set_workshop",
+            "feature.add", "feature.update",
             "feature.delete", "part.add", "part.delete", "part.set_material", "part.set_color", "region.set",
             "study.put", "study.delete", "requirements.put", "requirements.delete", "locks.set", "purchased.set",
             "param.set_label", "link.put", "link.update", "link.delete", "link.reset_override",
@@ -824,7 +896,7 @@ def lock_targets(method: str, p: dict) -> list[str]:
             t.append(f"feature:{p.get('part')}#{p.get('id')}")
         return t
     if method in ("part.delete", "part.set_material", "part.set_color"):
-        return [f"part:{p.get('id')}"]
+        return [f"part:{p.get('part', p.get('id'))}"]  # M17: "part" is the name; "id" still accepted
     return []
 
 
@@ -913,7 +985,7 @@ def _label(method: str, params: dict, res) -> str:
     if method == "param.set":
         return f"Set {p.get('name')} = {p.get('value')}"
     if method in ("part.add", "part.delete"):
-        return f"{'Add' if method == 'part.add' else 'Delete'} part {p.get('id')}"
+        return f"{'Add' if method == 'part.add' else 'Delete'} part {p.get('part', p.get('id'))}"
     if method == "requirements.put":
         r = p.get("requirement") or {}
         return f"Requirement {r.get('id')}"
@@ -923,9 +995,9 @@ def _label(method: str, params: dict, res) -> str:
         tgt = str(p.get("target", ""))
         return f"{'Lock' if p.get('locked', True) else 'Unlock'} {tgt.split(':', 1)[-1]}"
     if method == "part.set_color":
-        return f"Colour of {p.get('id')}"
+        return f"Colour of {p.get('part', p.get('id'))}"
     if method == "part.set_material":
-        return f"Material of {p.get('id')} = {p.get('material')}"
+        return f"Material of {p.get('part', p.get('id'))} = {p.get('material')}"
     if method == "region.set":
         return f"Region {p.get('name')}"
     if method == "study.put":
@@ -936,6 +1008,17 @@ def _label(method: str, params: dict, res) -> str:
 
 
 HISTORY_SKIP = {"project.new", "project.open", "project.save"}
+
+
+# The JSON-RPC request being handled, and its client: set by dispatch; asyncio.to_thread copies it into the
+# handler's thread, so a solve or sweep can stamp its progress with who started it (exo-trial batch 7: an
+# unrelated CLI call printed another client's solve progress).
+_REQUEST = contextvars.ContextVar("anvil_request", default=None)
+
+
+def _origin() -> dict:
+    r = _REQUEST.get()
+    return {"request_id": r[0], "client": r[1]} if r else {}
 
 
 async def dispatch(engine: Engine, r: dict, ws=None):
@@ -972,6 +1055,7 @@ async def dispatch(engine: Engine, r: dict, ws=None):
             res = engine._ui(target[3:], params if isinstance(params, dict) else {})
         else:
             fn = getattr(engine, target)
+            _REQUEST.set((rid, getattr(ws, "anvil_client", None)))
             # geometry and studies are CPU bound; keep the socket loop responsive
             if isinstance(params, list):
                 res = await asyncio.to_thread(fn, *params)

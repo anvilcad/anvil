@@ -122,6 +122,8 @@ def face_sample_point(f: Face) -> Vector:
     try:
         bb = f.bounding_box()
         verts, tris = triangulate(f, max((bb.max - bb.min).length, 1e-9) * 0.05, 0.5)
+    except NameError:
+        raise  # a bug, never a fallback (silent-except audit, F14)
     except Exception:
         verts, tris = [], []
     if tris:
@@ -134,6 +136,8 @@ def face_sample_point(f: Face) -> Vector:
         # project the centroid back onto the surface
         try:
             return _project(f, best)
+        except NameError:
+            raise  # a bug, never a fallback (silent-except audit, F14)
         except Exception:
             return best
     return f.center()
@@ -373,6 +377,8 @@ class PartBuilder:
                         if mine[k].face.distance_to(s) < 1e-6:
                             claimed = True
                             break
+                    except NameError:
+                        raise  # a bug, never a fallback (silent-except audit, F14)
                     except Exception:
                         pass
             if claimed:
@@ -384,6 +390,8 @@ class PartBuilder:
                         if prev[k].distance_to(s) < 1e-6:
                             old = True
                             break
+                    except NameError:
+                        raise  # a bug, never a fallback (silent-except audit, F14)
                     except Exception:
                         pass
                 if old:
@@ -439,6 +447,8 @@ class PartBuilder:
             # open wires (CR-7) -- e.g. a revolve axis drawn beside a profile
             try:
                 wires = Wire.combine(loose)
+            except NameError:
+                raise  # a bug, never a fallback (silent-except audit, F14)
             except Exception:
                 wires = []
             for w in wires:
@@ -446,6 +456,8 @@ class PartBuilder:
                     try:
                         add.append(Face(w))
                         continue
+                    except NameError:
+                        raise  # a bug, never a fallback (silent-except audit, F14)
                     except Exception:
                         pass
                 open_edges.extend(w.edges())
@@ -472,6 +484,8 @@ class PartBuilder:
                 if common is None:
                     return False
                 ca = sum(f.area for f in common) if isinstance(common, (list, tuple)) else common.area
+            except NameError:
+                raise  # a bug, never a fallback (silent-except audit, F14)
             except Exception:
                 return False
             return ca >= areas[i] * (1 - 1e-6)
@@ -994,6 +1008,8 @@ class PartBuilder:
                         if abs(pf.distance_to(sp_) - t) < 1e-6 + 1e-3 * t:
                             src = pr
                             break
+                    except NameError:
+                        raise  # a bug, never a fallback (silent-except audit, F14)
                     except Exception:
                         continue
             self.candidates.append(Candidate(fid, f"inner.{src}" if src else "rim", f))
@@ -1093,6 +1109,8 @@ def _on_face(cand: Face, f: Face, s: Vector, bb=None) -> bool:
         return False
     try:
         return cand.distance_to(s) < 1e-6
+    except NameError:
+        raise  # a bug, never a fallback (silent-except audit, F14)
     except Exception:
         return False
 
@@ -1116,6 +1134,8 @@ def face_samples(f: Face, n: int = 24) -> list[tuple[Vector, float]]:
     try:
         bb = f.bounding_box()
         verts, tris = triangulate(f, max((bb.max - bb.min).length, 1e-9) * 0.05, 0.5)
+    except NameError:
+        raise  # a bug, never a fallback (silent-except audit, F14)
     except Exception:
         tris = []
     pts = []
@@ -1130,6 +1150,8 @@ def face_samples(f: Face, n: int = 24) -> list[tuple[Vector, float]]:
     for p, w in pts:
         try:
             p = _project(f, p)
+        except NameError:
+            raise  # a bug, never a fallback (silent-except audit, F14)
         except Exception:
             pass
         out.append((p, w))
@@ -1165,6 +1187,8 @@ def attribute(faces: list[Face], candidates: list[Candidate]) -> list[str]:
                 c = candidates[k]
                 try:
                     on = c.face.distance_to(p) < 1e-6
+                except NameError:
+                    raise  # a bug, never a fallback (silent-except audit, F14)
                 except Exception:
                     on = False
                 if on:
@@ -1388,6 +1412,8 @@ def tessellate(built: Built, tol: float | None = None, ang: float = 0.35) -> dic
             pos.extend((v.X, v.Y, v.Z))
             try:
                 n = f.normal_at(v)
+            except NameError:
+                raise  # a bug, never a fallback (silent-except audit, F14)
             except Exception:
                 n = Vector(0, 0, 1)
             nor.extend((n.X, n.Y, n.Z))
@@ -1409,6 +1435,8 @@ def tessellate(built: Built, tol: float | None = None, ang: float = 0.35) -> dic
             L = e.length
             npts = max(2, min(64, int(math.ceil(L / (size / 60))) + 1)) if e.geom_type.name != "LINE" else 2
             pts = [e.position_at(i / (npts - 1)) for i in range(npts)]
+        except NameError:
+            raise  # a bug, never a fallback (silent-except audit, F14)
         except Exception:
             continue
         for a, b_ in zip(pts[:-1], pts[1:]):
@@ -1452,6 +1480,25 @@ def pick(built: Built, face_index: int, regions: dict) -> dict:
     fr = face_frame(f)
     if fr:
         out["frame"] = fr
+    return out
+
+
+def posed(built: Built, pose: dict) -> Built:
+    """A copy of a built part moved by an assembly pose {pos: [x, y, z] m, quat: [w, x, y, z]}: shape and
+    faces transformed together, so face indices and refs still match."""
+    import copy as _copy
+
+    from OCP.gp import gp_Quaternion, gp_Trsf, gp_Vec
+    from OCP.TopLoc import TopLoc_Location
+
+    w, x, y, z = pose.get("quat", [1, 0, 0, 0])
+    t = gp_Trsf()
+    t.SetRotation(gp_Quaternion(x, y, z, w))
+    t.SetTranslationPart(gp_Vec(*pose.get("pos", [0, 0, 0])))
+    loc = Location(TopLoc_Location(t))
+    out = _copy.copy(built)
+    out.shape = built.shape.moved(loc) if built.shape is not None else None
+    out.faces = [f.moved(loc) for f in built.faces]
     return out
 
 
@@ -1676,6 +1723,8 @@ def _face_points(f: Face, n: int = 400) -> np.ndarray:
     try:
         bb = f.bounding_box()
         verts, _ = triangulate(f, max((bb.max - bb.min).length, 1e-9) * 0.02, 0.3)
+    except NameError:
+        raise  # a bug, never a fallback (silent-except audit, F14)
     except Exception:
         verts = []
     pts = [[v.X, v.Y, v.Z] for v in verts] or [[v.X, v.Y, v.Z] for v in f.vertices()]

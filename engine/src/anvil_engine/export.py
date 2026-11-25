@@ -76,6 +76,8 @@ def step(parts: list, project) -> bytes:
         if col:
             try:
                 sh.color = Color(col)
+            except NameError:
+                raise  # a bug, never a fallback (silent-except audit, F14)
             except Exception:
                 pass
         kids.append(sh)
@@ -133,7 +135,7 @@ def threemf(parts: list, tol: float, unit: str, project) -> tuple[bytes, int]:
 
 
 def export(project, target, fmt: str, tolerance=None, units: str = "mm", split: bool = False,
-           inline: bool = False) -> dict:
+           inline: bool = False, out_path: str | None = None, overwrite: bool = False) -> dict:
     if fmt not in ("stl", "step", "3mf"):
         raise StudyError(f"format must be stl, step or 3mf, not {fmt!r}")
     if units not in SCALE:
@@ -158,6 +160,20 @@ def export(project, target, fmt: str, tolerance=None, units: str = "mm", split: 
         parts.append((pid, b))
     tol = float(quantity(tolerance).to("m").magnitude) if tolerance else 5e-5  # 0.05 mm default
     groups = [[p] for p in parts] if split else [parts]
+    out_dir = out_file = None
+    if out_path is not None:
+        from .project import Project
+
+        q = Project._absolute(out_path, "geometry.export")
+        ext = {"stl": "stl", "step": "step", "3mf": "3mf"}.get(fmt, fmt)
+        if len(groups) > 1 or q.is_dir():
+            out_dir = q  # one file per part goes inside it
+        elif q.suffix.lower().lstrip(".") in ("stl", "step", "stp", "3mf"):
+            if q.suffix.lower().lstrip(".") not in (ext, "stp" if ext == "step" else ext):
+                raise StudyError(f"path ends in {q.suffix} but the format is {fmt}", "validation")
+            out_file = q
+        else:
+            out_file = q.with_name(f"{q.name}.{ext}")
     outs = []
     for grp in groups:
         name = grp[0][0] if len(grp) == 1 else (project.doc.get("name") or "project")
@@ -172,7 +188,17 @@ def export(project, target, fmt: str, tolerance=None, units: str = "mm", split: 
                "units": units}
         if ntri is not None:
             rec["triangles"] = int(ntri)
-        if inline or not project.path:
+        ext = {"stl": "stl", "step": "step", "3mf": "3mf"}[fmt]
+        if out_path is not None:
+            # exo-trial M29: an explicit, absolute output path; an existing file only with overwrite=true
+            f = out_dir / f"{name}.{ext}" if out_dir is not None else out_file
+            if f.exists() and not overwrite:
+                raise StudyError(f"{f} exists; pass overwrite: true to replace it, or another path",
+                                 "validation")
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(data)
+            rec["path"] = str(f)
+        elif inline or not project.path:
             import base64
 
             rec["data_b64"] = base64.b64encode(data).decode()
@@ -181,7 +207,6 @@ def export(project, target, fmt: str, tolerance=None, units: str = "mm", split: 
 
             d = Path(project.path).parent / "exports"
             d.mkdir(parents=True, exist_ok=True)
-            ext = {"stl": "stl", "step": "step", "3mf": "3mf"}[fmt]
             f = d / f"{name}.{ext}"
             k = 1
             while f.exists():  # never overwrite silently
@@ -189,6 +214,8 @@ def export(project, target, fmt: str, tolerance=None, units: str = "mm", split: 
                 k += 1
             f.write_bytes(data)
             rec["path"] = str(f)
+            if k > 1:  # M29: and say so
+                rec["note"] = f"wrote {f.name} because {name}.{ext} exists"
         outs.append(rec)
     return {"files": outs}
 
@@ -196,6 +223,37 @@ def export(project, target, fmt: str, tolerance=None, units: str = "mm", split: 
 CAPABILITY = {"extrude": "milling_2_5d", "revolve": "turning", "hole": "drilling", "fillet": "edge_radius",
               "chamfer": "edge_chamfer", "shell": "thin_wall", "sweep": "multi_axis_or_printing",
               "loft": "multi_axis_or_printing", "mesh_solid": "printing_or_casting"}
+
+
+def _turned_axis(b):
+    """The common axis if every face of the part is a cylinder on one axis or a plane across it (a stepped
+    shaft), else None."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane
+
+    axis = None
+    planes = []
+    for f in b.shape.faces():
+        ad = BRepAdaptor_Surface(f.wrapped)
+        t = ad.GetType()
+        if t == GeomAbs_Cylinder:
+            ax = ad.Cylinder().Axis()
+            d = np.array([ax.Direction().X(), ax.Direction().Y(), ax.Direction().Z()])
+            o = np.array([ax.Location().X(), ax.Location().Y(), ax.Location().Z()])
+            if axis is None:
+                axis = (d, o)
+                continue
+            d0, o0 = axis
+            if abs(abs(float(d @ d0)) - 1) > 1e-9 or np.linalg.norm(np.cross(o - o0, d0)) > 1e-7:
+                return None
+        elif t == GeomAbs_Plane:
+            n = ad.Plane().Axis().Direction()
+            planes.append(np.array([n.X(), n.Y(), n.Z()]))
+        else:
+            return None
+    if axis is None:
+        return None
+    return axis if all(abs(abs(float(n @ axis[0])) - 1) <= 1e-9 for n in planes) else None
 
 
 def bom(project) -> dict:
@@ -220,6 +278,8 @@ def bom(project) -> dict:
         def mm(v):
             try:
                 return round(float(quantity(v, params).to("mm").magnitude), 3)
+            except NameError:
+                raise  # a bug, never a fallback (silent-except audit, F14)
             except Exception:
                 return v
         fabricable = True
@@ -267,6 +327,19 @@ def bom(project) -> dict:
                 continue
             feats.append({"id": f.get("id"), "op": op, "capability": cap, "params": prm})
         route = None
+        axis = _turned_axis(b) if stock and fabricable and len(stock) > 1 and \
+            all(pc["capability"] == "cut_from_round_bar" for pc in stock) else None
+        if axis is not None:
+            # exo-trial M22: a stepped shaft (coaxial round extrudes) was routed "join (weld or bolt)" two
+            # slugs; every face is a coaxial cylinder or a plane across that axis, so it is turned from one bar
+            dia = max(pc.get("diameter_mm") or 0 for pc in stock)
+            length = round(sum(pc.get("length_mm") or 0 for pc in stock if isinstance(pc.get("length_mm"), float)), 3)
+            steps = ["cut round bar to length", "turn the diameters"]
+            if any(ft["capability"] == "drilling" for ft in feats):
+                steps.append("drill")
+            route = {"route": "turned_from_round_bar", "steps": steps,
+                     "pieces": [{"capability": "turning", "bar_diameter_mm": dia, "length_mm": length}]}
+            stock = []
         if stock and fabricable:
             steps = ["cut stock to length"]
             if any(ft["capability"] == "drilling" for ft in feats):
@@ -279,7 +352,9 @@ def bom(project) -> dict:
             "id": pid, "name": p.get("name", pid), "color": p.get("color"),
             "material": {"id": mat_id, "name": (mrow or {}).get("name") if isinstance(mrow, dict) else None},
             "volume_m3": vol, "mass_kg": vol * rho if rho else None,
-            "mass_note": None if rho else "the material has no density",
+            # M22: never a bare None for the user to print as "None kg"
+            "mass_note": None if rho else (f"mass unknown: no density for {mat_id}" if mat_id
+                                           else "mass unknown: no material assigned"),
             "surface_area_m2": float(b.shape.area),
             "bbox_mm": [round(1e3 * (bb.max.X - bb.min.X), 4), round(1e3 * (bb.max.Y - bb.min.Y), 4),
                         round(1e3 * (bb.max.Z - bb.min.Z), 4)],
