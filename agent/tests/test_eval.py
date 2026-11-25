@@ -531,3 +531,22 @@ def test_research_cases_score_stored_rows() -> None:
                                      row("stiffy-petg", "rho", 1.24, "g/cm**3")])
     no_grade = [{**r, "conditions": {}} for r in rng]
     assert not ok("research-range", no_grade)
+
+
+def test_snapshot_carries_eval_documents(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """The research cases' first run served 404s: the snapshot lacked agent/eval/documents."""
+    import subprocess
+
+    from anvil_agent.desktop import repo_root
+    from anvil_agent.evaluate import snapshot
+
+    root = repo_root()
+    head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True,
+                          text=True, check=True).stdout.strip()
+    try:
+        snap = snapshot(root, head, tmp_path / "snap")
+    except Exception as exc:  # noqa: BLE001 - no lang clone here: not what this tests
+        import pytest
+        pytest.skip(f"snapshot needs the anvil-lang clone: {exc}")
+    assert sorted(p.name for p in (snap / "agent" / "eval" / "documents").glob("*.pdf")) == [
+        "copa.pdf", "flexone.pdf", "stiffy.pdf"]

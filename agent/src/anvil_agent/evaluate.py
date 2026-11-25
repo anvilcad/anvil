@@ -260,9 +260,14 @@ def snapshot(root: Path, rev: str, dest: Path) -> Path:
     the venvs.
     """
     dest.mkdir(parents=True, exist_ok=True)
-    arch = subprocess.run(["git", "-C", str(root), "archive", rev, "engine/src", "agent/src",
-                           "agent/eval/cases.json", "agent/eval/projects", "docs/CONTRACT.md",
-                           "engine/examples"],
+    paths = ["engine/src", "agent/src", "agent/eval/cases.json", "agent/eval/projects",
+             "docs/CONTRACT.md", "engine/examples"]
+    # Added later; git archive refuses a path missing at an older rev. The research
+    # cases' first run (2026-11-26) lacked this one, and every datasheet was a 404.
+    paths += [p for p in ("agent/eval/documents",)
+              if subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"{rev}:{p}"],
+                                capture_output=True, check=False).returncode == 0]
+    arch = subprocess.run(["git", "-C", str(root), "archive", rev, *paths],
                           capture_output=True, check=True).stdout
     subprocess.run(["tar", "-x", "-C", str(dest)], input=arch, check=True)
     check_lang_pin(root, rev, dest)
@@ -487,7 +492,11 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
         question, docs_srv = case["question"], None
         if case.get("documents"):
             base = (snap / "agent") if snap else Path(str(resources.files("anvil_agent"))).parents[1]
-            docs_srv, docs_url = _serve_documents(base / "eval" / "documents")
+            docs_dir = base / "eval" / "documents"
+            if not any(docs_dir.glob("*.pdf")):
+                raise SnapshotError(f"harness: no datasheets in {docs_dir}; the case would "
+                                    "only measure 404s")
+            docs_srv, docs_url = _serve_documents(docs_dir)
             question = question.replace("{docs}", docs_url)
         try:
             final, events = _run_agent(question, url=url, model=model,
