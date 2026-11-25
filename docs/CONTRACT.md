@@ -1920,9 +1920,16 @@ arrives at about 30 Hz. `motion.done {run_id, status, checks, duration_s, frames
 - `revision` on preview and drag: a call naming an older assembly revision
   still answers, but with `stale: true`, so the app never draws a ghost from
   outdated seats.
-- Runs are recorded under `<project dir>/.anvil-motion/<project stem>/runs/<run_id>/`: `series.json`,
-  and `poses.bin` (little-endian float32 `[t, (pos3, quat4) per instance]` per
-  frame, with a JSON header naming the instances).
+- Runs are recorded under `<project dir>/.anvil-motion/<project stem>/runs/<run_id>/` (r77):
+  - `result.json`: the run's result without its arrays;
+  - `series.bin`: `[u32 header length][JSON header][data]`. The header is
+    `{"format": 1, "names", "units", "n", "layout", "dtype": "float64-le"}`; the data is `t`, then
+    one column per series. A reader refuses an unknown major `format` with a message naming it;
+  - `poses.bin`: little-endian float32 `[t, (pos3, quat4) per instance]` per frame, with a JSON
+    header naming the instances.
+  Runs recorded before r77 (`series.json`) are still read. **Readers of these files:** anvil-motion
+  only (`records.py`). The app and the agent get series through the API (`run.start`,
+  `run.result`, `sweep.rerun_point`), never from the files, so a storage change touches motion alone.
 - **Speed bars**, measured on archserver and reported in `run.result.checks`:
   - Play on 20 parts with firmware co-simulation: at least 1x real time;
   - preview and drag: at most 30 ms;
@@ -2473,3 +2480,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r75 (2026-11-24): section 52, anvil-lang steps 2a (system) and 2b (symbols for values) done; pin 1d8fd1f.
 - v0 r76 (2026-11-24): section 56, study.sweep / sweep_cancel / sweep_check with the shared convergence rule, the quoting rule for inherited points, and memory-based parallelism (CR-33).
 - v0 r74a (2026-11-24): section 54 as built: per-point convergence markers (section 56's words), values as {value, unit, text}, sweep.rerun_point, condition parameters with range and label.
+- v0 r77 (2026-11-25): section 51.5, recorded runs are `result.json` + `series.bin` (versioned binary header, float64 columns) + `poses.bin`; `series.json` runs still read; readers named (anvil-motion only). CR from anvil-motion-dd (motion 4d1bbee), accepted by manager-18 with the format version.
