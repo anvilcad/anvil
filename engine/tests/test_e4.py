@@ -2938,3 +2938,29 @@ def test_mesh_follows_the_geometry(tmp_path):
     vb = M.mesh_part(b.built("bar"))
     assert vb.note == "" and vb.geometry_offset[0] <= M.OFFSET_TOL_FRACTION * vb.size
     assert json.loads(src.read_text())["parts"][0]["id"] == "hip_plate"
+
+
+def test_solve_result_discarded_after_a_project_change(tmp_path):
+    """F20, the defensive half: project.open/new are refused while a solve runs, but if the project changes
+    anyway, the finishing solve must never write its result into the other project. A real child solve; the
+    engine's epoch is bumped right after it starts."""
+    from helpers import box_project
+    from anvil_engine.server import Engine
+    eng = Engine(box_project(tmp_path))
+    sent = []
+    eng.notify = lambda m, p: sent.append((m, p))
+    eng.p.studies["s"] = {"id": "s", "constants": [{"name": "c", "value": "3 m", "source": "t"}],
+                          "quantities": [{"name": "xo", "kind": "scalar", "unit": "m"}],
+                          "equations": [{"id": "e", "kind": "algebraic", "expr": "xo = c"}]}
+    assert eng.m_study_solve("s") == {"id": "s", "started": True}
+    eng.epoch += 1  # as if another project had been opened meanwhile
+    eng.solving["s"].join(120)
+    done = [p for m, p in sent if m == "study.done"]
+    assert done and done[-1]["status"] == "discarded", done
+    assert "s" not in eng.p.results
+    # and an undisturbed solve still writes its result
+    sent.clear()
+    eng.m_study_solve("s")
+    eng.solving["s"].join(120)
+    assert eng.p.results["s"]["status"] == "ok" and [p for m, p in sent if m == "study.done"][-1]["status"] == "ok"
+
