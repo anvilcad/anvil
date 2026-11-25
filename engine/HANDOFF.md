@@ -1,98 +1,71 @@
-# Engine handoff, 2026-11-24 (anvil-f8)
+# Engine handoff, 2026-11-26 (anvil-f8)
 
-What the anvil engine session of the night of 2026-11-23/24 left behind: what is done, what is not,
-and the exact next steps in priority order. Every hash is from `git log`.
+What the engine work of 2026-11-25/26 (the exo-trial night) left behind: what landed, what is open, and
+where things are. Every hash is from `git log` / the push output. The previous handoff (2026-11-24) is in
+git history; its still-open items are carried into "Open" below.
 
 ## State at handoff
 
-- `main` carries all engine work. The engine tree has no uncommitted changes.
-- The last full plain suite ran at 05:23-05:34 on the then-uncommitted tree that became `76c6516`:
-  109 passed, 1 failed (a test that picked a check by position; fixed, file re-run 21/21). Peak
-  1.54 GiB under a 3 GiB cap.
-- Full plain suite at `cd6a90b` (06:54-07:05, 3 GiB cap): **121 passed, 1 failed**, 627 s, peak 1.75 GiB
-  (own process tree). The failure: the capped-child runaway test reported a MemoryError during assembly
-  as `solver` instead of `budget`. Fixed in `6f2503e`; test_budget.py re-ran 3/3. Not yet re-run: the
-  whole suite after `6f2503e` (a one-line exception mapping).
-- Shared test engine: `anvil-engine serve --port 7878`, started by
-  `/tmp/claude-1000/-mnt-anvil-anvil/757ebaa6-8144-4d49-97b7-460a55b88e57/scratchpad/restart7878.sh`. It
-  stops only the pid recorded in `srv7878.pid`. It runs the engine at the time of the last restart (`engine.hello` reports `engine_rev`). The
-  scratchpad does not survive the power-off; recreate the script from this description if needed.
+- `main` carries all engine work. Nothing of mine is uncommitted; branches on my worktree
+  (`/mnt/anvil/f8-dev`: f8-dev, f8-land, f8-m17, f8-blas, f8-m2, f8-handoff) are all merged or superseded.
+- Last full suite: **165 passed / 0 failed** at `ae7a343` (main's engine before M17), 671 s, peak
+  2.52 GiB, run from a pinned worktree. Records against the committed ones: 335/356 identical, 7 noise-list
+  fields, 14 last-digit or wording changes, no physics change. Everything after it (`a12b1c5` M17,
+  `7cd3921` OpenBLAS, `8d123fe` M2) passed the light suite plus analytic (130 / 132 / 134), not the full
+  suite. **Run a full oracle at the next main before an installed user updates.**
+- anvil-lang is pinned at `c6f5d19` (FDM plastics, material classes).
+- Ports: 7878/7879 belong to the INSTALLED anvil (trial users). Dev engines use 17878 or private ports.
+- Tools that must survive a reboot live in `/mnt/anvil/f8-tools`: `recdiff.py` (records diff with the noise
+  list, written before the runs), `base-ae7a343/` (the committed records used as the last baseline),
+  `repro_bracket.py`. `/tmp` is tmpfs: a reboot (gaming mode) wipes it.
 
-## Done tonight (after the 76c6516 commit)
+## Landed (2026-11-25/26)
 
 | Commit | What |
 |---|---|
-| f009faf | hole.at: holes positioned from two edges; param.set warns when a centre-placed hole moved |
-| 92e98a5 | study.eval (stored scalars, parameters, geometry; no field reductions, r61a) |
-| 687f5dc | extrude.on lists; multi-match faces move along their own normals |
-| 3dad32d | time_convergence keeps its re-solve on disk (value bit-identical; rocket saving NOT measured) |
-| b6003f8 | Empty STEP after any tessellation, for every part (build123d Compound(children=) reparenting) |
-| 941b379 | Extrusion follows the sketch plane normal, not polygon winding |
-| 3cccb85 | Validate warns when a multi-part equation's parts do not touch |
-| be140ad | field_bounds: sources on every part; spatially varying Robin terms bounded |
-| 6a8afee | Checks report not_run with a reason instead of skipping (a balance over nothing was a pass) |
-| bcd9402 | pattern and mirror ops; checks_version and engine_rev on results and engine.hello |
-| cad0ed7 | Workshop budget parses as money ("300 EUR") |
-| 520afaa | max/min of a field over a region in study equations; vertex gap measured |
-| 9df7a74 | Default feature ids p/m for pattern/mirror |
-| 05548a4 | mesh_convergence sizes the refined re-solve from the base solve's measured growth |
-| f0fe242, 1de37aa | engine_rev = last engine commit, +dirty only for source edits |
-| 2172021 | Topology: scaled-AMG CG path when the direct solve does not fit |
+| 95e7280 | Relative client paths refused (project.open/save; mesh files in an unsaved project) |
+| ed82bc5 | ANVIL_SESSION_DIR; materials.db in WAL with a 30 s busy timeout |
+| 5f3fd13, a9cdc64 | engine.feature_ops (the feature schema validate uses); saved projects with unknown feature fields open with warnings; extrude honours `profile` (it never had) |
+| 01ae37a, 9a8aa61 | F5: lumped ODEs honour time.dt (it was silently ignored: 100 steps) and LSODA's max step; time_convergence proves the halved step was used. F4: `t` in algebraic equations |
+| 1dd06d4 | F2 unknown study kinds refused; F3 a study's own requirements evaluated; a quantity named `qa` was read as quecto-annum by the requirement parser |
+| ddf509a | Time block parsed by anvil_lang.timegrid (shared with anvil-motion) |
+| b828505 | F8: a study's names win over unit names in expressions; exact parameter substitution (pint's gave "2 N" -> 2) |
+| 5271ee9 | 5(a): sweeps of studies without fields run in-process (20.42 s -> 0.23 s for 9 points) |
+| 1e8d1e4 | F14: the explicit algebraic fast path ran again (00fe988's undefined OPS was swallowed) and series grids cached: the trial's 10k-step study 262 s -> 4.2 s |
+| 7031b42 | M23 error names the unmatched mesh surface |
+| bcbebab | The quiet-window batch: silent-except audit, F20 busy guard + epoch, F22 convergence measure, M28 results persist with the project, M27 solver.method, M21 param.delete, set_workshop, M29 export path/overwrite, M25 part-relative material source, M22 turned shafts + mass notes, M19 measure posed instances, request ids on progress |
+| a014ade, b6b8cf2 | M20: assembly.bond_set (resolved refs) and a hole thread tag (contract r79) |
+| 1a881d4 | M23 root cause: gmsh curvature sizing put nodes 1.37 mm outside a sliver face. Every mesh is now checked against the B-rep and redone without curvature sizing when off |
+| 8aac121, ae7a343 | F20 discard test; M30 mesh_convergence falls back to a coarser mesh on a memory failure |
+| a12b1c5 | M17: every RPC param checked against its handler's signature; part.* take "part" (gated: app 123 calls, agent replay 1,653, live 7 cases, 0 refused) |
+| 7cd3921 | An OpenBLAS allocation failure (it prints and carries on) is reported as out of memory, never a later symptom |
+| 8d123fe | M2: unknown material ids refused with suggestions; FDM plastics seeded; BOM carries the material class |
 
-Contract: r59 to r64, r61a, r62a, r66, r67 (sections 39.1 and 44 to 50).
+Contract revisions written: r77 (motion recorded runs), r78 (seat ids `a~b` and one sign), r79 (bonds, threads).
 
-## Next steps, in order
+## Open
 
-1. **Re-run anvil-ba's beginner-bracket eval case** to confirm `05548a4`: mesh_convergence must either
-   refine at a smaller factor or report not_run, never die with MemoryError. Transcript:
-   `agent/dev/data/eval/20261124-060347/beginner-bracket.jsonl`.
-2. **Verification of large parts stalls in the general solver's AMG-CG.** The bracket re-run at 07:08
-   failed verification: residual 5.19e-07 after 501 iterations against ITER_TOL 1e-10, on the ordinary
-   elasticity solve of the extracted part (about 85k unknowns). The 06:35 run of a nearly identical part
-   verified. Same remedy family as 2172021 (scaled AMG, more iterations, a realistic tolerance), measured
-   against the direct solve. This is the general solver path, so it affects any large vector study.
-3. **Measure how much VOLUME the manifold repair adds** on the bracket. The element count (2728 wide rule,
-   2723 narrow rule) is the number of pinches a tet threshold produces, not proof of inflation: the narrow
-   rule adds one element per pinch and barely changed the count. Report the rho >= 0.5 set's volume next
-   to the repaired one. Then the 4-probe mass search (about 2 h; schedule it early in a session).
-4. **Measure time_convergence memory on the rocket wall plastic study.** It was OOM-killed at 3 GiB
-   before `3dad32d`. The saving is the point of CR-31 and is unmeasured.
-5. **The "both" rocket variant** (f_melt 0.5 and sy_scale 0.87) stalls in the plastic tangent PCG.
-   Try a line-searched direct solve when the budget allows (manager's note). Do not loosen the
-   tolerance.
-6. **Install smoke test**: STEP read-back after tessellation goes into the ownbox install check.
+From the trial: **nothing open on the engine side.**
 
-## Bracket topology result
+1. **PA-CF (carbon nylon) material records.** Not seeded: `anvil research` could read no datasheet (PDFs
+   unreadable, manufacturer pages 402/403/429). Waits on anvil-ba's PDF reading; then seed it in
+   anvil-lang like the other FDM plastics (X-Y/Z pairs, a hand spot-check of a few values).
+2. **A full oracle** at the next main (see State).
+3. Carried from 2026-11-24, still unmeasured:
+   - the VOLUME the topology manifold repair adds (the 2,728-element count is pinches, not volume);
+   - time_convergence memory on the rocket wall plastic study (OOM at 3 GiB before 3dad32d);
+   - the "both" rocket variant (f_melt 0.5, sy_scale 0.87) stalls in the plastic tangent PCG;
+   - STEP read-back after tessellation in the ownbox install smoke test.
+   - The large-vector AMG-CG stall (bracket verification, 85k unknowns) now gets a direct-solve fallback
+     under solver.method auto when it fits the budget (M27); not re-measured on that bracket.
 
-Reviewer L-bracket (ux-review2 session), compliance, vf 0.4, filter 6 mm, mesh 3.8 mm, 80 iterations,
-wall and shelf kept automatically. The run took 2172021's scaled-AMG CG path; the direct solve did not fit
-the 3 GiB cap.
+## Limitations found and not fixed
 
-| Quantity | Value |
-|---|---|
-| Elements / unknowns | 11059 / 66750 |
-| Wall / peak | 1085 s (11.5 s per iteration) / 1.37 GiB |
-| Volume fraction / c_opt over c_solid | 0.396 / 2.956 |
-| Grey fraction | 0.031 (crisp projection); not converged by the 0.01 change criterion |
-| Surface | 4950 -> 2474 triangles, decimation error 0.32 mm (bound 1.5 mm), closed, 1 piece |
-| Manifold repair | 2728 elements added. Re-run at 07:08 with the narrow rule (one densest element per pinch): 2723. The count is the number of pinches, not a volume share; the added volume is unmeasured |
-| Verification | 14392 elements; max von Mises 6.26 MPa; max displacement 9.8 um; 113 s |
-| Mapped regions | bracket.wall area ratio 0.998 (12 faces), bracket.shelf 1.0 (1 face) |
-
-Not available: the verified-to-optimiser compliance ratio. The driver did not print the optimiser's
-absolute compliance. The validate estimate (460 s) was 2.4x low here, because the scaled-AMG path is
-slower per iteration than the direct path it was calibrated on.
-
-Re-run at 07:08 (narrow repair, otherwise identical): 1101 s, peak 1.51 GiB, the same vf / ratio / grey and
-surface, but verification FAILED in the general AMG-CG (next step 2).
-
-Earlier attempts, same night: plain AMG-CG stalled at 3.8 mm (residual 4.7e-4) and at 4.6 mm (8.6e-7).
-That led to 2172021.
-
-## Limitations found tonight and not fixed
-
-- The topology validate estimate is calibrated on one case and says nothing about solver path or
-  convergence risk.
+- A mesh redone without curvature sizing has fewer elements on curved faces (hip_plate: about 6,900 tets
+  against 15,700); the study warns, and mesh_convergence judges it.
+- Material records are typical values from one manufacturer per material (mostly Polymaker), not design
+  allowables; print settings change them.
+- PA6/66 copolymer is seeded; PA12 and PA-CF are not.
 - study.eval cannot reduce fields: the server keeps no solution fields after a solve.
 - The vertex extreme of a P2 field is 0.080 K low on the heater board (exact for P1, the default).
 - Organic topology parts are mesh solids; fillets and booleans on them may fail.
