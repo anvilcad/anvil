@@ -224,3 +224,14 @@ def test_all_failed_sweep_carries_the_reasons(monkeypatch) -> None:
     out = json.loads(srv._sweep({"id": "x", "params": ["h=1 mm:3 mm"]})["content"][0]["text"])
     assert out["all_failed"] and out["reasons"] == ["budget: needs 1.4 GiB, 1.0 available"]
     assert "All 3 sweep points failed" in out["say"]
+
+
+def test_split_reads_value_dicts() -> None:
+    """exo-trial F7: {value: "20.0", source} failed with 'cannot read a number'."""
+    from anvil_agent.sweep import _split
+
+    assert _split({"value": "20.0", "source": "user"}) == (20.0, "")
+    assert _split({"value": 3, "unit": "s"}) == (3.0, "s")
+    assert _split({"value": "20 mm"}) == (20.0, "mm")
+    assert _split({"value": "5", "unit": "W"}) == (5.0, "W")
+    assert _split("2 mm") == (2.0, "mm")

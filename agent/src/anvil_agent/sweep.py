@@ -37,8 +37,11 @@ class SweepError(Exception):
 
 
 def _split(q: Any) -> tuple[float, str]:
-    if isinstance(q, dict) and isinstance(q.get("value"), (int, float)):
-        return float(q["value"]), str(q.get("unit") or "")
+    # {value, unit} and {value, source} are valid study parameters, and the value may be
+    # text: {"value": "20.0", "source": ...} failed here (exo-trial F7).
+    if isinstance(q, dict) and "value" in q:
+        v, u = _split(q["value"])
+        return v, u or str(q.get("unit") or "")
     if isinstance(q, (int, float)):
         return float(q), ""
     m = _QTY.match(str(q))

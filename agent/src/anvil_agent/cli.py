@@ -405,7 +405,8 @@ def _build_parser() -> argparse.ArgumentParser:
     swp.add_argument("--param", action="append", required=True, metavar="NAME=low:high[:n]",
                      help="study parameter or constant to vary; repeatable")
     swp.add_argument("--output", action="append", metavar="NAME",
-                     help="output to report (scalar name, or max(FIELD)); default all")
+                     help="output to report (scalar name, or max(FIELD)); default all. For a "
+                          "transient study, max/min run over its time grid (time.dt)")
     swp.add_argument("--keep", action="store_true", help="keep the scratch studies")
     swp.add_argument("--grid", action="store_true",
                      help="every combination of two or more --param axes (a joint range; a "
