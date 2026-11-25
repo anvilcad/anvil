@@ -7,7 +7,7 @@ export function touches(method: string, p: Record<string, any>): string[] {
   if (method === 'param.set') return [`param:${p.name}`];
   if (method === 'feature.add') return [`part:${p.part}`];
   if (method === 'feature.update' || method === 'feature.delete') return [`part:${p.part}`, `feature:${p.part}#${p.id}`];
-  if (['part.delete', 'part.set_material', 'part.set_color'].includes(method)) return [`part:${p.id}`];
+  if (['part.delete', 'part.set_material', 'part.set_color'].includes(method)) return [`part:${p.part ?? p.id}`]; // 'part' from the engine's rename (anvil-f8); 'id' before it
   return [];
 }
 /** A target is locked if it, or the part that holds it, is locked. */

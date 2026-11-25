@@ -69,9 +69,9 @@ export function describeCall(c: { method: string; params: any }): string {
   switch (c.method) {
     case 'region.set': return `new region ${p.name} = ${selText(p.select, p.part)}`;
     case 'param.set': return `parameter ${p.name} → ${short(p.value)}`;
-    case 'part.set_material': return `${p.id}: material → ${p.material}`;
-    case 'part.add': return `new part ${p.id}${p.material ? ` (${p.material})` : ''}`;
-    case 'part.delete': return `delete part ${p.id}`;
+    case 'part.set_material': return `${p.part ?? p.id}: material → ${p.material}`;
+    case 'part.add': return `new part ${p.part ?? p.id}${p.material ? ` (${p.material})` : ''}`;
+    case 'part.delete': return `delete part ${p.part ?? p.id}`;
     case 'feature.add': return `${p.part}: add ${p.feature?.op ?? 'feature'}${p.feature?.distance ? ` ${p.feature.distance}` : ''}`;
     case 'feature.update': return `${p.part}: edit ${p.id} (${Object.entries(p.patch ?? {}).map(([k, v]) => `${k} → ${short(v)}`).join(', ')})`;
     case 'feature.delete': return `${p.part}: delete ${p.id}`;
