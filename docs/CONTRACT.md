@@ -1794,6 +1794,18 @@ M recognises a seat between two instances from their faces at the current poses:
 - Axial stops come from faces too: a shoulder plane perpendicular to the axis
   touching the other part's plane becomes a limit. Rotational limits come from
   contact (fallback), not from a typed range.
+- **Seat ids and signs (r78).** A seat's id is its two parts' ids joined by `~`, in sorted order:
+  `hip_shaft~thigh_strut`. Its value (`angle(s)`, `pos(s)` and their rates) is the SECOND-named part
+  relative to the FIRST, whichever is grounded or moving. A hinge's + axis points toward the second
+  part's centre of mass; a slider's + is its direction of more travel. So a + torque on a seat gives a
+  + angle whichever part is grounded. For the first part's angle write `-angle(a~b)`.
+  - The separator is `~`, not `/`, on purpose: the ids before r78 were `moving/other`, and with `/`
+    a new id could equal an old one with the opposite sign, so an old study would flip silently.
+  - Old `moving/other` ids still work as exact aliases (old frame and sign: identical numbers) with a
+    compile warning; `motion.study_validate` returns `migrated` (the study rewritten, negated where
+    the frame runs the other way) and `seat_ids_changed`.
+  - Seat records carry `moving`, `other` and `old_id`. A client takes the parts from those fields,
+    never by parsing the id. Descriptions still read "hip_link turns in hip_shaft's bore".
 - Fit: `clearance = r_hole - r_shaft`. Within 0..0.5 mm it seats. A negative
   clearance (interference) is a **press fit**: reported, and treated as fixed
   unless a study says otherwise.
@@ -2481,3 +2493,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r76 (2026-11-24): section 56, study.sweep / sweep_cancel / sweep_check with the shared convergence rule, the quoting rule for inherited points, and memory-based parallelism (CR-33).
 - v0 r74a (2026-11-24): section 54 as built: per-point convergence markers (section 56's words), values as {value, unit, text}, sweep.rerun_point, condition parameters with range and label.
 - v0 r77 (2026-11-25): section 51.5, recorded runs are `result.json` + `series.bin` (versioned binary header, float64 columns) + `poses.bin`; `series.json` runs still read; readers named (anvil-motion only). CR from anvil-motion-dd (motion 4d1bbee), accepted by manager-18 with the format version.
+- v0 r78 (2026-11-25): section 51, stable seat ids `a~b` (sorted) and one sign convention (the second part relative to the first; + toward its COM); old `moving/other` ids are exact aliases with a warning and a `migrated` study from validate. CR from anvil-motion-dd (motion c9e1b3e); the `~` separator, changed from the approved `/` to rule out a silent sign flip, accepted by manager-18.
