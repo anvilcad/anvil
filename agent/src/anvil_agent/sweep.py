@@ -173,7 +173,8 @@ def sweep(client: EngineClient, study_id: str, specs: list[str], *,
         raise SweepError(f"{len(plan)} solves requested; the cap is {MAX_VARIANTS} (baseline "
                          "included). Sweep fewer inputs or fewer points; each solve can be heavy.")
     if engine_sweeps(client):
-        rep_ = _engine_sweep(client, study_id, plan, outputs, on_point, on_start, workers)
+        rep_ = _engine_sweep(client, study_id, plan, outputs, on_point, on_start,
+                             _default_parallel(base, workers))
         rep_["params"] = params
         rep_["summary"] = summarize(rep_["points"])
         return rep_
@@ -233,6 +234,17 @@ def sweep(client: EngineClient, study_id: str, specs: list[str], *,
 NOT_CHECKED = "(not convergence-checked)"
 
 
+def _default_parallel(study: dict[str, Any], workers: int | None) -> int | str:
+    """The caller's workers, else "auto" for a field study and 1 for a purely algebraic one.
+    An exo-trial sweep of an algebraic study spawned 4 workers of ~470 MB each for 12 ms
+    solves (2026-11-25); until the engine runs those in-process, ask for one at a time."""
+    if workers:
+        return workers
+    field = any(str(e.get("kind")) == "pde" for e in study.get("equations") or []
+                if isinstance(e, dict))
+    return "auto" if field else 1
+
+
 def engine_sweeps(client: EngineClient) -> bool:
     """Does this engine run sweeps itself (contract 56, study.sweep)?"""
     try:
@@ -266,7 +278,7 @@ def _engine_sweep(client: EngineClient, study_id: str, plan: list[tuple[str | No
                   outputs: list[str] | None,
                   on_point: Callable[[dict[str, Any]], None] | None,
                   on_start: Callable[[dict[str, Any]], None] | None,
-                  workers: int | None = None) -> dict[str, Any]:
+                  workers: int | str | None = None) -> dict[str, Any]:
     """One study.sweep request (contract 56): the engine checks convergence at the baseline,
     the extremes and requirement limits, and runs points in parallel within its budget."""
     reqs = []
@@ -431,7 +443,7 @@ def grid_sweep(client: EngineClient, study_id: str, specs: list[str], *,
             sid = (client.call("study.sweep", {
                 "id": study_id, "points": [{"overrides": o} for o in plan],
                 **({"outputs": outputs} if outputs else {}),
-                "parallel": workers if workers else "auto"}) or {}).get("sweep_id")
+                "parallel": _default_parallel(base, workers)}) or {}).get("sweep_id")
             done_ = client.wait_for("study.sweep_done", lambda p: p.get("sweep_id") == sid)
         finally:
             client.on_notify = prev

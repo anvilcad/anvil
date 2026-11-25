@@ -198,3 +198,13 @@ def test_mcp_sweep_output_keeps_convergence_notes(monkeypatch) -> None:
     srv.client = None  # type: ignore[assignment]
     out = json.loads(srv._sweep({"id": "x", "params": ["h=1 mm:3 mm"]})["content"][0]["text"])
     assert out["sweep_id"] == "sw" and out["points"][0]["note"] == S.NOT_CHECKED
+
+
+def test_algebraic_sweeps_ask_for_one_worker() -> None:
+    from anvil_agent.sweep import _default_parallel
+
+    alg = {"equations": [{"kind": "algebraic", "expr": "Q = P"}]}
+    pde = {"equations": [{"kind": "pde", "expr": "div(k*grad(T)) = 0"}]}
+    assert _default_parallel(alg, None) == 1
+    assert _default_parallel(pde, None) == "auto"
+    assert _default_parallel(alg, 3) == 3          # an explicit choice is honoured
