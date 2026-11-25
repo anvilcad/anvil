@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import re
 import threading
 from pathlib import Path
@@ -30,6 +31,22 @@ def new_doc(name: str = "untitled") -> dict:
 FEATURE_PREFIX = {"sketch": "s", "extrude": "e", "hole": "h", "fillet": "f", "chamfer": "c", "revolve": "r",
                   "shell": "sh", "boolean": "b", "transform": "t", "pattern": "p", "mirror": "m", "sweep": "sw",
                   "loft": "l", "mesh_solid": "ms"}
+
+log = logging.getLogger("anvil.project")
+
+def _drop_fields_dir(d: Path):
+    """Remove a <id>.fields directory the engine wrote: only its .bin/.npz files, then the directory if
+    that left it empty (a file someone else put there keeps it)."""
+    if not d.is_dir():
+        return
+    for f in d.iterdir():
+        if f.is_file() and f.suffix in (".bin", ".npz"):
+            f.unlink()
+    try:
+        d.rmdir()
+    except OSError:
+        pass  # not empty: something that is not ours is in it
+
 
 class Project:
     def __init__(self, db: MaterialsDB | None = None):
@@ -138,6 +155,9 @@ class Project:
             self.results, self.blobs = {}, {}
             self.sections = {}
             self._invalidate()
+            self.stale = set()
+            for sid, rel in files.items():
+                self._load_result(sid, p.parent / rel)
             self.history, self.cursor, self.saved_revision = [], 0, self.revision
 
     def save(self, path: str | None = None) -> str:
@@ -160,12 +180,86 @@ class Project:
                 f.write_text(json.dumps(sd, indent=2) + "\n")
                 self.study_files[sid] = rel
                 refs.append(rel)
+                self._save_result(sid, f)
             doc["studies"] = refs
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(json.dumps(doc, indent=2) + "\n")
+            self._drop_orphans(p.parent / f"{stem}.studies")
             self.path = p
             self.saved_revision = self.revision
             return str(p)
+
+    # exo-trial M28: results were lost on an engine restart (only study documents were saved). Each study's
+    # result now sits beside its document: <id>.result.json and <id>.fields/ (field blobs, probe sections).
+    def _fingerprints(self, sid: str) -> dict:
+        import hashlib
+
+        def fp(obj):
+            return hashlib.sha256(json.dumps(obj, sort_keys=True, default=_jsonable).encode()).hexdigest()[:16]
+        return {"study": fp(self.studies.get(sid)), "project": fp({k: v for k, v in self.doc.items()
+                                                                   if k != "studies"})}
+
+    def _save_result(self, sid: str, study_file: Path):
+        import numpy as np
+
+        base = study_file.parent / study_file.name[:-len(".json")] if study_file.name.endswith(".json") \
+            else study_file.parent / study_file.name
+        rf, fd = base.parent / f"{base.name}.result.json", base.parent / f"{base.name}.fields"
+        res = self.results.get(sid)
+        if res is None:
+            rf.unlink(missing_ok=True)
+            _drop_fields_dir(fd)
+            return
+        rf.write_text(json.dumps({"result": res, "stale": sid in self.stale, "fingerprints": self._fingerprints(sid)},
+                                 default=_jsonable))
+        _drop_fields_dir(fd)
+        if self.blobs.get(sid) or self.sections.get(sid):
+            fd.mkdir(exist_ok=True)
+            for q, b in (self.blobs.get(sid) or {}).items():
+                (fd / f"{q}.bin").write_bytes(b)
+            for q, (pp, tt, vv) in (self.sections.get(sid) or {}).items():
+                np.savez_compressed(fd / f"section__{q}.npz", p=pp, t=tt, v=vv)
+
+    def _load_result(self, sid: str, study_file: Path):
+        import numpy as np
+
+        base = study_file.parent / study_file.name[:-len(".json")]
+        rf, fd = base.parent / f"{base.name}.result.json", base.parent / f"{base.name}.fields"
+        if not rf.exists():
+            return
+        try:
+            st = json.loads(rf.read_text())
+        except (OSError, json.JSONDecodeError) as err:
+            log.warning("result of %s not loaded: %s", sid, err)
+            return
+        self.results[sid] = st.get("result") or {}
+        if st.get("stale") or st.get("fingerprints") != self._fingerprints(sid):
+            self.stale.add(sid)  # edited since it was solved (here, or in the file by hand)
+        if fd.is_dir():
+            for b in fd.iterdir():
+                if b.suffix == ".bin":
+                    self.blobs.setdefault(sid, {})[b.stem] = b.read_bytes()
+                elif b.suffix == ".npz" and b.stem.startswith("section__"):
+                    z = np.load(b)
+                    self.sections.setdefault(sid, {})[b.stem[len("section__"):]] = (z["p"], z["t"], z["v"])
+
+    def _drop_orphans(self, sdir: Path):
+        """Remove what the engine wrote for a study the saved project no longer has: <id>.json,
+        <id>.result.json, <id>.fields/. Only those names, only for a study-id-shaped <id>, only in this
+        project's own studies folder; anything else there is left alone. An undo brings the study back in
+        memory and the next save writes it again."""
+        if not sdir.is_dir():
+            return
+        keep = {Path(r).name for r in self.study_files.values()}
+        live = {n[:-len(".json")] for n in keep if n.endswith(".json")}
+        for f in sdir.iterdir():
+            m = re.fullmatch(r"([\w.\-]+?)(\.result\.json|\.json|\.fields)", f.name)
+            if not m or m.group(1) in live:
+                continue
+            if m.group(2) == ".fields":
+                _drop_fields_dir(f)
+            elif f.is_file():
+                f.unlink()
 
     def get(self) -> dict:
         with self.lock:
@@ -232,6 +326,65 @@ class Project:
             self._bump()
         return {"name": name, **meta}
 
+    def param_references(self, name: str) -> list[str]:
+        """Where a parameter is used: other parameters, feature fields, regions, links, studies (any string
+        naming it as a whole word), as readable paths."""
+        pat = re.compile(rf"(?<![A-Za-z0-9_.]){re.escape(name)}(?![A-Za-z0-9_])")
+        hits: list[str] = []
+
+        def walk(x, where):
+            if isinstance(x, str):
+                if pat.search(x) or x == f"param:{name}":
+                    hits.append(where)
+            elif isinstance(x, dict):
+                for k, v in x.items():
+                    walk(v, f"{where}.{k}")
+            elif isinstance(x, list):
+                for i, v in enumerate(x):
+                    walk(v, f"{where}[{v.get('id') if isinstance(v, dict) and v.get('id') else i}]")
+        for n, v in (self.doc.get("parameters") or {}).items():
+            if n != name:
+                walk(v, f"parameters.{n}")
+        for part in self.doc.get("parts", []) or []:
+            for f in part.get("features", []) or []:
+                walk({k: v for k, v in f.items() if k not in ("id", "op")}, f"{part.get('id')}.{f.get('id')}")
+        for k in ("regions", "links", "requirements", "assembly"):
+            if self.doc.get(k):
+                walk(self.doc[k], k)
+        for sid, st in self.studies.items():
+            walk(st, f"study {sid}")
+        return hits
+
+    def param_delete(self, name: str) -> dict:
+        """M21: delete an unused parameter; refused, naming every use, while anything references it."""
+        with self.lock:
+            if name not in (self.doc.get("parameters") or {}):
+                raise StudyError(f"no parameter {name!r}", "validation")
+            uses = self.param_references(name)
+            if uses:
+                more = f" (and {len(uses) - 8} more)" if len(uses) > 8 else ""
+                raise StudyError(f"parameter {name!r} is used by {', '.join(uses[:8])}{more}; change those "
+                                 "first", "validation")
+            del self.doc["parameters"][name]
+            (self.doc.get("parameter_labels") or {}).pop(name, None)
+            self._bump()
+            return {"deleted": name}
+
+    def set_workshop(self, workshop: str | None) -> dict:
+        """Link the project to a workshop profile (its workshop:<machine>:<rule> requirements then apply),
+        or unlink it with None. One history entry (anvil-ba, exo-trial M22)."""
+        if workshop not in (None, "default"):
+            # one workshop profile per installation (workshop.get/put); a name would pretend there are several
+            raise StudyError(f"workshop is \"default\" (the installation's one workshop profile) or null, "
+                             f"not {workshop!r}", "validation")
+        with self.lock:
+            if workshop is None:
+                self.doc.pop("workshop", None)
+            else:
+                self.doc["workshop"] = workshop
+            self._bump()
+            return {"workshop": self.doc.get("workshop")}
+
     def param_set(self, name: str, value) -> dict:
         self._touch_owned("param", name)
         with self.lock:
@@ -257,6 +410,8 @@ class Project:
         out = []
         try:
             after = self.built_all()
+        except NameError:
+            raise  # a bug, never a fallback (silent-except audit, F14)
         except Exception:
             return []
         for pid, holes in before.items():
@@ -331,6 +486,8 @@ class Project:
             if r["part"] == part:
                 try:
                     out[n] = G.select_faces(self.built(part), r["select"])
+                except NameError:
+                    raise  # a bug, never a fallback (silent-except audit, F14)
                 except Exception:
                     out[n] = []
         return out

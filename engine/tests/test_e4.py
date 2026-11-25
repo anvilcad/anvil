@@ -2394,7 +2394,11 @@ def test_unit_named_study_names(tmp_path):
     v = StudyRun(p, st).validate()
     assert v["valid"], v["errors"]
     w = " | ".join(x["message"] for x in v["warnings"])
-    assert "'N' is also the unit newton" in w and "'dT' is also the unit decitesla" in w, w
+    # M31: N appears only in an expression and dT only inside final(): neither is read as a unit, no warning
+    assert "is also the unit" not in w, w
+    st2 = {**st, "constants": st["constants"] + [{"name": "f2", "value": "3 N", "source": "t"}]}
+    w2 = " | ".join(x["message"] for x in StudyRun(p, st2).validate()["warnings"])
+    assert "'N' is also the unit newton" in w2, w2
     r = StudyRun(p, st).solve()
     assert abs(r["scalars"]["F"]["value"] - 18 * 36) < 1e-9
     req = {c["name"]: c for c in r["checks"] if c["name"].startswith("req:")}
@@ -2491,3 +2495,382 @@ def test_unmatched_mesh_surface_is_named(tmp_path):
     msg = M._unmatched(b, np.zeros((1, 3), dtype=int), a, b_, c, ar, None)
     assert f"part {part!r} matches none of its faces" in msg and "1 triangles" in msg, msg
     assert "mm2" in msg and "centroid (" in msg and "(plane) 1 mm away" in msg, msg
+
+
+def test_silent_fallbacks_reraise_bugs(monkeypatch):
+    """Silent-except audit after F14 (a fast path that silently never ran): a fallback still catches the
+    errors it expects (a value that does not parse), but a NameError inside it is a bug and propagates
+    instead of quietly taking the fallback. (Not ImportError: importlib.metadata's PackageNotFoundError is
+    one, and a version probe falls back on it legitimately; the audit's first version broke that.)"""
+    from anvil_engine import sweep
+    assert sweep._si("not a quantity !!", {}) is None  # expected failure: fallback
+
+    def broken(*a, **k):
+        raise NameError("name 'OPS' is not defined")
+    monkeypatch.setattr(sweep, "quantity", broken)
+    with pytest.raises(NameError):
+        sweep._si("2 mm", {})
+
+
+def test_project_open_refused_while_busy(tmp_path):
+    """exo-trial F20: project.open during a solve gave no warning, the solving client reported
+    cancelled/StopIteration for neighbouring studies, and the finishing solve wrote into whichever project
+    was open by then. Now: engine.busy lists what runs; project.open/new are refused while a solve or sweep
+    runs; and the engine's epoch changes on every open, so a late result is discarded, never written."""
+    import asyncio
+    import threading
+
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    eng = Engine(box_project(tmp_path))
+    eng.notify = lambda *a, **k: None
+
+
+    class WS:
+        anvil_client = "ui"
+
+    def call(method, **params):
+        r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
+        return r.get("result", r.get("error"))
+    saved = call("project.save", path=str(tmp_path / "a.anvil.json"))["path"]
+    assert call("engine.busy") == {"busy": False, "solving": [], "sweeps": [], "project": saved, "epoch": 0}
+    gate = threading.Event()
+    t = threading.Thread(target=gate.wait, daemon=True)
+    t.start()
+    eng.solving["heat"] = t
+    try:
+        b = call("engine.busy")
+        assert b["busy"] and b["solving"] == ["heat"]
+        for m, kw in (("project.open", {"path": saved}), ("project.new", {})):
+            e = call(m, **kw)
+            assert "a solve of 'heat' is running" in e["message"] and "study.cancel" in e["message"], e
+        assert eng.epoch == 0
+    finally:
+        gate.set()
+        t.join()
+
+    class SweepStub:
+        status = "running"
+    eng.__dict__.setdefault("sweeps", {})["heat~sweep1"] = SweepStub()
+    assert "sweep 'heat~sweep1' is running" in call("project.open", path=saved)["message"]
+    SweepStub.status = "done"
+    call("project.open", path=saved)
+    assert eng.epoch == 1 and call("engine.busy")["busy"] is False
+
+
+def test_time_convergence_measures_against_the_run(tmp_path):
+    """exo-trial F22: a quantity ending at sin(6 pi) ~ 1e-12 showed "86 %" between dt and dt/2 and failed a
+    correct study. The change is now relative to the quantity's scale over both runs (anvil_lang.convergence,
+    shared with anvil-motion). Synthetic runs into the comparison itself; no solve."""
+    import numpy as np
+
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    run = StudyRun(box_project(tmp_path), {"id": "c", "equations": []})
+    t1, t2 = np.linspace(0, 1, 101), np.linspace(0, 1, 201)
+    base = {"scalars": {"a_h": 0.5 * np.sin(6 * np.pi * t1) + 1e-12, "S": t1 * 2.0}, "pde": []}
+    fine = {"scalars": {"a_h": 0.5 * np.sin(6 * np.pi * t2) + 1.4e-13, "S": t2 * 2.0 * 1.0001}, "pde": []}
+    r = run._time_conv_compare(base, fine, "time_convergence")
+    assert r["status"] == "pass", r
+    assert "a_h: final changes by 8.6e-13 (" in r["detail"] and "% of its 0.5 range)" in r["detail"], r["detail"]
+    assert r["value"] == pytest.approx(1e-4, rel=1e-3)  # S's 0.01 % is now the worst
+
+
+def test_results_persist_with_the_project(tmp_path):
+    """exo-trial M28: results were lost on an engine restart (only study documents were saved). A save now
+    writes each result beside its study (<id>.result.json, <id>.fields/); open reads it back, stale if the
+    study or project changed since. Sidecar cleanup: delete a study, save, and only the engine's files for
+    it go; undo and save bring them back; a file someone else put in the folder stays."""
+    import numpy as np
+
+    from helpers import box_project
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    p = box_project(tmp_path)
+    p.studies["s1"] = {"id": "s1", "equations": []}
+    p.studies["s2"] = {"id": "s2", "equations": []}
+    p.results["s1"] = {"study": "s1", "status": "ok", "scalars": {"T": 300.0}, "fields": {}, "checks": []}
+    p.blobs["s1"] = {"T": b"\x01\x02\x03"}
+    p.sections["s1"] = {"T": (np.zeros((3, 2)), np.zeros(2), np.ones((2, 2)))}
+    path = tmp_path / "w.anvil.json"
+    p.save(str(path))
+    sdir = tmp_path / "w.studies"
+    assert (sdir / "s1.result.json").exists() and (sdir / "s1.fields" / "T.bin").read_bytes() == b"\x01\x02\x03"
+    (sdir / "notes.txt").write_text("mine")
+    q = Project(MaterialsDB(str(tmp_path / "m.db")))
+    q.open(str(path))
+    assert q.results["s1"]["scalars"]["T"] == 300.0 and q.blobs["s1"]["T"] == b"\x01\x02\x03"
+    assert q.sections["s1"]["T"][2].shape == (2, 2) and "s1" not in q.stale and "s2" not in q.results
+    # an edit of the study file outside the engine: the result is reloaded but stale
+    sd = json.loads((sdir / "s1.json").read_text())
+    sd["equations"] = [{"id": "x", "kind": "algebraic", "expr": "a = 1"}]
+    (sdir / "s1.json").write_text(json.dumps(sd))
+    q2 = Project(MaterialsDB(str(tmp_path / "m2.db")))
+    q2.open(str(path))
+    assert "s1" in q2.results and "s1" in q2.stale
+    # delete -> save: the engine's files for s1 go, a stranger's file stays; undo -> save: back
+    before = q.snapshot()  # as the dispatcher does for a mutating call
+    q.study_delete("s1")
+    q.record("study.delete", "ui", before)
+    q.save()
+    assert not (sdir / "s1.json").exists() and not (sdir / "s1.result.json").exists()
+    assert not (sdir / "s1.fields").exists() and (sdir / "notes.txt").read_text() == "mine"
+    assert (sdir / "s2.json").exists()
+    q.undo()
+    q.save()
+    assert (sdir / "s1.json").exists()
+
+
+def test_solver_method_honoured_and_stall_falls_back(tmp_path, monkeypatch):
+    """exo-trial M27: "solver": {"method": "direct"} validated and was IGNORED, and an AMG+CG solve stalled
+    on a small plate (3.39e-06 after 501 iterations). Now: unknown solver fields and methods are refused at
+    validate; method is honoured; under "auto" a stalled iterative solve is redone directly when the
+    factorisation fits the budget; an explicit "iterative" fails loudly with the residual."""
+    import numpy as np
+    import scipy.sparse as spa
+
+    from helpers import box_project
+    from anvil_engine import solver as LS
+    from anvil_engine.study import StudyRun
+    monkeypatch.delenv("ANVIL_SOLVER", raising=False)
+    monkeypatch.setenv("ANVIL_DIRECT_MAX", "0")  # so "auto" picks AMG for this small system
+    n = 400
+    A = spa.diags([-np.ones(n - 1), 4 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1]).tocsr()
+    b = np.ones(n)
+    exact = spa.linalg.spsolve(A.tocsc(), b)
+
+    def stalled_factor():
+        f = LS.Factor(A, LS.SolveLog())
+        assert f.kind == "amg"
+        f.ml.solve = lambda b_, **k: np.zeros_like(b_)  # a stall: residual stays at 1
+        return f
+    LS.METHOD = "auto"
+    try:
+        f = stalled_factor()
+        x = f.solve(b)
+        assert np.allclose(x, exact) and f.log.method.startswith("direct (SuperLU) after the iterative solve stalled")
+        LS.METHOD = "iterative"
+        with pytest.raises(Exception, match=r"iterative solve did not converge \(relative residual 1\.00e\+00"):
+            stalled_factor().solve(b)
+        LS.METHOD = "direct"
+        assert LS.Factor(A, LS.SolveLog()).kind == "direct"
+    finally:
+        LS.METHOD = "auto"
+    p = box_project(tmp_path)
+    st = {"id": "m", "quantities": [{"name": "qa", "kind": "scalar", "unit": "s"}],
+          "constants": [{"name": "c", "value": "1 s", "source": "t"}],
+          "equations": [{"id": "a", "kind": "algebraic", "expr": "qa = c"}]}
+    for sc, msg in (({"method": "cholesky"}, "solver.method is auto, direct, iterative"),
+                    ({"precond": "ilu"}, "unknown solver field(s) precond")):
+        v = StudyRun(p, {**st, "solver": sc}).validate()
+        assert not v["valid"] and any(msg in e["message"] for e in v["errors"]), v["errors"]
+    assert StudyRun(p, {**st, "solver": {"method": "direct"}}).validate()["valid"]
+    r = StudyRun(p, {**st, "solver": {"method": "direct"}}).solve()
+    assert r["status"] == "ok" and LS.METHOD == "auto"  # reset after the solve
+
+
+def test_param_delete_and_set_workshop(tmp_path):
+    """exo-trial M21: no way to delete an unused parameter. param.delete refuses while anything uses it,
+    naming every use; it also drops the parameter's label. M22 (anvil-ba): project.set_workshop links the
+    project to the installation's workshop profile, so its requirements run; both are undoable entries."""
+    import asyncio
+
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path)
+    p.doc["parameters"].update({"wall": "2 mm", "unused": "5 mm", "twice": "2*wall"})
+    p.doc.setdefault("parameter_labels", {})["unused"] = {"label": "Unused"}
+    p.studies["s"] = {"id": "s", "equations": [{"id": "e", "kind": "algebraic", "expr": "qa = wall"}]}
+    eng = Engine(p)
+    eng.notify = lambda *a, **k: None
+
+    class WS:
+        anvil_client = "ui"
+
+    def call(method, **params):
+        r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
+        return r.get("result", r.get("error"))
+    e = call("param.delete", name="wall")
+    assert "parameter 'wall' is used by parameters.twice" in e["message"] and "study s" in e["message"], e
+    assert call("param.delete", name="unused") == {"deleted": "unused"}
+    assert "unused" not in p.doc["parameters"] and "unused" not in p.doc["parameter_labels"]
+    assert "no parameter 'nope'" in call("param.delete", name="nope")["message"]
+    call("history.undo")
+    assert p.doc["parameters"]["unused"] == "5 mm"
+    assert call("project.set_workshop", workshop="default") == {"workshop": "default"}
+    assert p.doc["workshop"] == "default"
+    assert "one workshop profile" in call("project.set_workshop", workshop="garage")["message"]
+    assert call("project.set_workshop", workshop=None) == {"workshop": None} and "workshop" not in p.doc
+    call("history.undo")
+    assert p.doc.get("workshop") == "default"
+
+
+def test_export_path_and_overwrite(tmp_path):
+    """exo-trial M29: export ignored any output path (always <project>/exports/) and a second export wrote
+    name-1.stl without a word. Now: an absolute path (file, or directory for split); an existing file is
+    refused unless overwrite=true; the default folder still never overwrites, and says what it did."""
+    from helpers import box_project
+    from anvil_engine import export as X
+    p = box_project(tmp_path)
+    p.save(str(tmp_path / "pr.anvil.json"))
+    part = p.doc["parts"][0]["id"]
+    a = X.export(p, {"part": part}, "stl")["files"][0]
+    b = X.export(p, {"part": part}, "stl")["files"][0]
+    assert a["path"].endswith(f"{part}.stl") and "note" not in a
+    assert b["path"].endswith(f"{part}-1.stl") and b["note"] == f"wrote {part}-1.stl because {part}.stl exists"
+    out = tmp_path / "out" / "plate.stl"
+    r = X.export(p, {"part": part}, "stl", out_path=str(out))["files"][0]
+    assert r["path"] == str(out) and out.stat().st_size > 0
+    with pytest.raises(Exception, match="exists; pass overwrite: true"):
+        X.export(p, {"part": part}, "stl", out_path=str(out))
+    assert X.export(p, {"part": part}, "stl", out_path=str(out), overwrite=True)["files"][0]["path"] == str(out)
+    with pytest.raises(Exception, match="path must be absolute"):
+        X.export(p, {"part": part}, "stl", out_path="rel/plate.stl")
+    with pytest.raises(Exception, match="ends in .step but the format is stl"):
+        X.export(p, {"part": part}, "stl", out_path=str(tmp_path / "x.step"))
+    noext = X.export(p, {"part": part}, "step", out_path=str(tmp_path / "plate"))["files"][0]
+    assert noext["path"].endswith("plate.step")
+
+
+def test_part_relative_material_source(tmp_path):
+    """exo-trial M25: a study that copied a material constant kept it after the part's material changed.
+    "source": "part:<part>#<prop>[@row]" reads the part's CURRENT material at solve time; a row pin must be a
+    row of that material; an old materials:<id> source for a material none of the study's parts has warns."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path)  # part "bar", steel-304 (rho row 7: 8000 kg/m^3)
+    st = {"id": "m", "quantities": [{"name": "w", "kind": "scalar", "unit": "kg/m^3"}],
+          "constants": [{"name": "rho_p", "source": "part:bar#rho"}],
+          "equations": [{"id": "a", "kind": "algebraic", "expr": "w = rho_p", "region": "bar"}]}
+    r = StudyRun(p, st).solve()
+    assert abs(r["scalars"]["w"]["value"] - 8000.0) < 1e-9
+    p.doc["parts"][0]["material"] = "al-6061-t6"
+    p._invalidate()
+    assert abs(StudyRun(p, st).solve()["scalars"]["w"]["value"] - 2700.0) < 1e-9  # follows the part
+    pinned = {**st, "constants": [{"name": "rho_p", "source": "part:bar#rho@7"}]}
+    v = StudyRun(p, pinned).validate()
+    assert any("pins row 7, which is not a rho row of al-6061-t6" in e["message"] and "13" in e["message"]
+               for e in v["errors"]), v["errors"]
+    old = {**st, "constants": [{"name": "rho_p", "source": "materials:steel-304#rho"}]}
+    v = StudyRun(p, old).validate()
+    assert v["valid"] and any("rho_p comes from steel-304, but the study's parts are al-6061-t6 (bar)"
+                              in w["message"] for w in v["warnings"]), v["warnings"]
+    for bad, msg in (("part:nope#rho", "no part 'nope'"), ("part:bar", "part:<part>#<property>[@row]")):
+        v = StudyRun(p, {**st, "constants": [{"name": "rho_p", "source": bad}]}).validate()
+        assert any(msg in e["message"] for e in v["errors"]), (bad, v["errors"])
+
+
+def test_bom_turned_shaft_and_mass_note(tmp_path):
+    """exo-trial M22: a stepped shaft (two coaxial round extrudes) was routed as two slugs to weld; a part
+    with no density printed "None kg". A shaft whose faces are all coaxial cylinders and planes across the
+    axis is turned from one bar; a missing density says why."""
+    from helpers import box_project
+    from anvil_engine import export as X
+    p = box_project(tmp_path)
+    p.doc["parts"].append({"id": "shaft", "material": "steel-304", "features": [
+        {"op": "sketch", "id": "s1", "plane": "XY", "shapes": [{"type": "circle", "r": "10 mm"}]},
+        {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "30 mm"},
+        {"op": "sketch", "id": "s2", "plane": "e1.top", "shapes": [{"type": "circle", "r": "6 mm"}]},
+        {"op": "extrude", "id": "e2", "sketch": "s2", "distance": "20 mm"}]})
+    p.doc["parts"].append({"id": "nomat", "features": [
+        {"op": "sketch", "id": "s1", "plane": "XY", "shapes": [{"type": "rect", "w": "10 mm", "h": "10 mm"}]},
+        {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "5 mm"}]})
+    p._invalidate()
+    parts = {r["id"]: r for r in X.bom(p)["parts"]}
+    fab = parts["shaft"]["fabrication"]
+    assert fab["route"] == "turned_from_round_bar" and fab["pieces"][0]["bar_diameter_mm"] == 20.0, fab
+    assert fab["pieces"][0]["length_mm"] == 50.0 and not any("weld" in s_ for s_ in fab["steps"])
+    assert parts["nomat"]["mass_kg"] is None and parts["nomat"]["mass_note"] == "mass unknown: no material assigned"
+    # two round bars side by side (not coaxial) still join
+    p.doc["parts"].append({"id": "pair", "material": "steel-304", "features": [
+        {"op": "sketch", "id": "s1", "plane": "XY", "shapes": [{"type": "circle", "r": "5 mm"}]},
+        {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "10 mm"},
+        {"op": "sketch", "id": "s2", "plane": "XY", "shapes": [{"type": "circle", "r": "5 mm", "c": ["8 mm", "0 mm"]}]},
+        {"op": "extrude", "id": "e2", "sketch": "s2", "distance": "10 mm"}]})
+    p._invalidate()
+    pair = {r["id"]: r for r in X.bom(p)["parts"]}["pair"]
+    assert pair.get("fabrication", {}).get("route") != "turned_from_round_bar", pair.get("fabrication")
+
+
+def test_failed_sweep_point_carries_the_reason(tmp_path):
+    """exo-trial M22: a sweep failed at every point with no engine reason ("study is invalid"). The point's
+    error now carries the validation errors themselves, in plain words."""
+    from helpers import box_project
+    from anvil_engine.server import Engine
+    from anvil_engine.sweep import Sweep
+    eng = Engine(box_project(tmp_path))
+    eng.notify = lambda *a, **k: None
+    eng.p.studies["bad"] = {"id": "bad", "quantities": [{"name": "xo", "kind": "scalar", "unit": "m"}],
+                            "equations": [{"id": "e", "kind": "algebraic", "expr": "xo = 2*undefined_k"}]}
+    sw = Sweep(eng, "bad", [{"overrides": {}}], ["xo"], "auto")
+    sw.run()
+    err = sw.points[0]["error"]["message"]
+    assert err.startswith("study is invalid (") and "undefined_k" in err, err
+
+
+def test_measure_applies_instance_poses(tmp_path):
+    """exo-trial M19: geometry.measure ignored assembly poses (a part posed at +110 deg measured the same as
+    unposed). Measure takes an instance (posed, assembly frame) or a part (its own frame) and says which."""
+    import asyncio
+    import math
+
+    from helpers import box_project
+    from anvil_engine import assembly
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path)
+    eng = Engine(p)
+    eng.notify = lambda *a, **k: None
+
+    class WS:
+        anvil_client = "ui"
+
+    def call(method, **params):
+        r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
+        return r.get("result", r.get("error"))
+    c, s_ = math.cos(math.pi / 4), math.sin(math.pi / 4)  # 90 deg about Z: quat (cos 45, 0, 0, sin 45)
+    i1 = assembly.instance_add(p, "bar", {"pos": [0, 0, 0], "quat": [1, 0, 0, 0]})["id"]
+    i2 = assembly.instance_add(p, "bar", {"pos": [1.0, 0, 0], "quat": [c, 0, 0, s_]})["id"]
+    own = call("geometry.measure", part="bar")
+    posed = call("geometry.measure", instance=i2)
+    assert own["frame"] == "part bar (its own frame)" and posed["frame"] == f"instance {i2} (assembly frame)"
+    ox = own["bbox"][1][0] - own["bbox"][0][0]
+    oy = own["bbox"][1][1] - own["bbox"][0][1]
+    px = posed["bbox"][1][0] - posed["bbox"][0][0]
+    py = posed["bbox"][1][1] - posed["bbox"][0][1]
+    assert abs(px - oy) < 1e-9 and abs(py - ox) < 1e-9  # rotated 90 deg: X and Y extents swap
+    assert abs((posed["bbox"][0][0] + posed["bbox"][1][0]) / 2 - (1.0 - (own["bbox"][0][1] + own["bbox"][1][1]) / 2)) < 1e-9
+    d_parts = call("geometry.measure", a={"part": "bar", "face": 0}, b={"part": "bar", "face": 0})
+    d_inst = call("geometry.measure", a={"instance": i1, "face": 0}, b={"instance": i2, "face": 0})
+    assert d_parts["distance"].startswith("0 ") and not d_inst["distance"].startswith("0 "), (d_parts, d_inst)
+    assert "both" in call("geometry.measure", part="bar", instance=i1)["message"]
+    assert "no instance 'ghost'" in call("geometry.measure", instance="ghost")["message"]
+
+
+def test_progress_carries_the_request_that_started_it(tmp_path):
+    """exo-trial batch 7: an unrelated `anvil -q study put` printed another client's solve progress. Every
+    study.sweep_progress / sweep_done (and study.progress / study.done) carries request_id and client, so a
+    client shows only what its own request started."""
+    import asyncio
+    import time
+
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    eng = Engine(box_project(tmp_path))
+    sent = []
+    eng.notify = lambda m, p: sent.append((m, p))
+    eng.p.studies["alg"] = {"id": "alg", "parameters": {"r": {"value": 2.0, "unit": ""}},
+                            "constants": [{"name": "c", "value": "3 m", "source": "t"}],
+                            "quantities": [{"name": "xo", "kind": "scalar", "unit": "m"}],
+                            "equations": [{"id": "e", "kind": "algebraic", "expr": "xo = r*c"}]}
+
+    class WS:
+        anvil_client = "cli"
+    r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 4242, "method": "study.sweep",
+                                   "params": {"id": "alg", "points": [{"overrides": {"r": "1"}}]}}, WS()))
+    assert "result" in r, r
+    for _ in range(100):
+        if any(m == "study.sweep_done" for m, _ in sent):
+            break
+        time.sleep(0.05)
+    mine = [p for m, p in sent if m in ("study.sweep_progress", "study.sweep_done")]
+    assert mine and all(p.get("request_id") == 4242 and p.get("client") == "cli" for p in mine), mine

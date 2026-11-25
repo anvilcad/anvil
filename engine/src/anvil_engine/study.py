@@ -185,6 +185,8 @@ class StudyRun:
         if not I.errors:
             try:
                 self._cost_warnings()
+            except NameError:
+                raise  # a bug, never a fallback (silent-except audit, F14)
             except Exception:
                 pass  # an estimate must never block validation
             try:
@@ -295,9 +297,65 @@ class StudyRun:
             taken.update(self.base)
             declared.clear()
 
-        rest = _LS.declare_values(st, pp, I, taken, db=self.project.db,
+        rest = _LS.declare_values(self._material_sources(st, I), pp, I, taken, db=self.project.db,
                                   warned=self.__dict__.setdefault("_warned_rows", set()), between=mixtures_here)
         self.base.update(rest)
+
+    def _study_parts(self, st: dict) -> set:
+        """The parts this study's equations touch (by region), for checking where its material data comes from."""
+        parts = set()
+        for e in st.get("equations", []) or []:
+            for r in ([e.get("region")] if e.get("region") else []) + list(e.get("regions") or []):
+                try:
+                    parts.add(r if self.project.is_part(r) else self.project.region_part(r))
+                except Exception:  # noqa: BLE001 - an unknown region is reported by the equation checks
+                    continue
+        return parts
+
+    def _material_sources(self, st: dict, I) -> dict:
+        """exo-trial M25. "source": "part:<part>#<prop>[@row]" reads the part's CURRENT material at solve time
+        (the study does not freeze a material id); a row pin must be a row of that material. A constant whose
+        materials:<id> source names a material none of the study's parts has any more is warned about."""
+        import copy
+
+        out = None
+        parts = self._study_parts(st)
+        mats = {self.project.part_material(p_): p_ for p_ in parts if self.project.part_material(p_)}
+        for k, c in enumerate(st.get("constants", []) or []):
+            src = c.get("source") if isinstance(c, dict) else None
+            if not isinstance(src, str):
+                continue
+            where = f"constants.{c.get('name')}"
+            m = re.fullmatch(r"part:([\w.\-]+)#([\w.\-]+)(?:@(\d+))?", src.strip())
+            if src.startswith("part:"):
+                if not m:
+                    I.err(where, f"source {src!r} is part:<part>#<property>[@row]")
+                    continue
+                part, prop, row = m.group(1), m.group(2), m.group(3)
+                if not self.project.is_part(part):
+                    I.err(where, f"source {src!r}: no part {part!r}")
+                    continue
+                mat = self.project.part_material(part)
+                if not mat:
+                    I.err(where, f"source {src!r}: part {part!r} has no material assigned")
+                    continue
+                if row is not None:
+                    rows = [r_["row_id"] for r_ in self.project.db.prop_rows(mat, prop)]
+                    if int(row) not in rows:
+                        I.err(where, f"{c.get('name')} pins row {row}, which is not a {prop} row of {mat} "
+                                     f"(part {part}'s material now; its rows: {', '.join(map(str, rows)) or 'none'})"
+                                     "; drop the @row or pick one of those")
+                        continue
+                if out is None:
+                    out = copy.deepcopy(st)
+                out["constants"][k]["source"] = f"materials:{mat}#{prop}" + (f"@{row}" if row else "")
+            elif src.startswith("materials:") and mats:
+                mid = src[len("materials:"):].split("#", 1)[0]
+                if mid not in mats:
+                    have = ", ".join(f"{m_} ({p_})" for m_, p_ in sorted(mats.items()))
+                    I.warn(where, f"{c.get('name')} comes from {mid}, but the study's parts are {have}; if it "
+                                  f"should follow the part's material, use source part:<part>#<property>")
+        return out if out is not None else st
 
     def _check_range(self, where, rng, val, unit, pp):
         """Section 21: a declared estimate range; checked, never used by the solve."""
@@ -313,6 +371,8 @@ class StudyRun:
         for n, v in (self.study.get("parameters") or {}).items():
             try:
                 qp[n] = quantity(v, pp)
+            except NameError:
+                raise  # a bug, never a fallback (silent-except audit, F14)
             except Exception:
                 pass
         for n, q in self._mixture_docs.items():
@@ -1526,6 +1586,17 @@ class StudyRun:
                                                   "are where the transient is fastest)")
                 t0, prev = t1, dt
         sc = self.study.get("solver", {}) or {}
+        if isinstance(sc, dict):
+            # exo-trial M27: "method": "direct" validated and was ignored (the same silent class as time.dt)
+            bad = sorted(set(sc) - SOLVER_KEYS)
+            if bad:
+                I.err("solver", f"unknown solver field(s) {', '.join(bad)}; solver takes "
+                                f"{', '.join(sorted(SOLVER_KEYS))}")
+            m_ = sc.get("method", "auto")
+            from . import solver as _LS
+
+            if m_ not in _LS.METHODS:
+                I.err("solver.method", f"solver.method is {', '.join(_LS.METHODS)}, not {m_!r}")
         ts = sc.get("time_scheme")
         if ts is not None and ts not in ("be", "bdf2"):
             I.err("solver.time_scheme", f"time_scheme must be be or bdf2, not {ts!r}")
@@ -1612,6 +1683,8 @@ class StudyRun:
         vec = None
         try:
             vec = _vector_value(txt)
+        except NameError:
+            raise  # a bug, never a fallback (silent-except audit, F14)
         except Exception:
             vec = None
         if vec is not None:
@@ -1645,9 +1718,25 @@ class StudyRun:
 
     # ================================================================ solve
     def solve(self, progress: Callable[[float, str], None] | None = None) -> dict:
+        from . import solver as _LS
+
+        old = _LS.METHOD
+        _LS.METHOD = ((self.study.get("solver") or {}).get("method") or "auto") \
+            if isinstance(self.study.get("solver"), dict) else "auto"
+        try:
+            return self._solve(progress)
+        finally:
+            _LS.METHOD = old
+
+    def _solve(self, progress: Callable[[float, str], None] | None = None) -> dict:
         v = self.validate()
         if not v["valid"]:
-            raise StudyError("study is invalid", "validation")
+            # exo-trial M22: a sweep's points all failed "study is invalid" with no reason; say which errors
+            errs = v["errors"]
+            every = "; ".join(f"{e_.get('where')}: {e_.get('message')}" for e_ in errs[:5])
+            more = f" (and {len(errs) - 5} more)" if len(errs) > 5 else ""
+            raise StudyError(f"study is invalid ({len(errs)} error{'s' if len(errs) != 1 else ''}): {every}{more}",
+                             "validation")
         prog = progress or (lambda f, m: None)
         checks_req = list(self.study.get("checks", []))
         t0 = _time.time()
@@ -1834,6 +1923,8 @@ class StudyRun:
                 continue
             try:
                 d = self._default_mesh_size(tuple(e.parts))
+            except NameError:
+                raise  # a bug, never a fallback (silent-except audit, F14)
             except Exception:
                 continue
             if not d.get("volume"):
@@ -2235,6 +2326,8 @@ class StudyRun:
                         if self.project.is_part(on) or self.project.region_part(on) == pt:
                             if not self.project.is_part(on):
                                 keep_names.append(on)
+                    except NameError:
+                        raise  # a bug, never a fallback (silent-except audit, F14)
                     except Exception:
                         pass
         spec = fem.TopoSpec(low("E"), low("nu"), vf, float(tb.get("penal", 3)),
@@ -2325,6 +2418,8 @@ class StudyRun:
                 continue
             try:
                 ofaces = [orig.faces[i] for i in G.select_faces(orig, r["select"])]
+            except NameError:
+                raise  # a bug, never a fallback (silent-except audit, F14)
             except Exception:
                 ofaces = []
             hits = []
@@ -2845,6 +2940,8 @@ class StudyRun:
                     bn = np.array(b, dtype=complex if cplx else float).ravel()
                     if np.linalg.matrix_rank(An) == len(U):
                         return np.linalg.solve(An, bn)
+            except (NameError, AttributeError, TypeError):
+                raise  # a bug, never a fallback (silent-except audit, F14)
             except Exception:
                 pass
             from scipy.optimize import root
@@ -3229,19 +3326,33 @@ class StudyRun:
             shutil.rmtree(spill, ignore_errors=True)
 
     def _time_conv_compare(self, base: dict, fine: dict, name: str) -> dict:
+        from anvil_lang.convergence import relative_change
+
         worst, det = 0.0, []
         for n, v in base["scalars"].items():
             w_ = fine["scalars"].get(n)
             if w_ is None or n.startswith("__"):
                 continue
-            a, b = (np.asarray(x).ravel()[-1] if np.ndim(x) else x for x in (v, w_))
             try:
-                a, b = complex(a), complex(b)
-            except TypeError:
+                # relative to the quantity's scale over both runs, not its final value (exo-trial F22: a
+                # quantity ending at ~1e-12 showed "86 %"); the rule is shared with anvil-motion
+                rel = relative_change(v, w_)
+            except (TypeError, ValueError):
                 continue
-            rel = abs(a - b) / max(abs(b), 1e-300)
             worst = max(worst, rel)
-            det.append(f"{n}: {100 * rel:.2g}%")
+            # the absolute change and the scale it is measured against, so a reader can judge a quantity whose
+            # final value is far below its range (a decaying temperature) (manager-18, F22)
+            from anvil_lang.convergence import scale as _scale
+
+            q = (getattr(self, "quantities", {}) or {}).get(n) or {}
+            try:
+                u = str(si_unit(q["unit"])) if q.get("unit") else ""
+            except Exception:  # noqa: BLE001 - a unit pint cannot normalise is shown as written
+                u = q.get("unit", "")
+            fa, fb = (np.asarray(x, dtype=complex).ravel()[-1] for x in (v, w_))
+            sc = _scale(v, w_)
+            u_ = f" {u}" if u and u != "dimensionless" else ""
+            det.append(f"{n}: final changes by {abs(fa - fb):.3g}{u_} ({100 * rel:.2g}% of its {sc:.3g}{u_} range)")
         for a in base["pde"]:
             b = next((x for x in fine["pde"] if x["eq"].id == a["eq"].id), None)
             if b is None or len(a["sol"].U[-1]) != len(b["sol"].U[-1]):
@@ -3489,6 +3600,8 @@ def _is_plain_quantity(txt) -> bool:
     try:
         quantity(txt)
         return True
+    except NameError:
+        raise  # a bug, never a fallback (silent-except audit, F14)
     except Exception:
         return False
 
@@ -3499,6 +3612,8 @@ def _guess(q: dict) -> float:
         return 1.0
     try:
         return si(g)
+    except NameError:
+        raise  # a bug, never a fallback (silent-except audit, F14)
     except Exception:
         return 1.0
 
@@ -3777,6 +3892,9 @@ STUDY_KINDS: dict = {
 }
 STUDY_KINDS_NOTE = ("kind is optional: without it the engine runs whatever the equations say (fields, "
                     "lumped scalars, eigen, reactors).")
+
+SOLVER_KEYS = {"mesh_size", "order", "theta", "time_scheme", "newton", "picard", "method"}
+
 
 def _time_pairs(tb) -> list[tuple[float, float]]:
     """(t_end, dt) per segment from anvil_lang.timegrid: the one parser of the time block, shared with

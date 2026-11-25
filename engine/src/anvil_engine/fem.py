@@ -1599,6 +1599,8 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
                 dU[I] = lin_solve(J, rhs, I, Kg, eta)
             except StudyError:
                 raise
+            except NameError:
+                raise  # a bug, never a fallback (silent-except audit, F14)
             except Exception:
                 return U, st, hist, False
             if not np.all(np.isfinite(dU)):

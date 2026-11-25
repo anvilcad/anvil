@@ -149,6 +149,12 @@ class SolveLog:
         return d
 
 
+# The study's solver.method for the solve running in this process: "auto" | "direct" | "iterative".
+# StudyRun.solve sets and resets it; ANVIL_SOLVER (direct | amg) still forces one for tests and benchmarks.
+METHOD = "auto"
+METHODS = ("auto", "direct", "iterative")
+
+
 class Factor:
     """solve(b) for one matrix, direct or AMG-preconditioned Krylov."""
 
@@ -164,6 +170,11 @@ class Factor:
         avail = budget() - used()
         ed, ea = est_direct(n, nnz), est_amg(n, nnz)
         forced = os.environ.get("ANVIL_SOLVER", "").lower()  # direct | amg (tests, benchmarks)
+        if not forced and METHOD != "auto":
+            # exo-trial M27: "solver": {"method": "direct"} validated and was ignored
+            forced = "direct" if METHOD == "direct" else "amg"
+        self.method_asked = METHOD
+        self.ed, self.avail = ed, avail
         cplx = np.iscomplexobj(A.data)
         if hcurl:
             # plain AMG does not handle the curl-curl null space (gradients): it
@@ -214,8 +225,19 @@ class Factor:
         rel = float(np.linalg.norm(b - self.A @ x)) / bn
         self.log.iterations.append(len(res))
         if not np.isfinite(rel) or rel > 1e3 * ITER_TOL:
-            raise StudyError(f"iterative solve did not converge (relative residual {rel:.2e} after {len(res)} "
-                             f"iterations, method {self.log.method})", "solver")
+            stalled = f"relative residual {rel:.2e} after {len(res)} iterations, method {self.log.method}"
+            # exo-trial M27: a small elastic plate stalled at 3.39e-06; under "auto", solve it directly when
+            # the factorisation fits the memory budget (direct_max is a speed preference, not a limit)
+            if self.method_asked == "auto" and self.ed <= budget() - used():
+                self.kind = "direct"
+                self.lu = sla.splu(self.A.tocsc())
+                self.log.method = f"direct (SuperLU) after the iterative solve stalled ({stalled})"
+                return self.lu.solve(b)
+            raise StudyError(f"iterative solve did not converge ({stalled})"
+                             + ("" if self.method_asked == "iterative" else
+                                f"; a direct solve needs ~{self.ed / 2**30:.2f} GiB, over the "
+                                f"{max(budget() - used(), 0) / 2**30:.2f} GiB left: coarsen mesh_size"),
+                             "solver")
         self.x0 = x  # warm start for the next time step
         return x
 

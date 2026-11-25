@@ -212,6 +212,8 @@ def _unmatched(built: Built, tris, a, b_, c, ar, centroid: Vector) -> str:
     for i, f in enumerate(built.faces):
         try:
             near.append((f.distance_to(pt), i, str(f.geom_type).split(".")[-1].lower()))
+        except NameError:
+            raise  # a bug, never a fallback (silent-except audit, F14)
         except Exception:  # noqa: BLE001 - a face OCC cannot measure is simply not a candidate
             continue
     near.sort()

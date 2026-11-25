@@ -39,6 +39,8 @@ def _literal(text: str, params, symtab=None):
             return None
     try:
         q = quantity(text, params)
+    except NameError:
+        raise  # a bug, never a fallback (silent-except audit, F14)
     except Exception:
         return None
     return q
@@ -152,6 +154,8 @@ def evaluate(req: dict, ctx) -> dict:
         if lit_unit:
             try:  # in the unit the requirement was written in (offset units like degC included)
                 shown = f"{float(from_si(va, lit_unit)):.6g} {lit_unit}"
+            except NameError:
+                raise  # a bug, never a fallback (silent-except audit, F14)
             except Exception:
                 pass
         notes = getattr(ctx, "notes", [])
@@ -324,6 +328,8 @@ def eval_expr(project, study: dict, result: dict, expr: str, time_index: int | N
             v = ser[time_index]
         try:
             b = Q_(float(v), e.get("unit") or "").to_base_units()
+        except NameError:
+            raise  # a bug, never a fallback (silent-except audit, F14)
         except Exception:
             continue
         ctx.symtab[n] = Sym(n, "scalar", str(b.units), (), float(b.magnitude))

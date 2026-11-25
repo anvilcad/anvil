@@ -236,6 +236,8 @@ def decimate(P: np.ndarray, F: np.ndarray, max_error: float,
     for r in reductions:
         try:
             Pd, Fd = fs.simplify((P / scale).astype(np.float64), F.astype(np.int32), target_reduction=r, agg=7.0)
+        except NameError:
+            raise  # a bug, never a fallback (silent-except audit, F14)
         except Exception:
             continue
         Pd = Pd * scale
@@ -334,6 +336,8 @@ def solid_from_triangles(P: np.ndarray, F: np.ndarray):
         exp = TopExp_Explorer(sh, TopAbs_SOLID)
         if exp.More():
             sol = TopoDS.Solid(exp.Current())
+    except NameError:
+        raise  # a bug, never a fallback (silent-except audit, F14)
     except Exception:
         pass  # unmerged triangles are still a valid solid
     return Solid(sol)
