@@ -894,7 +894,11 @@ def run_eval(*, only: list[str] | None, jobs: int, model: str | None, out_dir: s
     os.environ["ANVIL_CONTRACT_MODE"] = contract
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     base = Path(out_dir) if out_dir else root / "agent" / "eval" / "reports"
-    runs = root / "agent" / "dev" / "data" / "eval" / stamp
+    # Transcripts go next to the report when an --out is given: tests pass a temporary
+    # directory, and with the fixed repo path every test run left an empty run directory
+    # in dev/data/eval (53 of them by 2026-11-25).
+    runs = (Path(out_dir) / "transcripts" / stamp if out_dir
+            else root / "agent" / "dev" / "data" / "eval" / stamp)
     runs.mkdir(parents=True, exist_ok=True)
     base.mkdir(parents=True, exist_ok=True)
     rev = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", engine_rev or "HEAD"],
