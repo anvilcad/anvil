@@ -39,4 +39,4 @@ pythonpath = ["tests"]
 filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.uv.sources]
-anvil-lang = { git = "ssh://git@github.com/BogdanStamenovic/anvil-lang.git", rev = "f4577eb76aba516becf0345455f61d4fcab548eb" }
+anvil-lang = { git = "ssh://git@github.com/BogdanStamenovic/anvil-lang.git", rev = "20a05fa7f77d52d00f76b7d6011604c0c8300988" }

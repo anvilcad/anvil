@@ -642,6 +642,26 @@ class Engine:
     def m_materials_search(self, q: str = ""):
         return {"results": self.p.db.search(q)}
 
+    def m_materials_set_class(self, id: str, source: str, added_by: str = "user", **kw):
+        """materials.set_class {id, class, source}: what a material IS (metal, polymer, composite, ...), with the
+        phrase it rests on (a sheet's family line). "class" is a Python keyword, hence **kw: it is the only
+        extra key accepted. added_by is the connection's fact (dispatch sets it), never the caller's claim."""
+        extra = sorted(set(kw) - {"class"})
+        if extra or "class" not in kw:
+            raise RpcError(f"materials.set_class takes: id, class, source (got: {', '.join(extra) or 'no class'})",
+                           "validation")
+        cls = kw["class"]
+        if not isinstance(source, str) or not source.strip():
+            raise RpcError("materials.set_class: source is the phrase the class rests on (e.g. the sheet's "
+                           "composition line)", "validation")
+        try:
+            self.p.db.set_class(id, cls, source, added_by)
+        except ValueError as e:
+            raise RpcError(str(e), "validation") from e
+        except LookupError as e:
+            raise RpcError(f"{e}: put its properties first", "validation") from e
+        return {"id": id, "class": cls}
+
     def m_materials_put(self, record: dict):
         try:
             return self.p.db.put(record)
@@ -1121,7 +1141,7 @@ async def dispatch(engine: Engine, r: dict, ws=None):
                         {"targets": hit})
         if method in ("locks.set", "requirements.put", "requirements.delete"):
             return _err(rid, -32000, f"{method} is the user's call, not an agent's", "locked")
-    if method == "mechanisms.put" and isinstance(params, dict):
+    if method in ("mechanisms.put", "materials.set_class") and isinstance(params, dict):
         # who stored it is the connection's fact, not the caller's claim
         params = {**params, "added_by": "research-agent" if getattr(ws, "anvil_client", "ui") == "agent" else "user"}
     before = engine.p.snapshot() if method in MUTATING and method not in HISTORY_SKIP else None

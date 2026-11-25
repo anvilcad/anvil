@@ -3122,3 +3122,32 @@ def test_bom_reports_the_material_class(tmp_path):
     assert rows["bar"]["material"]["class"] == "polymer" and rows["bar"]["mass_kg"] > 0, rows["bar"]["material"]
     p.part_set_material("bar", "steel-304")
     assert {r["id"]: r for r in X.bom(p)["parts"]}["bar"]["material"]["class"] == "metal"
+
+
+def test_materials_set_class(tmp_path):
+    """anvil-ba: research sets a material's class when the sheet states the family, quoting the phrase;
+    review sees what it rests on (class_source, class_added_by). added_by is the connection's, not a claim."""
+    import asyncio
+
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path)
+    p.db.put({"material_id": "my-pacf", "kind": "solid", "property": "rho", "value": 1.2, "unit": "g/cm**3",
+              "source": "test", "conditions": {"grade": "test"}})
+    eng = Engine(p)
+
+    class WS:
+        anvil_client = "agent"
+
+    def call(method, **params):
+        r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
+        return r.get("result", r.get("error"))
+    params = {"id": "my-pacf", "class": "composite", "source": 'TDS: "carbon fiber reinforced PA6"',
+              "added_by": "user"}
+    assert call("materials.set_class", **params) == {"id": "my-pacf", "class": "composite"}
+    g = p.db.get("my-pacf")
+    assert g["class"] == "composite" and g["class_added_by"] == "research-agent" and "carbon" in g["class_source"]
+    assert "class is one of" in call("materials.set_class", id="my-pacf", source="x", **{"class": "plastic"})["message"]
+    assert "put its properties first" in call("materials.set_class", id="nope", source="x",
+                                              **{"class": "metal"})["message"]
+    assert "takes: id, class, source" in call("materials.set_class", id="my-pacf", source="x", colour="red")["message"]
