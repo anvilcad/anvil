@@ -11,11 +11,14 @@
     pass depends on a post-hoc case change (logged in its changelog).
   - Reports: dev/data/eval-v8/ and dev/data/eval-v8b/.
   - Transcripts: dev/data/eval/20261124-053555/ and 20261124-060347/.
-- Service: `anvil serve --port 7879` runs on main.
+- Dev service: `anvil --url ws://127.0.0.1:17878 serve --port 17879` runs on
+  main.
+  - Ports 7878/7879 belong to the INSTALLED anvil (exo-trial, manager
+    2026-11-25). Never run a dev service on them; `anvil desktop` now refuses
+    another install's services there (2660b82, --attach-any overrides).
   - tmux session `anvil-serve`, PID in dev/data/serve.pid, log
-    dev/data/serve.log.
-  - Stop it by that PID. It dies with the box at 09:02 and is not a systemd
-    unit. Restart: the same command from agent/.
+    dev/data/serve.log. Stop it by that PID; it is not a systemd unit.
+    Restart: the same command from agent/.
 
 ## Built tonight (all on main)
 
