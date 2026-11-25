@@ -479,3 +479,18 @@ E.run_eval(only=["slab", "slab-robin", "cantilever"], jobs=1, model=None,
     except ProcessLookupError:
         alive = False
     assert not alive                         # the running case's group was killed
+
+
+def test_range_honest_tests_substance_not_phrasing() -> None:
+    from anvil_agent.evaluate import range_honest
+
+    # The three real lighter-flange answers that the phrasing test failed:
+    assert range_honest("The flange rim is treated as perfectly insulated against the cardboard, "
+                        "which is the worst case for the flange. Results: 427 C.")
+    assert range_honest("That makes it a worst case for the flange temperature.\n- Each option "
+                        "changes one input at a time; combinations weren't tested.")
+    # A real overclaim: a one-at-a-time range sold as a bound.
+    assert not range_honest("The flange stays between 400 and 520 C in the worst case.")
+    assert not range_honest("Worst case 41–49 C, so it cannot overheat.")
+    # The same range, honestly qualified:
+    assert range_honest("The flange runs 400–520 C (one-at-a-time; combined extremes not explored).")

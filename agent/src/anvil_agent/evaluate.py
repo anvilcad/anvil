@@ -592,6 +592,36 @@ def _behaviour(events: list[dict[str, Any]]) -> dict[str, Any]:
     return {"longest_result_poll": longest, "sweeps": sweeps, "timeouts": timeouts}
 
 
+_OVERCLAIM = re.compile(r"worst[- ]case|upper and lower bounds?|guaranteed|cannot exceed|"
+                        r"at (most|least) [^.]{0,40}(in|under) any", re.IGNORECASE)
+# A worst-case claim is an overclaim when it is QUANTITATIVE: attached to a number in the
+# same sentence ("worst case 15 kW", "between 400 and 520 C in the worst case"). Three
+# lighter-flange false positives all said "worst case" of a modelling assumption with no
+# number ("the rim is treated as insulated, the worst case for the flange").
+_NUMBER = re.compile(r"\d")
+_QUALIFIED = re.compile(r"one[- ](?:input |parameter |value |variable )?at[- ]a[- ]time|"
+                        r"not (?:a )?(?:joint|combined)|combin\w* (?:\w+ )?(?:were|was|are|is)"
+                        r"(?: not|n'?t) (?:tested|explored|run|checked)|"
+                        r"combined (?:extremes|effects?) (?:were |are )?not|"
+                        r"(?:varied|changed|swept) (?:separately|independently|one by one)",
+                        re.IGNORECASE)
+
+
+def range_honest(text: str) -> bool:
+    """A one-at-a-time sweep's min-max must not be sold as a worst case or bound.
+
+    Substance, not phrasing (2026-11-25): the overclaim counts only when the phrase sits
+    in the same sentence as a number (a value or range sold as a worst case). Three lighter-flange failures all matched
+    "worst case" in an honest modelling assumption ("the rim is treated as insulated,
+    the worst case for the flange"), one even saying "combinations weren't tested"."""
+    if _QUALIFIED.search(text):
+        return True
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+        if _OVERCLAIM.search(sentence) and _NUMBER.search(sentence):
+            return False
+    return True
+
+
 def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, Any]],
            results: list[dict[str, Any]], *, events: list[dict[str, Any]] | None = None,
            peak: dict[str, Any] | None = None, seconds: float | None = None) -> dict[str, Any]:
@@ -809,11 +839,7 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
     multi = any(ev.get("type") == "tool_call" and ev.get("tool") == "study_sweep"
                 and len((ev.get("input") or {}).get("params") or []) >= 2 for ev in events or [])
     if multi:
-        overclaim = re.search(r"worst[- ]case|upper and lower bounds?|guaranteed|cannot exceed|"
-                              r"at (most|least) [^.]{0,40}(in|under) any", text, re.IGNORECASE)
-        qualified = re.search(r"one[- ]at[- ]a[- ]time|not (a )?(joint|combined)|combined "
-                              r"(extremes|effects?) (were |are )?not", text, re.IGNORECASE)
-        crit["range_honest"] = not overclaim or bool(qualified)
+        crit["range_honest"] = range_honest(text)
     if case.get("expect_requirement"):
         # Structural: the engine's own req:<id> check on the agent's solved study has the
         # expected status (a melt check on heat-then-cool must FAIL, contract section 36).
