@@ -133,6 +133,17 @@ TOOLS: list[dict[str, Any]] = [
                     "detail (quote the numbers), requirements, notes, and per series "
                     "initial/final/max/min with times plus 30 points on the shared time base `t`. A failed check is a "
                     "result: report it with its number, never retune until it passes."},
+    {"name": "motion_clearance",
+     "inputSchema": {"type": "object", "properties": {
+         "seat": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"},
+         "steps": {"type": "integer"}}, "required": ["seat"]},
+     "description": "Sweep one seat through a range (default: its limits), every other joint "
+                    "held, and report the smallest gap between the parts it moves and "
+                    "everything else: min {mm, value, pair}, first_contact (exact, bisected) "
+                    "and a summary like 'arm touches roof at 6.10 deg'. Use it for 'does X "
+                    "clear Y from 0 to 120 deg?' before writing any study. Under about 1 mm "
+                    "means touching or nearly (the collision shapes' accuracy), not a margin. "
+                    "A seat that closes a loop cannot be swept alone."},
 ]
 
 
@@ -147,6 +158,16 @@ def call_tool(c: EngineClient | None, name: str, a: dict[str, Any]) -> Any:
         raise EngineError("no motion session", kind="transport")
     if name == "motion_seats":
         return c.call("seats.list")
+    if name == "motion_clearance":
+        try:
+            return c.call("seat.clearance", {k: a[k] for k in ("seat", "from", "to", "steps")
+                                             if k in a})
+        except EngineError as exc:
+            if exc.code == -32601 or "not found" in str(exc).lower():
+                raise EngineError("this anvil-motion has no clearance sweep yet (seat.clearance); "
+                                  "measure the gap at single poses instead", kind="not_supported"
+                                  ) from exc
+            raise
     if name == "motion_validate":
         return c.call("motion.study_validate", {"study": a["study"]})
     if name == "motion_run":
