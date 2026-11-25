@@ -175,19 +175,19 @@ class Engine:
         self.changed("feature", [part])
         return r
 
-    def m_part_add(self, id: str, material: str | None = None):
-        r = self.p.part_add(id, material)
-        self.changed("part", [id])
+    def m_part_add(self, part: str, material: str | None = None):
+        r = self.p.part_add(part, material)
+        self.changed("part", [part])
         return r
 
-    def m_part_delete(self, id: str):
-        r = self.p.part_delete(id)
-        self.changed("part", [id])
+    def m_part_delete(self, part: str):
+        r = self.p.part_delete(part)
+        self.changed("part", [part])
         return r
 
-    def m_part_set_color(self, id: str, color=None):
-        r = self.p.part_set_color(id, color)
-        self.changed("part", [id])
+    def m_part_set_color(self, part: str, color=None):
+        r = self.p.part_set_color(part, color)
+        self.changed("part", [part])
         return r
 
     def m_requirements_put(self, requirement: dict):
@@ -225,9 +225,9 @@ class Engine:
         self._autosave()
         return r
 
-    def m_part_set_material(self, id: str, material: str):
-        r = self.p.part_set_material(id, material)
-        self.changed("part", [id])
+    def m_part_set_material(self, part: str, material: str):
+        r = self.p.part_set_material(part, material)
+        self.changed("part", [part])
         return r
 
     def m_region_set(self, name: str, part: str, select: str | None = None):
@@ -1021,6 +1021,75 @@ def _origin() -> dict:
     return {"request_id": r[0], "client": r[1]} if r else {}
 
 
+def _type_ok(value, ann) -> bool | None:
+    """True/False for the annotation types the handlers use; None when the annotation is not checkable."""
+    import types
+    import typing
+
+    if ann is inspect.Parameter.empty or ann is typing.Any:
+        return None
+    origin = typing.get_origin(ann)
+    if origin in (typing.Union, types.UnionType):
+        got = [_type_ok(value, a_) for a_ in typing.get_args(ann)]
+        return None if any(g is None for g in got) else any(got)
+    if ann is type(None):
+        return value is None
+    base = origin or ann
+    if base is bool:
+        return isinstance(value, bool)
+    if base is int:
+        return isinstance(value, int) and not isinstance(value, bool)
+    if base is float:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if base in (str, dict, list):
+        return isinstance(value, base)
+    return None
+
+
+def _describe(value) -> str:
+    return f"the string {value!r}" if isinstance(value, str) else f"{type(value).__name__} {value!r}"[:80]
+
+
+def _check_params(method: str, fn, params: dict) -> tuple[dict, str | None]:
+    """One parameter layer for every method, from the handler's own signature, so it cannot drift
+    (exo-trial M17: grounded "false" as a STRING was read as true; M10/M14: a missing or misnamed param
+    leaked "missing 1 required positional argument"). Returns (params, a rename note or None)."""
+    import typing
+
+    sig = inspect.signature(fn)
+    ps = {n: p_ for n, p_ in sig.parameters.items() if p_.kind not in (p_.VAR_POSITIONAL, p_.VAR_KEYWORD)}
+    takes_kw = any(p_.kind == p_.VAR_KEYWORD for p_ in sig.parameters.values())
+    names = ", ".join(n + ("" if p_.default is inspect.Parameter.empty else "?") for n, p_ in ps.items())
+    renamed = None
+    # "part" is the parameter's name everywhere; handlers that still say "id" for a part take "part" too
+    if "part" in ps and "id" not in ps and "id" in params and "part" not in params:
+        params = {**{k: v for k, v in params.items() if k != "id"}, "part": params["id"]}
+        renamed = f"{method}: 'id' is deprecated here, the parameter is 'part'"
+    unknown = sorted(set(params) - set(ps)) if not takes_kw else []
+    if unknown:
+        raise RpcError(f"{method} takes: {names} (got: {', '.join(unknown)})", "validation")
+    missing = [n for n, p_ in ps.items() if p_.default is inspect.Parameter.empty and n not in params]
+    if missing:
+        raise RpcError(f"{method} needs {', '.join(missing)}; it takes: {names}", "validation")
+    try:
+        hints = typing.get_type_hints(fn)
+    except Exception:  # noqa: BLE001 - an annotation that does not resolve is simply not checked
+        hints = {}
+    for n, v in params.items():
+        ok = _type_ok(v, hints.get(n, inspect.Parameter.empty))
+        if ok is False:
+            words = {bool: "true or false", int: "an integer", float: "a number", str: "text", dict: "an object",
+                     list: "a list"}
+            want = hints[n]
+            members = [a_ for a_ in (typing.get_args(want) or (want,)) if a_ is not type(None)]
+            word = " or ".join(words.get(typing.get_origin(a_) or a_, str(a_).replace("typing.", ""))
+                               for a_ in members)
+            if len(members) < len(typing.get_args(want) or (want,)):
+                word += " (or null)"
+            raise RpcError(f"{method}: {n} must be {word}, got {_describe(v)}", "validation")
+    return params, renamed
+
+
 async def dispatch(engine: Engine, r: dict, ws=None):
     rid = r.get("id")
     method = r.get("method")
@@ -1056,6 +1125,10 @@ async def dispatch(engine: Engine, r: dict, ws=None):
         else:
             fn = getattr(engine, target)
             _REQUEST.set((rid, getattr(ws, "anvil_client", None)))
+            if isinstance(params, dict):
+                params, renamed = _check_params(method, fn, params)
+            else:
+                renamed = None
             # geometry and studies are CPU bound; keep the socket loop responsive
             if isinstance(params, list):
                 res = await asyncio.to_thread(fn, *params)
@@ -1072,6 +1145,8 @@ async def dispatch(engine: Engine, r: dict, ws=None):
     except Exception as e:
         log.exception("internal error in %s", method)
         return _err(rid, -32603, f"{type(e).__name__}: {e}", "internal", {"trace": traceback.format_exc()[-2000:]})
+    if target.startswith("m_") and renamed and isinstance(res, dict):
+        res = {**res, "warnings": list(res.get("warnings") or []) + [renamed]}
     if before is not None:
         engine.p.record(_label(method, params, res), getattr(ws, "anvil_client", "unknown"), before)
     if method in MUTATING or method.startswith("history."):
