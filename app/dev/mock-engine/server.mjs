@@ -251,8 +251,8 @@ export function createEngine({ log = () => {} } = {}) {
       changed(project.parts.map((p) => p.id), 'param');
       return { ok: true };
     },
-    'part.add': ({ id, material }) => { if (project.parts.some((p) => p.id === id)) throw new RpcError(`part "${id}" exists`); project.parts.push({ id, material, features: [] }); changed([id], 'part'); return { id }; },
-    'part.delete': ({ id }) => { project.parts = project.parts.filter((p) => p.id !== id); changed([id], 'part'); return { ok: true }; },
+    'part.add': ({ part, id = part, material }) => { if (project.parts.some((p) => p.id === id)) throw new RpcError(`part "${id}" exists`); project.parts.push({ id, material, features: [] }); changed([id], 'part'); return { id }; },
+    'part.delete': ({ part, id = part }) => { project.parts = project.parts.filter((p) => p.id !== id); changed([id], 'part'); return { ok: true }; },
     'feature.add': ({ part: pid, feature, after }) => {
       const p = part(pid);
       const f = { ...feature, id: feature.id || freshId(p, feature.op) };
@@ -379,7 +379,7 @@ export function createEngine({ log = () => {} } = {}) {
       return { id, name: m.name, kind: m.kind, properties: props };
     },
     'materials.search': ({ q = '' } = {}) => ({ results: Object.entries(MOCK_MATERIALS).filter(([id, m]) => !q || id.includes(q) || m.name.toLowerCase().includes(q.toLowerCase())).map(([id, m]) => ({ id, kind: m.kind, name: m.name, properties: Object.keys(m.properties).length })) }),
-    'part.set_material': ({ id, material }) => { const p = part(id); if (!MOCK_MATERIALS[material]) throw new RpcError(`no material ${material}`); p.material = material; changed([id], 'part'); return { id }; },
+    'part.set_material': ({ part: pid, id = pid, material }) => { const p = part(id); if (!MOCK_MATERIALS[material]) throw new RpcError(`no material ${material}`); p.material = material; changed([id], 'part'); return { id }; },
     'materials.put': () => { throw new RpcError('mock: materials DB not implemented', 'not_supported'); },
     'ui.report': (p) => { uiState = p; return { ok: true }; },
     'ui.state': () => uiState,
@@ -514,7 +514,7 @@ export function createEngine({ log = () => {} } = {}) {
   const touches = (method, p) => {
     if (method === 'param.set') return [`param:${p.name}`];
     if (['feature.add', 'feature.update', 'feature.delete'].includes(method)) return [`part:${p.part}`, ...(p.id ? [`feature:${p.part}#${p.id}`] : [])];
-    if (['part.delete', 'part.set_material', 'part.set_color'].includes(method)) return [`part:${p.id}`];
+    if (['part.delete', 'part.set_material', 'part.set_color'].includes(method)) return [`part:${p.part ?? p.id}`];
     return [];
   };
   async function handle(msg, conn) {

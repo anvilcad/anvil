@@ -40,7 +40,7 @@ export function MaterialPicker({ part, current, onClose }: { part: string; curre
 
   const assign = async (id: string) => {
     setBusy(true);
-    try { await rpc('part.set_material', { id: part, material: id }); toast(`${part} is now ${id}`); onClose(); }
+    try { await rpc('part.set_material', { part, material: id }); toast(`${part} is now ${id}`); onClose(); }
     catch (e) { toast(`Could not assign ${id}: ${(e as Error).message}`, 'error'); }
     finally { setBusy(false); }
   };

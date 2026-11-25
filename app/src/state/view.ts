@@ -44,7 +44,7 @@ let engineColors = true;
 export async function setPartColor(part: string, color: string | null) {
   if (engineColors) {
     try {
-      await useStore.getState().client!.call('part.set_color', { id: part, color });
+      await useStore.getState().client!.call('part.set_color', { part, color });
       if (useView.getState().colors[part]) setLocalColor(part, null); // the document has it now
       return;
     } catch (e) {

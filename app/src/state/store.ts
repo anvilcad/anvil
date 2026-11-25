@@ -297,7 +297,7 @@ export async function setScrub(part: string, upto: string | null) {
   try { await tessellatePart(part); } catch (e) { fail(e, 'rolling back history'); }
 }
 export async function addPart(id: string, material?: string) {
-  try { await rpc('part.add', { id, material }); set({ activePart: id }); } catch (e) { fail(e, 'new part'); }
+  try { await rpc('part.add', { part: id, material }); set({ activePart: id }); } catch (e) { fail(e, 'new part'); }
 }
 
 // ---------- sketch ----------
