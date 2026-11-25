@@ -2901,6 +2901,10 @@ def test_hole_thread_tag_and_bonds(tmp_path):
     assert set(bonds[0]) == {"instance_a", "faces_a", "instance_b", "faces_b", "kind"}
     A.bond_set(p, i1, ["e1.top"], i2, bonds[0]["faces_b"], None)
     assert A.get(p)["assembly"]["bonds"] == []
+    # a selector that is not literally a ref is stored as the refs it matched (motion matches refs literally)
+    idx = next(f["index"] for f in G.face_info(p.built("bar")) if f["ref"] == "e1.top")
+    A.bond_set(p, i1, [f"face:{idx}"], i2, ["e1.top"], "bonded")
+    assert A.get(p)["assembly"]["bonds"][0]["faces_a"] == ["e1.top"], A.get(p)["assembly"]["bonds"]
     with pytest.raises(Exception, match="kind is one of bonded, welded"):
         A.bond_set(p, i1, ["e1.top"], i2, ["e1.top"], "glued")
     with pytest.raises(Exception, match="matches no face"):

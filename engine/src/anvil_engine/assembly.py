@@ -44,12 +44,20 @@ def bond_set(project, instance_a: str, faces_a: list, instance_b: str, faces_b: 
             raise StudyError(f"{nm} is a non-empty list of face refs")
     with project.lock:
         a = _asm(project.doc)
+        resolved = []
         for inst, fs in ((instance_a, faces_a), (instance_b, faces_b)):
             it = _inst(a, inst)
             built = project.built(it["part"])
+            refs = []
             for f in fs:
-                if not G.select_faces(built, f):
+                hit = G.select_faces(built, f)
+                if not hit:
                     raise StudyError(f"face {f!r} matches no face of part {it['part']!r} (instance {inst})")
+                refs += [built.refs[i] for i in hit if built.refs[i] not in refs]
+            # stored as the exact refs geometry.faces reports, not the selector typed: anvil-motion matches
+            # refs literally, and a pattern or index form would have been "faces do not touch; ignored"
+            resolved.append(refs)
+        faces_a, faces_b = resolved
 
         def same(bd):
             return {(bd["instance_a"], tuple(bd["faces_a"])), (bd["instance_b"], tuple(bd["faces_b"]))} == \
