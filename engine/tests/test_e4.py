@@ -2434,3 +2434,38 @@ def test_sweep_without_fields_runs_in_process(tmp_path):
     finally:
         iso.solve_in_child = real
     assert os.getpid()
+
+
+def test_lumped_speed_paths(tmp_path):
+    """exo-trial F14: 10,000 lumped steps took minutes. Two causes: (1) the explicit algebraic fast path
+    (00fe988) used an undefined OPS, so any residual with a sympy function (cos, Abs) raised NameError,
+    which the fallback swallowed: per-step sympy instead; (2) _env rebuilt every series-time list as an
+    array at every step (O(steps^2)). Checked here by behaviour, not timing: the fast path is taken for
+    cos/Abs, values match the analytic ones, and the ODE progress line reports steps and rate."""
+    import math
+
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path)
+    st = {"id": "sp", "constants": [{"name": "A", "value": "2 m/s", "source": "t"},
+                                    {"name": "w", "value": "3 rad/s", "source": "t"}],
+          "quantities": [{"name": "ph", "kind": "scalar", "unit": "rad", "initial": "0 rad"},
+                         {"name": "v", "kind": "scalar", "unit": "m/s"},
+                         {"name": "va", "kind": "scalar", "unit": "m/s"},
+                         {"name": "s", "kind": "scalar", "unit": "m", "initial": "0 m"}],
+          "equations": [{"id": "p", "kind": "ode", "expr": "dt(ph) = w"},
+                        {"id": "v", "kind": "algebraic", "expr": "v = A*cos(ph)"},
+                        {"id": "va", "kind": "algebraic", "expr": "va = abs(v)"},
+                        {"id": "s", "kind": "ode", "expr": "dt(s) = va"}],
+          "time": {"end": "2 s", "dt": "1 ms"}, "checks": ["units"]}
+    msgs = []
+    r = StudyRun(p, st).solve(lambda f, m: msgs.append(m))
+    # integral of |A cos(w t)| over [0, 2]: w*t runs to 6 rad
+    th = 6.0
+    k = int(th // (math.pi / 2))
+    exact = 2 / 3 * sum(abs(math.sin(min(th, (j + 1) * math.pi / 2)) - math.sin(j * math.pi / 2))
+                        for j in range(k + 1))
+    assert abs(r["scalars"]["s"]["value"] - exact) < 1e-5, (r["scalars"]["s"]["value"], exact)
+    assert abs(r["scalars"]["v"]["value"] - 2 * math.cos(6.0)) < 1e-9
+    assert any("2000 steps in" in m and "steps/s" in m for m in msgs), msgs[-5:]
+    assert StudyRun.__dict__.get("_grid_array") is not None

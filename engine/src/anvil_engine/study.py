@@ -1937,7 +1937,8 @@ class StudyRun:
                     self._series_axis[lamn] = "modes"
             elif "ode" in kinds:
                 prog(frac, "ode " + ",".join(e.id for e in comp))
-                known.update(self._solve_ode(comp, known, fields, tgrid))
+                known.update(self._solve_ode(comp, known, fields, tgrid,
+                                             lambda f, m: prog(frac + f / n_blocks, m)))
             else:
                 prog(frac, "algebraic " + ",".join(e.id for e in comp))
                 known.update(self._solve_alg(comp, known, fields, tgrid))
@@ -2637,6 +2638,20 @@ class StudyRun:
         return info
 
     # -------------------------------------------------------------- scalars
+    def _grid_array(self, g):
+        """np.asarray(g), cached per list object: _env runs once per step and series times are lists (they go
+        into the results), so converting the whole list every step made a run O(steps^2) (exo-trial F14:
+        3.8 s of 5000 steps went to asarray). The cache holds the list itself, so a replaced list misses."""
+        if isinstance(g, np.ndarray):
+            return g
+        cache = self.__dict__.setdefault("_grid_cache", {})
+        hit = cache.get(id(g))
+        if hit is not None and hit[0] is g and len(hit[1]) == len(g):
+            return hit[1]
+        arr = np.asarray(g)
+        cache[id(g)] = (g, arr)
+        return arr
+
     def _env(self, st: dict, known: dict, ti: int | None, t: float | None = None) -> dict:
         """Values at one evaluation point. Series are looked up by TIME when t
         is given (series may live on different grids: a quasi-static field
@@ -2652,7 +2667,7 @@ class StudyRun:
                     env[n] = v
                     continue
                 g = self._series_times.get(n) if hasattr(self, "_series_times") else None
-                g = np.asarray(g if g is not None else grid0) if (g is not None or grid0 is not None) else None
+                g = self._grid_array(g if g is not None else grid0) if (g is not None or grid0 is not None) else None
                 if t is not None and g is not None and len(g) == len(v):
                     env[n] = float(np.interp(t, g, v))
                 elif ti is not None and ti < len(v):
@@ -2856,7 +2871,9 @@ class StudyRun:
                 return None
             r = sp.sympify(residuals[0])
             x = U[0]
-            if r.has(sp.I) or any(isinstance(f_, sp.Function) and type(f_).__name__ in OPS
+            from .expr import OPS as _DOMAIN_OPS  # dt, grad, div, ... : never compiled here
+
+            if r.has(sp.I) or any(isinstance(f_, sp.Function) and type(f_).__name__ in _DOMAIN_OPS
                                   for f_ in sp.preorder_traversal(r)):
                 return None
             a_ = sp.diff(r, x)
@@ -2895,6 +2912,8 @@ class StudyRun:
         if nt is not None:
             try:
                 fast = explicit_series()
+            except (NameError, AttributeError, ImportError):
+                raise  # a bug in the fast path itself: 00fe988's undefined OPS hid behind the fallback below
             except Exception:
                 fast = None  # the per-step path below is the reference
             if fast is not None:
@@ -2921,7 +2940,7 @@ class StudyRun:
             out = out.real
         return {n: out[:, j] for j, n in enumerate(unknowns)}
 
-    def _solve_ode(self, comp: list[Eq], known: dict, fields: dict, tgrid) -> dict:
+    def _solve_ode(self, comp: list[Eq], known: dict, fields: dict, tgrid, progress=None) -> dict:
         from scipy.integrate import solve_ivp
 
         if tgrid is None:
@@ -2963,7 +2982,18 @@ class StudyRun:
         f = sp.lambdify([COORDS["t"], y, dyn], rhs, "numpy")
         tg = tgrid
 
+        label = "ode " + ",".join(e.id for e in odes)
+        n_steps = len(tg) - 1
+        t_start = _time.monotonic()
+        last = [t_start]
+
         def fun(t, yy):
+            if progress is not None:
+                now = _time.monotonic()
+                if now - last[0] > 0.5:  # exo-trial F14: the step count and rate, at most twice a second
+                    last[0] = now
+                    k = int(n_steps * (t - tg[0]) / max(tg[-1] - tg[0], 1e-300))
+                    progress(k / max(n_steps, 1), f"{label}: step {k}/{n_steps} ({k / (now - t_start):.0f} steps/s)")
             dv = [np.interp(t, tg, series[s.name]) for s in dyn]
             return np.array(f(t, yy, dv), dtype=float)
 
@@ -2979,7 +3009,11 @@ class StudyRun:
                       **({"max_step": hmax} if hmax else {}))
         if not r.success:
             raise StudyError(f"ode integration failed: {r.message}", "solver")
-        self.ode_stats = {"max_step_s": hmax, "rhs_evaluations": int(r.nfev), "method": "LSODA"}
+        took = _time.monotonic() - t_start
+        self.ode_stats = {"max_step_s": hmax, "rhs_evaluations": int(r.nfev), "method": "LSODA",
+                          "steps": n_steps, "seconds": round(took, 3)}
+        if progress is not None:
+            progress(1.0, f"{label}: {n_steps} steps in {took:.1f} s ({n_steps / max(took, 1e-9):.0f} steps/s)")
         out = {e.unknown: r.y[i] for i, e in enumerate(odes)}
         if algs:
             fa = sp.lambdify([COORDS["t"], y, dyn], [sol[a].xreplace(static) for a in a_unk], "numpy")
