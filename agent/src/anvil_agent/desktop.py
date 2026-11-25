@@ -25,6 +25,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 
 class DesktopError(Exception):
@@ -118,7 +119,7 @@ def check_owner(port: int, what: str, root: Path) -> None:
     who = (f"process {pid} running from {', '.join(paths[:2]) or 'an unknown path'}"
            if pid is not None else "a process this user cannot inspect")
     raise DesktopError(f"port {port} already has an anvil {what}, but it is {who}, not this "
-                       f"install ({mine}). Stop it, use other ports (--engine-port/--agent-port), "
+                       f"install ({mine}). Stop it, use another port, "
                        "or pass --attach-any to use it anyway.")
 
 
@@ -219,27 +220,42 @@ def run(*, vd: str | None, dry_run: bool, log: Callable[[str], None],
     logs = Path(os.environ.get("ANVIL_DATA") or
                 Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "anvil")
     logs.mkdir(parents=True, exist_ok=True)
-    started: list[tuple[subprocess.Popen[bytes], str]] = []
+    from . import services
+
+    # Stop what this launch started on ANY exit: the window closed, Ctrl-C, and also
+    # SIGTERM / SIGHUP (a killed launcher or a closed terminal). Python's default for
+    # those two exits without running `finally`, and the services, in their own
+    # sessions, were left running (exo-trial report, reproduced 2026-11-25).
+    def on_signal(signum: int, _frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, on_signal)
+    started: list[tuple[str, int]] = []
+
+    def waiting(what: str, port: int) -> Callable[[float], None]:
+        typ = TYPICAL_START_S.get(what)
+        return lambda el: log(f"anvil desktop: waiting for the {what} on {port}: {el:.0f} s"
+                              + (f" (usually {typ} s warm; slower on the first start after "
+                                 "a boot)" if typ else ""))
+
     try:
         if p.start_engine:
             eng_bin = p.root / "engine" / ".venv" / "bin" / "anvil-engine"
             if not eng_bin.exists():
                 raise DesktopError(f"{eng_bin} missing; run uv sync --project engine")
-            proc = subprocess.Popen([str(eng_bin), "serve", "--port", str(p.engine_port)],
-                                    cwd=p.root / "engine",
-                                    stdout=open(logs / "engine.log", "ab"),  # noqa: SIM115
-                                    stderr=subprocess.STDOUT, start_new_session=True)
-            started.append((proc, "engine"))
-            _wait_port(p.engine_port, proc, "engine", 120, log)
+            services.start("engine", [str(eng_bin), "serve", "--port", str(p.engine_port)],
+                           p.engine_port, root=p.root, log=logs / "engine.log",
+                           cwd=p.root / "engine", on_wait=waiting("engine", p.engine_port))
+            started.append(("engine", p.engine_port))
             log(f"anvil desktop: engine up (log {logs / 'engine.log'})")
         if p.start_agent:
-            proc = subprocess.Popen([sys.executable, "-m", "anvil_agent",
+            services.start("agent", [sys.executable, "-m", "anvil_agent",
                                      "--url", f"ws://127.0.0.1:{p.engine_port}",
                                      "serve", "--port", str(p.agent_port)],
-                                    stdout=open(logs / "agent.log", "ab"),  # noqa: SIM115
-                                    stderr=subprocess.STDOUT, start_new_session=True)
-            started.append((proc, "agent service"))
-            _wait_port(p.agent_port, proc, "agent service", 30, log)
+                           p.agent_port, root=p.root, log=logs / "agent.log", timeout=30,
+                           on_wait=waiting("agent service", p.agent_port))
+            started.append(("agent", p.agent_port))
             log(f"anvil desktop: agent service up (log {logs / 'agent.log'})")
         args = [str(p.launcher), "--engine", f"ws://127.0.0.1:{p.engine_port}",
                 "--agent", f"ws://127.0.0.1:{p.agent_port}"]
@@ -259,6 +275,8 @@ def run(*, vd: str | None, dry_run: bool, log: Callable[[str], None],
             code = 130
         log(f"anvil desktop: app exited ({code})")
         return 0 if code in (0, 130) else 1
+    except services.ServiceError as exc:
+        raise DesktopError(str(exc)) from exc
     finally:
-        for proc, what in reversed(started):
-            _stop(proc, what, log)
+        for kind, port in reversed(started):
+            log(f"anvil desktop: {services.stop(kind, port)}")

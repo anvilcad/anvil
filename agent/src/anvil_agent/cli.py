@@ -81,6 +81,73 @@ def _is_url(v: str) -> bool:
     return "://" in v[:16]
 
 
+def _engine_lifecycle(args: argparse.Namespace, log: Any) -> int:
+    from . import services
+    from .desktop import DesktopError, check_owner, owner, repo_root, resolve_ports
+
+    root = repo_root()
+    if args.lifecycle == "status":
+        recs = services.records()
+        if args.json:
+            print(json.dumps({"started": recs, "warnings": services.shared_sessions(recs)}))
+            return 0
+        for r in recs:
+            print(f"{r['kind']:<6} port {r['port']:<6} pid {r['pid']:<8} "
+                  f"{'running' if r['alive'] else 'GONE (stale record)'}  data {r.get('data')}")
+        if not recs:
+            print("no engines or services started by anvil")
+        for port in (7878, 7879):
+            pid, paths = owner(port)
+            if pid:
+                print(f"port {port}: process {pid} ({paths[0] if paths else '?'})")
+        for w in services.shared_sessions(recs):
+            print(f"WARNING: {w}")
+        return 0
+    try:
+        port, _ = resolve_ports(args.port, None)
+    except DesktopError as exc:
+        print(f"anvil: engine: {exc}", file=sys.stderr)
+        return 2
+    if args.lifecycle == "stop":
+        log(f"anvil engine: {services.stop('engine', port)}")
+        return 0
+    eng_bin = root / "engine" / ".venv" / "bin" / "anvil-engine"
+    if not eng_bin.exists():
+        print(f"anvil: engine: {eng_bin} missing", file=sys.stderr)
+        return 1
+    env = {}
+    data = Path(args.data).expanduser().resolve() if args.data else services.data_dir()
+    data.mkdir(parents=True, exist_ok=True)
+    env["ANVIL_DATA"] = str(data)
+    # One autosave directory per engine (engine ed82bc5, ANVIL_SESSION_DIR): several
+    # engines share materials and mechanisms without overwriting each other's session.
+    session = data / "sessions" / str(port)
+    session.mkdir(parents=True, exist_ok=True)
+    env["ANVIL_SESSION_DIR"] = str(session)
+    try:
+        if services._port_open(port):  # noqa: SLF001 - a clear message beats "in use"
+            if not getattr(args, "attach_any", False):
+                check_owner(port, "engine", root)
+            print(f"anvil: engine: an engine already runs on {port}", file=sys.stderr)
+            return 1
+        rec = services.start("engine", [str(eng_bin), "serve", "--port", str(port)], port,
+                             root=root, log=session / "engine.log", env=env,
+                             cwd=root / "engine",
+                             on_wait=lambda el: log(f"anvil engine: starting on {port}: "
+                                                    f"{el:.0f} s (usually ~2 s warm)"))
+    except (services.ServiceError, DesktopError) as exc:
+        print(f"anvil: engine: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(rec))
+    else:
+        print(f"engine on ws://127.0.0.1:{port} (pid {rec['pid']}, log {rec['log']}); "
+              f"stop with: anvil engine stop --port {port}")
+    for w in services.shared_sessions(services.records()):
+        print(f"WARNING: {w}", file=sys.stderr)
+    return 0
+
+
 def build_params(method: Method, ns: argparse.Namespace) -> dict[str, Any]:
     if method.open_params:
         raw = getattr(ns, "params", None)
@@ -152,6 +219,22 @@ def _build_parser() -> argparse.ArgumentParser:
         if m.name == "study.solve":
             vp.add_argument("--no-wait", action="store_true",
                             help="return the study.solve reply instead of waiting for the result")
+
+    # Headless engines for users (exo-trial: 3 agents, one engine each, no Electron).
+    for verb, hlp in (("start", "start a headless engine on a port, recorded by pid file"),
+                      ("stop", "stop an engine that `anvil engine start` started (only that)"),
+                      ("status", "engines anvil started, and who holds the default ports")):
+        ep_ = groups["engine"].add_parser(verb, help=hlp, description=hlp, parents=leaf)
+        ep_.set_defaults(lifecycle=verb)
+        if verb != "status":
+            ep_.add_argument("--port", type=int, default=None,
+                             help="default: $ANVIL_ENGINE_PORT, else 7878")
+        if verb == "start":
+            ep_.add_argument("--data", default=None, metavar="DIR",
+                             help="data directory (materials, mechanisms); default: the shared "
+                                  "one. Each engine autosaves to its own sessions/<port> inside "
+                                  "it, so several engines can share it")
+            ep_.add_argument("--attach-any", action="store_true", help=argparse.SUPPRESS)
 
     pp = groups["study"].add_parser(
         "patch", parents=leaf,
@@ -399,6 +482,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         json_out=args.json, log=log, engine_rev=args.engine_rev or None,
                         engine_cap_mb=args.engine_cap_mb or None, repeat=args.repeat,
                         contract=args.contract)
+    if args.group == "engine" and getattr(args, "lifecycle", None):
+        return _engine_lifecycle(args, log)
     if args.group == "desktop":
         from .desktop import DesktopError, resolve_ports, run as run_desktop
 
