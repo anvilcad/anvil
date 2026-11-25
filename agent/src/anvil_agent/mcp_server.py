@@ -464,6 +464,14 @@ class Server:
             refusal = self._unfetched_source(args) or self._research_check(args)
             if refusal:
                 return _text({"error": {"kind": "validation", "message": refusal}}, error=True)
+        if m.name == "materials.set_class":
+            # The class decides BOM routing (printer vs machining); only research, which
+            # read the document, may set it, from the document's own words (manager,
+            # 2026-11-26). anvil-f8 confirms or corrects it on review.
+            refusal = ("materials.set_class is for research sessions" if self.ledger is None
+                       else self._unfetched_source(args | {"record": {"source": args.get("source")}}))
+            if refusal:
+                return _text({"error": {"kind": "validation", "message": refusal}}, error=True)
         if m.name == "region.set":
             refusal = self._region_guard(args)
             if refusal:

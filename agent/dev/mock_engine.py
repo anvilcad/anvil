@@ -277,7 +277,22 @@ class Engine:
                 props.setdefault(r["property"], []).append(row)
             else:
                 props.setdefault(r["property"], row)
-        return {"id": p["id"], "kind": rows[0]["kind"], "properties": props}
+        cls, cls_src = getattr(self, "classes", {}).get(p["id"], (None, None))
+        return {"id": p["id"], "kind": rows[0]["kind"], "class": cls, "class_source": cls_src,
+                "properties": props}
+
+    async def materials_set_class(self, p: dict[str, Any]) -> Any:
+        extra = set(p) - {"id", "class", "source"}
+        if extra:
+            raise RpcError(f"materials.set_class takes: id, class, source (got: {', '.join(sorted(extra))})",
+                           "validation")
+        classes = ("metal", "polymer", "elastomer", "composite", "ceramic", "semiconductor", "fluid")
+        if p.get("class") not in classes:
+            raise RpcError(f"class is one of {', '.join(classes)}, not {p.get('class')!r}", "validation")
+        if not self.db.execute("select 1 from properties where material_id=?", (p["id"],)).fetchone():
+            raise RpcError(f"no material {p['id']!r}: put its properties first", "validation")
+        self.classes = {**getattr(self, "classes", {}), p["id"]: (p["class"], p.get("source"))}
+        return {"id": p["id"], "class": p["class"]}
 
     async def materials_search(self, p: dict[str, Any]) -> Any:
         q = f"%{p.get('q', '')}%"

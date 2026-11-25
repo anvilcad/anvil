@@ -144,6 +144,16 @@ METHODS: tuple[Method, ...] = (
         (Arg("record", "json", "material_id, kind, property, value, unit, conditions, source"),),
     ),
     Method(
+        "materials.set_class",
+        "Set a material's class (metal, polymer, elastomer, composite, ceramic, semiconductor, "
+        "fluid), which routes it in the BOM. Research only, and only when the document states "
+        "the family: source quotes that phrase",
+        (Arg("id"), Arg("class", help="metal | polymer | elastomer | composite | ceramic | "
+                        "semiconductor | fluid"),
+         Arg("source", help="URL and the document's own phrase, e.g. "
+                            "'<url>#page=1 (\"a carbon fiber reinforced PA6 filament\")'")),
+    ),
+    Method(
         "ui.camera",
         "Move the UI camera: {position?, target?, up?, fit?: part id or region}",
         open_params=True,

@@ -55,6 +55,14 @@ cited, in anvil's materials database through the `materials_put` tool.
      the stated 1.20-1.24 range (derived)", so studies can read `<prop>`.
      Two values for one property from one document are two cases: the
      conditions say what differs (orientation X-Y / Z, dry / conditioned).
+   - Class: when the document states the material's family ("a carbon
+     fiber reinforced PA6 filament", "aluminium alloy"), set it once per
+     record with `materials_set_class` after its rows: `metal`, `polymer`,
+     `elastomer`, `composite` (fibre- or particle-filled), `ceramic`,
+     `semiconductor` or `fluid`, with `source` = the cite URL and that phrase
+     in quotes. If the document does not state the family, leave the record
+     without a class and say so in the answer. The class decides how the BOM
+     routes the part (printing or machining).
    - FDM and other printed parts: orientation, infill and the test method
      are conditions. If the sheet says its values are typical, not for
      design, the source says so too.

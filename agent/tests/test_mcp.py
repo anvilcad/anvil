@@ -256,3 +256,36 @@ def test_research_document_fetch_and_grade_checks(engine_url: str, tmp_path) -> 
     assert r[3]["isError"] and "NOT PA12" in text[3]
     assert not r[4]["isError"], text[4]
     assert r[5]["isError"] and "another grade" in text[5]
+
+
+def test_set_class_is_research_only_and_cited(engine_url: str, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import os
+
+    ledger = tmp_path / "fetched"
+    ledger.write_text("example.org/tds.pdf\n")
+    put = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "materials_put", "arguments": {"record": {
+            "material_id": "cf-test", "kind": "solid", "property": "rho", "value": 1.17,
+            "unit": "g/cm**3", "conditions": {"grade": "Test PA6-CF"},
+            "source": "https://example.org/tds.pdf#page=1 (density)"}}}}
+
+    def cls(i: int, src: str) -> dict:
+        return {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {
+            "name": "materials_set_class", "arguments": {
+                "id": "cf-test", "class": "composite", "source": src}}}
+
+    good = 'https://example.org/tds.pdf#page=1 ("a carbon fiber reinforced PA6 filament")'
+
+    def run(msgs: list, env: dict) -> dict:
+        p = subprocess.run([sys.executable, "-m", "anvil_agent", "--url", engine_url, "mcp"],
+                           input="".join(json.dumps(m) + "\n" for m in msgs), env=env,
+                           capture_output=True, text=True, timeout=60, check=False)
+        return {x["id"]: x["result"] for x in map(json.loads, p.stdout.splitlines())}
+
+    ask = run([cls(9, good)], dict(os.environ))
+    assert ask[9]["isError"] and "research sessions" in ask[9]["content"][0]["text"]
+    r = run([put, cls(2, "https://example.org/other.pdf (says composite)"), cls(3, good)],
+            {**os.environ, "ANVIL_MCP_FETCH_LEDGER": str(ledger)})
+    assert not r[1]["isError"]
+    assert r[2]["isError"] and "not fetched" in r[2]["content"][0]["text"]
+    assert not r[3]["isError"], r[3]["content"][0]["text"]
