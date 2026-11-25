@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -73,8 +74,56 @@ class Plan:
     steps: list[str] = field(default_factory=list)
 
 
+def _listener(port: int) -> int | None:
+    """PID of the process listening on 127.0.0.1:port, if this user can see it."""
+    try:
+        out = subprocess.run(["ss", "-ltnpH", f"sport = :{port}"], capture_output=True,
+                             text=True, timeout=5, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.search(r"pid=(\d+)", out)
+    return int(m.group(1)) if m else None
+
+
+def owner(port: int) -> tuple[int | None, list[str]]:
+    """(pid, the absolute paths on its command line: the venv interpreter, the script).
+
+    Not its working directory: that is wherever it was launched from (a test launched
+    the installed engine from a dev tree and the dev tree "owned" it)."""
+    pid = _listener(port)
+    if pid is None:
+        return None, []
+    paths: list[str] = []
+    try:
+        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        paths += [a.decode(errors="ignore") for a in argv if a.startswith(b"/")]
+    except OSError:
+        pass
+    return pid, paths
+
+
+def _place(path: str) -> str:
+    """Resolve directory symlinks (~/data/anvil -> /mnt/anvil/anvil) but not the file itself:
+    a venv's bin/python is a symlink to a shared interpreter outside every install."""
+    return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+
+
+def check_owner(port: int, what: str, root: Path) -> None:
+    """Refuse to attach to a service that is not this install's (manager, 2026-11-24: dev
+    services on 7878/7879 would silently stand in for the installed anvil in a user trial)."""
+    pid, paths = owner(port)
+    mine = str(root.resolve())
+    if pid is not None and any(_place(x).startswith(mine + os.sep) for x in paths):
+        return
+    who = (f"process {pid} running from {', '.join(paths[:2]) or 'an unknown path'}"
+           if pid is not None else "a process this user cannot inspect")
+    raise DesktopError(f"port {port} already has an anvil {what}, but it is {who}, not this "
+                       f"install ({mine}). Stop it, use other ports (--engine-port/--agent-port), "
+                       "or pass --attach-any to use it anyway.")
+
+
 def plan(vd: str | None, engine_port: int = 7878,
-         agent_port: int = 7879) -> Plan:
+         agent_port: int = 7879, attach_any: bool = False) -> Plan:
     root = repo_root()
     eng = _probe(engine_port, "engine.info")
     if eng is False:
@@ -83,6 +132,11 @@ def plan(vd: str | None, engine_port: int = 7878,
     if agt is False:
         raise DesktopError(f"port {agent_port} is in use by something that is not the anvil "
                            "agent service")
+    if not attach_any:
+        if eng is not None:
+            check_owner(engine_port, "engine", root)
+        if agt is not None:
+            check_owner(agent_port, "agent service", root)
     launcher = root / "app" / "bin" / "anvil-app"
     if not launcher.exists():
         raise DesktopError(f"{launcher} missing; this checkout has no app launcher")
@@ -156,8 +210,8 @@ def _stop(proc: subprocess.Popen[bytes], what: str, log: Callable[[str], None]) 
 
 
 def run(*, vd: str | None, dry_run: bool, log: Callable[[str], None],
-        engine_port: int = 7878, agent_port: int = 7879) -> int:
-    p = plan(vd, engine_port, agent_port)
+        engine_port: int = 7878, agent_port: int = 7879, attach_any: bool = False) -> int:
+    p = plan(vd, engine_port, agent_port, attach_any)
     for s in p.steps:
         log(f"anvil desktop: {s}")
     if dry_run:

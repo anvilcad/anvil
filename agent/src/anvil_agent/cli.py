@@ -196,6 +196,9 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="run the app in this use-computer virtual desktop (default: the current "
                          "display, or the 'anvil' virtual desktop when there is none)")
     dp.add_argument("--dry-run", action="store_true", help="print what would start, start nothing")
+    dp.add_argument("--attach-any", action="store_true",
+                    help="attach to an engine/agent service on the ports even if it is not "
+                         "this install's (default: refuse)")
     dp.add_argument("--engine-port", type=int, default=None,
                     help="default: $ANVIL_ENGINE_PORT, else 7878")
     dp.add_argument("--agent-port", type=int, default=None,
@@ -375,7 +378,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             ep, ap = resolve_ports(args.engine_port, args.agent_port)
             return run_desktop(vd=args.vd, dry_run=args.dry_run, log=log,
-                               engine_port=ep, agent_port=ap)
+                               engine_port=ep, agent_port=ap, attach_any=args.attach_any)
         except DesktopError as exc:
             print(f"anvil: desktop: {exc}", file=sys.stderr)
             return 1

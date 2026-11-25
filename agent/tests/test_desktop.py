@@ -33,3 +33,27 @@ def test_wait_port_reports_while_waiting() -> None:
         proc.kill()
         proc.wait()
     assert lines and "waiting for the engine on 1: 5 s (usually 1.8 s warm" in lines[0]
+
+
+def test_owner_check_by_install_path(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import pytest
+
+    from anvil_agent import desktop as D
+
+    mine = tmp_path / "anvil"
+    (mine / "engine" / ".venv" / "bin").mkdir(parents=True)
+    link = tmp_path / "data-anvil"
+    link.symlink_to(mine)                       # ~/data/anvil -> /mnt/anvil/anvil
+    py = tmp_path / "uv-python"
+    py.write_text("")
+    (mine / "engine" / ".venv" / "bin" / "python").symlink_to(py)   # venv python -> shared
+    ours = [str(link / "engine/.venv/bin/python"), str(link / "engine/.venv/bin/anvil-engine")]
+    theirs = ["/home/x/.local/share/ownbox/tools/anvil/engine/.venv/bin/python"]
+    monkeypatch.setattr(D, "owner", lambda port: (123, ours))
+    D.check_owner(7878, "engine", mine)                             # own install: fine
+    monkeypatch.setattr(D, "owner", lambda port: (456, theirs))
+    with pytest.raises(D.DesktopError, match="process 456 running from /home/x/.local"):
+        D.check_owner(7878, "engine", mine)
+    monkeypatch.setattr(D, "owner", lambda port: (None, []))
+    with pytest.raises(D.DesktopError, match="cannot inspect"):
+        D.check_owner(7878, "engine", mine)
