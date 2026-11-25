@@ -415,6 +415,17 @@ class Server:
             return _text({"error": f"unknown tool {name}"}, error=True)
         args = dict(arguments or {})
         full = bool(args.pop("full", False))
+        # Typed args arrive mistyped too: a model sent grounded as the string "false",
+        # which the engine read as true (exo-trial M17). Coerce by the declared kind.
+        for arg in m.args:
+            v = args.get(arg.name)
+            if arg.kind == "bool" and isinstance(v, str) and v.strip().lower() in (
+                    "true", "false", "yes", "no", "1", "0"):
+                args[arg.name] = v.strip().lower() in ("true", "yes", "1")
+            elif arg.kind == "int" and isinstance(v, str) and v.strip().lstrip("-").isdigit():
+                args[arg.name] = int(v)
+            elif arg.kind == "json":
+                args[arg.name] = _json_or(v)
         if m.open_params:
             # A model sometimes sends a nested object as a JSON string ({"a": "{\"part\": ...}"});
             # the engine then fails with a Python error (exo-trial, geometry.measure x2).

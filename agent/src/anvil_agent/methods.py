@@ -77,6 +77,12 @@ METHODS: tuple[Method, ...] = (
     Method("feature.delete", "Delete a feature", (Arg("part"), Arg("id"))),
     Method("part.add", "Add a part", (Arg("id"), Arg("material", required=False))),
     Method("part.delete", "Delete a part", (Arg("id"),)),
+    Method("part.set_material", "Set a part's material (a materials database id)",
+           (Arg("id", help="part id"), Arg("material", help="material id, e.g. al-6061-t6"))),
+    Method("part.set_color", "Set a part's display colour",
+           (Arg("id", help="part id"), Arg("color", help="e.g. #4a90d9", required=False))),
+    Method("part.mass_properties", "Mass, centre of mass and inertia of one part",
+           (Arg("part", help="part id"),)),
     Method(
         "region.set",
         "Define or redefine a named region",
@@ -93,7 +99,11 @@ METHODS: tuple[Method, ...] = (
         "What a face index is, and which regions contain it",
         (Arg("part"), Arg("face_index", "int")),
     ),
-    Method("geometry.measure", "Distances, areas, volumes, mass", open_params=True),
+    Method("geometry.measure",
+           "Volume, area, mass and bounding box of a part, or the distance between two: "
+           "{\"part\": \"plate\"} | {\"part\": \"plate\", \"faces\": [3]} | "
+           "{\"region\": \"plate.top\"} | {\"a\": {\"part\": \"plate\"}, \"b\": {\"part\": \"pin\"}}",
+           open_params=True),
     Method("geometry.bom",
            "Bill-of-materials facts per part: material, mass, oriented bounding box (stock size), "
            "features with the capability each needs, min_wall_estimate; plus purchased parts"),
@@ -203,11 +213,16 @@ METHODS: tuple[Method, ...] = (
     # like feature.add: an exo-trial Ask could not place parts because these were missing
     # here and its placement proposal was refused as "unknown method" (2026-11-25).
     Method("assembly.get", "The assembly: instances (part, pose, grounded) and revision"),
-    Method("assembly.instance_add", "Place a part in the assembly: {part, pose?: {pos: [x,y,z] in "
-           "m, quat: [w,x,y,z]}, grounded?, id?}. Prefer assembly_seat to put it into a seat",
-           open_params=True),
-    Method("assembly.instance_set_pose", "Move a placed instance: {id, pose: {pos, quat}}",
-           open_params=True),
+    # Typed, not open JSON: an exo-trial Ask sent grounded as the STRING "false", which
+    # the engine read as true, and told the user the part was not grounded (M17).
+    Method("assembly.instance_add", "Place a part in the assembly (ground the first part)",
+           (Arg("part", help="part id"), Arg("id", help="instance id", required=False),
+            Arg("pose", "json", "{\"pos\": [x, y, z] in m, \"quat\": [w, x, y, z]}",
+                required=False),
+            Arg("grounded", "bool", "fixed to the world", required=False))),
+    Method("assembly.instance_set_pose", "Move a placed instance",
+           (Arg("id", help="instance id"),
+            Arg("pose", "json", "{\"pos\": [x, y, z] in m, \"quat\": [w, x, y, z]}"))),
     Method("assembly.instance_delete", "Remove a placed instance", (Arg("id"),)),
     Method("assembly.set_grounded", "Fix an instance to the world (or free it)",
            (Arg("id"), Arg("grounded", "bool"))),
