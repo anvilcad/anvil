@@ -1512,44 +1512,19 @@ class StudyRun:
                         if why:
                             I.err(f"equations.{e.id}", f"{why}: not_supported in v0", kind="not_supported")
         tb = self.study.get("time")
-        if isinstance(tb, dict):
-            bad = sorted(set(tb) - TIME_KEYS)
-            if bad:
-                I.err("time", f"unknown time field(s) {', '.join(bad)}; time takes end with steps or dt, "
-                              "or segments")
-            for k, sg in enumerate(tb.get("segments") or []):
-                if isinstance(sg, dict) and set(sg) - SEGMENT_KEYS:
-                    I.err(f"time.segments[{k}]", f"unknown field(s) {', '.join(sorted(set(sg) - SEGMENT_KEYS))};"
-                                                 " a segment takes end with steps or dt")
-            if "segments" not in tb:
-                try:
-                    _steps(tb, 0.0, si(tb["end"], expect="s"), 100)
-                except StudyError as err:
-                    I.err("time", str(err))
-                except Exception as err:  # noqa: BLE001
-                    I.err("time", f"time needs end (a time): {err}")
-        if isinstance(tb, dict) and "segments" in tb:
-            segs = tb["segments"]
-            if not isinstance(segs, list) or not segs:
-                I.err("time.segments", "segments is a non-empty list of {end, steps}")
-            else:
-                t0, prev = 0.0, None
-                for k, sg in enumerate(segs):
-                    try:
-                        t1 = si(sg["end"], expect="s")
-                        n = _steps(sg, t0, t1, 10)
-                    except Exception as err:
-                        I.err(f"time.segments[{k}]", f"each segment needs end (a time) and steps or dt: {err}")
-                        break
-                    if t1 <= t0 or n < 1:
-                        I.err(f"time.segments[{k}]", "segment ends must increase and steps be >= 1")
-                        break
-                    dt = (t1 - t0) / n
-                    if prev is not None and dt > 20 * prev:
-                        I.warn(f"time.segments[{k}]", f"step jumps {prev:.4g} s -> {dt:.4g} s = {dt / prev:.0f}x; "
-                                                      "add an intermediate segment (the first steps after a change "
-                                                      "are where the transient is fastest)")
-                    t0, prev = t1, dt
+        if tb is not None:
+            try:
+                pairs = _time_pairs(tb)
+            except StudyError as err:
+                I.err(err.where or "time", str(err))
+                pairs = []
+            t0, prev = 0.0, None
+            for k, (t1, dt) in enumerate(pairs):
+                if prev is not None and dt > 20 * prev:
+                    I.warn(f"time.segments[{k}]", f"step jumps {prev:.4g} s -> {dt:.4g} s = {dt / prev:.0f}x; "
+                                                  "add an intermediate segment (the first steps after a change "
+                                                  "are where the transient is fastest)")
+                t0, prev = t1, dt
         sc = self.study.get("solver", {}) or {}
         ts = sc.get("time_scheme")
         if ts is not None and ts not in ("be", "bdf2"):
@@ -3161,13 +3136,13 @@ class StudyRun:
         tb2 = copy.deepcopy(tb)
         if "segments" in tb2:
             t0 = 0.0
-            for sg in tb2["segments"]:
-                t1 = si(sg["end"], expect="s")
-                sg["steps"] = 2 * _steps(sg, t0, t1, 10)
+            for sg, (t1, dt) in zip(tb2["segments"], _time_pairs(tb)):
+                sg["steps"] = 2 * round((t1 - t0) / dt)
                 sg.pop("dt", None)
                 t0 = t1
         else:
-            tb2["steps"] = 2 * _steps(tb2, 0.0, si(tb2["end"], expect="s"), 100)
+            t1, dt = _time_pairs(tb)[0]
+            tb2["steps"] = 2 * round(t1 / dt)
             tb2.pop("dt", None)
         keep = {k: copy.copy(getattr(self, k, None)) for k in ("_series_times", "_series_axis", "_coupling",
                                                                 "_tgrid", "_chem_used", "_refine")}
@@ -3769,42 +3744,28 @@ STUDY_KINDS: dict = {
 STUDY_KINDS_NOTE = ("kind is optional: without it the engine runs whatever the equations say (fields, "
                     "lumped scalars, eigen, reactors).")
 
-TIME_KEYS = {"end", "steps", "dt", "segments"}
-SEGMENT_KEYS = {"end", "steps", "dt"}
+def _time_pairs(tb) -> list[tuple[float, float]]:
+    """(t_end, dt) per segment from anvil_lang.timegrid: the one parser of the time block, shared with
+    anvil-motion (exo-trial F5: `dt` used to be ignored here)."""
+    from anvil_lang.timegrid import time_grid
 
-
-def _steps(block: dict, t0: float, t1: float, default: int) -> int:
-    """A grid's step count from `steps` or `dt` (dt = the step; the span must be a whole number of dt).
-    exo-trial F5: `dt` was not a time field and was silently ignored, so every run used the default 100
-    steps whatever dt said."""
-    if "dt" in block:
-        dt = si(block["dt"], expect="s")
-        if dt <= 0:
-            raise StudyError("time dt must be positive")
-        n = int(round((t1 - t0) / dt))
-        if n < 1 or abs(n * dt - (t1 - t0)) > 1e-9 * max(t1 - t0, 1e-300) + 1e-12 * dt:
-            raise StudyError(f"time dt {block['dt']} does not divide the span {t1 - t0:g} s into whole steps")
-        if "steps" in block and int(block["steps"]) != n:
-            raise StudyError(f"time gives both steps {block['steps']} and dt {block['dt']} ({n} steps); give one")
-        return n
-    return int(block.get("steps", default))
+    return time_grid(tb)
 
 
 def _time_grid(tb):
-    """The study's time grid: {end, steps} (uniform) or {segments: [{end, steps}, ...]} (section 35),
-    each segment uniform, ends absolute and increasing."""
+    """The study's time grid: {end, steps or dt} (uniform) or {segments: [...]} (section 35), each segment
+    uniform. Points by linspace per segment, as before the shared parser (keeps every record bit-identical)."""
     if not tb:
         return None
-    if "segments" in tb:
-        pts, t0 = [0.0], 0.0
-        for sg in tb["segments"]:
-            t1 = si(sg["end"], expect="s")
-            n = _steps(sg, t0, t1, 10)
-            pts += list(np.linspace(t0, t1, n + 1)[1:])
-            t0 = t1
-        return np.asarray(pts)
-    t1 = si(tb["end"], expect="s")
-    return np.linspace(0.0, t1, _steps(tb, 0.0, t1, 100) + 1)
+    pairs = _time_pairs(tb)
+    if "segments" not in tb:
+        t1, dt = pairs[0]
+        return np.linspace(0.0, t1, round(t1 / dt) + 1)
+    pts, t0 = [0.0], 0.0
+    for t1, dt in pairs:
+        pts += list(np.linspace(t0, t1, round((t1 - t0) / dt) + 1)[1:])
+        t0 = t1
+    return np.asarray(pts)
 
 
 def _time_scheme(sol_cfg: dict) -> str:

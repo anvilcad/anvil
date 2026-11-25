@@ -2304,7 +2304,7 @@ def test_time_block_dt_and_unknown_fields(tmp_path):
     assert len(_time_grid({"segments": [{"end": "1 s", "dt": "0.1 s"}, {"end": "3 s", "steps": 4}]})) == 15
     p = box_project(tmp_path)
     for tb, msg in (({"end": "1 s", "dt": "0.3 s"}, "whole steps"), ({"end": "1 s", "dt": "1 ms", "steps": 10},
-                    "give one"), ({"end": "1 s", "step": "1 ms"}, "unknown time field")):
+                    "give one"), ({"end": "1 s", "step": "1 ms"}, "unknown field(s) step")):
         st = _rectified_study("1 ms")
         st["time"] = tb
         v = StudyRun(p, st).validate()
@@ -2354,3 +2354,22 @@ def test_study_kinds_and_study_requirements(tmp_path):
     got = {c["name"]: c for c in r["checks"] if c["name"].startswith("req:")}
     assert got["req:r1"]["status"] == "fail" and abs(got["req:r1"]["value_si"] - 1.0) < 1e-9, got["req:r1"]
     assert got["req:r2"]["status"] == "pass" and got["req:r3"]["status"] == "pass"
+
+
+def test_time_block_shared_table(tmp_path):
+    """anvil-lang's shared time table (also run by anvil-motion) through the ENGINE's entry points:
+    accepted blocks give the same steps; refused ones fail study.validate with the same text."""
+    from anvil_lang.timegrid import CASES
+    from helpers import box_project
+    from anvil_engine.study import StudyRun, _time_grid
+    p = box_project(tmp_path)
+    st = {"id": "tg", "quantities": [{"name": "qa", "kind": "scalar", "unit": "s", "initial": "0 s"}],
+          "equations": [{"id": "a", "kind": "ode", "expr": "dt(qa) = 1"}]}
+    for block, want in CASES:
+        v = StudyRun(p, {**st, "time": block}).validate()
+        if isinstance(want, str):
+            assert not v["valid"] and any(want in e["message"] for e in v["errors"]), (block, v["errors"])
+        else:
+            assert v["valid"], (block, v["errors"])
+            assert len(_time_grid(block)) - 1 == sum(round((t1 - t0) / dt) for (t1, dt), t0 in
+                                                     zip(want, [0.0] + [w[0] for w in want[:-1]]))
