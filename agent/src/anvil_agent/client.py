@@ -48,6 +48,9 @@ class EngineClient:
         self._ws: ClientConnection | None = None
         self._next_id = 1
         self.backlog: list[tuple[str, dict[str, Any]]] = []
+        # Ids of the requests this client sent: progress notifications carry the request_id
+        # that started the work, so a client can show only its own (exo-trial batch 7).
+        self.sent_ids: set[int] = set()
 
     def __enter__(self) -> EngineClient:
         self.connect()
@@ -108,6 +111,7 @@ class EngineClient:
         assert self._ws is not None
         req_id = self._next_id
         self._next_id += 1
+        self.sent_ids.add(req_id)
         self._ws.send(json.dumps(
             {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params or {}}
         ))

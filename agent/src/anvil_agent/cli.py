@@ -522,9 +522,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     # (exo-trial batch 7: a `study put` showed someone else's solve).
     mine: set[str] = set()
 
+    sent: set[int] = set()   # filled with the client's sent request ids once connected
+
+    def foreign(method: str, params: dict[str, Any]) -> bool:
+        if not method.startswith(("study.progress", "study.done", "study.sweep_")):
+            return False
+        if "request_id" in params:            # engines with request ids: exact
+            return params.get("request_id") not in sent
+        return bool(mine) and str(params.get("id", "")) not in mine  # older: by study id
+
     def on_notify(method: str, params: dict[str, Any]) -> None:
-        if method in ("study.progress", "study.done") and mine and \
-                str(params.get("id", "")) not in mine:
+        if foreign(method, params):
             if args.verbose:
                 log(f"<- (another client) {method} {params.get('id', '')}: "
                     f"{params.get('message', params.get('status', ''))}")
@@ -693,6 +701,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         with EngineClient(args.url, on_notify=on_notify) as client:
+            sent = client.sent_ids  # noqa: F841 - read by foreign() through the closure
             if method_name == "study.solve" and not getattr(args, "no_wait", False):
                 result = client.solve(params["id"])
                 method_name = "study.result"
