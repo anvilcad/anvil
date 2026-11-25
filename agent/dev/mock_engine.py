@@ -239,13 +239,15 @@ class Engine:
         return {"id": p["id"]}
 
     async def part_add(self, p: dict[str, Any]) -> Any:
-        self.project["parts"].append({"id": p["id"], "material": p.get("material"),
+        pid = p.get("part", p.get("id"))  # "part" since engine M17; "id" is the old alias
+        self.project["parts"].append({"id": pid, "material": p.get("material"),
                                       "features": []})
-        return {"id": p["id"]}
+        return {"id": pid}
 
     async def part_delete(self, p: dict[str, Any]) -> Any:
-        self.project["parts"] = [x for x in self.project["parts"] if x["id"] != p["id"]]
-        return {"id": p["id"]}
+        pid = p.get("part", p.get("id"))
+        self.project["parts"] = [x for x in self.project["parts"] if x["id"] != pid]
+        return {"id": pid}
 
     async def region_set(self, p: dict[str, Any]) -> Any:
         self.project.setdefault("regions", {})[p["name"]] = {"part": p["part"],
