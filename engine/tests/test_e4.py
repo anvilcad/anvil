@@ -2373,3 +2373,30 @@ def test_time_block_shared_table(tmp_path):
             assert v["valid"], (block, v["errors"])
             assert len(_time_grid(block)) - 1 == sum(round((t1 - t0) / dt) for (t1, dt), t0 in
                                                      zip(want, [0.0] + [w[0] for w in want[:-1]]))
+
+
+def test_unit_named_study_names(tmp_path):
+    """exo-trial F8 through the engine: a constant N (gear ratio) used in an equation and in another
+    constant's value; a quantity named like a unit (dT, deci-tesla) inside final() in a requirement, as in
+    the trial's probe2/3; each such name warns once."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path)
+    st = {"id": "f8", "constants": [{"name": "N", "value": "18", "source": "t"},
+                                    {"name": "f1", "value": "N*2 newton", "source": "t"},
+                                    {"name": "k1", "value": "10 K/s", "source": "t"}],
+          "quantities": [{"name": "F", "kind": "scalar", "unit": "N"},
+                         {"name": "dT", "kind": "scalar", "unit": "K", "initial": "0 K"}],
+          "equations": [{"id": "a", "kind": "algebraic", "expr": "F = N*f1"},
+                        {"id": "b", "kind": "ode", "expr": "dt(dT) = k1"}],
+          "time": {"end": "4 s", "dt": "0.5 s"},
+          "requirements": [{"id": "cool", "expr": "final(dT) < 50 K"}, {"id": "hot", "expr": "dT > 45 K"}]}
+    v = StudyRun(p, st).validate()
+    assert v["valid"], v["errors"]
+    w = " | ".join(x["message"] for x in v["warnings"])
+    assert "'N' is also the unit newton" in w and "'dT' is also the unit decitesla" in w, w
+    r = StudyRun(p, st).solve()
+    assert abs(r["scalars"]["F"]["value"] - 18 * 36) < 1e-9
+    req = {c["name"]: c for c in r["checks"] if c["name"].startswith("req:")}
+    assert req["req:cool"]["status"] == "pass" and abs(req["req:cool"]["value_si"] - 40) < 1e-6, req
+    assert req["req:hot"]["status"] == "fail" and abs(req["req:hot"]["value_si"] - 40) < 1e-6, req
