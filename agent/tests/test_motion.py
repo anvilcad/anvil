@@ -42,3 +42,20 @@ def test_run_refuses_huge_step_counts() -> None:
     study = {"time": {"end": "60 s", "dt": "0.05 ms"}}
     with pytest.raises(EngineError, match="refused before starting"):
         motion.call_tool(object(), "motion_run", {"study": study})  # type: ignore[arg-type]
+
+
+def test_clearance_tool_passes_through_and_degrades() -> None:
+    class C:
+        def __init__(self, known: bool) -> None:
+            self.known = known
+
+        def call(self, m, p=None):  # type: ignore[no-untyped-def]
+            assert m == "seat.clearance"
+            if not self.known:
+                raise EngineError("method not found: seat.clearance", code=-32601)
+            return {"min": {"mm": 15.0}, "summary": "arm touches roof at 6.10 deg", "seen": p}
+
+    r = motion.call_tool(C(True), "motion_clearance", {"seat": "arm~roof", "to": "120 deg"})  # type: ignore[arg-type]
+    assert r["seen"] == {"seat": "arm~roof", "to": "120 deg"} and "6.10 deg" in r["summary"]
+    with pytest.raises(EngineError, match="no clearance sweep yet"):
+        motion.call_tool(C(False), "motion_clearance", {"seat": "a~b"})  # type: ignore[arg-type]
