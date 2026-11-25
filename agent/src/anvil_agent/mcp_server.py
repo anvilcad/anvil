@@ -27,6 +27,21 @@ from .summarize import summarize
 _FULL = {"geometry.tessellate", "study.field", "study.section"}
 
 
+def _json_or(v: Any) -> Any:
+    if isinstance(v, str) and v.strip()[:1] in ("{", "["):
+        try:
+            return json.loads(v)
+        except json.JSONDecodeError:
+            return v
+    return v
+
+
+SEAT_WORDS = {"hinge": "turns about one axis (a hinge)",
+              "cylindrical": "turns about and slides along one axis",
+              "slider": "slides along one axis", "ball": "swivels in every direction (a ball joint)",
+              "fixed": "is held fast (no motion)"}
+
+
 def tool_list() -> list[dict[str, Any]]:
     tools = []
     for m in METHODS:
@@ -58,6 +73,34 @@ def tool_list() -> list[dict[str, Any]]:
             "source": {"type": "string"}, "citation": {"type": "string"},
             "licence": {"type": "string"}, "thermo_url": {"type": "string"},
             "transport_url": {"type": "string"}}}})
+    tools.append({
+        "name": "params_set",
+        "description": "Agent-layer tool, ONE call for many parameters: {params: {name: value | "
+                       "{value, label?, group?}}}. Each is param.set (and param.set_label when a "
+                       "label is given) through the ordinary handlers, so locks still apply. "
+                       "Use it instead of one param_set + param_set_label per parameter.",
+        "inputSchema": {"type": "object", "properties": {"params": {"type": "object"}},
+                        "required": ["params"]}})
+    tools.append({
+        "name": "features_add",
+        "description": "Agent-layer tool, ONE call for several features of one part, in order: "
+                       "{part, features: [feature objects]}. Stops at the first refusal and "
+                       "says which feature and why. Use it instead of one feature_add each.",
+        "inputSchema": {"type": "object", "properties": {"part": {"type": "string"},
+                                                          "features": {"type": "array"}},
+                        "required": ["part", "features"]}})
+    tools.append({
+        "name": "assembly_seat",
+        "description": "Agent-layer tool: put a placed instance INTO a seat (a pin into a bore, "
+                       "a shaft into a bearing). {instance, onto?: other instance}. anvil-motion "
+                       "finds how it fits, best first, no pose needed; the pose is committed as "
+                       "one undoable edit and the recognised seats come back in plain words "
+                       "(tell the user what moves and how). Nothing moves if it fits nowhere. "
+                       "Place the part first (assembly_instance_add; ground the first part).",
+        "inputSchema": {"type": "object", "properties": {"instance": {"type": "string"},
+                                                          "onto": {"type": "string"},
+                                                          "pose": {"type": "object"}},
+                        "required": ["instance"]}})
     tools.append({
         "name": "study_run",
         "description": "Agent-layer tool, ONE call for the usual loop: study.put, then "
@@ -139,6 +182,7 @@ class Server:
 
         self.motion = motion.available() and os.environ.get("ANVIL_MCP_NO_MOTION") != "1"
         self._mc: EngineClient | None = None
+        self._motion_rev: Any = None
 
     def _notify(self, method: str, params: dict[str, Any]) -> None:
         if method == "study.progress":
@@ -183,7 +227,121 @@ class Server:
         return _text({"stage": "solved", "validation": vobj, "result": robj},
                      error=bool(res.get("isError")))
 
+    def _params_set(self, args: dict[str, Any]) -> dict[str, Any]:
+        done, errors = [], []
+        for pname, spec in (_json_or(args.get("params")) or {}).items():
+            val = spec.get("value") if isinstance(spec, dict) else spec
+            r = self.call_tool("param_set", {"name": pname, "value": val})
+            if r.get("isError"):
+                errors.append({"param": pname, "error": r["content"][0]["text"][:300]})
+                continue
+            if isinstance(spec, dict) and spec.get("label"):
+                lab = {"name": pname, "label": spec["label"],
+                       **({"group": spec["group"]} if spec.get("group") else {})}
+                lr = self.call_tool("param_set_label", lab)
+                if lr.get("isError"):
+                    errors.append({"param": pname, "label_error": lr["content"][0]["text"][:300]})
+            done.append(pname)
+        return _text({"set": done, "errors": errors}, error=bool(errors))
+
+    def _features_add(self, args: dict[str, Any]) -> dict[str, Any]:
+        added: list[Any] = []
+        for i, feat in enumerate(_json_or(args.get("features")) or []):
+            r = self.call_tool("feature_add", {"part": args.get("part"), "feature": _json_or(feat)})
+            if r.get("isError"):
+                return _text({"added": added, "failed_at": i,
+                              "feature": feat, "error": r["content"][0]["text"][:600]},
+                             error=True)
+            try:
+                added.append(json.loads(r["content"][0]["text"]).get("id"))
+            except (json.JSONDecodeError, AttributeError):
+                added.append(None)
+        return _text({"added": added})
+
+    def _motion_session(self) -> None:
+        """One motiond session per connection, starting empty: load the assembly from this
+        agent's own engine (or the eval's spec file), and RE-load it whenever the engine's
+        assembly revision moved: seats.list serves what was loaded, and right after a seat
+        was committed it returned [] (live test, 2026-11-25)."""
+        from . import motion
+
+        if self._mc is None:
+            self._mc = motion.client()
+            self._mc.connect()
+            self._motion_rev = None
+        rev = None
+        if not os.environ.get("ANVIL_MOTION_SPEC"):
+            try:
+                rev = (self.client.call("assembly.get") or {}).get("revision")
+            except EngineError:
+                rev = None
+        if self._motion_rev is None or rev != self._motion_rev:
+            motion.load_assembly(self._mc, self.client.url)
+            self._motion_rev = rev if rev is not None else "spec"
+
+    def _rev_arg(self) -> dict[str, Any]:
+        """motion compares revisions numerically: pass one only when it is a number."""
+        return {"revision": self._motion_rev} if isinstance(self._motion_rev, int) else {}
+
+    def _assembly_seat(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Seat a placed instance (exo-trial M1: Ask could not place parts).
+
+        anvil-motion's seat.suggest finds every way the part fits in or on the others,
+        best first, with no guessed pose; the best one (or the one onto the named part)
+        is committed in the engine as one undoable edit. With a pose and an older motiond,
+        place.preview snaps that pose instead. The result lists the seats in plain words."""
+        inst, onto, pose = args.get("instance"), args.get("onto"), _json_or(args.get("pose"))
+        if not self.motion:
+            return _text({"error": "anvil-motion is not running: seats cannot be recognised"},
+                         error=True)
+        try:
+            self._motion_session()
+            assert self._mc is not None
+            target, how = None, ""
+            try:
+                sg = self._mc.call("seat.suggest", {"instance": inst,
+                                                    **({"onto": onto} if onto else {}),
+                                                    **self._rev_arg()}) or {}
+                options = sg.get("suggestions") or []
+                if not options:
+                    return _text({"seated": False, "moved": False,
+                                  "plain": sg.get("why") or sg.get("reason") or
+                                  f"{inst} fits in or on nothing here; nothing moved."})
+                best = options[0]
+                target, how = best.get("pose"), str(best.get("description") or "")
+                alternatives = [o.get("description") for o in options[1:4]]
+            except EngineError as exc:
+                if exc.code != -32601 and "not found" not in str(exc).lower():
+                    raise
+                if not pose:
+                    return _text({"error": "this anvil-motion has no seat.suggest; give a rough "
+                                           "pose near the seat"}, error=True)
+                pv = self._mc.call("place.preview", {"instance": inst, "pose": pose,
+                                                     **self._rev_arg()}) or {}
+                target, alternatives = pv.get("snapped_pose"), []
+                if not target:
+                    return _text({"seated": False, "moved": False,
+                                  "plain": f"No seat recognised for {inst} near that pose; "
+                                           "nothing moved."})
+            self.client.call("assembly.instance_set_pose", {"id": inst, "pose": target})
+            self._motion_session()          # the revision moved: re-read before listing
+            seats = [st for st in (self._mc.call("seats.list") or [])
+                     if inst in (st.get("a"), st.get("b"))]
+        except EngineError as exc:
+            return _text({"error": exc.to_json()}, error=True)
+        words = [str(st.get("description")) for st in seats if st.get("description")] or \
+            [f"{inst} {SEAT_WORDS.get(str(st.get('kind')), st.get('kind'))}" for st in seats]
+        return _text({"seated": bool(seats), "moved": True, "pose": target,
+                      "how": how, "seats": seats, "alternatives": alternatives,
+                      "plain": "; ".join(words) or how or "moved, but no seat recognised"})
+
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if name == "params_set":
+            return self._params_set(dict(arguments or {}))
+        if name == "features_add":
+            return self._features_add(dict(arguments or {}))
+        if name == "assembly_seat":
+            return self._assembly_seat(dict(arguments or {}))
         if name == "study_run":
             return self._study_run(dict(arguments or {}))
         if name.startswith("motion_"):
@@ -193,12 +351,8 @@ class Server:
                 return _text({"error": {"kind": "not_supported", "message":
                                         "anvil-motion is not running"}}, error=True)
             try:
-                if name != "motion_guide" and self._mc is None:
-                    self._mc = motion.client()
-                    self._mc.connect()
-                    # One motiond session per connection, starting empty: load the
-                    # assembly from this agent's own engine (or the eval's spec file).
-                    motion.load_assembly(self._mc, self.client.url)
+                if name != "motion_guide":
+                    self._motion_session()
                 return _text(motion.call_tool(self._mc, name, dict(arguments or {})))
             except EngineError as exc:
                 return _text({"error": exc.to_json()}, error=True)
@@ -258,6 +412,10 @@ class Server:
             return _text({"error": f"unknown tool {name}"}, error=True)
         args = dict(arguments or {})
         full = bool(args.pop("full", False))
+        if m.open_params:
+            # A model sometimes sends a nested object as a JSON string ({"a": "{\"part\": ...}"});
+            # the engine then fails with a Python error (exo-trial, geometry.measure x2).
+            args = {k: _json_or(v) for k, v in args.items()}
         if m.name == "materials.put" and self.ledger is not None:
             refusal = self._unfetched_source(args)
             if refusal:

@@ -199,6 +199,20 @@ METHODS: tuple[Method, ...] = (
     Method("study.sweep_check",
            "Re-run sweep points with every check: REQUIRED before quoting a point "
            "marked inherited. {sweep_id, points: [indices]}", open_params=True),
+    # Assembly (placing parts so anvil-motion recognises seats). Ordinary undoable edits,
+    # like feature.add: an exo-trial Ask could not place parts because these were missing
+    # here and its placement proposal was refused as "unknown method" (2026-11-25).
+    Method("assembly.get", "The assembly: instances (part, pose, grounded) and revision"),
+    Method("assembly.instance_add", "Place a part in the assembly: {part, pose?: {pos: [x,y,z] in "
+           "m, quat: [w,x,y,z]}, grounded?, id?}. Prefer assembly_seat to put it into a seat",
+           open_params=True),
+    Method("assembly.instance_set_pose", "Move a placed instance: {id, pose: {pos, quat}}",
+           open_params=True),
+    Method("assembly.instance_delete", "Remove a placed instance", (Arg("id"),)),
+    Method("assembly.set_grounded", "Fix an instance to the world (or free it)",
+           (Arg("id"), Arg("grounded", "bool"))),
+    Method("assembly.surface_set", "Surface condition of faces (friction): {instance, faces, "
+           "condition? | record?, source?}", open_params=True),
     Method("history.list", "Edit history: entries {revision, label, source} and cursor"),
     Method("history.undo", "Undo the last edit", mcp=False),
     Method("history.redo", "Redo the last undone edit", mcp=False),
