@@ -2251,3 +2251,61 @@ def test_new_part_from_one_profile(tmp_path):
     with pytest.raises(Exception, match="no profile 5"):
         p.feature_add(part, {"op": "extrude", "sketch": "s9", "profile": 5, "distance": "1 mm",
                              "mode": "new_part"})
+
+
+def _rectified_study(dt):
+    return {"id": "rect", "kind": "lumped",
+            "constants": [{"name": "A_h", "value": "0.5 rad", "source": "test"},
+                          {"name": "f_s", "value": "1.5 Hz", "source": "test"},
+                          {"name": "w0", "value": "0 rad/s", "source": "test"},
+                          {"name": "w2", "value": "2 rad/s", "source": "test"}],
+            "quantities": [{"name": "ph", "kind": "scalar", "unit": "rad", "initial": "0 rad"},
+                           {"name": "w_h", "kind": "scalar", "unit": "rad/s"}]
+                          + [{"name": n, "kind": "scalar", "unit": "rad", "initial": "0 rad"}
+                             for n in ("Sm", "Sc", "Sa")],
+            "equations": [{"id": "p", "kind": "ode", "expr": "dt(ph) = 2*pi*f_s"},
+                          {"id": "w", "kind": "algebraic", "expr": "w_h = A_h*2*pi*f_s*cos(ph)"},
+                          {"id": "sm", "kind": "ode", "expr": "dt(Sm) = max(w_h, w0)"},
+                          {"id": "sc", "kind": "ode", "expr": "dt(Sc) = clamp(w_h, w0, w2)"},
+                          {"id": "sa", "kind": "ode", "expr": "dt(Sa) = (w_h + abs(w_h))/2"}],
+            "time": {"end": "1 s", "dt": dt}, "checks": ["units", "time_convergence"]}
+
+
+def test_lumped_rectified_sine_honours_dt(tmp_path):
+    """exo-trial F5: dt(S) = max(w, 0) over 1.5 periods integrated to 0.50 instead of 1.50, identically for
+    dt 10, 1 and 0.1 ms: `dt` was not a time field (ignored, 100 steps) and LSODA had no max step, so it
+    stepped over a positive lobe. Analytic: A*(1+2) = 1.5 for max and abs; clamp at 2 rad/s:
+    3*(2a + W(1 - sin a))/w with W = A*w, a = acos(2/W)."""
+    import math
+
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path)
+    A, w = 0.5, 3 * math.pi
+    W = A * w
+    a = math.acos(2 / W)
+    exact = {"Sm": 1.5, "Sa": 1.5, "Sc": 3 * (2 * a + W * (1 - math.sin(a))) / w}
+    got = {}
+    for dt in ("10 ms", "0.1 ms"):
+        r = StudyRun(p, _rectified_study(dt)).solve()
+        got[dt] = {n: r["scalars"][n]["value"] for n in exact}
+    for n, v in exact.items():
+        assert abs(got["0.1 ms"][n] - v) < 1e-5, (n, got["0.1 ms"][n], v)
+        assert abs(got["10 ms"][n] - v) < 3e-3, (n, got["10 ms"][n], v)
+    assert got["10 ms"] != got["0.1 ms"]  # dt changes the answer: it is honoured
+    tc = next(c for c in r["checks"] if c["name"] == "time_convergence")
+    assert tc["status"] == "pass" and "10000 -> 20000 steps" in tc["detail"], tc
+
+
+def test_time_block_dt_and_unknown_fields(tmp_path):
+    from helpers import box_project
+    from anvil_engine.study import StudyRun, _time_grid
+    assert len(_time_grid({"end": "1 s", "dt": "1 ms"})) == 1001
+    assert len(_time_grid({"segments": [{"end": "1 s", "dt": "0.1 s"}, {"end": "3 s", "steps": 4}]})) == 15
+    p = box_project(tmp_path)
+    for tb, msg in (({"end": "1 s", "dt": "0.3 s"}, "whole steps"), ({"end": "1 s", "dt": "1 ms", "steps": 10},
+                    "give one"), ({"end": "1 s", "step": "1 ms"}, "unknown time field")):
+        st = _rectified_study("1 ms")
+        st["time"] = tb
+        v = StudyRun(p, st).validate()
+        assert not v["valid"] and any(msg in e["message"] for e in v["errors"]), (tb, v["errors"])
