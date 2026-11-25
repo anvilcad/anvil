@@ -184,9 +184,11 @@ METHODS: tuple[Method, ...] = (
     Method("workshop.get",
            "The user's workshop profile: machines with envelopes and params, "
            "stock, parts on hand, skills, budget, safety rules"),
-    Method("workshop.put", "Replace the workshop profile", (Arg("profile", "json"),), mcp=False),
-    Method("workshop.patch", "One RFC 6902 edit to the workshop profile", open_params=True,
-           mcp=False),
+    # Agent tools since exo-trial M22: when a user describes their printer, writing the
+    # profile is what they asked for (same "only when asked" rule as model edits).
+    Method("workshop.put", "Replace the workshop profile (machines with envelopes and params, "
+           "stock, parts, skills, budget, safety rules)", (Arg("profile", "json"),)),
+    Method("workshop.patch", "One RFC 6902 edit to the workshop profile", open_params=True),
     Method("purchased.get", "The project's bought parts: {items: [{name, spec, qty, url?}]}"),
     Method("purchased.set", "Replace the project's bought parts list", (Arg("items", "json"),),
            mcp=False),

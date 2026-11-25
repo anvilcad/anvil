@@ -495,9 +495,19 @@ class Server:
         # earlier version dropped them here, so an inherited point looked like a checked one.
         keep = ("k", "param", "value", "values", "status", "failed_checks", "outputs",
                 "convergence", "note", "error")
-        return _text({"summary": rep["summary"], "sweep_id": rep.get("sweep_id"),
-                      "convergence": rep.get("convergence"),
-                      "points": [{k: p[k] for k in keep if k in p} for p in rep["points"]]})
+        out: dict[str, Any] = {
+            "summary": rep["summary"], "sweep_id": rep.get("sweep_id"),
+            "convergence": rep.get("convergence"),
+            "points": [{k: p[k] for k in keep if k in p} for p in rep["points"]]}
+        failed = [p for p in rep["points"] if p.get("status") not in ("ok", "failed_checks")]
+        if rep["points"] and len(failed) == len(rep["points"]):
+            # exo-trial batch 9: Ask said only "the sweep failed". The engine's own reason
+            # per point is what the user needs, so it is put in front.
+            out["all_failed"] = True
+            out["reasons"] = sorted({str(p.get("error") or "no reason given") for p in failed})
+            out["say"] = (f"All {len(failed)} sweep points failed. Tell the user why, in the "
+                          "engine's words: " + "; ".join(out["reasons"][:3]))
+        return _text(out)
 
     def _unfetched_source(self, args: dict[str, Any]) -> str | None:
         from .sources import first_url, ledger_has

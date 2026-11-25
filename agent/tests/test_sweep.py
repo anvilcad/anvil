@@ -208,3 +208,19 @@ def test_algebraic_sweeps_ask_for_one_worker() -> None:
     assert _default_parallel(alg, None) == 1
     assert _default_parallel(pde, None) == "auto"
     assert _default_parallel(alg, 3) == 3          # an explicit choice is honoured
+
+
+def test_all_failed_sweep_carries_the_reasons(monkeypatch) -> None:
+    """exo-trial batch 9: an all-failed sweep must say why, in the engine's words."""
+    from anvil_agent import mcp_server as M
+    from anvil_agent import sweep as S
+
+    pts = [{"k": i, "param": "h", "value": f"{i} mm", "status": "error",
+            "error": "budget: needs 1.4 GiB, 1.0 available", "outputs": {}} for i in range(3)]
+    monkeypatch.setattr(S, "sweep", lambda *a, **k: {"summary": [], "points": pts})
+    srv = M.Server.__new__(M.Server)
+    srv.hidden = set()
+    srv.client = None  # type: ignore[assignment]
+    out = json.loads(srv._sweep({"id": "x", "params": ["h=1 mm:3 mm"]})["content"][0]["text"])
+    assert out["all_failed"] and out["reasons"] == ["budget: needs 1.4 GiB, 1.0 available"]
+    assert "All 3 sweep points failed" in out["say"]
