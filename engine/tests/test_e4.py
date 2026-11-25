@@ -2964,3 +2964,31 @@ def test_solve_result_discarded_after_a_project_change(tmp_path):
     eng.solving["s"].join(120)
     assert eng.p.results["s"]["status"] == "ok" and [p for m, p in sent if m == "study.done"][-1]["status"] == "ok"
 
+
+
+def test_mesh_convergence_falls_back_to_a_coarser_mesh(tmp_path, monkeypatch):
+    """exo-trial M30: the refined re-solve of the mesh-convergence check ran out of memory ("Unable to
+    allocate 64 MiB", numpy's MemoryError), which the check did not catch, so the whole study failed and lost
+    its good base result. Now the check compares against a COARSER mesh and says so; the study stays ok."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="20 mm")
+    st = {"id": "h", "parameters": {"q": "1e5 W/m**3"},
+          "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"},
+                         {"name": "Tm", "kind": "scalar", "unit": "K"}],
+          "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T)) + q"},
+                        {"id": "m", "kind": "algebraic", "expr": "Tm = mean(T, bar)"}],
+          "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "300 K"}],
+          "solver": {"mesh_size": "5 mm"}, "checks": ["units", "mesh_convergence"]}
+    real = StudyRun._run
+
+    def oom_when_refined(self, refine, progress):
+        if refine > 1.0:
+            raise MemoryError("Unable to allocate 64.0 MiB for an array")
+        return real(self, refine, progress)
+    monkeypatch.setattr(StudyRun, "_run", oom_when_refined)
+    r = StudyRun(p, st).solve()
+    assert r["status"] in ("ok", "warn") and r["scalars"]["Tm"]["value"] > 300, r["status"]
+    mc = next(c for c in r["checks"] if c["name"] == "mesh_convergence")
+    assert mc.get("compared_with") == "coarser" and "checked against a COARSER mesh (0.62x)" in mc["detail"], mc
+    assert "MemoryError: Unable to allocate 64.0 MiB" in mc["detail"] and mc["status"] in ("pass", "warn", "fail")

@@ -1783,9 +1783,15 @@ class StudyRun:
                     if why:
                         cc["detail"] += f"; {why}"
                     checks.append(cc)
-                except StudyError as err:
-                    st_ = "not_run" if err.kind == "budget" else "fail"
-                    checks.append({"name": c, "status": st_, "detail": f"refined solve failed: {err}"})
+                except (StudyError, MemoryError) as err:
+                    if isinstance(err, StudyError) and err.kind != "budget":
+                        checks.append({"name": c, "status": "fail", "detail": f"refined solve failed: {err}"})
+                        continue
+                    # exo-trial M30: the refined re-solve ran out of memory (numpy's MemoryError, which this
+                    # did not catch, so the whole study failed and its good base result was lost). Compare
+                    # against a COARSER mesh instead: it fits wherever the base did, and the coarse-vs-base
+                    # difference over-estimates the base's error, so the check stays conservative.
+                    checks.append(self._coarser_convergence(base, prog, f"{type(err).__name__}: {err}"))
             elif c == "time_convergence":
                 checks.append(self._time_convergence(base, prog))
             else:
@@ -3217,6 +3223,23 @@ class StudyRun:
                     c[k_] = ev[k_]
             out.append(c)
         return out + wk
+
+    def _coarser_convergence(self, base: dict, prog, reason: str) -> dict:
+        name = "mesh_convergence"
+        coarse_r = 1 / 1.6
+        try:
+            prog(0.8, f"mesh_convergence: the refined mesh did not fit; comparing with a {coarse_r:.2f}x mesh")
+            coarse = self._run(coarse_r, lambda f, m: prog(0.8 + 0.15 * f, "coarser: " + m))
+        except (StudyError, MemoryError) as err:
+            return {"name": name, "status": "not_run",
+                    "detail": f"not run: the refined solve did not fit the memory budget ({reason}), and a coarser "
+                              f"comparison failed too ({type(err).__name__}: {err})"}
+        cc = self._convergence(coarse, base)
+        cc["detail"] = (f"checked against a COARSER mesh ({coarse_r:.2f}x), because the refined solve did not fit the "
+                        f"memory budget ({reason}); the coarse-to-base change over-estimates the base's error. "
+                        + cc.get("detail", ""))
+        cc["compared_with"] = "coarser"
+        return cc
 
     def _refine_factor(self, base: dict):
         """1.6x by default; smaller when the refined solve would not fit the
