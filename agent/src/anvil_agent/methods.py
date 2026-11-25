@@ -65,7 +65,7 @@ METHODS: tuple[Method, ...] = (
         "Append a feature to a part's history",
         (
             Arg("part"),
-            Arg("feature", "json", "feature object as JSON, e.g. {\"op\": \"extrude\", \"sketch\": \"s1\", \"distance\": \"10 mm\"}"),
+            Arg("feature", "json", "feature object as JSON, e.g. {\"op\": \"extrude\", \"sketch\": \"s1\", \"distance\": \"10 mm\"}; `anvil feature ops` lists every op"),
             Arg("after", help="insert after this feature id", required=False),
         ),
     ),

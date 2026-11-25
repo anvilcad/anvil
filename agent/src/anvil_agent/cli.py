@@ -81,6 +81,60 @@ def _is_url(v: str) -> bool:
     return "://" in v[:16]
 
 
+def render_ops(ref: dict[str, Any], op: str | None) -> str:
+    ops = ref.get("ops") or {}
+    if not op:
+        w = max((len(k) for k in ops), default=4)
+        lines = ["Feature ops (anvil feature ops OP for fields and an example):", ""]
+        lines += [f"  {k:<{w}}  {v.get('doc', '')}" for k, v in sorted(ops.items())]
+        return "\n".join(lines)
+    if op not in ops:
+        raise _UsageError(f"no feature op {op!r}; ops: {', '.join(sorted(ops))}")
+    o = ops[op]
+    lines = [f"{op}: {o.get('doc', '')}", "", "Fields:"]
+    rows = []
+    for name, f in (o.get("fields") or {}).items():
+        kind = f.get("kind", "")
+        if f.get("values"):
+            kind += " (" + " | ".join(map(str, f["values"])) + ")"
+        req = "required" if f.get("required") else (f"default {json.dumps(f['default'])}"
+                                                    if "default" in f else "optional")
+        rows.append((name, kind, req, f.get("doc", "")))
+    w1 = max((len(r[0]) for r in rows), default=4)
+    w2 = max((len(r[1]) for r in rows), default=4)
+    w3 = max((len(r[2]) for r in rows), default=4)
+    lines += [f"  {a:<{w1}}  {b:<{w2}}  {c:<{w3}}  {d}".rstrip() for a, b, c, d in rows]
+    for group in o.get("one_of") or []:
+        lines.append(f"  exactly one of: {', '.join(group)}")
+    gen = ref.get("generic_fields") or []
+    if gen:
+        lines.append(f"  every op also takes: {', '.join(gen)}")
+    if o.get("example") is not None:
+        lines += ["", "Example (anvil feature add PART '<json>'):",
+                  "  " + json.dumps(o["example"])]
+    if ref.get("kinds"):
+        lines += ["", "Field kinds and units:", str(ref["kinds"])]
+    return "\n".join(lines)
+
+
+def _feature_ops(args: argparse.Namespace) -> int:
+    try:
+        with EngineClient(args.url) as client:
+            ref = client.call("engine.feature_ops") or {}
+    except EngineError as exc:
+        print(f"anvil: feature ops: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(ref if not args.op else (ref.get("ops") or {}).get(args.op)))
+        return 0
+    try:
+        print(render_ops(ref, args.op))
+    except _UsageError as exc:
+        print(f"anvil: error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def _engine_lifecycle(args: argparse.Namespace, log: Any) -> int:
     from . import services
     from .desktop import DesktopError, check_owner, owner, repo_root, resolve_ports
@@ -235,6 +289,16 @@ def _build_parser() -> argparse.ArgumentParser:
                                   "one. Each engine autosaves to its own sessions/<port> inside "
                                   "it, so several engines can share it")
             ep_.add_argument("--attach-any", action="store_true", help=argparse.SUPPRESS)
+
+    # The feature-op reference, rendered from the engine's own validation schema
+    # (engine.feature_ops) so it cannot drift (exo-trial: users learned the format
+    # from Ask's proposal JSON).
+    fo = groups["feature"].add_parser(
+        "ops", parents=leaf, help="the feature ops: fields, units and an example for each",
+        description="List the feature ops, or show one op's fields, units and an example. "
+                    "Read live from the engine, so it matches what feature add accepts.")
+    fo.add_argument("op", nargs="?", help="one op, e.g. extrude")
+    fo.set_defaults(feature_ops=True)
 
     pp = groups["study"].add_parser(
         "patch", parents=leaf,
@@ -482,6 +546,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         json_out=args.json, log=log, engine_rev=args.engine_rev or None,
                         engine_cap_mb=args.engine_cap_mb or None, repeat=args.repeat,
                         contract=args.contract)
+    if args.group == "feature" and getattr(args, "feature_ops", False):
+        return _feature_ops(args)
     if args.group == "engine" and getattr(args, "lifecycle", None):
         return _engine_lifecycle(args, log)
     if args.group == "desktop":

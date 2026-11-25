@@ -182,3 +182,25 @@ def test_no_user_facing_text_cites_the_contract() -> None:
 
     walk(_build_parser(), "anvil")
     assert not found, found
+
+
+def test_render_feature_ops() -> None:
+    import pytest
+
+    from anvil_agent.cli import _UsageError, render_ops
+
+    ref = {"ops": {"extrude": {"doc": "Push a sketch.", "fields": {
+        "sketch": {"kind": "string", "required": True, "doc": "the sketch"},
+        "direction": {"kind": "enum", "values": ["one", "both"], "required": False,
+                      "default": "one"}},
+        "one_of": [["distance", "until"]], "example": {"op": "extrude", "sketch": "s1"}},
+        "hole": {"doc": "Drill a hole.", "fields": {}}},
+        "generic_fields": ["id", "op"], "kinds": "length  a length: \"12 mm\""}
+    lst = render_ops(ref, None)
+    assert "extrude  Push a sketch." in lst and "hole" in lst
+    one = render_ops(ref, "extrude")
+    assert "sketch" in one and "required" in one and "enum (one | both)" in one
+    assert 'default "one"' in one and "exactly one of: distance, until" in one
+    assert '{"op": "extrude", "sketch": "s1"}' in one and "12 mm" in one
+    with pytest.raises(_UsageError, match="no feature op 'extruder'"):
+        render_ops(ref, "extruder")
