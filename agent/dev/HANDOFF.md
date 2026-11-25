@@ -1,86 +1,82 @@
-# anvil agent layer: handoff (anvil-ba, 2026-11-24 06:35)
+# anvil agent layer: handoff (anvil-ba, 2026-11-26 01:05)
 
 ## State
 
-- main is green: 93 passed, 6 skipped (`uv run --extra dev pytest -q` in agent/).
-- Prompt v8 is merged (c5f535d). It is byte-identical to the prompt measured,
-  hash 23aa776193f6.
-- Eval history for v8:
-  - raw run: 25/31 at fa26294, old scorer;
-  - full re-run: 28/31 at c07e8ca, scorer frozen at f4a0f5a. Only no-regions'
-    pass depends on a post-hoc case change (logged in its changelog).
-  - Reports: dev/data/eval-v8/ and dev/data/eval-v8b/.
-  - Transcripts: dev/data/eval/20261124-053555/ and 20261124-060347/.
-- Dev service: `anvil --url ws://127.0.0.1:17878 serve --port 17879` runs on
-  main.
-  - Ports 7878/7879 belong to the INSTALLED anvil (exo-trial, manager
-    2026-11-25). Never run a dev service on them; `anvil desktop` now refuses
-    another install's services there (2660b82, --attach-any overrides).
-  - tmux session `anvil-serve`, PID in dev/data/serve.pid, log
-    dev/data/serve.log. Stop it by that PID; it is not a systemd unit.
-    Restart: the same command from agent/.
+- main is green: 148 passed, 6 skipped (`uv run --extra dev pytest -q` in agent/).
+- Ask prompt: v9 is merged (c64dc98), hash c59c65bfe6d9. Research and advise
+  prompts changed tonight too (below); they are not part of the ask eval.
+- Eval cases: v17, 39 cases. Five are research cases (v16, v17), each run
+  once and passing; the ask cases were last run in full as v9.
+- Dev service: NOT running. The box rebooted at 23:45 on 11-25 and killed the
+  tmux session `anvil-serve`. If you need it, run it from agent/:
+  `anvil --url ws://127.0.0.1:17878 serve --port 17879`, in tmux, with the PID
+  in dev/data/serve.pid. Ports 7878/7879 belong to the INSTALLED anvil
+  (exo-trial): never use them for dev.
+- Work in a private worktree, not the shared checkout /mnt/anvil/anvil.
+  Teammates run engines from the shared one, so uncommitted edits there leak.
+  Mine was /mnt/anvil/ba-work (detached, clean, safe to remove).
 
-## Built tonight (all on main)
+## Landed 2026-11-25 evening to 11-26 01:00
 
 | Area | Commits |
 |---|---|
-| Workshop context, final.gaps, advise proposals, `anvil bom` | f387611 |
-| Tool-gap advisor `anvil advise` / agent.advise, cost and safety guard | 5ce887c |
-| Proposal dry run on a scratch engine (700M cap, never solves, dies with the agent) | 7912a6b, 8ed69c1 |
-| `anvil desktop` honours ANVIL_ENGINE_PORT/ANVIL_AGENT_PORT | 635ca12 |
-| final.plain / final.make; r57 face naming; r58 audience; param.set_label | b08b7a2, 0843611 |
-| Plain step labels; agent.explain (number-screened summary) | 55d3085 |
-| `where` (r55); links read-only (r53) | 88dac0f, a0357ac |
-| anvil-circuits tools (12 + 3 link tools), per-session project open | 18cba41 to bc11ed8 |
-| Eval: 31 cases, workshop/advise/plain/tradeoff kinds, changelogs | 400a529 to f4a0f5a |
+| Exo-trial fixes: desktop owner guard, engine start/stop/status, absolute paths, feature ops, typed assembly args (M17), study validate on documents, grid sweeps, --json clean, copied_material lint | 2660b82 to 6be0396 |
+| Ask places and seats parts (assembly_seat), params_set, features_add, motion_clearance | 8805672, 6c66adf, be7a6e8, 8c7cf6e |
+| Prompt v9 merged (eval 4/16 to 16/16 on the A-D set, see the reports) | c64dc98 |
+| M17: the agent sends "part" to part.add/delete/set_material/set_color. Live gate: 7 cases on main + M17, no call refused (dev/data/eval-m17b) | 0a46a55 |
+| M22: the BOM routes by material.class (printers make plastics only; each part has make.route) and plain extrusions have machines | cc3a886 |
+| Research reads PDFs (document_fetch: pdftotext per page, cites url#page=N; a 403/429 is a block, not retried) | 23a7311 |
+| materials.put checks in research: the grade is quoted and matches the id's family, no sibling grade, a range is _low/_high + a midpoint | 23a7311 |
+| Research eval cases (synthetic sheets in agent/eval/documents) + snapshot fix | f3997c3, 772fbb9 |
+| Research sets the material class from the sheet's own phrase (materials_set_class, research only) | 600223d |
+| Class eval cases (stated: composite; unstated: stays classless) | e5982fe |
 
-## In flight: the next step
+- PA-CF: research seeded three grades from PDFs, 39 rows. anvil-f8 checked
+  every value against the PDFs and seeded them (engine 5ebc4fe, anvil-lang
+  20a05fa) as composite, with the sheets' phrases as class sources.
+- First research-eval run: 0/3, a harness bug (no datasheets in the
+  snapshot, so every link was a 404). Raw result kept in
+  dev/data/eval-research. Rerun 3/3 (dev/data/eval-research2). Class cases
+  2/2 (dev/data/eval-class).
 
-1. Next round (approved by the manager, not run yet). Freeze the scorer and
-   cases BEFORE the run.
-   - On main already (521281f):
-     - the eval reads the Cd of studies the agent solved without writing (torch);
-     - the advise guard removes routes the advisor declines.
-   - Branch `ba-prompt-v9` (ee1197f, pushed; worktree /mnt/anvil/ba-prompt-v8
-     is now on that branch): margin always "about N times over"; refused routes
-     stay out of options.
-   - Run: `anvil eval --rev <v9 head> --jobs 2 --out dev/data/eval-v9`. That
-     is ~21 min, one heavy job, announced START and DONE. Report to the manager,
-     then merge.
-2. Engine finding with anvil-f8: in the beginner-bracket plasticity case,
-   mesh_convergence hit a MemoryError allocating 14 to 42 MiB (cap 3 GiB,
-   budget 2048M). Since 6f2503e the engine reports a MemoryError inside a solve
-   as kind "budget", which the ask prompt already handles (use the mesh_size it
-   names). Check in the v9 run that the bracket case now shows "budget".
-   Also from f8 (6ddfda0): the general vector-elasticity AMG-CG path can stall at
-   ~85k unknowns (residual 5e-7 after 501 iterations). An elasticity case that
-   fails with "iterative solve did not converge" in v9 is that engine limit, not
-   the agent: check the engine log before blaming the prompt.
-3. circuits: sim.script, power.table and the link.* calls are live (circuitsd
-   user unit). Not done yet: an eval case with a circuit question. It needs
-   circuitsd in the eval or a fake, so decide which first.
+## Open: the next steps
 
-4. Coming: anvil-motion-dd will send a CR for "motion studies" (docs/ASSEMBLY.md
-   at 950aa1b): servo from firmware pins, motor, elastic band, gas pushing a
-   piston, written in the same study language. Once it is accepted, ask authors
-   them like FEM studies: add the prompt rules and eval cases, with the cases
-   frozen in the same commit as the agent change.
-
-5. anvil-lang split, step 1 landed (anvil 48868d7, pin dfd93f5). Done on the eval
-   side:
-   - the snapshot archives the anvil-lang commit pinned in <rev>:engine/uv.lock
-     from the one clone (~/data/anvil-lang; $ANVIL_LANG_REPO overrides) and
-     refuses without a pin or a clone;
-   - each case engine's engine.hello lang_rev must be
-     "path:<snapshot>/lang/src", or the case fails as a mixed engine.
-   Verified end to end at HEAD: PIN dfd93f5, lang_rev the snapshot copy.
+1. Prompt v10, the ask prompt. Freeze the cases and scorer BEFORE the run,
+   then run both prompts on the same rev and get the manager's GO.
+   - sg90-hold must make a motion run: in the M17 gate it answered from the
+     static study, motion_run false, number right.
+   - slab-degrees: both halves.
+   - The motion_run criterion accepts a completed run with failed checks, and
+     the report says "completed with failed check", distinct from ok. This
+     goes in the changelog, frozen before the run.
+   - M25: constants sourced `part:<part>#<prop>` once the engine has it. Until
+     then, a value-less `materials:<id>#<prop>@<row>` reference already works.
+   - Seat ids a~b and the sign rule (live in anvil-motion 79cacba).
+   - Run a fresh main baseline on the current engine at the eval's normal
+     cap. At a 1.5 GiB cap, beginner-bracket can now end in the engine's
+     honest out-of-memory error (anvil-f8's 7cd3921); that is not a
+     regression.
+2. Expose new engine methods once engine.info lists them: param.delete,
+   project.set_workshop, engine.busy (`anvil study status`), geometry.export
+   path/overwrite, geometry.measure instance.
+3. Remove the algebraic-sweep parallel-1 stopgap once engine 5(a) has
+   shipped. Check engine.info / the engine log first.
+4. Proposal: the eval pins a private motiond at a fixed anvil-motion rev.
+5. Class evals are thin: one run each. A sheet that states the family only
+   indirectly (a CF-filled grade in a table footnote) is untested.
 
 ## Limitations
 
+- The research checks are screens on what the agent wrote, not proof it read
+  the sheet right. They catch the three M2 mistakes and close variants. A
+  mislabelled grade that happens to name the right family passes them. In
+  every eval run so far, the prompt alone produced the right rows, so no
+  check has refused a live mistake yet.
+- document_fetch reads text only. Scanned-image PDFs return a warning and no
+  values. pdftotext can lose table headings (it did on PolyMide PA6-CF; the
+  agent used the footnotes, and anvil-f8 confirmed them).
 - Electronics answers are measured only by unit tests against a fake
   circuitsd plus one live smoke run. No eval case covers them yet.
-- agent.explain was run live once (torch-heat, 5 s). Its number screen is a
-  screen: derived numbers ("about 3 times") are not checked.
 - The dry run copies only materials.db, workshop.json and mechanisms into the
   scratch engine. A proposal that depends on other ANVIL_DATA state is
   untested.
