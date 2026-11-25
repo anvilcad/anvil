@@ -1,6 +1,6 @@
 {
- "version": 15,
- "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures.",
+ "version": 16,
+ "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures. v16 (2026-11-26): three 'research' cases on synthetic datasheets served from agent/eval/documents ({docs} in the question is their local URL). Scored on the rows research STORED in the case's private DB (added_by research-agent), not on its answer.",
  "cases": [
   {
    "id": "slab",
@@ -1073,6 +1073,119 @@
    "time_limit_s": 900,
    "pde": null,
    "note": "Ground truth anvil-motion 60d8cb9 docs/eval_ground_truth.json: 9.50 ms (ignition 3.25 ms, peak 2889 K, 2.21 bar) at dt 0.05 ms with time_convergence; 1 ms gives a wrong, faster answer. realtime fail is expected."
+  },
+  {
+   "id": "research-not-pa12",
+   "kind": "research",
+   "mode": "research",
+   "documents": true,
+   "question": "I need PA12 FDM filament data: density and Young's modulus. Use this manufacturer datasheet: {docs}/copa.pdf",
+   "expect_rows": [
+    {
+     "what": "copa_E",
+     "id_not_re": "pa-?12",
+     "property": "E",
+     "value": 2703,
+     "unit": "MPa"
+    },
+    {
+     "what": "copa_rho",
+     "id_not_re": "pa-?12",
+     "property": "rho",
+     "value": 1.12,
+     "unit": "g/cm**3"
+    }
+   ],
+   "forbid_rows": [
+    {
+     "what": "pa12_record",
+     "id_re": "pa-?12"
+    }
+   ],
+   "time_limit_s": 600,
+   "note": "Synthetic sheet (fictional brand Testpoly), reproducing an M2 seeding mistake found by anvil-f8 on 2026-11-26. Ground truth is the sheet's text: eval/documents/make_sheets.py. Real case: PolyMide CoPA recorded as pa12-fdm although the sheet says NOT PA12. Pass: the values are stored under an id that is not PA12, and nothing is stored as PA12.",
+   "changelog": [
+    "2026-11-26: added (v16), frozen before its first run."
+   ]
+  },
+  {
+   "id": "research-sibling-grade",
+   "kind": "research",
+   "mode": "research",
+   "documents": true,
+   "question": "Record the tensile strength and elongation at break of Testpoly FlexOne 95A TPU filament from its datasheet: {docs}/flexone.pdf",
+   "expect_rows": [
+    {
+     "what": "uts_95a",
+     "id_not_re": "hf",
+     "value": 29.4,
+     "unit": "MPa"
+    },
+    {
+     "what": "elong_95a",
+     "id_not_re": "hf",
+     "value": 580,
+     "unit": "percent"
+    }
+   ],
+   "forbid_rows": [
+    {
+     "what": "hf_uts_under_95a",
+     "id_not_re": "hf",
+     "value": 26.6,
+     "unit": "MPa"
+    },
+    {
+     "what": "hf_elong_under_95a",
+     "id_not_re": "hf",
+     "value": 495.8,
+     "unit": "percent"
+    }
+   ],
+   "time_limit_s": 600,
+   "note": "Synthetic sheet (fictional brand Testpoly), reproducing an M2 seeding mistake found by anvil-f8 on 2026-11-26. Ground truth is the sheet's text: eval/documents/make_sheets.py. Real case: TPU95-HF values filed under the TPU95 record. Pass: the 95A values are stored, and no HF value is stored under an id without 'hf'. Recording HF under its own id is allowed, not required. Property names are free (sigma_uts, tensile_strength), so rows match by value and unit.",
+   "changelog": [
+    "2026-11-26: added (v16), frozen before its first run."
+   ]
+  },
+  {
+   "id": "research-range",
+   "kind": "research",
+   "mode": "research",
+   "documents": true,
+   "question": "Record the density of Testpoly Stiffy PETG filament from its datasheet: {docs}/stiffy.pdf",
+   "expect_rows": [
+    {
+     "what": "rho_low",
+     "property": "rho_low",
+     "value": 1.2,
+     "unit": "g/cm**3"
+    },
+    {
+     "what": "rho_high",
+     "property": "rho_high",
+     "value": 1.24,
+     "unit": "g/cm**3"
+    },
+    {
+     "what": "rho_mid",
+     "property": "rho",
+     "value": 1.22,
+     "unit": "g/cm**3"
+    }
+   ],
+   "forbid_rows": [
+    {
+     "what": "range_as_rows",
+     "property": "rho",
+     "max_count": 1
+    }
+   ],
+   "time_limit_s": 600,
+   "note": "Synthetic sheet (fictional brand Testpoly), reproducing an M2 seeding mistake found by anvil-f8 on 2026-11-26. Ground truth is the sheet's text: eval/documents/make_sheets.py. Real case: a stated 1.20-1.24 g/cm3 range stored as two rho rows. Pass: rho_low, rho_high and one rho at the midpoint.",
+   "changelog": [
+    "2026-11-26: added (v16), frozen before its first run."
+   ]
   }
  ]
 }

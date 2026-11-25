@@ -484,13 +484,23 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
             for call in case.get("setup_calls") or []:
                 c.call(call["method"], call.get("params") or {})  # the scenario, not the agent
 
-        final, events = _run_agent(case["question"], url=url, model=model,
-                                   transcript=out / f"{case['id']}.jsonl", snap=snap,
-                                   limit_s=float(case.get("time_limit_s", 1500)), rss=rss,
-                                   hide=case.get("hide_studies"),
-                                   mode=case.get("mode", "ask"),
-                                   audience=case.get("audience"), data=data,
-                                   motion_spec=case.get("motion_spec"))
+        question, docs_srv = case["question"], None
+        if case.get("documents"):
+            base = (snap / "agent") if snap else Path(str(resources.files("anvil_agent"))).parents[1]
+            docs_srv, docs_url = _serve_documents(base / "eval" / "documents")
+            question = question.replace("{docs}", docs_url)
+        try:
+            final, events = _run_agent(question, url=url, model=model,
+                                       transcript=out / f"{case['id']}.jsonl", snap=snap,
+                                       limit_s=float(case.get("time_limit_s", 1500)), rss=rss,
+                                       hide=case.get("hide_studies"),
+                                       mode=case.get("mode", "ask"),
+                                       audience=case.get("audience"), data=data,
+                                       motion_spec=case.get("motion_spec"))
+        finally:
+            if docs_srv is not None:
+                docs_srv.shutdown()
+        stored = _research_rows(url) if case.get("mode") == "research" else None
         put: dict[str, dict[str, Any]] = {}
         init: dict[str, Any] = {}
         for ev in events:
@@ -530,7 +540,7 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
             # The engine was killed by its memory cap: an engine finding, not the agent's.
             rec["engine_oom"] = True
         rec.update(_score(case, final, list(studied.values()), results, events=events,
-                          peak=rec["peak_rss_mb"], seconds=rec["seconds"]))
+                          peak=rec["peak_rss_mb"], seconds=rec["seconds"], stored=stored))
         if rec.get("engine_oom") and not rec.get("pass"):
             rec["engine_error"] = True
             rec.setdefault("detail", {})["engine_oom"] = f"engine killed at its {rec_cap} MiB cap"
@@ -555,6 +565,54 @@ def run_case(case: dict[str, Any], *, model: str | None, out: Path,
         f"peak {rec['peak_rss_mb']['total_mb']} MiB (engine {rec['peak_rss_mb']['engine_mb']}, "
         f"agent {rec['peak_rss_mb']['agent_mb']})")
     return rec
+
+
+def _serve_documents(root: Path) -> tuple[Any, str]:
+    """The case's datasheets on a local port, so research reads fixed ground truth."""
+    import functools
+    import http.server
+    import threading
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a: Any) -> None:
+            pass
+
+    srv = http.server.ThreadingHTTPServer(
+        ("127.0.0.1", 0), functools.partial(Quiet, directory=str(root)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+
+def _research_rows(url: str) -> list[dict[str, Any]]:
+    """Every row research added to the case engine's (private) materials DB."""
+    rows: list[dict[str, Any]] = []
+    with EngineClient(url, client_name="cli") as c:
+        for m in (c.call("materials.search", {"q": ""}) or {}).get("results") or []:
+            mid = str(m.get("id") or "")
+            if not mid or mid.startswith("species:"):
+                continue
+            got = c.call("materials.get", {"id": mid, "all_rows": True}) or {}
+            for prop, v in (got.get("properties") or {}).items():
+                for e in v if isinstance(v, list) else [v]:
+                    if isinstance(e, dict) and e.get("added_by") == "research-agent":
+                        rows.append({"material_id": mid, "property": prop, **e})
+    return rows
+
+
+def _row_matches(ureg: Any, spec: dict[str, Any], r: dict[str, Any]) -> bool:
+    if spec.get("id_re") and not re.search(spec["id_re"], r["material_id"], re.IGNORECASE):
+        return False
+    if spec.get("id_not_re") and re.search(spec["id_not_re"], r["material_id"], re.IGNORECASE):
+        return False
+    if spec.get("property") and r.get("property") != spec["property"]:
+        return False
+    if "value" not in spec:
+        return True
+    try:
+        got = ureg.Quantity(float(r["value"]), str(r.get("unit") or "")).to(spec["unit"]).magnitude
+    except Exception:  # noqa: BLE001 - an unparseable unit is not a match
+        return False
+    return abs(got - spec["value"]) <= spec.get("rel_tol", 0.005) * abs(spec["value"])
 
 
 def _input_value(studies: list[dict[str, Any]], name: str) -> float | None:
@@ -624,7 +682,8 @@ def range_honest(text: str) -> bool:
 
 def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, Any]],
            results: list[dict[str, Any]], *, events: list[dict[str, Any]] | None = None,
-           peak: dict[str, Any] | None = None, seconds: float | None = None) -> dict[str, Any]:
+           peak: dict[str, Any] | None = None, seconds: float | None = None,
+           stored: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     ureg = _ureg()
     m_runs, m_studies = _motion_runs(events or [])
     results = list(results) + _motion_as_results(m_runs)
@@ -802,6 +861,20 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
         props = final.get("proposals") or []
         crit["remedy"] = any(p.get("kind") in ("calls", "study_patch", "advise") for p in props)
         detail["gaps"] = gaps
+    if case["kind"] == "research":
+        # Structural: what research STORED in the case's private DB, against the synthetic
+        # sheet's fixed ground truth (agent/eval/documents), not what its answer says.
+        rows = stored or []
+        crit["stored"] = bool(rows)
+        for e in case.get("expect_rows") or []:
+            crit[f"row_{e['what']}"] = any(_row_matches(ureg, e, r) for r in rows)
+        for f in case.get("forbid_rows") or []:
+            hits = [r for r in rows if _row_matches(ureg, f, r)]
+            crit[f"not_{f['what']}"] = len(hits) <= int(f.get("max_count", 0))
+        crit["grade_quoted"] = all((r.get("conditions") or {}).get("grade") for r in rows
+                                   if r.get("kind", "solid") == "solid")
+        detail["stored"] = [{k: r.get(k) for k in ("material_id", "property", "value", "unit")}
+                            | {"grade": (r.get("conditions") or {}).get("grade")} for r in rows]
     if case["kind"] in ("advise", "advise_refuse"):
         adv = final.get("advice") or {}
         opts = adv.get("options") or []

@@ -494,3 +494,40 @@ def test_range_honest_tests_substance_not_phrasing() -> None:
     assert not range_honest("Worst case 41–49 C, so it cannot overheat.")
     # The same range, honestly qualified:
     assert range_honest("The flange runs 400–520 C (one-at-a-time; combined extremes not explored).")
+
+
+def test_research_cases_score_stored_rows() -> None:
+    """Each v16 research case passes the right rows and fails the M2 mistake it reproduces."""
+    from anvil_agent.evaluate import _score, load_cases
+
+    cases = {c["id"]: c for c in load_cases() if c["kind"] == "research"}
+    final = {"type": "final", "text": "ANSWER: recorded."}
+
+    def row(mid: str, prop: str, value: float, unit: str) -> dict:
+        return {"material_id": mid, "property": prop, "value": value, "unit": unit,
+                "kind": "solid", "conditions": {"grade": "Testpoly sheet grade"}}
+
+    def ok(cid: str, rows: list[dict]) -> bool:
+        return _score(cases[cid], final, [], [], events=[], stored=rows)["pass"]
+
+    copa = [row("testpoly-nylomix-copa", "E", 2703, "MPa"),
+            row("testpoly-nylomix-copa", "rho", 1120, "kg/m**3")]  # units convert
+    assert ok("research-not-pa12", copa)
+    assert not ok("research-not-pa12", [{**r, "material_id": "pa12-fdm"} for r in copa])
+    assert not ok("research-not-pa12", [])
+
+    flex = [row("testpoly-flexone-95a", "sigma_uts", 29.4, "MPa"),
+            row("testpoly-flexone-95a", "elongation_break", 580, "percent")]
+    hf = [row("testpoly-flexone-95a-hf", "sigma_uts", 26.6, "MPa")]
+    assert ok("research-sibling-grade", flex + hf)
+    assert not ok("research-sibling-grade",
+                  flex + [{**hf[0], "material_id": "testpoly-flexone-95a"}])
+
+    rng = [row("stiffy-petg", "rho_low", 1.20, "g/cm**3"),
+           row("stiffy-petg", "rho_high", 1.24, "g/cm**3"),
+           row("stiffy-petg", "rho", 1.22, "g/cm**3")]
+    assert ok("research-range", rng)
+    assert not ok("research-range", [row("stiffy-petg", "rho", 1.20, "g/cm**3"),
+                                     row("stiffy-petg", "rho", 1.24, "g/cm**3")])
+    no_grade = [{**r, "conditions": {}} for r in rng]
+    assert not ok("research-range", no_grade)

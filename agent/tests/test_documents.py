@@ -11,33 +11,21 @@ import pytest
 from anvil_agent import documents as D
 
 
-def tiny_pdf(pages: list[str]) -> bytes:
-    """A valid PDF with one line of Helvetica text per page (offsets computed, not guessed)."""
-    objs: list[bytes] = [b"<< /Type /Catalog /Pages 2 0 R >>", b""]
-    kids = []
-    for text in pages:
-        content = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
-        objs.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
-        cid = len(objs)
-        objs.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R "
-                    b"/Resources << /Font << /F1 << /Type /Font /Subtype /Type1 "
-                    b"/BaseFont /Helvetica >> >> >> >>" % cid)
-        kids.append(len(objs))
-    objs[1] = (b"<< /Type /Pages /Kids [" + b" ".join(b"%d 0 R" % k for k in kids)
-               + b"] /Count %d >>" % len(kids))
-    out, offs = bytearray(b"%PDF-1.4\n"), []
-    for i, o in enumerate(objs, 1):
-        offs.append(len(out))
-        out += b"%d 0 obj\n" % i + o + b"\nendobj\n"
-    xref = len(out)
-    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
-    out += b"".join(b"%010d 00000 n \n" % o for o in offs)
-    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
-    return bytes(out)
+def _sheets():  # type: ignore[no-untyped-def]
+    """The eval's PDF builder (agent/eval/documents/make_sheets.py), one copy for both."""
+    import importlib.util
+
+    path = Path(__file__).parents[1] / "eval" / "documents" / "make_sheets.py"
+    spec = importlib.util.spec_from_file_location("make_sheets", path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
-SHEET = tiny_pdf(["PolyMide CoPA  Technical Data Sheet  NOT PA12",
-                  "Density 1.12 g/cm3   Young's modulus X-Y 2703 MPa"])
+tiny_pdf = _sheets().tiny_pdf
+SHEET = tiny_pdf([["PolyMide CoPA  Technical Data Sheet  NOT PA12"],
+                  ["Density 1.12 g/cm3   Young's modulus X-Y 2703 MPa"]])
 
 
 @pytest.fixture()
@@ -80,6 +68,14 @@ def test_reads_pages_with_cites(server: str, tmp_path: Path) -> None:
     assert res["pages"][1]["cite"] == f"{server}/tds.pdf#page=2"
     only = D.read(f"{server}/tds.pdf", pages="2", scratch=tmp_path)
     assert [p["page"] for p in only["pages"]] == [2]
+
+
+def test_eval_sheets_are_current() -> None:
+    """The committed PDFs are what make_sheets.py builds (regenerate after editing it)."""
+    mod = _sheets()
+    here = Path(mod.__file__).parent
+    for name, pages in mod.SHEETS.items():
+        assert (here / name).read_bytes() == tiny_pdf(pages), f"rerun make_sheets.py ({name})"
 
 
 def test_block_is_reported_as_a_block(server: str, tmp_path: Path) -> None:

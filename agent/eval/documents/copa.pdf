@@ -1,0 +1,49 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Length 244 >>
+stream
+BT /F1 11 Tf 14 TL 72 740 Td
+(Testpoly NyloMix CoPA - Technical Data Sheet) Tj T*
+(Synthetic test document for anvil's eval. Not a real product.) Tj T*
+(Material: PA6/PA66 copolymer \(NOT PA12\)) Tj T*
+(Typical values, not for design.) Tj T*
+ET
+endstream
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 3 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>
+endobj
+5 0 obj
+<< /Length 253 >>
+stream
+BT /F1 11 Tf 14 TL 72 740 Td
+(Testpoly NyloMix CoPA - Properties \(printed specimens, 100% infill\)) Tj T*
+(Density \(ISO 1183\): 1.12 g/cm3) Tj T*
+(Young's modulus, X-Y \(ISO 527\): 2703 MPa) Tj T*
+(Tensile strength, X-Y \(ISO 527\): 66.2 MPa) Tj T*
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000416 00000 n 
+0000000591 00000 n 
+0000000895 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+1070
+%%EOF
