@@ -72,11 +72,12 @@ export function chipText(c: Record<string, any>): string {
 
 // ---- a change while a run plays: stop it and start again under the new conditions (54.2) ----
 let restart: ReturnType<typeof setTimeout> | null = null;
+let firstChange = 0;
 export function setCondition(patch: Partial<Pick<CondState, 'load' | 'tilt' | 'surfaces' | 'params'>>) {
   useConditions.setState(patch as any);
   const run = useMotion.getState().run;
   if (!run || (run.state !== 'running' && run.state !== 'paused')) return;
-  if (restart) clearTimeout(restart);
+  if (restart) clearTimeout(restart); else firstChange = performance.now();
   // a slider sends many changes per second: restart once it settles (200 ms, inside the 1 s bar)
   restart = setTimeout(async () => {
     restart = null;
@@ -85,6 +86,8 @@ export function setCondition(patch: Partial<Pick<CondState, 'load' | 'tilt' | 's
     await stopRun();
     const { study, duration, ...rest } = p as { study?: string; duration?: number } & Record<string, unknown>;
     await startRun(study ?? '', duration ?? 5, { ...rest, conditions: currentConditions() });
+    // 54.2's bar is "slider change to new run starting at most 1 s": measured from the first change of this burst
+    console.info(`[timing] condition restart ${Math.round(performance.now() - firstChange)} ms (bar 1000)`);
   }, 200);
 }
 
