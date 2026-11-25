@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
 import { useStore } from '../state/store';
 import { colorOf } from '../state/view';
-import { useMotion, previewPlace, dragTo, commitLive, type Pose, type Freedom, type Instance } from '../state/motion';
+import { useMotion, movingOf, previewPlace, dragTo, commitLive, type Pose, type Freedom, type Instance } from '../state/motion';
 import { partGeometry, edgeGeometry, M2MM } from './meshes';
 import { palette } from '../theme';
 
@@ -24,7 +24,7 @@ export function AssemblyLayer() {
   const poseOf = (i: Instance) => live[i.id] ?? i.pose;
   const sel = asm.instances.find((i) => i.id === selected);
   // a seat's b is the moving part, a the one nearer ground (CONTRACT 51)
-  const freedoms = sel ? seats.filter((s) => s.b === sel.id).flatMap((s) => s.freedoms) : [];
+  const freedoms = sel ? seats.filter((s) => movingOf(s) === sel.id).flatMap((s) => s.freedoms) : [];
   return (
     <group>
       {asm.instances.map((i) => meshes[i.part] && <InstanceMesh key={i.id} inst={i} pose={poseOf(i)} selected={i.id === selected} />)}

@@ -11,7 +11,10 @@ export type Pose = { pos: [number, number, number]; quat: [number, number, numbe
 export interface Instance { id: string; part: string; pose: Pose; grounded?: boolean; link?: string }
 export interface Assembly { revision: number; instances: Instance[]; surfaces: { instance: string; face: string; condition: string; record?: string }[] }
 export interface Freedom { kind: 'rot' | 'trans'; axis: [number, number, number]; origin: [number, number, number]; range?: [number, number] }
-export interface Seat { id: string; a: string; b: string; kind: string; frame?: unknown; freedoms: Freedom[]; clearance?: number; faces: { instance: string; face: string }[] | string[]; fit?: 'clearance' | 'press' }
+export interface Seat { id: string; a: string; b: string; /** c9e1b3e: named fields; prefer them over a/b */ moving?: string; other?: string; old_id?: string | null; kind: string; frame?: unknown; freedoms: Freedom[]; clearance?: number; faces: { instance: string; face: string }[] | string[]; fit?: 'clearance' | 'press' }
+/** The moving part of a seat and the one it sits on (c9e1b3e names them; older services: b and a). */
+export const movingOf = (s: Pick<Seat, 'b' | 'moving'>) => s.moving ?? s.b;
+export const otherOf = (s: Pick<Seat, 'a' | 'other'>) => s.other ?? s.a;
 export interface Surface { id: string; label: string; mu_static?: number | null; mu_kinetic?: number | null; viscous?: number | null; source: string; verified?: boolean }
 export interface Series { name: string; unit: string; label?: string }
 /** a check with an optional remedy: accepting re-runs with remedy.run_start merged into the run's own parameters (51.10) */

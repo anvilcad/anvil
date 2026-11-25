@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useMotion, type Surface } from '../state/motion';
+import { useMotion, movingOf, otherOf, type Surface } from '../state/motion';
 import { useConditions, setCondition, conditionParams, studyDocument, startSweep, stopSweep, replayPoint, chipText, type SweepAxisChoice } from '../state/conditions';
 import { SweepView } from './SweepView';
 import { fmtNum } from '../lib/format';
@@ -43,8 +43,8 @@ export function ConditionsSection({ study }: { study: string }) {
       </div>
       {seats.map((s) => (
         <div key={s.id} className="cond-row">
-          <span>{s.b} on {s.a}</span>
-          <select value={c.surfaces[s.id] ?? ''} aria-label={`Surface of ${s.b} on ${s.a} for this run`} onChange={(e) => setCondition({ surfaces: { ...c.surfaces, [s.id]: e.target.value } })}>
+          <span>{movingOf(s)} on {otherOf(s)}</span>
+          <select value={c.surfaces[s.id] ?? ''} aria-label={`Surface of ${movingOf(s)} on ${otherOf(s)} for this run`} onChange={(e) => setCondition({ surfaces: { ...c.surfaces, [s.id]: e.target.value } })}>
             <option value="">as set in the assembly</option>
             {(surfaces as Surface[]).map((x) => <option key={x.id} value={x.id}>{x.label}{x.verified === false ? ' *' : ''}</option>)}
           </select>

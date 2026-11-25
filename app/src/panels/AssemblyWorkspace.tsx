@@ -1,7 +1,7 @@
 import { useEffect, useState, Suspense } from 'react';
 import { lazyPart } from '../lib/lazyPart';
 import { useStore } from '../state/store';
-import { useMotion, connectMotion, motionUrl, addInstance, deleteInstance, setGrounded, setSurface, startRun, pauseRun, resumeRun, stopRun, seekRun, clearLive, loadAssembly, applyRemedy, playRun, startPlay, stepRun, restartRun, replayWithInputs } from '../state/motion';
+import { useMotion, connectMotion, motionUrl, addInstance, deleteInstance, setGrounded, setSurface, startRun, pauseRun, resumeRun, stopRun, seekRun, clearLive, loadAssembly, applyRemedy, playRun, movingOf, otherOf, startPlay, stepRun, restartRun, replayWithInputs } from '../state/motion';
 import { useLive } from '../state/live';
 import { isTypingTarget } from '../lib/bindings';
 import { LiveControls, LiveWatch } from './LivePanel';
@@ -51,22 +51,22 @@ export function AssemblySheet() {
         {!seats.length && <p className="muted">Nothing is seated yet: move a part onto a pin, into a hole or against a face.</p>}
         {seats.map((s) => {
           const faces = (s.faces as any[]).map((f) => (typeof f === 'string' ? f : f.face));
-          const cond = condOf(s.b, faces);
+          const cond = condOf(movingOf(s), faces);
           return (
             <div key={s.id} className="asm-seat">
-              <p><b>{s.b}</b> sits on <b>{s.a}</b>: {s.freedoms.map((f) => (f.kind === 'rot' ? 'turns' : 'slides')).join(' and ') || 'held'}{s.fit === 'press' ? ', pressed in (no play)' : s.clearance !== undefined ? `, ${fmtNum(s.clearance * 1000, 2)} mm play` : ''}.</p>
+              <p><b>{movingOf(s)}</b> sits on <b>{otherOf(s)}</b>: {s.freedoms.map((f) => (f.kind === 'rot' ? 'turns' : 'slides')).join(' and ') || 'held'}{s.fit === 'press' ? ', pressed in (no play)' : s.clearance !== undefined ? `, ${fmtNum(s.clearance * 1000, 2)} mm play` : ''}.</p>
               {surfaces.length > 3 ? (
                 // cited surface records make the list long (anvil-lang 3197c2d): a menu, not a row of buttons
-                <select className="asm-surface" value={cond} aria-label={`Surfaces of ${s.b} on ${s.a}`}
+                <select className="asm-surface" value={cond} aria-label={`Surfaces of ${movingOf(s)} on ${otherOf(s)}`}
                   title={(() => { const c = surfaces.find((x) => x.id === cond); return c ? `${c.mu_kinetic != null ? `friction ${c.mu_kinetic}. ` : ''}${c.source}` : ''; })()}
-                  onChange={(e) => void setSurface(s.b, faces.length ? faces : ['*'], e.target.value)}>
+                  onChange={(e) => void setSurface(movingOf(s), faces.length ? faces : ['*'], e.target.value)}>
                   {surfaces.map((c) => <option key={c.id} value={c.id}>{c.label}{c.verified === false ? ' *' : ''}{c.mu_kinetic != null ? ` (friction ${c.mu_kinetic})` : ''}</option>)}
                 </select>
               ) : (
-              <span className="seg seg-sm" role="group" aria-label={`Surfaces of ${s.b} on ${s.a}`}>
+              <span className="seg seg-sm" role="group" aria-label={`Surfaces of ${movingOf(s)} on ${otherOf(s)}`}>
                 {(surfaces.length ? surfaces : [{ id: 'dry', label: 'Dry', source: '' }]).map((c) => (
                   <button key={c.id} className={cond === c.id ? 'is-on' : ''} title={`${c.label}${c.mu_kinetic != null ? `: friction ${c.mu_kinetic}` : ''}. ${c.verified === false ? 'Not a verified value yet. ' : ''}${c.source}`}
-                    onClick={() => void setSurface(s.b, faces.length ? faces : ['*'], c.id)}>{c.label}{c.verified === false ? '*' : ''}</button>
+                    onClick={() => void setSurface(movingOf(s), faces.length ? faces : ['*'], c.id)}>{c.label}{c.verified === false ? '*' : ''}</button>
                 ))}
               </span>
               )}

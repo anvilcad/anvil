@@ -37,7 +37,7 @@ export function conditionParams(study: any): StudyParam[] {
 }
 
 /** The conditions as run.start / sweep.start take them, from what is switched on. */
-export function conditionsOf(s: Pick<CondState, 'load' | 'tilt' | 'surfaces' | 'params' | 'paramDefs'>, seats: { id: string; b: string; faces: any[] }[]): Record<string, unknown>[] {
+export function conditionsOf(s: Pick<CondState, 'load' | 'tilt' | 'surfaces' | 'params' | 'paramDefs'>, seats: { id: string; b: string; moving?: string; faces: any[] }[]): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
   if (s.load.on && s.load.instance) out.push({ kind: 'load', instance: s.load.instance, at: s.load.at_mm.map((v) => v / 1000), mass: `${s.load.mass_g} g` });
   if (s.tilt.on && s.tilt.deg) out.push({ kind: 'gravity', tilt: { axis: s.tilt.axis === 'x' ? [1, 0, 0] : [0, 1, 0], angle: `${s.tilt.deg} deg` } });
@@ -46,7 +46,7 @@ export function conditionsOf(s: Pick<CondState, 'load' | 'tilt' | 'surfaces' | '
     const seat = seats.find((x) => x.id === seatId);
     if (!seat) continue;
     const faces = (seat.faces as any[]).map((f) => (typeof f === 'string' ? f : f.face)).filter(Boolean);
-    out.push({ kind: 'surface', instance: seat.b, faces: faces.length ? faces : ['*'], condition: cond });
+    out.push({ kind: 'surface', instance: seat.moving ?? seat.b, faces: faces.length ? faces : ['*'], condition: cond });
   }
   for (const p of s.paramDefs) {
     const v = s.params[p.name];
