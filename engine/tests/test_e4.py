@@ -2846,6 +2846,44 @@ def test_measure_applies_instance_poses(tmp_path):
     assert "no instance 'ghost'" in call("geometry.measure", instance="ghost")["message"]
 
 
+def test_rpc_params_are_typed_and_named(tmp_path):
+    """exo-trial M17: grounded "false" (a STRING) was read as true. M10/M14: a missing or misnamed param
+    leaked "missing 1 required positional argument". One layer, from each handler's signature: wrong types,
+    unknown and missing params are refused in plain words; part.* take "part" (and "id", deprecated)."""
+    import asyncio
+
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path)
+    eng = Engine(p)
+    eng.notify = lambda *a, **k: None
+
+    class WS:
+        anvil_client = "ui"
+
+    def call(method, **params):
+        r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
+        return r.get("result", r.get("error"))
+    e = call("assembly.instance_add", part="bar", grounded="false")
+    assert e["message"] == ("assembly.instance_add: grounded must be true or false (or null), got the string "
+                            "'false'"), e
+    assert call("assembly.instance_add", part="bar", grounded=False)["id"]
+    old = call("part.mass_properties", id="bar")  # the old name still works, with a deprecation note
+    new = call("part.mass_properties", part="bar")
+    assert "code" not in old and "code" not in new, (old, new)
+    assert any("'id' is deprecated here, the parameter is 'part'" in w for w in old.get("warnings", [])), old
+    assert not any("deprecated" in w for w in new.get("warnings", []))
+    e = call("part.mass_properties", prt="bar")
+    assert e["message"].startswith("part.mass_properties takes: part (got: prt)"), e
+    e = call("geometry.export", format="stl", overwrite="yes")
+    assert "overwrite must be true or false" in e["message"], e
+    assert call("part.set_color", id="bar", color="#ff0000") is not None  # the app's current call
+    assert call("part.set_color", part="bar", color="#00ff00") is not None
+    assert p.doc["parts"][0]["color"] == "#00ff00"
+    e = call("param.set", name=3, value="2 mm")
+    assert e["message"] == "param.set: name must be text, got int 3", e
+
+
 def test_progress_carries_the_request_that_started_it(tmp_path):
     """exo-trial batch 7: an unrelated `anvil -q study put` printed another client's solve progress. Every
     study.sweep_progress / sweep_done (and study.progress / study.done) carries request_id and client, so a
