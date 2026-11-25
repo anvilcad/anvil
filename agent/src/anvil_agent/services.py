@@ -129,6 +129,11 @@ def stop(kind: str, port: int, timeout: float = 10.0) -> str:
             os.killpg(int(rec["pgid"]), signal.SIGKILL)
         except ProcessLookupError:
             pass
+    # The process can stop running its command a moment before its listening socket is
+    # gone; a caller restarting on the same port must not race it (seen in the suite).
+    end = time.monotonic() + 5
+    while time.monotonic() < end and _port_open(port):
+        time.sleep(0.1)
     rec_path.unlink(missing_ok=True)
     return f"stopped {kind} on {port} (pid {rec['pid']})"
 
