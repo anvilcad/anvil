@@ -152,3 +152,33 @@ def test_relative_paths_are_sent_absolute(tmp_path, monkeypatch, engine_url) -> 
     assert main(["--url", engine_url, "-q", "project", "save", "--path", "design/x.anvil.json"]) == 0
     assert (tmp_path / "design" / "x.anvil.json").exists()
     assert main(["--url", engine_url, "-q", "project", "open", "design/x.anvil.json"]) == 0
+
+
+def test_no_user_facing_text_cites_the_contract() -> None:
+    """exo-trial report: help text cited "contract 37/43/56, section 9/17", which users
+    cannot read. Walk every parser and argument help string."""
+    import argparse
+    import re
+
+    from anvil_agent.cli import _build_parser
+
+    bad = re.compile(r"contract\s*(section\s*)?\d|\bsection\s*\d|§|\bCR-\w|CONTRACT\.md",
+                     re.IGNORECASE)
+    found = []
+
+    def walk(p: argparse.ArgumentParser, path: str) -> None:
+        for text in (p.description, p.epilog):
+            if text and bad.search(text):
+                found.append((path, text))
+        for act in p._actions:
+            if act.help and act.help != argparse.SUPPRESS and bad.search(str(act.help)):
+                found.append((f"{path} {'/'.join(act.option_strings) or act.dest}", act.help))
+            if isinstance(act, argparse._SubParsersAction):
+                for choice in act._choices_actions:
+                    if choice.help and bad.search(str(choice.help)):
+                        found.append((f"{path} {choice.dest}", choice.help))
+                for name, sp in act.choices.items():
+                    walk(sp, f"{path} {name}")
+
+    walk(_build_parser(), "anvil")
+    assert not found, found

@@ -65,7 +65,7 @@ METHODS: tuple[Method, ...] = (
         "Append a feature to a part's history",
         (
             Arg("part"),
-            Arg("feature", "json", "feature object (contract section 9)"),
+            Arg("feature", "json", "feature object as JSON, e.g. {\"op\": \"extrude\", \"sketch\": \"s1\", \"distance\": \"10 mm\"}"),
             Arg("after", help="insert after this feature id", required=False),
         ),
     ),
@@ -120,7 +120,7 @@ METHODS: tuple[Method, ...] = (
     ),
     Method(
         "materials.get",
-        "Properties of one material; all_rows=true lists every row per property (section 17)",
+        "Properties of one material; all_rows=true lists every row per property",
         (Arg("id"), Arg("all_rows", "bool", "every row per property, with row_id and conditions",
                         required=False)),
     ),
@@ -169,7 +169,7 @@ METHODS: tuple[Method, ...] = (
            open_params=False, mcp=False),
     Method("mechanisms.delete", "Delete a user mechanism", (Arg("name"),), mcp=False),
     Method("workshop.get",
-           "The user's workshop profile (contract 37): machines with envelopes and params, "
+           "The user's workshop profile: machines with envelopes and params, "
            "stock, parts on hand, skills, budget, safety rules"),
     Method("workshop.put", "Replace the workshop profile", (Arg("profile", "json"),), mcp=False),
     Method("workshop.patch", "One RFC 6902 edit to the workshop profile", open_params=True,
@@ -191,15 +191,15 @@ METHODS: tuple[Method, ...] = (
     Method("link.reset_override", "Clear an item's override flag", (Arg("id"), Arg("item")),
            mcp=False),
     Method("param.set_label",
-           "Give a parameter a human label and group (contract 43), e.g. 'Arm length'",
+           "Give a parameter a human label and group, e.g. 'Arm length'",
            (Arg("name"), Arg("label"), Arg("group", required=False))),
     Method("study.sweep_check",
-           "Re-run sweep points with every check (contract 56): REQUIRED before quoting a point "
+           "Re-run sweep points with every check: REQUIRED before quoting a point "
            "marked inherited. {sweep_id, points: [indices]}", open_params=True),
     Method("history.list", "Edit history: entries {revision, label, source} and cursor"),
     Method("history.undo", "Undo the last edit", mcp=False),
     Method("history.redo", "Redo the last undone edit", mcp=False),
-    Method("engine.info", "Engine name, contract version and served methods"),
+    Method("engine.info", "Engine name, API version and served methods"),
 )
 
 BY_NAME: dict[str, Method] = {m.name: m for m in METHODS}

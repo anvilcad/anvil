@@ -257,7 +257,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--max-turns", type=int, default=60)
     ap.add_argument("--transcript", help="write the raw stream-json transcript here")
     ap.add_argument("--audience", choices=("plain", "engineer"), default=None,
-                    help="plain: wording for a non-engineer (contract 43); numbers unchanged")
+                    help="plain: wording for a non-engineer; numbers unchanged")
     ap.add_argument("--hide-study", action="append", default=[], metavar="ID",
                     help="make a study invisible to the agent (e.g. a reference it is measured "
                          "against); repeatable")
@@ -293,7 +293,7 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="cgroup memory cap per private engine, swap off (default 3072; 0 = none)")
     ep.add_argument("--out", help="report directory (default agent/eval/reports)")
     ep.add_argument("--contract", choices=("agent", "full"), default="agent",
-                    help="contract in the agent's prompt: the agents' copy (CR-ba-8, default) "
+                    help="API reference in the agent's prompt: the agents' copy (default) "
                          "or the full file (measurement)")
     ep.add_argument("--rev", "--engine-rev", dest="engine_rev", default="HEAD",
                     help="measure the agent, engine, prompt and cases at this git revision "
