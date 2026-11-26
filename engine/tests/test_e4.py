@@ -3762,3 +3762,74 @@ def test_shrink_fit_example_against_lame(tmp_path):
     record("shrink_fit_lame", **sc, bore_exact_um=-3.125, rim_exact_um=5.625, p_exact_MPa=24.694)
     assert abs(sc["ur_bore"] / -3.125 - 1) < 0.01 and abs(sc["ur_rim"] / 5.625 - 1) < 0.01, sc
     assert sc["sn_max"] < 0 and abs((sc["sn_max"] + sc["sn_min"]) / 2 / -24.694 - 1) < 0.06, sc
+
+
+def _spun_fit_exact(w, delta, a=10e-3, b=20e-3, c=30e-3, E=193e9, nu=0.29, rho=8000.0):
+    """Plane-strain hub (a..b) in rim (b..c), interference delta, spinning at w: radial displacement of the
+    bore and of the rim's outside, and the contact pressure (0 once they separate). u = A r + B/r - q r^3,
+    q = rho w^2/(8 (lam + 2 mu))."""
+    lam, mu = E * nu / ((1 + nu) * (1 - 2 * nu)), E / (2 * (1 + nu))
+    M, q = lam + 2 * mu, rho * w ** 2 / (8 * (lam + 2 * mu))
+
+    def ring(r0, r1, p_in, p_out):
+        A = np.array([[2 * (lam + mu), -2 * mu / r0 ** 2], [2 * (lam + mu), -2 * mu / r1 ** 2]])
+        rhs = np.array([-p_in + (3 * M + lam) * q * r0 ** 2, -p_out + (3 * M + lam) * q * r1 ** 2])
+        Aa, Bb = np.linalg.solve(A, rhs)
+        return lambda r: Aa * r + Bb / r - q * r ** 3
+    gap = lambda p: ring(b, c, p, 0)(b) - ring(a, b, 0, p)(b) - delta
+    p = max(0.0, -gap(0.0) / (gap(1.0) - gap(0.0)))
+    return ring(a, b, 0, p)(a), ring(b, c, p, 0)(c), p
+
+
+def _shrink_fit(tmp_path):
+    import shutil
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    src = pathlib.Path(__file__).resolve().parents[1] / "examples" / "shrink-fit"
+    shutil.copytree(src, tmp_path / "sf")
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p.open(str(tmp_path / "sf" / "shrink-fit.anvil.json"))
+    return p
+
+
+def test_one_sided_contact_spun_shrink_fit(tmp_path):
+    """One-sided contact (an active set) on the spun shrink fit against the exact plane-strain solution:
+    below the lift-off speed (1,966 rad/s at 2 um) the rings press, above it they turn separately. Measured
+    2026-11-26: 0.5x bore -0.3379 vs -0.3383 um, rim 1.3652 vs 1.3652; 1.5x bore 1.1664 vs 1.1738, rim
+    4.6833 vs 4.6929, contact stress ~0. At rest it equals the bilateral form."""
+    from anvil_engine.study import StudyRun
+    p = _shrink_fit(tmp_path)
+    base = json.loads(json.dumps(p.studies["shrink-fit-spin"]))
+    for w, tol in ((983.0, 0.01), (2948.0, 0.01)):
+        st = json.loads(json.dumps(base))
+        st["parameters"]["w"] = f"{w} rad/s"
+        res = StudyRun(p, st).solve()
+        sc = {k: res["scalars"][k]["value"] for k in ("ur_bore", "ur_rim", "sn_max", "sn_min")}
+        ub, ur, pc = _spun_fit_exact(w, 2e-6)
+        record(f"spun_fit_{int(w)}", **sc, bore_exact_um=ub * 1e6, rim_exact_um=ur * 1e6, p_exact_MPa=pc / 1e6,
+               contact=json.dumps(res["resources"]["per_equation"][0].get("contact")))
+        assert abs(sc["ur_bore"] - ub * 1e6) < tol * abs(ub * 1e6) + 0.01, (w, sc, ub)
+        assert abs(sc["ur_rim"] / (ur * 1e6) - 1) < tol, (w, sc, ur)
+        if pc == 0:
+            assert max(abs(sc["sn_max"]), abs(sc["sn_min"])) < 0.05 * 4.94, sc   # open: no contact stress
+        else:
+            assert abs((sc["sn_max"] + sc["sn_min"]) / 2 / (-pc / 1e6) - 1) < 0.06, (sc, pc)
+    # at rest the one-sided form equals the bilateral one
+    st = json.loads(json.dumps(base))
+    st["parameters"]["w"] = "0 rad/s"
+    one = StudyRun(p, st).solve()["scalars"]["ur_bore"]["value"]
+    st["interfaces"][0]["expr"] = "kn*(dot(u_other - u, n) - delta)*n"
+    two = StudyRun(p, st).solve()["scalars"]["ur_bore"]["value"]
+    assert abs(one - two) < 1e-9 * abs(two), (one, two)
+
+
+def test_contact_that_opens_names_the_unsupported_part(tmp_path):
+    """manager-18: when contact opens fully, a part with no (or only partial) support floats; the solve
+    stops in words naming the part, and never adds a foundation by itself."""
+    from anvil_engine.study import StudyRun
+    p = _shrink_fit(tmp_path)
+    st = json.loads(json.dumps(p.studies["shrink-fit-spin"]))
+    st["parameters"]["w"] = "2948 rad/s"
+    st["parameters"]["k0"] = "0 Pa/m**2"
+    with pytest.raises(Exception, match=r"after contact opened, part '(hub|rim)' is held only in z \(free rigid-body"):
+        StudyRun(p, st).solve()
