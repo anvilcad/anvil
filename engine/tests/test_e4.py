@@ -3642,6 +3642,8 @@ def test_budget_leaves_room_for_the_server_in_a_capped_cgroup(monkeypatch):
     monkeypatch.delenv("ANVIL_SERVER_PID", raising=False)
     monkeypatch.setattr(LS, "cgroup_limit", lambda: 3 * G)
     monkeypatch.setattr(LS, "rss", lambda: int(0.85 * G))
+    # no solve started yet (an earlier test's baseline must not leak in): the in-process server part is the rss
+    monkeypatch.setattr(LS, "_BASELINE", [0])
     p = LS.budget_parts()
     assert p["source"] == "cgroup" and abs(p["budget"] - (3 - 0.85 - 0.25) * G) < 2 ** 20, p
     assert LS.budget_text() == "budget 1.90 GiB = 3.00 cap - 0.85 server - 0.25 margin", LS.budget_text()
