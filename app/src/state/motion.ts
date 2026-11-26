@@ -101,6 +101,7 @@ export function connectMotion() {
     useMotion.setState((s) => ({ warnings: s.warnings.filter((w) => !/convex hull/i.test(w)) }));
   });
   client.on('sweep.progress', (p: any) => onSweepProgress(p));
+  client.on('motion.progress', (p: any) => onRenderProgress(p));
   client.on('sweep.done', (d: any) => void onSweepDone(d));
   client.on('motion.played', (p: { run_id: string }) => {
     useMotion.setState((s) => (s.run?.id === p.run_id ? { run: { ...s.run, playing: false } } : {}));
@@ -184,6 +185,7 @@ export async function startRun(study: string, duration = 5, extra: Record<string
     if (study) { const g = await rpc<any>('study.get', { id: study }).catch(() => null); doc = g?.study ?? g ?? study; }
     const r = await mrpc<{ run_id: string; series: Series[]; t_end?: number; board_inputs?: any[]; controls?: any[] }>('run.start', { ...params, ...(study ? { study: doc } : {}) });
     beginLive(r, !!params.interactive);
+    useVideo.setState({ result: undefined, error: undefined, frame: undefined, of: undefined });
     useMotion.setState({ run: { id: r.run_id, state: 'running', t: 0, duration: r.t_end ?? null, frames: 0, lastFrame: 0, series: r.series ?? [], values: {}, checks: [], params, autoplay: !!autoplay } });
   } catch (e) { toast(`Could not play: ${(e as Error).message}`, 'error'); }
 }
@@ -299,4 +301,27 @@ export async function checkClearance(seat: Seat, from = '', to = '') {
     const m = clearanceMark(r);
     useClearance.setState({ mark: m ? { seat: seat.id, ...m } : null });
   } catch (e) { set({ running: false, error: (e as Error).message }); }
+}
+
+// ---- video (anvil-motion 3743b6c run.render): a recorded run as an mp4, rendered by the service in its own process ----
+export interface RenderResult { frames: number; fps: number; seconds_of_video: number; speed: number; gl: string; wall_s: number; mp4: string | null }
+export const CAMERAS = [['iso', 'at an angle'], ['front', 'from the front'], ['side', 'from the side'], ['top', 'from above']] as const;
+export const useVideo = create<{ busy: boolean; frame?: number; of?: number; result?: RenderResult; error?: string; camera: string }>(() => ({ busy: false, camera: 'iso' }));
+
+/** The render request: the same speed as Replay ("slow enough to see" stretches a short run to about 4 s). */
+export function renderParams(runId: string, speed: number, duration: number | null, camera: string): Record<string, unknown> {
+  return { run_id: runId, speed: playSpeed(speed, duration), camera };
+}
+export async function exportVideo() {
+  const { run, speed } = useMotion.getState();
+  if (!run || run.state !== 'done') return;
+  useVideo.setState({ busy: true, frame: undefined, of: undefined, result: undefined, error: undefined });
+  try {
+    const r = await mrpc<RenderResult>('run.render', renderParams(run.id, speed, run.duration, useVideo.getState().camera));
+    useVideo.setState({ busy: false, result: r });
+  } catch (e) { useVideo.setState({ busy: false, error: (e as Error).message }); }
+}
+export function onRenderProgress(p: { op?: string; phase?: string; run_id?: string; frame?: number; of?: number }) {
+  if (p.op !== 'render' || p.run_id !== useMotion.getState().run?.id) return;
+  if (p.phase === 'progress') useVideo.setState({ frame: p.frame, of: p.of });
 }

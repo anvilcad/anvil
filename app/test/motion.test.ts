@@ -69,3 +69,18 @@ describe('seat clearance (44f5614)', () => {
     expect(seatUnit({ kind: 'slider', freedoms: [{ kind: 'trans' } as any] })).toBe('mm');
   });
 });
+
+import { renderParams, onRenderProgress, useVideo } from '../src/state/motion';
+describe('video export (3743b6c)', () => {
+  it('renders at the replay speed: a short run stretched to about 4 s, a chosen speed kept', () => {
+    expect(renderParams('r1', 0, 0.02, 'iso')).toEqual({ run_id: 'r1', speed: 0.005, camera: 'iso' });
+    expect(renderParams('r1', 0.5, 3, 'top')).toEqual({ run_id: 'r1', speed: 0.5, camera: 'top' });
+  });
+  it('takes render progress for the shown run only', () => {
+    useMotion.setState({ run: { ...base().run, id: 'r1', state: 'done' as const } });
+    onRenderProgress({ op: 'render', phase: 'progress', run_id: 'other', frame: 3, of: 9 });
+    expect(useVideo.getState().of).toBeUndefined();
+    onRenderProgress({ op: 'render', phase: 'progress', run_id: 'r1', frame: 3, of: 9 });
+    expect(useVideo.getState()).toMatchObject({ frame: 3, of: 9 });
+  });
+});

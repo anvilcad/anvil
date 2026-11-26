@@ -116,6 +116,15 @@ wss.on('connection', (ws) => {
       }, (dt * 1000) / speed);
       return { ok: true };
     },
+    // MOCK run.render (3743b6c's shape): progress for a few frames, then a path; no file is written
+    'run.render': async ({ run_id, speed = 1 }) => {
+      run(run_id);
+      const n = 12;
+      note('motion.progress', { op: 'render', phase: 'start', run_id });
+      for (let i = 1; i <= n; i++) { await new Promise((r) => setTimeout(r, 40)); note('motion.progress', { op: 'render', phase: 'progress', run_id, frame: i, of: n }); }
+      note('motion.progress', { op: 'render', phase: 'done', run_id });
+      return { frames: n, fps: 30, size: [1280, 720], seconds_of_video: n / 30, speed, gl: 'mock', wall_s: 0.5, ms_per_frame: 40, mp4: `/tmp/mock-${run_id}/video.mp4`, frames_dir: null };
+    },
     'run.pause': ({ run_id }) => { run(run_id).state = 'paused'; return { ok: true }; },
     'run.resume': ({ run_id }) => { run(run_id).state = 'running'; return { ok: true }; },
     'run.stop': ({ run_id }) => { run(run_id).state = 'stopped'; return { ok: true }; },

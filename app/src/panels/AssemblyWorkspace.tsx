@@ -1,7 +1,7 @@
 import { useEffect, useState, Suspense } from 'react';
 import { lazyPart } from '../lib/lazyPart';
-import { useStore } from '../state/store';
-import { useMotion, connectMotion, motionUrl, addInstance, deleteInstance, setGrounded, setSurface, startRun, pauseRun, resumeRun, stopRun, seekRun, clearLive, loadAssembly, applyRemedy, playRun, movingOf, otherOf, checkClearance, useClearance, seatUnit, type Seat, startPlay, stepRun, restartRun, replayWithInputs } from '../state/motion';
+import { useStore, toast } from '../state/store';
+import { useMotion, connectMotion, motionUrl, addInstance, deleteInstance, setGrounded, setSurface, startRun, pauseRun, resumeRun, stopRun, seekRun, clearLive, loadAssembly, applyRemedy, playRun, movingOf, otherOf, checkClearance, useClearance, seatUnit, exportVideo, useVideo, CAMERAS, type Seat, startPlay, stepRun, restartRun, replayWithInputs } from '../state/motion';
 import { useLive } from '../state/live';
 import { isTypingTarget } from '../lib/bindings';
 import { LiveControls, LiveWatch } from './LivePanel';
@@ -143,12 +143,15 @@ function RunSection() {
         <button className="ghost-btn live-replay" onClick={() => void replayWithInputs()} title="The same inputs at the same simulated times: did the change work for the same presses?">Replay with the same {timeline.length === 1 ? 'input' : `${timeline.length} inputs`}</button>
       )}
       {run?.state === 'done' && (
+        <>
         <div className="run-controls asm-replay">
           <button className="ghost-btn" disabled={!!run.playing} onClick={() => void playRun()}>{run.playing ? 'Playing…' : 'Replay'}</button>
           <select value={speed} onChange={(e) => useMotion.setState({ speed: Number(e.target.value) })} aria-label="Playback speed" title="How fast the recorded run plays back">
             {[[0, 'slow enough to see'], [1, 'true speed'], [0.5, 'half speed'], [0.1, '10x slower'], [0.01, '100x slower']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </div>
+          <VideoExport />
+        </>
       )}
       {run && (
         <>
@@ -209,6 +212,29 @@ function ClearanceCheck({ seat }: { seat: Seat }) {
       {st?.error && <p className="asm-warn">{st.error}</p>}
       {r && <p className={r.first_contact ? 'asm-clear-hit' : 'asm-clear-ok'}>{r.summary ?? (r.first_contact ? 'It touches something in that range.' : 'Clear over that range.')}</p>}
       {r && (r.first_contact || r.min) && <p className="muted asm-clear-note">Marked in the view. Gaps under about 1 mm are within the collision shapes' own accuracy: read them as touching or nearly.</p>}
+    </div>
+  );
+}
+
+/** A finished run as a video file (motion run.render): the speed of Replay, a camera, progress, then the file. */
+function VideoExport() {
+  const v = useVideo();
+  const bridge = (window as any).anvil;
+  return (
+    <div className="asm-video">
+      <div className="cond-row">
+        <button className="ghost-btn" disabled={v.busy} onClick={() => void exportVideo()} title="Render this run to an mp4 at the replay speed">{v.busy ? 'Rendering…' : 'Export video'}</button>
+        <select value={v.camera} onChange={(e) => useVideo.setState({ camera: e.target.value })} aria-label="Camera">{CAMERAS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+      </div>
+      {v.busy && v.of ? <div className="progress" role="progressbar" aria-valuenow={Math.round(((v.frame ?? 0) / v.of) * 100)}><span style={{ width: `${((v.frame ?? 0) / v.of) * 100}%` }} /></div> : null}
+      {v.busy && <p className="muted">{v.of ? `frame ${v.frame} of ${v.of}` : 'starting the renderer…'}</p>}
+      {v.error && <p className="asm-warn">{v.error}</p>}
+      {v.result?.mp4 && (
+        <p className="muted asm-video-done">
+          {v.result.seconds_of_video.toFixed(1)} s of video ({v.result.frames} frames{v.result.speed !== 1 ? `, ${v.result.speed < 1 ? `${Math.round(1 / v.result.speed)}x slower` : `${v.result.speed}x`} than real time` : ''}), made in {v.result.wall_s.toFixed(1)} s{v.result.gl === 'cpu' || /llvmpipe|soft/i.test(v.result.gl) ? ' without the GPU' : ''}.{' '}
+          {bridge?.reveal ? <button className="link" onClick={() => void bridge.reveal(v.result!.mp4).then((ok: boolean) => !ok && toast('That file is not on this computer.'))}>Show in folder</button> : <span title={v.result.mp4}>{v.result.mp4.split('/').pop()}</span>}
+        </p>
+      )}
     </div>
   );
 }
