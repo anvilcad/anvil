@@ -4718,3 +4718,201 @@ def test_positional_refs_on_drafted_parts_warn_at_validate(tmp_path):
           "boundary_conditions": [{"equation": "h", "on": "p.cap", "type": "dirichlet", "expr": "300 K"}]}
     w = [x["message"] for x in StudyRun(p, st).validate()["warnings"]]
     assert any(f"selects 'face:{i}' on part 'p', which has a drafted feature" in m and "today that is e4.top" in m for m in w), w
+
+
+def test_topology_remap_finds_supports_on_curved_faces():
+    """trial2's cuff (2026-11-26): a kept support on a cone, o_cuffdom.inner, read "no material on the design": the remap
+    required every point of an extracted triangle, its centre included, within 1e-6 m of the region's faces, and on a
+    curved face a flat triangle's centre is off by its chord sag. Vertices stay tight; the centre gets a sag allowance.
+    Checked on a cylinder and a cone, with a triangle that leaves the face still rejected."""
+    import math
+    from build123d import Cone, Cylinder, Face, Polyline, Wire
+    from anvil_engine.study import _on_region_faces
+    for solid, R0, R1, H in ((Cylinder(0.03, 0.04), 0.03, 0.03, 0.04), (Cone(0.035, 0.03, 0.04), 0.035, 0.03, 0.04)):
+        curved = [f for f in solid.faces() if f.geom_type.name != "PLANE"]
+
+        def pt(t, z):
+            r = R0 + (R1 - R0) * (z + H / 2) / H
+            return (r * math.cos(t), r * math.sin(t), z)
+        on = Face(Wire(Polyline(pt(0, -0.01), pt(0.3, -0.01), pt(0.15, 0.005), close=True).edges()))
+        off = Face(Wire(Polyline(pt(0, -0.01), pt(0.3, -0.01), (0, 0, 0.005), close=True).edges()))
+        assert min(c.distance_to(on.center()) for c in curved) > 1e-6     # the old rule's miss: the centre's sag
+        assert _on_region_faces(on, curved) and not _on_region_faces(off, curved)
+
+
+def test_surface_pieces_touching_no_protected_face_are_dropped():
+    """trial2's cuff k9 (2026-11-26): a sliver joined to the design only at a vertex survives island removal (vertex
+    connectivity) but extracts as its own shell, and the verification solve was singular. After extraction, a piece
+    that touches no keep/load/support face is dropped and reported; the anchored piece is untouched."""
+    import numpy as np
+    from anvil_engine import topo_extract as TX
+
+    def box(o, s):
+        c = np.array([[x, y, z] for x in (0, s) for y in (0, s) for z in (0, s)], float) + o
+        f = [[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4],
+             [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]]
+        return c, np.array(f)
+    Pa, Fa = box(np.zeros(3), 1.0)
+    Pb, Fb = box(np.array([3.0, 0, 0]), 0.5)
+    P = np.vstack([Pa, Pb])
+    F = np.vstack([Fa, Fb + len(Pa)])
+    prot = tuple(Pa[Fa[:2, k]] for k in range(3))     # two triangles of the first box's z=0 face
+    P2, F2, rep = TX.drop_surface_pieces(P, F, prot)
+    assert rep == {"pieces": 2, "dropped_pieces": 1, "dropped_volume_m3": rep["dropped_volume_m3"]}
+    assert abs(rep["dropped_volume_m3"] - 0.125) < 1e-9 and len(F2) == 12 and len(P2) == 8
+    assert abs(abs(TX.volume_of(P2, F2)) - 1.0) < 1e-9
+    P3, F3, rep3 = TX.drop_surface_pieces(Pa, Fa, prot)  # one piece: unchanged
+    assert rep3["dropped_pieces"] == 0 and len(F3) == 12
+
+
+def test_sliver_faces_are_named_as_a_part_warning(tmp_path):
+    """The plate spans y 0..60 mm (the sketch's normal is -z), the boss's axis lies in its top face 4 mm inside the
+    y = 60 mm edge, as on trial2's sole.
+    manager-18 / anvil-motion-dd (2026-11-26): trial2's pat_sole parts got 0.0002 mm2 "plane" faces with the planar
+    drafts. Exact geometry, not debris: an 8 mm boss tangent to the drafted wall at its top edge stands 1-5 um proud
+    of it over 0.21 mm. The plate + rib and the drafted slot have none; the tangent boss is named in a warning."""
+    p = _plate_rib(tmp_path)
+    assert "_slivers" not in p.built("p").warnings and not [f for f in p.built("p").faces if f.area < 1e-8]
+    boss = [{"op": "sketch", "id": "s9", "plane": {"origin": [0.02, 0.056, 0], "x_dir": [0, -1, 0], "normal": [1, 0, 0]},
+             "shapes": [{"type": "circle", "r": "4 mm"}]},
+            {"op": "extrude", "id": "e10", "sketch": "s9", "distance": "35 mm"}]
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    q = Project(MaterialsDB(tmp_path / "m3.db"))
+    q.doc = {"contract_version": 0, "name": "b", "parameters": {}, "regions": {}, "studies": [], "parts": [{
+        "id": "b", "material": "steel-304", "features": [
+            {"op": "sketch", "id": "s1", "plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "normal": [0, 0, -1]},
+             "shapes": [{"type": "polygon", "points": [["0 mm", "0 mm"], ["100 mm", "0 mm"], ["100 mm", "-60 mm"], ["0 mm", "-60 mm"]]}]},
+            {"op": "extrude", "id": "e2", "sketch": "s1", "distance": "4 mm", "draft": "1.5 deg"}] + boss}]}
+    q._invalidate()
+    b = q.built("b")
+    w = b.warnings.get("_slivers")
+    assert w and w["kind"] == "sliver_faces" and all(r.startswith("e10.") for r in w["faces"]), (w, [(r, f.area) for f, r in zip(b.faces, b.refs) if f.area < 1e-6])
+    assert "under 0.001 mm2" in w["message"]
+    # manager-18: a mesh of that part reports its worst element AT the slivers, not as a bare number
+    from types import SimpleNamespace
+    from anvil_engine.mesh import mesh_part
+    from anvil_engine.study import StudyRun
+    vm = mesh_part(b)
+    assert vm.quality and vm.quality["worst"] < 1e-3, vm.quality
+    msgs = [x["message"] for x in StudyRun(q, {"id": "x", "equations": []})._mesh_quality_warnings(
+        {"pde": [{"vm": vm, "eq": SimpleNamespace(id="el")}]})]
+    assert len(msgs) == 1 and "worst mesh element quality" in msgs[0] and "at the sliver faces e10." in msgs[0], msgs
+    vm2 = mesh_part(p.built("p"))   # the plate + rib has no sliver: no sliver blamed (a warning, if any, without it)
+    assert not any("sliver" in x["message"] for x in StudyRun(p, {"id": "x", "equations": []})._mesh_quality_warnings(
+        {"pde": [{"vm": vm2, "eq": SimpleNamespace(id="el")}]}))
+
+
+def _plane_descriptor_problems(built):
+    """anvil-motion-dd's descriptor check (2026-11-26), on the engine side: every face geometry.faces reports as a
+    plane has unit, perpendicular axes; its tessellated points lie on the plane (1e-6 x part size) and inside the
+    reported extent (1e-6 m); its normal agrees with its mesh normals. Motion finds flush contacts from these."""
+    import numpy as np
+    import anvil_engine.geometry as G
+    t = G.tessellate(built)
+    P = np.asarray(t["positions"], float).reshape(-1, 3)
+    T = np.asarray(t["indices"], int).reshape(-1, 3)
+    fid = np.asarray(t["face_ids"], int)
+    Nv = np.asarray(t["normals"], float).reshape(-1, 3) if t.get("normals") else None
+    size = float(np.linalg.norm(P.max(0) - P.min(0)))
+    slivers = set((built.warnings.get("_slivers") or {}).get("faces", []))
+    out = []
+    for f in G.face_info(built):
+        if f.get("type") != "plane":
+            continue
+        tris = T[fid == f["index"]]
+        if not len(tris):
+            if f["ref"] not in slivers:   # a named sliver is too thin to tessellate
+                out.append((f["ref"], "no triangles"))
+            continue
+        o, n, x = (np.asarray(f[k], float) for k in ("origin", "normal", "x_dir"))
+        y = np.cross(n, x)
+        pts = P[np.unique(tris)]
+        u, v = (pts - o) @ x, (pts - o) @ y
+        u0, v0, u1, v1 = f["extent"]
+        over = max(u0 - u.min(), u.max() - u1, v0 - v.min(), v.max() - v1)
+        if abs(np.linalg.norm(n) - 1) > 1e-9 or abs(np.linalg.norm(x) - 1) > 1e-9 or abs(n @ x) > 1e-9:
+            out.append((f["ref"], "axes"))
+        if np.abs((pts - o) @ n).max() > 1e-6 * size:
+            out.append((f["ref"], "off the plane"))
+        if over > 1e-6:
+            out.append((f["ref"], f"outside the extent by {over * 1e3:.4f} mm"))
+        if Nv is not None and len(Nv) == len(P) and float(np.mean(Nv[np.unique(tris)] @ n)) < 0:
+            out.append((f["ref"], "normal against the mesh normals"))
+    return out
+
+
+def test_plane_descriptors_hold_on_every_example_and_drafted_part(tmp_path):
+    """The extent was short by up to 0.036 mm on 78 faces (thinned points; anvil-motion-dd). Now it is the exact
+    bound, so every tessellated point is inside it: on every part of every shipped example, the drafted plate + rib,
+    and a plate with a circular hole (a curved boundary, where a chord lies inside the edge). A rectangle's extent is
+    its size exactly."""
+    import pathlib
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    import anvil_engine.geometry as G
+    bad = {}
+    root = pathlib.Path(__file__).resolve().parent.parent / "examples"
+    for f in sorted(root.glob("*/*.anvil.json")):
+        p = Project(MaterialsDB(tmp_path / f"{f.stem}.db"))
+        p.open(str(f))
+        for part in p.doc["parts"]:
+            b = p.built(part["id"])
+            if b.shape is None:
+                continue
+            pr = _plane_descriptor_problems(b)
+            if pr:
+                bad[f"{f.stem}:{part['id']}"] = pr[:4]
+    q = _plate_rib(tmp_path, extra=[
+        {"op": "sketch", "id": "s9", "plane": {"origin": [0.08, -0.015, 0.004], "x_dir": [1, 0, 0], "normal": [0, 0, 1]},
+         "shapes": [{"type": "circle", "r": "3 mm"}]},
+        {"op": "extrude", "id": "h", "sketch": "s9", "distance": "-4 mm", "mode": "cut"}])
+    pr = _plane_descriptor_problems(q.built("p"))
+    if pr:
+        bad["plate_rib"] = pr[:4]
+    assert not bad, bad
+    r = _plate_rib(tmp_path, draft=False).built("p")
+    top = next(f for f in G.face_info(r) if f["ref"] == "e4.top")
+    u0, v0, u1, v1 = top["extent"]
+    assert sorted([round((u1 - u0) * 1e3, 6), round((v1 - v0) * 1e3, 6)]) == [5.0, 60.0], top["extent"]
+
+
+def test_mesh_solid_import_checks_name_what_is_wrong():
+    """trial2's cuff (2026-11-26): STLs that were not one closed solid imported and failed later ("gmsh produced no
+    tetrahedra"), or counted extra bodies in the mass (cuff_lock.stl: 207.9 + 2 x 21.15 cm3 = 0.6705 kg in A356).
+    Now checked at import: holes, non-manifold edges, flipped triangles, overlaps and self-intersection are errors;
+    T-junctions (closed, a seam split on one side) are repaired; separate bodies are a warning with their volumes."""
+    import numpy as np
+    from anvil_engine import topo_extract as TX
+
+    def box(o=(0, 0, 0), s=1.0):
+        c = np.array([[x, y, z] for x in (0, s) for y in (0, s) for z in (0, s)], float) + np.asarray(o, float)
+        f = np.array([[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4],
+                      [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]])
+        return c, f[:, ::-1].copy()  # outward
+
+    def two(a, b):
+        return np.vstack([a[0], b[0]]), np.vstack([a[1], b[1] + len(a[0])])
+    P, F = box()
+    assert abs(TX.volume_of(P, F) - 1.0) < 1e-12 and TX.check_closed_mesh(P, F) == ([], [])
+    e, _ = TX.check_closed_mesh(P, F[1:])
+    assert any(m.startswith("not closed: 3 edge") for m in e), e
+    Ff = F.copy(); Ff[0] = Ff[0][::-1]
+    e, _ = TX.check_closed_mesh(P, Ff)
+    assert any("inconsistent orientation" in m for m in e), e
+    e, w = TX.check_closed_mesh(*two(box(s=0.01), box((0.03, 0, 0), 0.005)))
+    assert e == [] and w and "2 separate bodies in one file (1 cm3, 0.125 cm3)" in w[0], (e, w)
+    e, _ = TX.check_closed_mesh(*two(box(), box((0.5, 0.5, 0.5))))
+    assert any("self-intersecting" in m or "overlap" in m for m in e), e
+    # a T-junction: the x = 1 face's edge from (1,0,0) to (1,1,0) split at (1,0.5,0) on the bottom face only
+    P2 = np.vstack([P, [[1, 0.5, 0]]])
+    F2 = F.copy()
+    bottom = [i for i, t in enumerate(F2) if all(P[v][2] == 0 for v in t) and 4 in t and 6 in t][0]  # holds edge 4-6
+    a, b_, c = F2[bottom]
+    k = [(a, b_), (b_, c), (c, a)].index(next(x for x in [(a, b_), (b_, c), (c, a)] if set(x) == {4, 6}))
+    v0, v1, v2 = F2[bottom][k], F2[bottom][(k + 1) % 3], F2[bottom][(k + 2) % 3]
+    F2 = np.vstack([np.delete(F2, bottom, axis=0), [[v0, 8, v2], [8, v1, v2]]])
+    e, _ = TX.check_closed_mesh(P2, F2)
+    assert any(m.startswith("not closed") for m in e), e
+    F3, n = TX.repair_t_junctions(P2, F2)
+    assert n == 1 and TX.check_closed_mesh(P2, F3)[0] == [] and abs(TX.volume_of(P2, F3) - 1.0) < 1e-12

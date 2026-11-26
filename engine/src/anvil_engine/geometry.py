@@ -266,6 +266,7 @@ def mesh_solid_typical_s(n_triangles: int) -> float:
 BASE_DIR = None  # the open project's directory (relative mesh_solid files); set by Project before builds
 _MESH_SOLIDS: dict = {}  # (path, mtime) -> Solid: sewing thousands of triangles on every rebuild is slow
 _MESH_TRIS: dict = {}  # (path, mtime) -> triangle count, for the progress estimate on a sewing-cache hit
+_MESH_NOTES: dict = {}  # (path, mtime) -> import warnings (several bodies), repeated on every rebuild
 
 
 class PartBuilder:
@@ -1150,11 +1151,21 @@ class PartBuilder:
                       "archserver)", typical_s=round(typ, 1), triangles=n_tri)
         if key not in _MESH_SOLIDS:
             P, F = TX.read_stl(path)
+            # T-junctions (a seam tessellated finer on one side) are geometrically closed and gmsh meshes them
+            # (trial2's cuff.stl: 32,096 tets raw, 32,128 repaired); split them first, so only real holes refuse
+            F, n_tj = TX.repair_t_junctions(P, F)
+            bad, note = TX.check_closed_mesh(P, F)
+            if note:
+                _MESH_NOTES[key] = note
+            if bad:
+                raise GeometryError(f"{fid}: the mesh in {f!r} is not one closed solid: " + "; ".join(bad))
             try:
                 _MESH_SOLIDS[key] = TX.solid_from_triangles(P, F)
             except Exception as e:
                 raise GeometryError(f"{fid}: the mesh in {f!r} does not close into a solid ({e})") from e
         tool = _MESH_SOLIDS[key]
+        if _MESH_NOTES.get(key):
+            self.warnings[fid] = {"kind": "mesh_bodies", "message": f"{fid}: {f}: " + "; ".join(_MESH_NOTES[key])}
         for tf in tool.faces():
             # no sample point: matching uses the face's bounding box, and a triangulation per face cost
             # seconds on a 5120-triangle part
@@ -1293,6 +1304,24 @@ def ref_matches(face_ref: str, selector: str) -> bool:
 
 # ---------------------------------------------------------------- project level
 
+SLIVER_AREA = 1e-9  # m2 (0.001 mm2): far below any mesh size the engine picks; such a face is a near-tangency
+
+
+def _sliver_warnings(warnings: dict, faces, refs) -> None:
+    """Faces under SLIVER_AREA, named, as a part warning. A sliver is exact geometry, not debris: trial2's pat_sole
+    (2026-11-26) has an 8 mm boss tangent to a drafted wall at its top edge; it stands 1-5 um proud of the wall over
+    0.21 mm, leaving 0.0002 mm2 pieces of the boss's end faces. The mesh still builds, but its worst element is 20x
+    worse, and a fillet or contact there can fail. Moving the boss 0.01 mm inward, or drafting it, removes them."""
+    small = [(r, float(f.area)) for f, r in zip(faces, refs) if float(f.area) < SLIVER_AREA]
+    if not small:
+        return
+    named = ", ".join(f"{r} ({a * 1e6:.2g} mm2)" for r, a in small[:8]) + (" ..." if len(small) > 8 else "")
+    warnings["_slivers"] = {"kind": "sliver_faces", "faces": [r for r, _ in small],
+                            "message": f"{len(small)} sliver face(s) under 0.001 mm2: {named}. Usually a feature "
+                                       "tangent to another face (or to a drafted wall); they make the mesh's worst "
+                                       "elements and can fail a fillet. Offset the feature slightly to remove them"}
+
+
 def build_part(part: dict, params: dict, other: dict[str, Any], upto: str | None = None,
                strict: str | None = None) -> Built:
     """strict=<feature id>: raise if that feature fails (feature.add/update)."""
@@ -1324,6 +1353,7 @@ def build_part(part: dict, params: dict, other: dict[str, Any], upto: str | None
 
         _progress(b.__dict__["_progress_op"], "done", f"built part {part['id']!r}",
                   elapsed_s=round(_time.time() - b.__dict__["_progress_t0"], 1))
+    _sliver_warnings(b.warnings, faces, refs)
     return Built(part["id"], b.body, faces, refs, errors=errors, warnings=dict(b.warnings), sketches=b.sketches,
                  feature_ids=b.feature_ids,
                  profiles=b.profiles(), open_wires=[e for w in b.open_wires.values() for e in w], hole_positions=getattr(b, "hole_pos", {}),
@@ -1915,7 +1945,33 @@ def _face_points(f: Face, n: int = 400) -> np.ndarray:
     except Exception:
         verts = []
     pts = [[v.X, v.Y, v.Z] for v in verts] or [[v.X, v.Y, v.Z] for v in f.vertices()]
-    return np.asarray(pts[:: max(1, len(pts) // n)], dtype=float)
+    return np.asarray(pts, dtype=float)  # every point: extents are min/max, and thinning dropped boundary vertices
+
+
+def _frame_bounds(f: Face, o, x, y, z) -> tuple[np.ndarray, np.ndarray] | None:
+    """(lo, hi) of a face in the frame (o; x, y, z), from its exact geometry: the face is moved into that frame and
+    OCC's optimal bounding box is taken. Extents from tessellation points were short by up to 0.036 mm on 78 faces
+    (anvil-motion-dd's descriptor check, 2026-11-26): the points were thinned to 400, dropping boundary vertices, and
+    a chord lies inside a curved boundary anyway. None if OCC cannot bound it (the caller uses all the points)."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf
+
+    try:
+        t = gp_Trsf()
+        t.SetTransformation(gp_Ax3(gp_Pnt(*map(float, o)), gp_Dir(*map(float, z)), gp_Dir(*map(float, x))))
+        moved = BRepBuilderAPI_Transform(f.wrapped, t, True).Shape()
+        box = Bnd_Box()
+        BRepBndLib.AddOptimal_s(moved, box, False, False)
+        if box.IsVoid():
+            return None
+        lo, hi = box.CornerMin(), box.CornerMax()  # Bnd_Box.Get() returns an unregistered type in this OCP
+        return np.array([lo.X(), lo.Y(), lo.Z()]), np.array([hi.X(), hi.Y(), hi.Z()])
+    except (NameError, TypeError, AttributeError):
+        raise  # a bug (an OCP binding mismatch hid here once), never a fallback (silent-except audit, F14)
+    except Exception:
+        return None
 
 
 def face_info(built: Built) -> list[dict]:
@@ -1944,16 +2000,23 @@ def face_info(built: Built) -> list[dict]:
                 x = np.asarray(fr["x_dir"])
                 nn = np.asarray([n.X, n.Y, n.Z])
                 y = np.cross(nn, x)
-                uv = np.stack([(pts - o) @ x, (pts - o) @ y], axis=1)
-                rec.update(type="plane", origin=o.tolist(), normal=nn.tolist(), x_dir=x.tolist(),
-                           extent=[float(uv[:, 0].min()), float(uv[:, 1].min()),
-                                   float(uv[:, 0].max()), float(uv[:, 1].max())])
+                fb = _frame_bounds(f, o, x, y, nn)
+                if fb is not None:
+                    ext = [float(fb[0][0]), float(fb[0][1]), float(fb[1][0]), float(fb[1][1])]
+                else:
+                    uv = np.stack([(pts - o) @ x, (pts - o) @ y], axis=1)
+                    ext = [float(uv[:, 0].min()), float(uv[:, 1].min()), float(uv[:, 0].max()), float(uv[:, 1].max())]
+                rec.update(type="plane", origin=o.tolist(), normal=nn.tolist(), x_dir=x.tolist(), extent=ext)
             elif gt in (GeomType.CYLINDER, GeomType.CONE):
                 g = ad.Cylinder() if gt == GeomType.CYLINDER else ad.Cone()
                 ax = g.Axis()
                 o = np.asarray(_vec(ax.Location()))
                 a = np.asarray(_vec(ax.Direction()))
                 t = (pts - o) @ a
+                px = np.cross(a, [1.0, 0, 0]) if abs(a[0]) < 0.9 else np.cross(a, [0, 1.0, 0])
+                fb = _frame_bounds(f, o, px / np.linalg.norm(px), None, a)
+                if fb is not None:
+                    t = np.array([fb[0][2], fb[1][2]])
                 sp_ = np.asarray([s.X, s.Y, s.Z])
                 radial = (sp_ - o) - a * ((sp_ - o) @ a)
                 inner = bool(np.dot([n.X, n.Y, n.Z], radial) < 0)

@@ -35,6 +35,39 @@ class VolMesh:
     contacts: list = field(default_factory=list)  # split interfaces (see split_interfaces)
     geometry_offset: tuple | None = None  # (max node distance to the B-rep in m, "part 'x' face i ref")
     note: str = ""  # how the mesh was made when it differs from the default (curvature sizing off)
+    quality: dict | None = None  # worst element: see element_quality
+
+
+QUALITY_WARN = 1e-3  # normalised tet quality (1 = regular); below it a result near that element is suspect
+
+
+def element_quality(vm: "VolMesh") -> dict | None:
+    """Worst element of the mesh and where it is. Quality = 6 sqrt(2) V / l_max^3 (1 for a regular tetrahedron,
+    0 for a flat one). "near" is the boundary face closest to the worst element, by ref, so a report can say where:
+    trial2's soles (2026-11-26) dropped from 1.7e-3 to 8.5e-5 at a boss's sliver faces. A sliver is often too thin
+    to own a facet of its own, so the closest facets belong to its neighbours; the caller matches sliver refs by
+    distance as well."""
+    m = vm.mesh
+    if m.t.shape[1] == 0:
+        return None
+    P, T = m.p.T, m.t.T
+    e = np.stack([np.linalg.norm(P[T[:, a]] - P[T[:, c]], axis=1)
+                  for a, c in ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))], 1)
+    V = np.abs(np.einsum("ij,ij->i", np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]),
+                         P[T[:, 3]] - P[T[:, 0]])) / 6
+    q = 6 * np.sqrt(2) * V / np.maximum(e.max(1), 1e-300) ** 3
+    w = int(np.argmin(q))
+    c = P[T[w]].mean(0)
+    near, best = None, np.inf
+    for (part, fi), ids in vm.ext.items():
+        if not len(ids):
+            continue
+        fc = P[m.facets[:, ids]].mean(axis=0)
+        dd = float(np.min(np.linalg.norm(fc - c, axis=1)))
+        if dd < best:
+            best, near = dd, (part, int(fi))
+    return {"worst": float(q[w]), "under_0.05": int((q < 0.05).sum()), "at": c.tolist(), "near": near,
+            "part": vm.parts[int(vm.tet_part[w])] if vm.tet_part is not None and len(vm.parts) else None}
 
     def contact_facets(self) -> np.ndarray:
         if not self.contacts:
@@ -283,6 +316,7 @@ def _mesh_parts_once(builts: list[Built], size: float | None, refine: float, cur
     part_tets = {n: np.nonzero(tet_part == k)[0] for k, n in enumerate(names)}
     vm_ = VolMesh(m, names, part_tets, ext, inter, h0 / refine, tet_part)
     vm_.geometry_offset = offset
+    vm_.quality = element_quality(vm_)
     return vm_
 
 

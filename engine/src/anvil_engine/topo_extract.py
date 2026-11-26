@@ -221,21 +221,67 @@ def deviation(P0, F0, P1, F1) -> float:
     return float(max(d01, d10))
 
 
+def near_protected(P: np.ndarray, protect, tol: float = 1e-6) -> np.ndarray:
+    """Per point: does it lie within tol of the protected faces (A, B, C rows of their triangles)?"""
+    from scipy.spatial import cKDTree
+
+    A, B, C = protect
+    near = np.zeros(len(P), dtype=bool)
+    if len(A) == 0:
+        return near
+    fc = (A + B + C) / 3.0
+    rad = float(max(np.linalg.norm(A - fc, axis=1).max(), np.linalg.norm(B - fc, axis=1).max(),
+                    np.linalg.norm(C - fc, axis=1).max()))
+    for i, cand in enumerate(cKDTree(fc).query_ball_point(P, tol + rad)):
+        if cand:
+            near[i] = _point_triangles_distance(P[i], A[cand], B[cand], C[cand]).min() <= tol
+    return near
+
+
+def drop_surface_pieces(P: np.ndarray, F: np.ndarray, protect, tol: float = 1e-6):
+    """(P, F, report): the extracted surface without its pieces that touch no protected face (keep and load/support
+    faces). Element islands are dropped before extraction, by vertex connectivity; a piece joined to the design only
+    at a vertex or an edge is attached there but extracts as a separate shell (trial2's cuff k9, 2026-11-26: a free
+    0.18 cm3 sliver, which made the verification solve singular). Never passed to verification."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    rep = {"pieces": 0, "dropped_pieces": 0, "dropped_volume_m3": 0.0}
+    if len(F) == 0:
+        return P, F, rep
+    n = int(F.max()) + 1
+    e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    k, lab = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)), directed=False)
+    flab = lab[F[:, 0]]
+    pieces = np.unique(flab)
+    rep["pieces"] = int(len(pieces))
+    if len(pieces) < 2 or protect is None or len(protect[0]) == 0:
+        return P, F, rep
+    near = near_protected(P, protect, tol)
+    anchored = {int(lab[v]) for v in np.flatnonzero(near[:n])}
+    if not anchored:
+        return P, F, rep  # nothing anchored at all: keep the surface as it is, the verification reports it
+    keep = np.isin(flab, list(anchored))
+    if keep.all():
+        return P, F, rep
+    gone = F[~keep]
+    rep["dropped_pieces"] = int(len(set(flab[~keep])))
+    rep["dropped_volume_m3"] = float(abs(volume_of(P, gone)))
+    F2 = F[keep]
+    used = np.unique(F2)
+    remap = -np.ones(len(P), dtype=np.int64)
+    remap[used] = np.arange(len(used))
+    return P[used], remap[F2], rep
+
+
 def coverage(P: np.ndarray, F: np.ndarray, protect, tol: float = 1e-6) -> float:
     """Area of the triangles whose three vertices all lie within tol (m) of the protected faces (A, B, C: rows of
     their triangles): what verification's region remap (coincidence within 1e-6 m) will find of those faces."""
     from scipy.spatial import cKDTree
 
-    A, B, C = protect
-    if len(A) == 0 or len(F) == 0:
+    if len(protect[0]) == 0 or len(F) == 0:
         return 0.0
-    fc = (A + B + C) / 3.0
-    rad = float(max(np.linalg.norm(A - fc, axis=1).max(), np.linalg.norm(B - fc, axis=1).max(),
-                    np.linalg.norm(C - fc, axis=1).max()))
-    near = np.zeros(len(P), dtype=bool)
-    for i, cand in enumerate(cKDTree(fc).query_ball_point(P, tol + rad)):
-        if cand:
-            near[i] = _point_triangles_distance(P[i], A[cand], B[cand], C[cand]).min() <= tol
+    near = near_protected(P, protect, tol)
     on = near[F].all(axis=1)
     if not on.any():
         return 0.0
@@ -327,6 +373,170 @@ def read_stl(path) -> tuple[np.ndarray, np.ndarray]:
     P = np.zeros((len(uniq), 3))
     P[inv] = V
     return P, inv.reshape(-1, 3)
+
+
+def _seg_tri_hits(p0, p1, A, B, C, eps=1e-12):
+    """Row by row (p0, p1, A, B, C broadcast to (m, 3)): does segment p0-p1 cross triangle ABC's interior
+    (Moller-Trumbore, segment ends and triangle edges excluded, so neighbours sharing an edge never count)?"""
+    p0, p1, A, B, C = np.broadcast_arrays(p0, p1, A, B, C)
+    d = p1 - p0
+    e1, e2 = B - A, C - A
+    h = np.cross(d, e2)
+    a = np.einsum("ij,ij->i", e1, h)
+    ok = np.abs(a) > eps
+    f = np.where(ok, 1.0 / np.where(ok, a, 1.0), 0.0)
+    s_ = p0 - A
+    u = f * np.einsum("ij,ij->i", s_, h)
+    q = np.cross(s_, e1)
+    v = f * np.einsum("ij,ij->i", d, q)
+    t = f * np.einsum("ij,ij->i", e2, q)
+    te = 1e-9
+    return ok & (u > te) & (v > te) & (u + v < 1 - te) & (t > te) & (t < 1 - te)
+
+
+def _inside(pt, P, F) -> bool:
+    """Is a point inside the closed triangle surface (P, F)? Generalised winding number."""
+    a, b, c = P[F[:, 0]] - pt, P[F[:, 1]] - pt, P[F[:, 2]] - pt
+    la, lb, lc = (np.linalg.norm(x, axis=1) for x in (a, b, c))
+    num = np.einsum("ij,ij->i", a, np.cross(b, c))
+    den = la * lb * lc + np.einsum("ij,ij->i", a, b) * lc + np.einsum("ij,ij->i", b, c) * la \
+        + np.einsum("ij,ij->i", c, a) * lb
+    return abs(np.arctan2(num, den).sum() / (2 * np.pi)) > 0.5
+
+
+def repair_t_junctions(P: np.ndarray, F: np.ndarray, tol: float = 1e-7, rounds: int = 8):
+    """(F, n_split): triangles split where a vertex of the surface lies on one of their open edges (a T-junction: one
+    side of a seam was tessellated finer than the other). The surface is geometrically closed but its edges do not
+    pair up, so sewing makes an invalid solid and gmsh then finds no tetrahedra (trial2's cuff.stl: 60 such edges,
+    8 to 37 mm long). Only open edges are touched, and only at existing vertices within tol of the edge."""
+    F = np.asarray(F, dtype=np.int64).copy()
+    n_split = 0
+    for _ in range(rounds):
+        d = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+        und = np.sort(d, axis=1)
+        u, inv, cnt = np.unique(und, axis=0, return_inverse=True, return_counts=True)
+        open_rows = np.flatnonzero(cnt[inv] == 1)
+        if not len(open_rows):
+            break
+        cand_v = np.unique(d[open_rows])
+        split = {}  # triangle -> (local edge, vertex)
+        for r in open_rows:
+            t, k = int(r % len(F)), int(r // len(F))
+            if t in split:
+                continue
+            a, b = d[r]
+            pa, pb = P[a], P[b]
+            ab = pb - pa
+            L2 = float(ab @ ab)
+            if L2 <= 0:
+                continue
+            w = P[cand_v] - pa
+            tt = (w @ ab) / L2
+            dist = np.linalg.norm(w - np.outer(tt, ab), axis=1)
+            ok = (tt > 1e-9) & (tt < 1 - 1e-9) & (dist <= tol) & (cand_v != a) & (cand_v != b)
+            if ok.any():
+                m = cand_v[ok][np.argmin(np.abs(tt[ok] - 0.5))]
+                split[t] = (k, int(m))
+        if not split:
+            break
+        new = []
+        keep = np.ones(len(F), dtype=bool)
+        for t, (k, m) in split.items():
+            v0, v1, v2 = F[t, k], F[t, (k + 1) % 3], F[t, (k + 2) % 3]  # edge k runs v0 -> v1
+            new += [[v0, m, v2], [m, v1, v2]]
+            keep[t] = False
+            n_split += 1
+        F = np.vstack([F[keep], np.array(new, dtype=np.int64)])
+    return F, n_split
+
+
+def check_closed_mesh(P: np.ndarray, F: np.ndarray, max_self_tests: int = 2_000_000) -> tuple[list[str], list[str]]:
+    """(errors, warnings) for a triangle surface as a solid, in words. Errors: holes, non-manifold edges, flipped
+    triangles, self-intersection, overlapping or same-facing nested shells. Warning: several separate bodies. trial2's cuff (2026-11-26): an STL that was not one
+    closed manifold shell imported, then failed at solve as "gmsh produced no tetrahedra"; overlapping shells
+    imported and counted the overlap's mass twice (0.6705 kg). Problems are found here, at import, by name."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    out: list[str] = []
+    warn: list[str] = []
+    F = np.asarray(F, dtype=np.int64)
+    if len(F) < 4:
+        return [f"{len(F)} triangles cannot close a solid"], warn
+    area = 0.5 * np.linalg.norm(np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]]), axis=1)
+    degen = int((area <= 1e-18).sum())
+    if degen:
+        out.append(f"{degen} degenerate (zero-area) triangle(s)")
+    d = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    und = np.sort(d, axis=1)
+    _u, cnt = np.unique(und, axis=0, return_counts=True)
+    open_e, nm_e = int((cnt == 1).sum()), int((cnt > 2).sum())
+    if open_e:
+        out.append(f"not closed: {open_e} edge(s) belong to one triangle only (holes in the surface)")
+    if nm_e:
+        out.append(f"not manifold: {nm_e} edge(s) are shared by more than two triangles")
+    _ud, dcnt = np.unique(d, axis=0, return_counts=True)
+    flips = int((dcnt > 1).sum())
+    if flips:
+        out.append(f"inconsistent orientation: {flips} edge(s) are traversed the same way by two triangles "
+                   "(flipped normals)")
+    n = int(F.max()) + 1
+    k, lab = connected_components(coo_matrix((np.ones(len(d)), (d[:, 0], d[:, 1])), shape=(n, n)), directed=False)
+    flab = lab[F[:, 0]]
+    shells = [np.flatnonzero(flab == c) for c in np.unique(flab)]
+    if len(shells) > 1 and not (open_e or nm_e):
+        vols = [volume_of(P, F[s_]) for s_ in shells]
+        for i, si in enumerate(shells):
+            for j, sj in enumerate(shells):
+                if i == j:
+                    continue
+                vin = [_inside(P[v], P, F[sj]) for v in np.unique(F[si])[:: max(1, len(np.unique(F[si])) // 25)]]
+                if all(vin):
+                    if (vols[i] > 0) == (vols[j] > 0):
+                        out.append(f"shell {i + 1} ({abs(vols[i]) * 1e6:.3g} cm3) lies inside shell {j + 1} with "
+                                   "the same orientation: its volume would count twice (a cavity must face inwards)")
+                elif any(vin):
+                    out.append(f"shells {i + 1} and {j + 1} overlap ({abs(vols[i]) * 1e6:.3g} and "
+                               f"{abs(vols[j]) * 1e6:.3g} cm3): the overlap's mass would count twice; union them "
+                               "into one closed surface before export")
+        if not out:
+            warn.append(f"{len(shells)} separate bodies in one file (" + ", ".join(
+                f"{abs(v_) * 1e6:.4g} cm3" for v_ in vols) + "): the part's mass and volume include all of them, "
+                "and a body without its own support makes a solve singular; import one per part if they are "
+                "separate pieces")
+    if not (open_e or nm_e):
+        A, B, C = P[F[:, 0]], P[F[:, 1]], P[F[:, 2]]
+        lo, hi = np.minimum(np.minimum(A, B), C), np.maximum(np.maximum(A, B), C)
+        # candidate pairs: overlapping bounding boxes, by sweep and prune on x (a long thin triangle stays cheap,
+        # unlike a radius search), then drop pairs sharing a vertex
+        order = np.argsort(lo[:, 0])
+        los, his = lo[order], hi[order]
+        ends = np.searchsorted(los[:, 0], his[:, 0], side="right")
+        chunks, total = [], 0
+        for i in range(len(order)):
+            js = np.arange(i + 1, ends[i])
+            if not len(js):
+                continue
+            ov = np.all((los[js, 1:] <= his[i, 1:]) & (his[js, 1:] >= los[i, 1:]), axis=1)
+            if ov.any():
+                chunks.append(np.column_stack([np.full(int(ov.sum()), order[i]), order[js[ov]]]))
+                total += int(ov.sum())
+                if total > max_self_tests:
+                    break
+        pairs = np.concatenate(chunks) if chunks else np.zeros((0, 2), np.int64)
+        if len(pairs):
+            share = (F[pairs[:, 0]][:, :, None] == F[pairs[:, 1]][:, None, :]).any(axis=(1, 2))
+            pairs = pairs[~share][:max_self_tests]
+        bad_t = set()
+        for x, y in ((0, 1), (1, 2), (2, 0)):
+            for i_, j_ in ((0, 1), (1, 0)):
+                a_, b_ = pairs[:, i_], pairs[:, j_]
+                hit = _seg_tri_hits(P[F[a_, x]], P[F[a_, y]], A[b_], B[b_], C[b_])
+                bad_t.update(a_[hit].tolist())
+                bad_t.update(b_[hit].tolist())
+        if bad_t:
+            out.append(f"self-intersecting: {len(bad_t)} triangle(s) cross another triangle of the surface")
+    return out, warn
 
 
 def solid_from_triangles(P: np.ndarray, F: np.ndarray):

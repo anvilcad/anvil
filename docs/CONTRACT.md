@@ -682,6 +682,11 @@ surface finish, k by temperature).
   - An edge ref survives a rebuild exactly as long as both faces do, the
     same rule as face refs.
   - Edge refs are accepted in `fillet`/`chamfer` `edges: [...]`.
+- **Sliver faces and mesh quality (r95).** Status (r95): agreed, not shipped. A face under 0.001 mm2 is a part
+  warning (`_slivers`, the refs and areas). It is exact geometry, usually a feature tangent to another face, and the
+  engine does not move faces to remove it. A solve whose mesh's worst element is under quality 1e-3 (6 sqrt(2) V /
+  l_max^3, 1 = regular) warns with the face it is next to, and names the sliver faces when they are within three
+  element sizes.
 
 **Fillets on cast parts (r94).** Status (r94): shipped in engine 695b044.
 - An edge ref resolves with its two face refs in either order (`edge:e4.side.0&e2.top` and `edge:e2.top&e4.side.0`
@@ -1633,6 +1638,15 @@ the whole argument of `div()`):
 - **Geometry op `mesh_solid {file}`.** A binary STL in mm, relative to the project file, becomes a
   solid: sewn triangles with coplanar facets merged into faces. Faces are referenced per face index.
   Fillets and booleans on such a part may fail; editing the shape means re-running the design.
+- **Import checks and extraction clean-up (r95).** Status (r95): agreed, not shipped.
+  - `mesh_solid` checks the surface before sewing. Errors, by name: holes (edges of one triangle), non-manifold
+    edges, flipped triangles, self-intersection, overlapping shells, a shell inside another facing the same way.
+    T-junctions (a seam split on one side only: closed, but the edges do not pair) are repaired first. Several
+    separate bodies are a part warning with each body's volume: mass and volume include all of them.
+  - Topology extraction drops surface pieces that touch no keep, load or support face (a piece joined to the
+    design only at an edge or a vertex), with a warning carrying the dropped volume; they never reach verification.
+  - Verification maps a region onto the extracted part when the extracted triangles' vertices lie on the region's
+    faces (1e-6 m) and their centres within 0.1 x the triangle's size (the chord sag on a curved face).
 - **Gaps** (v1, in order of priority):
   1. multiple load cases (v1 uses one study's loads; real brackets need several);
   2. stress-constrained MMA;
@@ -2009,7 +2023,8 @@ Status (r70): shipped in engine 2facf67, motion 44924cc, app bd40ca9. Status (r7
 - **`geometry.faces {part}`** replies `{part, revision, faces: [...]}`. Each face has `ref, index, type,
   area` plus, per type:
   - plane: `origin, normal, x_dir, extent [umin, vmin, umax, vmax]` (u along x_dir, v along
-    normal x x_dir);
+    normal x x_dir); the extent and a cylinder's or cone's `axial_range` are the exact bounds of the face
+    (r95; they were taken from thinned tessellation points and could be short by a few hundredths of a mm);
   - cylinder: `origin, axis, radius, axial_range` (along the axis from origin), `inner`;
   - cone: `origin, axis, ref_radius, half_angle, apex, axial_range, inner`;
   - sphere: `centre, radius, inner`;
@@ -2796,3 +2811,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r92 (2026-11-26): section 23.1, the post-mesh gate runs a solve within 1.5x of its budget under the memory cap (solve child only); memory_gate in resources. Status: shipped in engine 62943fa.
 - v0 r93 (2026-11-26): section 23.1, the iterative path within 1.5x runs under the memory cap (solver_memory_gate); its refusal names the real budget; the pre-mesh gate refuses only above 2.0x. Status: shipped in engine 71640ef and ea02c2d.
 - v0 r94 (2026-11-26): section 18, fillets on cast parts: edge refs in either face order; failing edges named; skip_failing with part and study warnings; drafted straight-edged extrusions get planar sides (named refs unchanged, positional refs may move; validate warns); positional refs are current-build only. Status: shipped in engine 695b044.
+- v0 r95 (2026-11-26): section 39 mesh_solid import checks (T-junctions repaired, separate bodies warned), extraction drops unanchored surface pieces, curved-face verification remap; section 18 sliver-face warning and mesh-quality warning; section 51.2 exact plane extents and axial ranges. Status: agreed, not shipped.

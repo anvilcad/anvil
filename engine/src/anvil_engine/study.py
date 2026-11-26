@@ -179,6 +179,28 @@ def _is_topology(e) -> bool:
     return bool(pl) and (pl or {}).get("key") == "topology"
 
 
+def _on_region_faces(f, ofaces, tol: float = 1e-6) -> bool:
+    """Does a face of the extracted (faceted) part lie on the original region's faces? Its vertices must lie on them
+    within tol: they are pinned mesh nodes, which gmsh puts on the B-rep. Its centre is allowed the chord sag of a flat
+    triangle on a curved face, 0.1 x its longest edge (for an edge up to half the radius the sag is at most ~L/16;
+    a triangle lying across a neighbouring face at more than ~20 deg stays out). trial2's cuff (2026-11-26): on the
+    cone o_cuffdom.inner every triangle's centre sat off the surface by its sag, far over 1e-6 m, so the support read
+    "no material on the design" while 44 % of the band's vertices lay within 0.01 mm of the cone."""
+    from build123d import Vector as _V
+
+    vs = [_V(x.X, x.Y, x.Z) for x in f.vertices()]
+    if not vs:
+        return False
+
+    def d(pp):
+        return min(of.distance_to(pp) for of in ofaces)
+
+    if any(d(v) >= tol for v in vs[:6]):
+        return False
+    edge = max(((a - b).length for i, a in enumerate(vs) for b in vs[i + 1:]), default=0.0)
+    return d(f.center()) < max(tol, 0.1 * edge)
+
+
 def _probe_verdict(ver: dict) -> tuple[str, str]:
     """A mass-search probe as the search counts it: (pass | fail, why). A probe whose limits pass but whose
     verification warned (a load or support face partly removed) is not counted (contract 39.1)."""
@@ -2195,7 +2217,7 @@ class StudyRun:
                             "message": "; ".join(x["message"] for x in pe)
                             + " (the fields and the other outputs are in this result)"}
             res["not_computed"] = [{"name": q, "reason": x["why"]} for x in pe for q in x["quantities"]]
-        res["warnings"] = v["warnings"]
+        res["warnings"] = list(v["warnings"]) + self._mesh_quality_warnings(base)
         res["solve_seconds"] = round(_time.time() - t0, 3)
         res["checks_version"] = CHECKS_VERSION
         res["engine_rev"] = engine_rev()
@@ -2216,6 +2238,44 @@ class StudyRun:
             res["resources"]["refined"] = self._refined_resources
         prog(1.0, status)
         return res
+
+    def _mesh_quality_warnings(self, base) -> list[dict]:
+        """A mesh whose worst element is under mesh.QUALITY_WARN says so, with where it is; when the part has sliver
+        faces (geometry's "_slivers" warning) within a few element sizes of it, they are named as the likely cause
+        (manager-18: "worst element 8.5e-5 at the sliver faces e14.top ..." rather than a bare number)."""
+        from .mesh import QUALITY_WARN
+
+        out, seen = [], set()
+        for i in base.get("pde", []):
+            vm = i.get("vm")
+            qv = getattr(vm, "quality", None)
+            if not qv or qv["worst"] >= QUALITY_WARN or id(vm) in seen:
+                continue
+            seen.add(id(vm))
+            where = ""
+            cause = ""
+            if qv.get("near"):
+                pt, fi = qv["near"]
+                try:
+                    b = self.project.built(pt)
+                    where = f" in part {pt!r} next to face {b.refs[fi]}"
+                    sl = (b.warnings or {}).get("_slivers")
+                    if sl:
+                        cpt = np.asarray(qv["at"])
+                        close = [r for f_, r in zip(b.faces, b.refs) if r in sl["faces"] and f_.area < 1e-9
+                                 and np.linalg.norm(np.asarray([f_.center().X, f_.center().Y, f_.center().Z]) - cpt)
+                                 < 3 * vm.size]
+                        if close:
+                            cause = (f", at the sliver faces {', '.join(dict.fromkeys(close))} (see the part's "
+                                     "sliver warning): results there are unreliable")
+                except NameError:
+                    raise
+                except Exception:
+                    pass
+            out.append({"where": f"equations.{i['eq'].id}.mesh",
+                        "message": f"worst mesh element quality {qv['worst']:.2g} (1 = regular){where}{cause}; "
+                                   f"{qv['under_0.05']} elements under 0.05"})
+        return out
 
     def _mesh(self, parts, refine: float):
         from .mesh import mesh_parts
@@ -3120,15 +3180,22 @@ class StudyRun:
                     "elements the optimiser did not design); the design is not reliable there: raise filter_radius "
                     "or iterations")
             Pp, Fp, keep = TX.threshold_surface(vm.mesh, q["tets"], dens_x, 0.5)
-            vol_thr = TX.volume_of(Pp, Fp)
-            P0, F0 = Pp, Fp
             # quadric decimation, error bound a quarter of the filter radius (the minimum member size)
             pf = np.unique(np.concatenate([region_facets(n_) for n_ in keep_names + bc_names] or [np.zeros(0, int)]))
             prot = None
             if len(pf):
                 V = vm.mesh.p[:, vm.mesh.facets[:, pf]]
                 prot = (V[:, 0].T, V[:, 1].T, V[:, 2].T)
+            Pp, Fp, srep = TX.drop_surface_pieces(Pp, Fp, prot)  # floating shells never reach verification
+            vol_thr = TX.volume_of(Pp, Fp)
+            P0, F0 = Pp, Fp
             Pp, Fp, drep = TX.decimate(Pp, Fp, 0.25 * spec.rmin, protect=prot)
+            drep["surface_pieces_dropped"] = srep
+            if srep["dropped_pieces"]:
+                rep.setdefault("warnings", []).append(
+                    f"{srep['dropped_pieces']} surface piece(s) touching no keep, load or support face were dropped "
+                    f"before verification ({srep['dropped_volume_m3'] * 1e6:.3g} cm3; attached to the design only at an "
+                    "edge or a vertex): raise filter_radius or iterations if that material matters")
             import os as _os
 
             def stl(P_, F_):
@@ -3229,11 +3296,7 @@ class StudyRun:
                 raise  # a bug, never a fallback (silent-except audit, F14)
             except Exception:
                 ofaces = []
-            hits = []
-            for j, f in enumerate(new.faces):
-                pts_ = [f.center()] + [Vector(x.X, x.Y, x.Z) for x in f.vertices()[:6]]
-                if ofaces and all(min(of.distance_to(pp) for of in ofaces) < tol for pp in pts_):
-                    hits.append(j)
+            hits = [j for j, f in enumerate(new.faces) if ofaces and _on_region_faces(f, ofaces, tol)]
             if hits:
                 q.doc["regions"][rn] = {"part": pt, "select": "|".join(f"face:{j}" for j in hits)}
                 a0 = sum(float(of.area) for of in ofaces)
