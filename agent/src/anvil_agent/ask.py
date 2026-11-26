@@ -105,6 +105,13 @@ def _short(obj: Any, n: int = 300) -> str:
 TYPICAL = {"ask": {"median_s": 38, "p90_s": 221, "source": "v8b eval, 29 ask cases"},
            "advise": {"median_s": 84, "p90_s": 106, "source": "v8b eval, 2 advise cases"}}
 HEARTBEAT_S = 5.0
+# trial2 (2026-11-26): a heartbeat quoted "typical answer 38 s" during an FEA ask that took
+# 13+ minutes. The median is over all eval questions, most of them without a mesh, so it
+# says nothing about a solve. While one of these runs, no typical figure is sent; the note
+# says what the time depends on. (Scaling by the engine's element estimate needs a measured
+# seconds-per-element per solve type first: HANDOFF, v10 list.)
+SOLVE_TOOLS = {"study_solve", "study_run", "study_sweep", "mesh_convergence", "motion_run"}
+SOLVE_NOTE = {"note": "a solve's time depends on its mesh and time steps; no typical figure"}
 
 
 def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: str,
@@ -152,8 +159,10 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
             clock["last"] = time.monotonic()
             if ev["type"] == "tool_call":
                 clock["label"] = ev.get("label") or ev.get("tool") or "Working"
+                clock["solving"] = str(ev.get("tool") or "") in SOLVE_TOOLS
             elif ev["type"] in ("tool_result", "text", "init"):
                 clock["label"] = "Thinking"
+                clock["solving"] = False
             deliver(ev)
 
     on_event = _timed  # every event below goes through the lock and resets the clock
@@ -169,7 +178,8 @@ def run_claude(user_prompt: str, system_prompt: str, *, url: str | None, tools: 
                 deliver({"type": "waiting", "label": clock["label"],
                          "step_s": round(now - clock["last"]),
                          "elapsed_s": round(now - clock["t0"]),
-                         "typical": typical or TYPICAL["ask"]})
+                         "typical": SOLVE_NOTE if clock.get("solving")
+                         else (typical or TYPICAL["ask"])})
     tlog = open(transcript, "w") if transcript else None  # noqa: SIM115
     # A neutral cwd: no project CLAUDE.md, nothing to read or write by accident.
     with tempfile.TemporaryDirectory(prefix="anvil-ask-") as cwd:
@@ -271,9 +281,10 @@ def _console(json_out: bool, log: Callable[[str], None]) -> OnEvent:
             log(f"  {mark} {_short(ev.get('output') or '', 300)}")
         elif t == "waiting":
             ty = ev.get("typical") or {}
+            ref = (f"typical answer {ty['median_s']} s, 90% within {ty.get('p90_s')} s"
+                   if "median_s" in ty else ty.get("note", "no typical figure"))
             log(f"  … {ev.get('label')}: {ev.get('step_s')} s in this step, "
-                f"{ev.get('elapsed_s')} s in all (typical answer {ty.get('median_s')} s, "
-                f"90% within {ty.get('p90_s')} s)")
+                f"{ev.get('elapsed_s')} s in all ({ref})")
         elif t == "error":
             log(f"! {ev['message']}")
         elif t == "source_audit":

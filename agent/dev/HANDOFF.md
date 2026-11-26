@@ -70,6 +70,13 @@
      budget refusal, coarsen once to the engine's mesh_size and say so, or
      ask; never retry the same mesh. The estimate is a cost model (a screen),
      and the RLIMIT is the hard stop.
+   - Solve durations (trial2: "typical 38 s" during a 13-minute FEA ask).
+     Since 2026-11-26 the heartbeat sends no typical figure during a solve
+     (ask.SOLVE_TOOLS). To do: measure seconds per element per solve type
+     (static elastic, heat, transient, ...) from the eval transcripts and the
+     engine logs, then quote "~N min for ~K elements" from validate's
+     memory.equations. Until it is measured, say nothing rather than a
+     number.
    - Run a fresh main baseline on the current engine at the eval's normal
      cap. At a 1.5 GiB cap, beginner-bracket can now end in the engine's
      honest out-of-memory error (anvil-f8's 7cd3921); that is not a
