@@ -225,6 +225,7 @@ class Built:
     faces: list[Face] = field(default_factory=list)
     refs: list[str] = field(default_factory=list)  # one per face index
     errors: dict[str, dict] = field(default_factory=dict)
+    warnings: dict[str, dict] = field(default_factory=dict)  # per feature: built, but not entirely (fillet skip_failing)
     sketches: dict[str, list[Face]] = field(default_factory=dict)
     feature_ids: list[str] = field(default_factory=list)
     profiles: list = field(default_factory=list)  # (ref, Face) of unconsumed sketch profiles
@@ -277,6 +278,7 @@ class PartBuilder:
         self.sketches: dict[str, list[Face]] = {}
         self.sketch_edges: dict[str, list[Edge]] = {}
         self.candidates: list[Candidate] = []
+        self.warnings: dict[str, dict] = {}  # feature id -> built, but not entirely (fillet skip_failing)
         self.feature_ids: list[str] = []
         self.feature_names: set[str] = set()
         self.open_wires: dict[str, list[Edge]] = {}
@@ -698,14 +700,14 @@ class PartBuilder:
         comp = Compound(list(base))
         dirv = normal * sign
         if how == "one":
-            tool = b_extrude(comp, amount=d1, dir=dirv, taper=taper)
+            tool = _planar_taper(b_extrude(comp, amount=d1, dir=dirv, taper=taper), taper)
         elif how in ("both", "symmetric"):
             if how == "symmetric":
                 d1, d2 = d1 / 2, d1 / 2
             else:
                 d2 = abs(_len(feat.get("distance2", feat.get("distance")), self.params))
-            t1 = _single_solid(b_extrude(comp, amount=d1, dir=dirv, taper=taper))
-            t2 = _single_solid(b_extrude(comp, amount=d2, dir=dirv * -1, taper=taper))
+            t1 = _planar_taper(_single_solid(b_extrude(comp, amount=d1, dir=dirv, taper=taper)), taper)
+            t2 = _planar_taper(_single_solid(b_extrude(comp, amount=d2, dir=dirv * -1, taper=taper)), taper)
             tool = t1.fuse(t2).clean()
         else:
             raise GeometryError(f"{fid}: direction must be one, both or symmetric")
@@ -1011,8 +1013,49 @@ class PartBuilder:
         edges = self._edges_for(feat.get("edges"), fid)
         try:
             self.body = self.body.fillet(r, edges)
+            return
         except Exception as e:
-            raise GeometryError(f"{fid}: fillet failed ({e})") from e
+            first = e
+        # it failed as a whole: which edges fail on their own? (trial2-df: "fillet failed ... use max_fillet()" named
+        # no edge). Named by their edge refs, as edge.pick and geometry.faces name them.
+        faces, refs = self.current_refs()
+        tab = edge_table(self.body, faces, refs)
+
+        def ref_of(e):
+            return next((r_ for e_, r_, _a in tab if e_.is_same(e)), "edge:?")
+
+        alone_ok, alone_bad = [], []
+        for e in edges:
+            try:
+                self.body.fillet(r, [e])
+                alone_ok.append(e)
+            except Exception:
+                alone_bad.append(e)
+        if not feat.get("skip_failing"):
+            named = ", ".join(ref_of(e) for e in alone_bad[:12]) + (" ..." if len(alone_bad) > 12 else "")
+            why = (f"{len(alone_bad)} of {len(edges)} edges fail at r {r * 1e3:.3g} mm even alone: {named}" if alone_bad
+                   else "each edge fillets alone, but not together (the fillets meet at corners)")
+            raise GeometryError(f"{fid}: fillet failed ({why}; set skip_failing true to fillet the rest and list what "
+                                f"was skipped) [{first}]") from first
+        # skip_failing: the edges that fillet alone, added one at a time while the set still fillets; the rest skipped
+        keep: list = []
+        for e in alone_ok:
+            try:
+                self.body.fillet(r, keep + [e])
+                keep.append(e)
+            except Exception:
+                pass
+        skipped = [e for e in edges if not any(e.is_same(k) for k in keep)]
+        if not keep:
+            raise GeometryError(f"{fid}: fillet failed (no selected edge takes r {r * 1e3:.3g} mm; skipped all "
+                                f"{len(edges)})") from first
+        skipped_refs = [ref_of(e) for e in skipped]
+        self.body = self.body.fillet(r, keep)
+        self.warnings[fid] = {"kind": "fillet_skipped", "applied": len(keep), "skipped": len(skipped),
+                              "skipped_edges": skipped_refs,
+                              "message": f"{fid}: fillet r {r * 1e3:.3g} mm applied to {len(keep)} of {len(edges)} "
+                                         f"edges; {len(skipped)} skipped: {', '.join(skipped_refs[:12])}"
+                                         + (" ..." if len(skipped_refs) > 12 else "")}
 
     def op_chamfer(self, feat, fid):
         d = _len(feat["d"], self.params)
@@ -1281,7 +1324,8 @@ def build_part(part: dict, params: dict, other: dict[str, Any], upto: str | None
 
         _progress(b.__dict__["_progress_op"], "done", f"built part {part['id']!r}",
                   elapsed_s=round(_time.time() - b.__dict__["_progress_t0"], 1))
-    return Built(part["id"], b.body, faces, refs, errors=errors, sketches=b.sketches, feature_ids=b.feature_ids,
+    return Built(part["id"], b.body, faces, refs, errors=errors, warnings=dict(b.warnings), sketches=b.sketches,
+                 feature_ids=b.feature_ids,
                  profiles=b.profiles(), open_wires=[e for w in b.open_wires.values() for e in w], hole_positions=getattr(b, "hole_pos", {}),
                  hole_threads=dict(getattr(b, "hole_threads", {})))
 
@@ -1414,6 +1458,87 @@ def build_all(doc: dict, params: dict, strict: tuple[str, str] | None = None) ->
     return out
 
 
+def _planar_taper(tool, taper: float):
+    """A drafted extrusion's side faces as PLANES where they are planar. With a taper, build123d extrudes along the
+    face's normal; where the sketch's normal is opposite to the extrusion direction (a clockwise sketch extruded
+    along +z, say) it builds every side as a B-spline surface, though the side of a tapered straight edge is exactly
+    a plane, and OCC's fillet cannot blend against those patches (trial2's cast sole, 2026-11-26: rib/skin junctions
+    failed at any radius, 0.3 mm included; with planar sides they fillet alone and together at R3 and R5). Each
+    non-planar face with four coplanar corners is rebuilt as a planar quad through those corners (in wire order),
+    and the faces are sewn into a solid. Arc sides (cones) have more than four corners, or none coplanar, and keep
+    their surface. The rebuilt solid must be valid and of the same volume, else the original tool is kept."""
+    if not taper or tool is None:
+        return tool
+    import numpy as _np
+    from build123d import Polyline
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
+    from OCP.BRepTools import BRepTools_WireExplorer
+
+    solids = tool.solids() if hasattr(tool, "solids") else [tool]
+    out, changed = [], False
+    for sol in solids:
+        sew = BRepBuilderAPI_Sewing(1e-9)
+        any_ = False
+        added = []
+        for f in sol.faces():
+            quad = None
+            if f.geom_type != GeomType.PLANE:
+                ex = BRepTools_WireExplorer(f.outer_wire().wrapped)
+                pts = []
+                while ex.More():
+                    p_ = BRep_Tool.Pnt_s(ex.CurrentVertex())
+                    pts.append((p_.X(), p_.Y(), p_.Z()))
+                    ex.Next()
+                if len(pts) == 4:
+                    V = _np.array(pts)
+                    n = _np.cross(V[1] - V[0], V[2] - V[0])
+                    nn = _np.linalg.norm(n)
+                    size = float(_np.linalg.norm(V.max(axis=0) - V.min(axis=0)))
+                    if nn > 0 and abs(float(_np.dot(V[3] - V[0], n / nn))) <= 1e-9 * max(size, 1e-3):
+                        try:
+                            q = Face(Wire(Polyline(*pts, close=True).edges()))
+                            if q.geom_type == GeomType.PLANE:
+                                quad = q
+                        except Exception:
+                            quad = None
+            shape_ = quad.wrapped if quad is not None else f.wrapped
+            if quad is not None:
+                any_ = True
+            sew.Add(shape_)
+            added.append(shape_)
+        if not any_:
+            out.append(sol)
+            continue
+        try:
+            sew.Perform()
+            # the shell is built in the ORIGINAL face order (sewing reorders), so face:N selectors and every
+            # index-aligned list keep pointing at the same faces
+            from OCP.BRep import BRep_Builder
+            from OCP.TopoDS import TopoDS_Shell
+
+            bb = BRep_Builder()
+            shell = TopoDS_Shell()
+            bb.MakeShell(shell)
+            for orig in added:
+                mod = sew.Modified(orig)
+                bb.Add(shell, mod if not mod.IsNull() else orig)
+            mk = BRepBuilderAPI_MakeSolid(shell)
+            ns = Solid(mk.Solid())
+            if ns.volume < 0:
+                ns = -ns
+            if not ns.is_valid or abs(abs(ns.volume) - sol.volume) > 1e-9 * abs(sol.volume) + 1e-18 \
+                    or len(ns.faces()) != len(added):
+                return tool
+        except Exception:
+            return tool
+        out.append(ns)
+        changed = True
+    if not changed:
+        return tool
+    return out[0] if len(out) == 1 else Compound(out)
+
+
 def select_faces(built: Built, select: str) -> list[int]:
     """Region selector -> face indices. 'faces_of:<ref>', '<ref>', 'face:<i>', 'all', joined by '|' (or ',':
     trial2 wrote "face:5,face:6,..." and validate died with an internal ValueError)."""
@@ -1501,6 +1626,7 @@ def tessellate(built: Built, tol: float | None = None, ang: float = 0.35) -> dic
         "edges": edges,
         "bbox": [[bb.min.X, bb.min.Y, bb.min.Z], [bb.max.X, bb.max.Y, bb.max.Z]],
         "errors": built.errors,
+        "warnings": built.warnings,
         "sketch_faces": list(range(len(built.faces), len(faces))),
         "edge_ids": edge_ids,
         "consumed_by": built.consumed_by,
@@ -1606,8 +1732,20 @@ def edge_table(shape, faces: list[Face], refs: list[str]) -> list[tuple[Edge, st
     return [(r[0], r[1], r[2]) for r in rows]
 
 
+def _canonical_edge_ref(ref: str) -> str:
+    """edge:A&B[k] with the two face refs in the order edge_table names them (sorted). trial2: 'edge:e4.side.0&e2.top'
+    matched nothing because the edge is named 'edge:e2.top&e4.side.0'; either order is accepted now."""
+    m = re.fullmatch(r"edge:([^&\[#]+)&([^&\[#]+)(\[\d+\])?", str(ref))
+    if not m:
+        return ref
+    a, b = sorted((m.group(1), m.group(2)))
+    return f"edge:{a}&{b}{m.group(3) or ''}"
+
+
 def resolve_edges(shape, faces, refs, ref: str) -> list[Edge]:
-    """Edges matching an edge ref. Without [k], a ref matches every edge of that face pair."""
+    """Edges matching an edge ref (the two face refs in either order). Without [k], a ref matches every edge of that
+    face pair."""
+    ref = _canonical_edge_ref(ref)
     tab = edge_table(shape, faces, refs)
     hit = [e for e, r, _ in tab if r == ref or (r.startswith(ref + "[") and "[" not in ref)]
     return hit

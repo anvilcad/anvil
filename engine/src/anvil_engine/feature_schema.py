@@ -10,9 +10,12 @@ Field kinds:
   point2       [x, y], two lengths, in the sketch plane
   vector3      [x, y, z], three plain numbers (a direction)
   lengths3     [x, y, z], three lengths
-  face_ref     a stable face reference ("e1.top", "e1.side.0", "face:3", "<sketch>.profile[k]")
+  face_ref     a face reference. Named refs ("e1.top", "e1.side.0", "<sketch>.profile[k]") are stable across
+               rebuilds; "face:3" is POSITIONAL, valid for the current build only (a boolean or a drafted extrude
+               can reorder faces), so prefer the named form
   face_refs    a list of face refs
-  edge_refs    "all", or a list of edge refs ("edge:e1.side.0&e1.top")
+  edge_refs    "all", or a list of edge refs ("edge:e1.side.0&e1.top", the two face refs in either order);
+               "edge:12" is positional, like "face:3"
   feature_ids  a list of earlier feature ids
   part_id      another part's id
   enum         one of `values`
@@ -122,7 +125,10 @@ OPS: dict[str, dict] = {
     "fillet": {
         "doc": "Round edges.",
         "fields": {"r": {"kind": "length", "required": True, "doc": "radius"},
-                   "edges": {"kind": "edge_refs", "required": False, "default": "all"}},
+                   "edges": {"kind": "edge_refs", "required": False, "default": "all"},
+                   "skip_failing": {"kind": "bool", "required": False, "default": False,
+                                    "doc": "fillet the edges that take r, skip the rest and list them as a warning "
+                                           "on the part (a casting fillet set rarely fits every edge)"}},
         "example": {"op": "fillet", "id": "f1", "r": "1 mm", "edges": ["edge:e1.side.0&e1.top"]},
     },
     "chamfer": {
