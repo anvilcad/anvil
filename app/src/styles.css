@@ -895,3 +895,4 @@ button.part-swatch { border: 0; padding: 0; }
 .solve-phase { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 360px; }
 .feat-warn { color: #f0c36a; font-size: 11px; margin: 2px 0 0 28px; } .feat.is-partial .feat-op { color: #f0c36a; }
 .step-problems { display: block; white-space: nowrap; margin: 0 0 6px; font-size: 11px; padding: 1px 8px; border-radius: 10px; border: 1px solid currentColor; background: transparent; cursor: pointer; } .step-problems.is-failed { color: #ffb3b5; } .step-problems.is-partial { color: #f0c36a; }
+.feat-skipped { margin: 2px 0 6px 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .feat-skipped .ghost-btn { color: #f0c36a; font-size: 11px; }

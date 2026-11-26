@@ -33,6 +33,7 @@ export function EdgeLayer() {
   const meshes = useStore((s) => s.meshes);
   const hover = useStore((s) => s.hoverEdge);
   const sel = useStore((s) => s.edgeSel);
+  const skipped = useStore((s) => s.skippedMarks);
   const tool = useStore((s) => s.tool);
   const sketching = useStore((s) => !!s.sketch);
   const clip = useClipPlanes();
@@ -114,6 +115,10 @@ export function EdgeLayer() {
         <Line key={e.edge_index} points={edgeSegments(meshes[sel.part], e.edge_index)} segments color={palette.accent} lineWidth={4} depthTest={false} renderOrder={8} />
       ))}
       {sel && meshes[sel.part] && tool === 'select' && <EdgeOpWidget />}
+      {/* a partial fillet's skipped edges (only on the tessellation they were found on) */}
+      {skipped && meshes[skipped.part] === skipped.mesh && skipped.edges.length > 0 && (
+        <Line points={skipped.edges.flatMap((i) => edgeSegments(meshes[skipped.part], i))} segments color={palette.warn} lineWidth={4} depthTest={false} renderOrder={8} />
+      )}
     </group>
   );
 }

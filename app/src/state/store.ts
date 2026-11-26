@@ -92,6 +92,9 @@ interface State {
   measure: MeasureState | null;
   hoverEdge: { part: string; edge_index: number } | null;
   edgeSel: { part: string; edges: { edge_index: number; pick?: EdgePick }[] } | null;
+  /** a partial fillet's skipped edges, drawn in amber (not a selection: no fillet widget). `mesh` is the tessellation
+   *  they were found on; a rebuild makes a new one and the marks stop drawing. */
+  skippedMarks: { part: string; feature: string; edges: number[]; unmatched: string[]; mesh: unknown } | null;
   /** Shift/Ctrl-click faces (design note 2): one part at a time, refs filled in by geometry.pick */
   faceMulti: { part: string; faces: { face_index: number; ref?: string }[] } | null;
   transformPreview: TransformPreview | null;
@@ -118,7 +121,7 @@ const initial: State = {
   hover: null, selection: null, tool: 'select', sketch: null, highlights: [], cameraWish: null,
   studies: [], progress: {}, engineWaits: {}, activeStudy: null, resultId: null, study: null, result: null, fields: {}, activeField: null,
   timeIndex: 0, showResult: true, invalid: null, engineChecksVersion: null, toasts: [], ask: [],
-  probes: [], resultsDrawer: false, askDrawer: false, preview: { part: '', supported: true }, facePickHook: null, edgePickHook: null, sweeps: {}, pickCycle: 0, edgeCandidate: null, measure: null, hoverEdge: null, edgeSel: null, faceMulti: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
+  probes: [], resultsDrawer: false, askDrawer: false, preview: { part: '', supported: true }, facePickHook: null, edgePickHook: null, skippedMarks: null, sweeps: {}, pickCycle: 0, edgeCandidate: null, measure: null, hoverEdge: null, edgeSel: null, faceMulti: null, transformPreview: null, history: null, revision: null, savedRevision: null, projectPath: null, section: null, sectionBlob: null, sectionStatus: 'idle', vectorView: { arrows: false, deform: false, scale: 0 },
 };
 
 export const useStore = create<State>(() => initial);
@@ -987,4 +990,30 @@ async function changeBoundaryConditions(studyId: string, change: (list: Record<s
 export function checksOutdated(result: { checks_version?: number } | null, engineVersion: number | null): boolean {
   if (!result || engineVersion === null) return false;
   return result.checks_version === undefined || result.checks_version < engineVersion;
+}
+
+// ---------- a partial fillet's skipped edges ----------
+/**
+ * Find a skip_failing fillet's skipped edges (its warning names them by edge ref) among the part's solid edges and
+ * mark them for the 3D view. The tessellation has edge indices, not refs, so each solid edge is named with
+ * geometry.pick_edge (the same edge table the warning's names come from) and matched. A ref with no edge left on the
+ * built part (e.g. an "[k]" suffix that moved once the fillet changed the faces) is reported, never silently dropped.
+ * Calling it again for the same step hides the marks.
+ */
+export async function toggleSkippedEdges(part: string, feature: string) {
+  const cur = get().skippedMarks;
+  if (cur && cur.part === part && cur.feature === feature) { set({ skippedMarks: null }); return; }
+  const t = get().meshes[part];
+  const want = new Set(t?.warnings?.[feature]?.skipped_edges ?? []);
+  if (!t || !want.size) return;
+  const solid = [...new Set((t.edge_ids ?? []).filter((i) => i >= 0))];
+  const found = new Map<string, number>();
+  try {
+    for (let k = 0; k < solid.length; k += 16) {
+      const picks = await Promise.all(solid.slice(k, k + 16).map((i) => rpc<EdgePick>('geometry.pick_edge', { part, edge_index: i })));
+      for (const p of picks) if (p?.ref && want.has(p.ref) && !found.has(p.ref)) found.set(p.ref, p.edge_index);
+    }
+  } catch (e) { fail(e, 'finding the skipped edges'); return; }
+  const unmatched = [...want].filter((r) => !found.has(r));
+  set({ skippedMarks: { part, feature, edges: [...found.values()].sort((a, b) => a - b), unmatched, mesh: t }, activePart: part });
 }

@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import { lazyPart } from '../lib/lazyPart';
 import { useEffect, useMemo, useRef, useState, Suspense } from 'react';
 import type { Feature, Value } from '../rpc/types';
-import { addFeature as addFeatureFromPanel, isDirtyState, projectTitle, freePartId, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc, toast } from '../state/store';
+import { addFeature as addFeatureFromPanel, toggleSkippedEdges, isDirtyState, projectTitle, freePartId, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc, toast } from '../state/store';
 import { Icon } from './Icon';
 const MaterialPicker = lazyPart(() => import('./MaterialPicker').then((m) => ({ default: m.MaterialPicker })), 'MaterialPicker');
 import { RequirementsSection, LockToggle } from './Requirements';
@@ -231,6 +231,7 @@ function PartHistory({ part, features, material, active }: { part: string; featu
               </div>
               {err && <p className="feat-err">{err.message}</p>}
               {warn && <p className="feat-warn" title={(warn as any).skipped_edges?.join(', ')}>{warn.message}</p>}
+              {warn && ((warn as any).skipped_edges?.length ?? 0) > 0 && <SkippedEdges part={part} feature={f.id} names={(warn as any).skipped_edges} />}
               {open === f.id && <FeatureEditor part={part} f={f} />}
             </li>
           );
@@ -425,5 +426,23 @@ function StepProblems() {
   return (
     <button className={`step-problems ${failed ? 'is-failed' : 'is-partial'}`} onClick={go}
       title={problems.map((p) => `${p.part} ${p.feature}: ${p.message}`).join('\n')}>{text}</button>
+  );
+}
+
+/** A partial fillet's skipped edges: show them in amber in the 3D view, to fillet by hand. */
+function SkippedEdges({ part, feature, names }: { part: string; feature: string; names: string[] }) {
+  const marks = useStore((s) => (s.skippedMarks?.part === part && s.skippedMarks.feature === feature ? s.skippedMarks : null));
+  const [busy, setBusy] = useState(false);
+  const n = names.length;
+  const go = async () => { setBusy(true); try { await toggleSkippedEdges(part, feature); } finally { setBusy(false); } };
+  return (
+    <p className="feat-skipped">
+      <button className="ghost-btn" disabled={busy} aria-pressed={!!marks} onClick={() => void go()}>
+        {busy ? 'Finding the edges...' : marks ? `Hide the ${n} skipped edges` : `Show the ${n} skipped edges`}
+      </button>
+      {marks && <span className="results-hint">{marks.unmatched.length
+        ? `${marks.edges.length} of ${n} shown in amber; ${marks.unmatched.length} not found on the built part: ${marks.unmatched.slice(0, 6).join(', ')}${marks.unmatched.length > 6 ? ' ...' : ''}`
+        : `${n} shown in amber`}</span>}
+    </p>
   );
 }

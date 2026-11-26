@@ -66,3 +66,36 @@ describe('the step summary beside the heading (always in view)', () => {
     await act(async () => root.unmount()); host.remove();
   });
 });
+
+describe('showing a partial fillet\'s skipped edges', () => {
+  it('names each solid edge with geometry.pick_edge and marks the ones the warning skipped', async () => {
+    // edges 0..4 (segments repeat ids; -1 is a sketch profile); the warning skipped 1 and 3, plus one name with no edge left
+    const refs = ['edge:a&b', 'edge:e2.top&e4.side.0', 'edge:c&d', 'edge:e2.side.0&e2.top[1]', 'edge:e&f'];
+    const calls: number[] = [];
+    const client = { call: async (m: string, p: any) => { expect(m).toBe('geometry.pick_edge'); calls.push(p.edge_index); return { part: p.part, edge_index: p.edge_index, ref: refs[p.edge_index] }; } };
+    const skipped = ['edge:e2.top&e4.side.0', 'edge:e2.side.0&e2.top[1]', 'edge:gone&x'];
+    const mesh = { part: 'heel', unit: 'm', positions: [], normals: [], indices: [], face_ids: [], edges: new Array(42).fill(0), edge_ids: [0, 0, 1, 2, 3, 3, -1], bbox: null, errors: {},
+      warnings: { fr5: { kind: 'fillet_skipped', message: 'fr5: ... 3 skipped', skipped_edges: skipped } } };
+    useStore.setState({
+      client, activePart: 'heel', skippedMarks: null, meshes: { heel: mesh },
+      project: { contract_version: 0, name: 'h', parameters: {}, regions: {}, studies: [], parts: [{ id: 'heel', material: 'al-6061-t6', features: [{ id: 'fr5', op: 'fillet', edges: 'all', r: '5 mm', skip_failing: true }] }] },
+    } as any);
+    const host = document.createElement('div'); document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => { root.render(createElement(ModelPanel)); });
+    const btn = [...host.querySelectorAll('.feat-skipped button')][0] as HTMLButtonElement;
+    expect(btn.textContent).toBe('Show the 3 skipped edges');
+    await act(async () => { btn.click(); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(calls.sort()).toEqual([0, 1, 2, 3]); // every solid edge once; the sketch profile (-1) is not asked about
+    const marks = useStore.getState().skippedMarks!;
+    expect(marks.edges).toEqual([1, 3]);
+    expect(marks.unmatched).toEqual(['edge:gone&x']);
+    expect(host.querySelector('.feat-skipped .results-hint')?.textContent).toBe('2 of 3 shown in amber; 1 not found on the built part: edge:gone&x');
+    expect(btn.textContent).toBe('Hide the 3 skipped edges');
+    await act(async () => { btn.click(); });
+    expect(useStore.getState().skippedMarks).toBeNull();
+    await act(async () => root.unmount()); host.remove();
+    useStore.setState({ client: null } as any);
+  });
+});
