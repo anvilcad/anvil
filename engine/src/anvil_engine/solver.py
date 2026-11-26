@@ -357,12 +357,12 @@ class SolveLog:
                 d["direct_checks"] = self.checks
             if self.direct_fill:
                 d["direct_fill"] = self.direct_fill
-        if self.memory_gate:
-            d["solver_memory_gate"] = self.memory_gate
             if self.residuals:
                 # what was reached, not only what was asked (trial2: "tol 1e-10" was reported for a solve that
                 # stopped at the 500-iteration cap, its residual unrecorded)
                 d["final_residual_max"] = float(max(self.residuals))
+        if self.memory_gate:
+            d["solver_memory_gate"] = self.memory_gate
         return d
 
 
