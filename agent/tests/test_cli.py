@@ -324,3 +324,42 @@ def test_bom_option_on_an_engine_without_r83(engine_url: str, capsys) -> None:  
     assert main(["--url", engine_url, "bom", "--option", "o1"]) == 2
     err = capsys.readouterr().err
     assert "--option needs design options (contract r83), not in your installed engine" in err
+
+
+def test_study_kinds_prints_interfaces(capsys) -> None:  # type: ignore[no-untyped-def]
+    """The engine's interfaces entry (anvil-f8's f8/contact 8c0d82b), printed in its words."""
+    from anvil_agent.cli import _print_interfaces
+
+    _print_interfaces({
+        "doc": "Interfaces couple ONE field equation across two TOUCHING parts.",
+        "forms": {"one-sided": {"expr": "kn*min(dot(u_other - u, n) - delta, 0)*n",
+                                "doc": "elastic contact that may separate"}},
+        "kn": "kn is a penalty stiffness: about 100 x E/h.",
+        "sign_check": "sn_max <= 0: compression everywhere, the result holds.",
+        "examples": ["examples/shrink-fit: studies/shrink-fit-spin.json"]})
+    out = capsys.readouterr().out
+    assert "== interfaces (coupling two touching parts)" in out
+    assert "  one-sided: kn*min(dot(u_other - u, n) - delta, 0)*n" in out
+    assert "kn: kn is a penalty stiffness" in out and "sign check: sn_max <= 0" in out
+    assert "example: examples/shrink-fit" in out
+    _print_interfaces(None)                     # an engine without the key: nothing printed
+    assert capsys.readouterr().out == ""
+
+
+def test_kinds_help_runs_verbatim(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """`anvil study kinds --help`'s worked example (opt-in: reads only, solves nothing)."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    import pytest
+
+    if not os.environ.get("ANVIL_LIVE_URL"):
+        pytest.skip("ANVIL_LIVE_URL not set")
+    env = {**os.environ, "ANVIL_ENGINE_URL": os.environ["ANVIL_LIVE_URL"],
+           "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
+    script = Path(__file__).parents[1] / "dev" / "run_help_example.py"
+    r = subprocess.run([sys.executable, str(script), "anvil_agent.cli:KINDS_HELP"], cwd=tmp_path,
+                       env=env, capture_output=True, text=True, timeout=600, check=False)
+    assert r.returncode == 0 and "ALL OK" in r.stdout, r.stdout[-2000:]

@@ -396,8 +396,10 @@ def _build_parser() -> argparse.ArgumentParser:
 
     kp = groups["study"].add_parser(
         "kinds", parents=leaf, help="the study kinds, each with what it is for and an example",
-        description="The study kinds the engine knows (engine.study_kinds), each with an example. "
-                    "A motion study's example is the one `anvil motion --help` runs end to end.")
+        description="The study kinds the engine knows (engine.study_kinds), each with an example, "
+                    "and how parts in contact are coupled (interfaces). A motion study's example "
+                    "is the one `anvil motion --help` runs end to end.",
+        epilog=KINDS_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     kp.set_defaults(study_kinds=True)
 
     fp = groups["study"].add_parser(
@@ -559,6 +561,7 @@ def _study_kinds(args: argparse.Namespace) -> int:
             print("example:\n" + json.dumps(k["example"], indent=1))
         print()
     _print_blocks(got.get("blocks") if isinstance(got, dict) else None)
+    _print_interfaces(got.get("interfaces") if isinstance(got, dict) else None)
     if isinstance(got, dict) and got.get("note"):
         print(got["note"])
     return 0
@@ -579,6 +582,29 @@ def _print_blocks(engine_blocks: Any) -> None:
     print("== blocks on an elasticity equation (added to its pde, not a study kind)")
     for b in items:
         print(f"  {b['name']}: {b['title']}" + (f". {b['doc']}" if b.get("doc") else ""))
+    print()
+
+
+def _print_interfaces(i: Any) -> None:
+    """engine.study_kinds' sibling "interfaces" key (anvil-f8's contact work): how two touching
+    parts are coupled, in the engine's own words (trial2: interfaces were documented nowhere)."""
+    if not isinstance(i, dict):
+        return
+    print("== interfaces (coupling two touching parts)")
+    if i.get("doc"):
+        print(i["doc"])
+    for name, f in (i.get("forms") or {}).items():
+        print(f"  {name}: {f.get('expr', '')}")
+        if f.get("doc"):
+            print(f"      {f['doc']}")
+    for key, label in (("kn", "kn"), ("sign", "sign"), ("sign_check", "sign check"),
+                       ("support", "support")):
+        if i.get(key):
+            print(f"{label}: {i[key]}")
+    for lim in i.get("limits") or []:   # anvil-f8's f8/contact 43fc7a9: what does not work yet
+        print(f"limit: {lim}")
+    for ex in i.get("examples") or []:
+        print(f"example: {ex}")
     print()
 
 
@@ -742,6 +768,24 @@ def _print_costs(rep: dict[str, Any]) -> None:
     elif b:
         print(f"  budget {b['amount']:.2f} {b['currency']}: not compared, {b['why']}")
 
+
+KINDS_HELP = """\
+Contact between parts is not a study kind: it is an interface on a field equation
+(thermal contact conductance, or elastic contact that holds or may separate). The
+engine documents the forms, the penalty stiffness kn, the sign check and support;
+`anvil study kinds` prints them, and the shrink-fit example uses both forms.
+
+A complete worked example (reading only; nothing is solved):
+
+  anvil study kinds
+  #   == interfaces (coupling two touching parts)
+  #   one-sided: kn*min(dot(u_other - u, n) - delta, 0)*n
+  #   kn: kn is a penalty stiffness
+  anvil examples
+  #   shrink-fit
+  anvil examples show shrink-fit --study shrink-fit-spin
+  #   "id": "shrink-fit-spin",
+"""
 
 EXAMPLES_HELP = """\
 `open` replaces the engine's open project with the copy; it refuses if that project has
