@@ -18,7 +18,12 @@ const e2 = (x: number) => x.toExponential(0).replace('e+', 'e');
  */
 export function convergenceText(e: EquationResources): string[] {
   const out: string[] = [];
-  if (e.final_residual_max !== undefined && e.tol !== undefined) out.push(`residual ${e2(e.final_residual_max)} (accepted ${e2(e.tol)}${e.tol_target !== undefined && e.tol_target !== e.tol ? `, aimed at ${e2(e.tol_target)}` : ''})`);
+  if (e.inexact_newton && e.worst_residual_over_tol !== undefined) {
+    // each inner solve had its own tolerance (73003cf): the largest residual against the loosest tolerance would
+    // mix different solves, so say how close the worst one came to ITS OWN
+    const r = e.worst_residual_over_tol;
+    out.push(r <= 1 ? `every inner solve met its own tolerance (the worst reached ${Math.round(r * 100)} % of it)` : `an inner solve missed its tolerance (${fmtNum(r, 2)}× it)`);
+  } else if (e.final_residual_max !== undefined && e.tol !== undefined) out.push(`residual ${e2(e.final_residual_max)} (accepted ${e2(e.tol)}${e.tol_target !== undefined && e.tol_target !== e.tol ? `, aimed at ${e2(e.tol_target)}` : ''})`);
   for (const c of e.direct_checks ?? []) {
     out.push(c.max_rel_difference === null
       ? `not verified: needed ${c.iterations} iterations, and the direct check did not run (${c.note?.replace(/^not checked: /, '') ?? 'no room'})`

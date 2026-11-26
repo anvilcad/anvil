@@ -146,6 +146,11 @@ describe('solver convergence (engine 05d8d9a)', () => {
     expect(lines[1]).toBe('checked against a direct solve after 320 iterations: differs by 2e-6');
     expect(lines[2]).toBe('not verified: needed 410 iterations, and the direct check did not run (the direct solve does not fit the memory budget)');
   });
+  it('an inexact-Newton solve is judged against each inner solve\'s own tolerance, not mixed (73003cf)', () => {
+    const ok = { ...eq, tol: 1e-2, tol_target: 1e-3, final_residual_max: 9.7e-4, worst_residual_over_tol: 0.097, inexact_newton: true };
+    expect(convergenceText(ok)).toEqual(['every inner solve met its own tolerance (the worst reached 10 % of it)']);
+    expect(convergenceText({ ...ok, worst_residual_over_tol: 1.8 })[0]).toBe('an inner solve missed its tolerance (1.8× it)');
+  });
   it('a direct solve has nothing to report', () => {
     expect(convergenceText({ equation: 'heat', elements: 10, method: 'direct', dofs: 100, estimate_bytes: 1e6 })).toEqual([]);
   });

@@ -83,7 +83,9 @@ export interface Result {
 /** A slow iterative solve re-solved directly (engine 05d8d9a); max_rel_difference null = the direct solve did not fit, not checked */
 export interface DirectCheck { iterations: number; residual: number; max_rel_difference: number | null; note?: string }
 /** tol is the relative residual ACCEPTED as converged, tol_target what the iterative solver was asked for (05d8d9a) */
-export interface EquationResources { equation: string; elements: number; method: string; dofs: number; estimate_bytes: number; tol?: number; tol_target?: number; max_iterations?: number; final_residual_max?: number; direct_checks?: DirectCheck[] }
+export interface EquationResources { equation: string; elements: number; method: string; dofs: number; estimate_bytes: number; tol?: number; tol_target?: number; max_iterations?: number; final_residual_max?: number; direct_checks?: DirectCheck[];
+  /** inexact Newton (73003cf): each inner solve had its own tolerance; the worst residual as a share of its own (<= 1 met) */
+  worst_residual_over_tol?: number; inexact_newton?: boolean }
 /** result.plasticity (05d8d9a): per-increment Newton convergence and the inner CG's worst residual */
 export interface PlasticityReport { increments?: number; cutbacks?: number; newton_tol?: number | null; newton_final_residual?: (number | null)[]; inner_cg?: { tol?: number; accepted_below?: number; worst_residual?: number | null } }
 export interface Resources {
