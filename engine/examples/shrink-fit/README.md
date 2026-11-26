@@ -1,0 +1,41 @@
+# shrink-fit: contact between two parts, no separation (bilateral)
+
+A steel hub (bore 10 mm, outside 20 mm) shrunk into a steel rim (20-30 mm) with 10 um of radial
+interference, 5 mm thick, in plane strain (both faces held in z). The study gives the bore's and the rim's
+radial displacement and the normal stress on the contact face.
+
+## How it works
+
+The two parts touch at r = 20 mm. One elasticity equation runs over both, and an interface couples the
+touching faces with a normal spring that carries the interference:
+
+    "interfaces": [{"between": ["hub.outer", "rim.inner"], "type": "contact",
+                    "expr": "kn*(dot(u_other - u, n) - delta)*n"}]
+
+- `kn` is a penalty stiffness, about 100x E/h (here 1e16 Pa/m for steel at h = 2.5 mm). Larger means less
+  spurious penetration, until the solver's conditioning suffers.
+- `delta` is the radial interference; 0 for parts that only touch. `- delta` is the right sign: `+ delta`
+  mirrors the answer (the hub grows instead of shrinking).
+
+## The assumption, and how to check it
+
+This spring pulls as well as pushes: the faces can never separate. That is right while the contact stays in
+compression, and wrong where real parts would open. Check it with the normal stress on the contact face,
+`sn_max = max(n.sigma.n, hub.outer)`: sn_max <= 0 means compression everywhere and the result holds. Where it
+is positive the spring is holding the faces together where real parts would separate, and the result is
+too stiff there.
+
+The stress output's equation names `"region": "hub"`, so E and nu resolve from the hub's material.
+
+## Checked against
+
+Lame, plane strain, same material (E 193 GPa, nu 0.29): contact pressure p = 24.69 MPa, bore u_r = -3.125 um,
+rim u_r = +5.625 um. The study at 2.5 mm (4,969 tets): bore -3.1157 um (-0.30 %), rim +5.6296 um (+0.08 %),
+contact normal stress -25.8 to -23.7 MPa (compression everywhere).
+
+## Limitations
+
+- No separation: wherever sn_max > 0 the result is not physical (one-sided contact is being added).
+- The faces must touch (coincident surfaces, zero clearance): there is no gap between separately meshed
+  faces and no friction.
+- The penalty leaves a small interpenetration, delta_spurious = p/kn (here 2.5 nm).

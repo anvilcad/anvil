@@ -3743,3 +3743,22 @@ def test_inner_cg_reports_the_tolerances_its_solves_used():
     assert cg == {"relative": True, "worst_residual": 9.954e-4, "tol": 1e-3, "accepted_below": 1e-2,
                   "worst_residual_over_tol": 0.2}, cg
     assert residual_violations({"plasticity": [{"inner_cg": cg}]}) == []
+
+
+def test_shrink_fit_example_against_lame(tmp_path):
+    """examples/shrink-fit: bilateral contact (a normal spring with the interference on touching faces) on a
+    plane-strain shrink fit, against Lame: bore -3.125 um, rim +5.625 um, contact pressure 24.69 MPa. The
+    normal stress on the contact face is compressive everywhere, so the no-separation assumption holds."""
+    import shutil
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    from anvil_engine.study import StudyRun
+    src = pathlib.Path(__file__).resolve().parents[1] / "examples" / "shrink-fit"
+    shutil.copytree(src, tmp_path / "sf")
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p.open(str(tmp_path / "sf" / "shrink-fit.anvil.json"))
+    res = StudyRun(p, json.loads(json.dumps(p.studies["shrink-fit"]))).solve()
+    sc = {k: res["scalars"][k]["value"] for k in ("ur_bore", "ur_rim", "sn_max", "sn_min")}
+    record("shrink_fit_lame", **sc, bore_exact_um=-3.125, rim_exact_um=5.625, p_exact_MPa=24.694)
+    assert abs(sc["ur_bore"] / -3.125 - 1) < 0.01 and abs(sc["ur_rim"] / 5.625 - 1) < 0.01, sc
+    assert sc["sn_max"] < 0 and abs((sc["sn_max"] + sc["sn_min"]) / 2 / -24.694 - 1) < 0.06, sc

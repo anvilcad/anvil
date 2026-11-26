@@ -1,0 +1,18 @@
+{
+  "contract_version": 0,
+  "name": "shrink-fit",
+  "parameters": {"r_bore": "10 mm", "r_fit": "20 mm", "r_rim": "30 mm", "t": "5 mm"},
+  "parts": [
+    {"id": "hub", "material": "steel-304", "features": [
+      {"op": "sketch", "id": "s", "plane": "XY", "shapes": [{"type": "circle", "r": "r_fit"}, {"type": "circle", "r": "r_bore", "subtract": true}]},
+      {"op": "extrude", "id": "e", "sketch": "s", "distance": "t"}]},
+    {"id": "rim", "material": "steel-304", "features": [
+      {"op": "sketch", "id": "s", "plane": "XY", "shapes": [{"type": "circle", "r": "r_rim"}, {"type": "circle", "r": "r_fit", "subtract": true}]},
+      {"op": "extrude", "id": "e", "sketch": "s", "distance": "t"}]}],
+  "regions": {
+    "hub.outer": {"part": "hub", "select": "face:0"}, "hub.bore": {"part": "hub", "select": "face:1"},
+    "hub.faces": {"part": "hub", "select": "face:2|face:3"},
+    "rim.outer": {"part": "rim", "select": "face:0"}, "rim.inner": {"part": "rim", "select": "face:1"},
+    "rim.faces": {"part": "rim", "select": "face:2|face:3"}},
+  "studies": ["studies/shrink-fit.json"]
+}
