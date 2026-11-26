@@ -55,6 +55,31 @@ def contract_text() -> str:
     return text if os.environ.get("ANVIL_CONTRACT_MODE") == "full" else trim_contract(text)
 
 
+def annotated_contract(url: str | None) -> str:
+    """The agents' copy, with a warning under every section not available here
+    (contract_status: not shipped, partly shipped, or newer than a connected service)."""
+    from .contract_status import annotate, reported_revisions
+
+    hellos: dict[str, Any] = {}
+    try:
+        with EngineClient(url, client_name=None, timeout=5) as c:
+            hellos["engine_hello"] = c.call("engine.hello", {"client": "agent"})
+    except EngineError:
+        pass
+    from . import circuits as CI
+    from . import motion as MO
+
+    for key, mod, method in (("motion_hello", MO, "motion.hello"),
+                             ("circuits_hello", CI, "circuits.hello")):
+        if mod.available():
+            try:
+                with mod.client() as c:
+                    hellos[key] = c.call(method)
+            except EngineError:
+                pass
+    return annotate(contract_text(), reported_revisions(**hellos))
+
+
 NOT_AGENT = "<!-- audience: not-agent -->"
 
 
@@ -474,7 +499,7 @@ def ask(question: str, *, url: str | None = None, project: str | None = None,
                                      summary, _context(ctx, snapshot)) if x)
     if extra:
         question = f"{question}\n\n---\n{extra}"
-    system = prompt("ask.md").replace("{contract}", contract_text())
+    system = prompt("ask.md").replace("{contract}", annotated_contract(url))
     from . import circuits as CI
 
     cproj = circuits_project(url, where) if CI.available() else None
