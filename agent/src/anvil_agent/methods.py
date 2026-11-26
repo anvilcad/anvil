@@ -56,10 +56,14 @@ Fields:
   stock        material_id (an id from `anvil materials search`), form, size,
                qty (a number), unit
   parts        bought parts on hand: name, spec, qty (a number)
-  skills       objects, not plain strings: {skill, level}
+  skills       {skill, level}. A plain string ("soldering") is stored as
+               {"skill": "soldering", "level": "competent"}, with a note
+               saying so; "name" is read as "skill" (deprecated)
     level      none | basic | competent | expert
   safety       {rule, text}: Ask never proposes a route that breaks one
 
+Other top-level keys are refused (there is no "tools": a hand tool is a
+machine of kind "hand").
 put REPLACES the whole profile (`anvil workshop get` first to keep what is
 there); `anvil workshop patch` changes one field.
 """
