@@ -683,7 +683,7 @@ surface finish, k by temperature).
     same rule as face refs.
   - Edge refs are accepted in `fillet`/`chamfer` `edges: [...]`.
 
-**Fillets on cast parts (r94).** Status (r94): agreed, not shipped.
+**Fillets on cast parts (r94).** Status (r94): shipped in engine 695b044.
 - An edge ref resolves with its two face refs in either order (`edge:e4.side.0&e2.top` and `edge:e2.top&e4.side.0`
   are the same edge); the name stays sorted.
 - A `fillet` that fails names its failing edges: each selected edge is tried alone and those that fail are listed by
@@ -2795,4 +2795,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r91 (2026-11-26): section 23.1 additions: a stalled solve tries the direct solve beyond its estimate (within 4x, inside a solve child only) with direct_fill reported; the in-process budget counts a solve once; chunked assembly and a fixed topology pattern; topology's own memory rate; exact verification failure reasons and verified.budget. Status: shipped in engine 581ba0b, 9e1ae7a, cfaaab2, d9cdab0, affe8ae and 0c99d57.
 - v0 r92 (2026-11-26): section 23.1, the post-mesh gate runs a solve within 1.5x of its budget under the memory cap (solve child only); memory_gate in resources. Status: shipped in engine 62943fa.
 - v0 r93 (2026-11-26): section 23.1, the iterative path within 1.5x runs under the memory cap (solver_memory_gate); its refusal names the real budget; the pre-mesh gate refuses only above 2.0x. Status: shipped in engine 71640ef and ea02c2d.
-- v0 r94 (2026-11-26): section 18, fillets on cast parts: edge refs in either face order; failing edges named; skip_failing with part and study warnings; drafted straight-edged extrusions get planar sides (named refs unchanged, positional refs may move; validate warns); positional refs are current-build only. Status: agreed, not shipped.
+- v0 r94 (2026-11-26): section 18, fillets on cast parts: edge refs in either face order; failing edges named; skip_failing with part and study warnings; drafted straight-edged extrusions get planar sides (named refs unchanged, positional refs may move; validate warns); positional refs are current-build only. Status: shipped in engine 695b044.
