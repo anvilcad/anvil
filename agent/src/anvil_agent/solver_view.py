@@ -52,10 +52,59 @@ def lines(result: dict[str, Any]) -> list[str]:
         if not isinstance(p, dict):
             continue
         res = [r for r in p.get("newton_final_residual") or [] if isinstance(r, (int, float))]
-        its = [n for n in p.get("newton_iterations") or [] if isinstance(n, (int, float))]
-        newton = (f", Newton {min(its)}-{max(its)} iterations per increment" if its and min(its) != max(its)
-                  else f", Newton {its[0]} iterations per increment" if its else "")
+        nits = [n for n in p.get("newton_iterations") or [] if isinstance(n, (int, float))]
+        newton = (f", Newton {min(nits)}-{max(nits)} iterations per increment" if nits and min(nits) != max(nits)
+                  else f", Newton {nits[0]} iterations per increment" if nits else "")
         who = f" ({p['equation']})" if p.get("equation") else ""
         out.append(f"plasticity{who}: {p.get('increments', '?')} increments{newton}, Newton residual "
                    f"at most {_g(max(res) if res else None)} (tol {_g(p.get('newton_tol'))})")
+    out += topology_lines(result)
+    return out
+
+
+def _mm(m: Any) -> str:
+    return f"{m * 1e3:.3g} mm" if isinstance(m, (int, float)) else "?"
+
+
+def _mpa(pa: Any) -> str:
+    return f"{pa / 1e6:.3g} MPa" if isinstance(pa, (int, float)) else "?"
+
+
+def topology_lines(result: dict[str, Any]) -> list[str]:
+    """What a topology run did beyond its numbers (contract 39.1, r85/r86): floating pieces
+    dropped, which surface the verification ran on, and every mass-search probe with the
+    verdict the search counted. A failed mass search keeps these on its error result
+    (trial2, 2026-11-26: the error said only that nothing passed)."""
+    out = []
+    reps = result.get("topology")
+    reps = [reps] if isinstance(reps, dict) else reps if isinstance(reps, list) else []
+    for t in reps:
+        if not isinstance(t, dict):
+            continue
+        who = f"topology ({t['equation']})" if t.get("equation") else "topology"
+        isl = t.get("islands") or {}
+        if isl.get("dropped_pieces"):
+            vol = isl.get("dropped_volume_m3")
+            out.append(f"{who}: dropped {isl['dropped_pieces']} floating piece(s) touching no keep, load or "
+                       f"support ({isl.get('dropped_elements', '?')} elements"
+                       + (f", {vol * 1e6:.3g} cm^3" if isinstance(vol, (int, float)) else "") + ")")
+        dec = (t.get("surface") or {}).get("decimation") or {}
+        if dec.get("verified_on") == "undecimated":
+            out.append(f"{who}: verified on the undecimated surface; the decimated one failed "
+                       f"({dec.get('decimated_failed', '?')})")
+        ver = t.get("verified") or {}
+        if ver.get("error"):
+            out.append(f"{who}: VERIFICATION DID NOT RUN: {ver['error']}")
+        ms = t.get("mass_search") or {}
+        if ms:
+            vf = ms.get("volume_fraction")
+            out.append(f"{who}: mass search: {ms.get('label', '')}"
+                       + (f", volume fraction {vf:.3f}" if isinstance(vf, (int, float)) else ""))
+            for p in ms.get("probes") or []:
+                if not isinstance(p, dict):
+                    continue
+                pf = p.get("volume_fraction")
+                pfs = f"{pf:.3f}" if isinstance(pf, (int, float)) else "?"
+                out.append(f"  probe {pfs}: {p.get('counted', '?')}, {p.get('reason', '')} (von Mises "
+                           f"{_mpa(p.get('max_von_mises_Pa'))}, displacement {_mm(p.get('max_displacement_m'))})")
     return out

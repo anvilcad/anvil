@@ -65,3 +65,31 @@ def test_real_plasticity_result() -> None:
     plast = next(x for x in got if x.startswith("plasticity (stress):"))
     assert "Newton 4-6 iterations per increment" in plast and "1.0e-08)" in plast
     assert not any("accepted below 1.0e-08" in x for x in got)
+
+
+def test_topology_lines_from_a_failed_mass_search() -> None:
+    """The shape f8/topo-verify writes (study.py: probes, islands, surface.decimation), kept on
+    the error result of a mass search that found nothing."""
+    from anvil_agent.solver_view import lines
+
+    res = {"status": "error", "topology": [{
+        "equation": "stress",
+        "islands": {"pieces": 3, "dropped_pieces": 2, "dropped_elements": 41, "dropped_volume_m3": 2.1e-7},
+        "surface": {"decimation": {"verified_on": "undecimated",
+                                   "decimated_failed": "Invalid boundary mesh (overlapping facets)"}},
+        "verified": {"limits": {"overall": "pass"}},
+        "mass_search": {"label": "no volume fraction met the verified limits", "volume_fraction": None,
+                        "probes": [
+                            {"volume_fraction": 0.5, "counted": "fail", "reason": "limits fail (displacement)",
+                             "max_von_mises_Pa": 8.1e7, "max_displacement_m": 2.6e-4},
+                            {"volume_fraction": 0.75, "counted": "fail",
+                             "reason": "limits pass, but not counted: area ratio 0.4 on load face",
+                             "max_von_mises_Pa": 6.0e7, "max_displacement_m": 1.5e-4}]}}]}
+    got = lines(res)
+    assert got[0] == ("topology (stress): dropped 2 floating piece(s) touching no keep, load or support "
+                      "(41 elements, 0.21 cm^3)")
+    assert "undecimated surface" in got[1] and "overlapping facets" in got[1]
+    assert got[2] == "topology (stress): mass search: no volume fraction met the verified limits"
+    assert got[3] == "  probe 0.500: fail, limits fail (displacement) (von Mises 81 MPa, displacement 0.26 mm)"
+    assert "not counted: area ratio" in got[4]
+    assert lines({"topology": [{"equation": "s", "islands": {"dropped_pieces": 0}}]}) == []
