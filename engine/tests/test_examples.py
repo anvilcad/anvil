@@ -35,6 +35,13 @@ SHORT = {
                             {"T_hot": (357.94287674786415, 1e-6), "svm_hot": (34.040634486922265, 1e-4),
                              "ep_hot": (0.00011727917667373279, 1e-3), "T_mean": (331.0488685819507, 1e-6)},
                             {"wall_s": 31.0, "peak_mib": 1253}),
+    # 40 of 100 iterations (measured 2480edd + f8/topo-example). Fewer than 40 leaves a design too grey to
+    # mesh: at 20 the extracted surface gave gmsh no tetrahedra and verification did not run.
+    "bracket-topology": ({"equations.0.topology.iterations": 40},
+                         {"topology.0.compliance": (0.0023032823462112635, 1e-6),
+                          "topology.0.verified.compliance": (0.0015455496536049469, 1e-4),
+                          "topology.0.verified.max_displacement_m": (1.7646205243994e-05, 1e-4)},
+                         {"wall_s": 22.0, "peak_mib": 679}),
 }
 
 
@@ -60,6 +67,14 @@ def _run(example, sid, change):
     return json.loads(p.stdout.strip().splitlines()[-1])
 
 
+def _at(r, path):
+    """A value inside the child's result by a dotted path: "topology.0.verified.compliance"."""
+    node = r
+    for k in path.split("."):
+        node = node[int(k)] if isinstance(node, list) else node[k]
+    return node
+
+
 def test_every_example_study_is_covered():
     assert len(STUDIES) >= 9
     for p in STUDIES:
@@ -81,7 +96,7 @@ def test_example_study_validates_and_solves(example, sid, st):
     failed = [c for c, s in r["checks"].items() if s == "fail"]
     assert not failed, (sid, failed)
     for name, (want, tol) in pinned.items():
-        got = r["scalars"][name]
+        got = r["scalars"][name] if "." not in name else _at(r, name)
         assert abs(got - want) <= tol * abs(want), f"{sid} short: {name} {got} against pinned {want}"
     what = "" if cheap else " (short variant)"
     assert r["wall_s"] <= max(2 * cost["wall_s"], cost["wall_s"] + 5), \

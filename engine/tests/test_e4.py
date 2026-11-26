@@ -3928,3 +3928,98 @@ def test_stalled_auto_solve_measures_headroom_without_amg(monkeypatch):
     holder.append(f2)
     with pytest.raises(Exception, match=r"a direct solve needs ~0\.49 GiB, over the 0\.20 GiB left \(budget .*this solve holds 0\.00 GiB"):
         f2.solve(b)
+
+
+def test_study_kinds_lists_the_blocks_validate_accepts(tmp_path):
+    """anvil-ba / trial2 (2026-11-26): users could not find topology optimisation. engine.study_kinds carries
+    "blocks" {plasticity, topology}: doc, every key validate accepts (the same lists), limits, a shipped example.
+    And a topology block on P1 is refused at validate (the solve refused it; validate passed it)."""
+    import asyncio
+    import shutil
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    from anvil_engine.server import Engine, dispatch
+    from anvil_engine.study import PLASTICITY_KEYS, TOPOLOGY_KEYS, StudyRun
+    root = pathlib.Path(__file__).resolve().parents[1]
+    shutil.copytree(root / "examples" / "bracket", tmp_path / "bracket")
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p.open(str(tmp_path / "bracket" / "bracket.anvil.json"))
+
+    class WS:
+        anvil_client = "ui"
+    r = asyncio.run(dispatch(Engine(p), {"jsonrpc": "2.0", "id": 1, "method": "engine.study_kinds", "params": {}}, WS()))
+    b = r["result"]["blocks"]
+    assert list(b["topology"]["keys"]) == list(TOPOLOGY_KEYS) and list(b["plasticity"]["keys"]) == list(PLASTICITY_KEYS)
+    for name in ("topology", "plasticity"):
+        assert b[name]["doc"] and b[name]["limits"]
+        ex, study = b[name]["example"].split(": studies/")
+        assert (root / ex / "studies" / study).is_file(), b[name]["example"]
+    assert "interfaces" in r["result"]
+    st = json.loads(json.dumps(p.studies["bracket-topology"]))
+    assert StudyRun(p, st).validate()["valid"]
+    st["solver"]["order"] = 1
+    v = StudyRun(p, st).validate()
+    assert any("needs quadratic elements" in e["message"] for e in v["errors"]), v["errors"]
+
+
+def test_topology_mass_search_prints_the_verdict_it_counted(tmp_path, monkeypatch):
+    """trial2 (2026-11-26, t2s-topo-sole-land-m6): probes 0.500, 0.725 and 0.837 all printed "pass", yet "no
+    probed volume fraction met the verified limits": each verification warned (load faces partly removed,
+    keep_bc_regions false), and a warned probe is not counted. The search also went UP from a passing 0.5.
+    Now each probe carries the verdict the search used and why; the error lists them with von Mises and
+    displacement, names the fix when area ratio is the only cause, and the failed result keeps its topology
+    block (here in-process; test_failed_solve_keeps_partial_diagnostics checks the child path)."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="2 mm")
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        if abs(c.X + 0.02) < 1e-9:
+            p.doc["regions"]["bar.left"] = {"part": "bar", "select": f"face:{i}"}
+        if abs(c.X - 0.02) < 1e-9:
+            p.doc["regions"]["bar.right"] = {"part": "bar", "select": f"face:{i}"}
+    p._invalidate()
+    s = {"id": "topo", "parameters": {"Ey": "1 GPa", "tau": "1 MPa"},
+         "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+         "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": "0 = div(sig)", "solve_for": "u",
+                        "topology": {"stress": "sig", "E": "Ey", "nu": "0.3", "objective": "mass",
+                                     "limits": {"displacement": "2 mm"}, "bisection_steps": 3,
+                                     "keep_bc_regions": False, "filter_radius": "3 mm"}}],
+         "boundary_conditions": [{"equation": "el", "on": "bar.left", "type": "dirichlet", "expr": "[0, 0, 0]"},
+                                 {"equation": "el", "on": "bar.right", "type": "traction", "expr": "[0, -tau, 0]"}],
+         "solver": {"mesh_size": "4 mm"}}
+    seen = []
+    warn = ("load/support regions only partly covered by the design (area ratio bar.right 0.62): per-area loads "
+            "total less on the part than in the optimiser; put these regions in keep")
+
+    def fake(self, e, P, comp, vm, bcs, prog, vf):
+        seen.append(vf)
+        return {"topology": {"volume_fraction": vf, "history": [{"compliance": 1.0}],
+                             "verified": {"limits": {"displacement": "pass", "overall": "pass"},
+                                          "max_von_mises_Pa": 3.2e6, "max_displacement_m": 4e-4, "warning": warn}}}
+    monkeypatch.setattr(StudyRun, "_topo_once", fake)
+    with pytest.raises(Exception) as ei:
+        StudyRun(p, s).solve()
+    msg = str(ei.value)
+    assert msg.count("fail: limits pass, but not counted: load/support regions only partly covered") == 3, msg
+    assert "(von Mises 3.2 MPa, displacement 0.4 mm)" in msg
+    assert "set keep_bc_regions true, or put the load and support faces in keep" in msg
+    assert np.allclose(seen, [0.5, 0.725, 0.8375])  # counted as failures, so the bisection rises: consistent with the text
+    tp = ei.value.partial["topology"][0]
+    assert tp["equation"] == "el" and tp["history"] and len(tp["mass_search"]["probes"]) == 3
+    assert all(q["counted"] == "fail" and q["warning"] == warn for q in tp["mass_search"]["probes"])
+
+
+def test_failed_solve_keeps_partial_diagnostics(tmp_path, monkeypatch):
+    """The solve runs in a spawned child: a StudyError's partial diagnostics cross to the parent."""
+    from helpers import box_project
+    from anvil_engine.isolate import solve_in_child
+    p = box_project(tmp_path)
+    s = {"id": "s", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"}],
+         "equations": [{"id": "h", "kind": "pde", "region": "bar", "expr": "0 = div(grad(T))"}],
+         "boundary_conditions": [{"equation": "h", "on": "bar.bottom", "type": "dirichlet", "expr": "300 K"}]}
+    monkeypatch.setenv("ANVIL_TEST_FAKE_PARTIAL_ERROR", "1")
+    with pytest.raises(Exception) as ei:
+        solve_in_child(p, s, lambda f, m: None)
+    assert "fake failure with diagnostics" in str(ei.value)
+    assert ei.value.partial == {"topology": [{"equation": "el", "mass_search": {"probes": [{"counted": "fail"}]}}]}
