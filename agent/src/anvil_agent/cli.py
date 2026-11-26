@@ -407,6 +407,20 @@ def _build_parser() -> argparse.ArgumentParser:
                     "(from an STL file), or topology (extracted from a topology study).")
     lp_.add_argument("--project", help="project file to open first (replaces what the engine has open)")
     lp_.set_defaults(part_list=True)
+    pe_ = groups["part"].add_parser(
+        "edges", parents=leaf, help="a part's edges: ref, faces, curve, length, midpoint (mm)",
+        description="A part's edges, to find the ref a fillet needs (geometry.edges), in mm. With "
+                    "--near X,Y,Z the nearest ones first, with their distance (geometry.edge_near); "
+                    "--face REF keeps only edges bordering that face.",
+        epilog="examples:\n  anvil part edges cuff\n  anvil part edges cuff --near 12,0,40 --face l1.side.0\n"
+               "  (--near is in mm; add m for metres: --near 0.012,0,0.04m)",
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    pe_.add_argument("part")
+    pe_.add_argument("--near", metavar="X,Y,Z", help="a point, in mm (or end with m for metres)")
+    pe_.add_argument("--face", help="only edges bordering this face ref")
+    pe_.add_argument("-n", type=int, default=5, help="with --near: how many (default 5)")
+    pe_.set_defaults(part_edges=True)
+
     ml_ = groups["materials"].add_parser(
         "list", parents=leaf, help="every material in the database: id, name, kind, rows",
         description="Every material in the engine's database (materials.search with no query): "
@@ -619,6 +633,67 @@ def _part_list(args: argparse.Namespace) -> int:
         return 1
     rows = part_rows(doc, bom, faces)
     print(json.dumps(rows, indent=1) if args.json else part_table(rows))
+    return 0
+
+
+def parse_point(text: str) -> list[float]:
+    """"12,0,40" (mm) or "0.012,0,0.04m" (metres) -> metres."""
+    t = text.strip().replace(" ", "")
+    scale = 1e-3
+    if t.endswith("mm"):
+        t = t[:-2]
+    elif t.endswith("m"):
+        t, scale = t[:-1], 1.0
+    vals = [float(v) for v in t.split(",")]
+    if len(vals) != 3:
+        raise ValueError(f"--near wants X,Y,Z, got {text!r}")
+    return [v * scale for v in vals]
+
+
+def edges_table(edges: list[dict[str, Any]], near: bool) -> str:
+    if not edges:
+        return "no edges"
+    def mm(v: Any) -> str:
+        return f"{v * 1e3:.4g}" if isinstance(v, (int, float)) else "-"
+    rows = [{"#": str(e.get("index", "")), "ref": str(e.get("ref", "")),
+             "faces": " & ".join(map(str, e.get("faces") or [])), "curve": str(e.get("curve", "")),
+             "length": mm(e.get("length_m")),
+             "midpoint": ",".join(mm(v) for v in e.get("midpoint") or []) or "-",
+             **({"distance": mm(e.get("distance_m"))} if near else {})} for e in edges]
+    cols = list(rows[0])
+    head = {"length": "length mm", "midpoint": "midpoint mm", "distance": "distance mm"}
+    w = {c: max(len(head.get(c, c)), *(len(r[c]) for r in rows)) for c in cols}
+    out = ["  ".join(head.get(c, c).ljust(w[c]) for c in cols)]
+    out += ["  ".join(r[c].ljust(w[c]) for c in cols) for r in rows]
+    return "\n".join(ln.rstrip() for ln in out)
+
+
+def _part_edges(args: argparse.Namespace) -> int:
+    """trial2 (2026-11-27): on a lofted part nobody could find an edge to fillet."""
+    try:
+        point = parse_point(args.near) if args.near else None
+    except ValueError as exc:
+        print(f"anvil: {exc}", file=sys.stderr)
+        return 2
+    try:
+        with EngineClient(args.url, client_name="cli") as c:
+            if point is not None:
+                p: dict[str, Any] = {"part": args.part, "point": point, "n": args.n}
+                if args.face:
+                    p["face"] = args.face
+                edges = (c.call("geometry.edge_near", p) or {}).get("edges") or []
+            else:
+                edges = (c.call("geometry.edges", {"part": args.part}) or {}).get("edges") or []
+                if args.face:
+                    edges = [e for e in edges if args.face in (e.get("faces") or [])]
+    except EngineError as exc:
+        if exc.code == -32601 or "not found" in str(exc).lower() and "method" in str(exc).lower():
+            print("anvil: this engine has no edge listing yet (geometry.edges, contract r96); "
+                  "run `ownbox update anvil`", file=sys.stderr)
+            return 1
+        _print_error("part.edges", exc, args)
+        return 1
+    print(json.dumps(edges, indent=1) if args.json else edges_table(edges, point is not None))
     return 0
 
 
@@ -1273,6 +1348,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         contract=args.contract)
     if args.group == "part" and getattr(args, "part_list", False):
         return _part_list(args)
+    if args.group == "part" and getattr(args, "part_edges", False):
+        return _part_edges(args)
     if args.group == "materials" and getattr(args, "materials_list", False):
         return _materials_list(args)
     if args.group == "study" and getattr(args, "study_kinds", False):

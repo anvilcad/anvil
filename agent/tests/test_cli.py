@@ -412,3 +412,27 @@ def test_part_list_on_a_real_project(capsys) -> None:  # type: ignore[no-untyped
     assert abs(rows["body"]["mass_kg"] - 0.06749) < 0.001 and rows["body"]["faces"] == 6
     assert main(["--url", os.environ["ANVIL_LIVE_URL"], "materials", "list", "--json"]) == 0
     assert any(m["id"] == "al-6061-t6" for m in json.loads(capsys.readouterr().out))
+
+
+def test_part_edges_pieces() -> None:
+    """trial2 (2026-11-27): finding a fillet edge on a lofted part. Shapes from engine r96
+    (f50642d geometry.edges_info / edge_near)."""
+    from anvil_agent.cli import edges_table, parse_point
+    from anvil_agent.summarize import EDGES_SHOWN, summarize
+
+    assert parse_point("12,0,40") == pytest.approx([0.012, 0.0, 0.04])
+    assert parse_point("12, 0, 40 mm") == pytest.approx([0.012, 0.0, 0.04])
+    assert parse_point("0.012,0,0.04m") == pytest.approx([0.012, 0.0, 0.04])
+    with pytest.raises(ValueError):
+        parse_point("1,2")
+    e = {"index": 7, "ref": "edge:l1.side.0&l1.top", "faces": ["l1.side.0", "l1.top"], "curve": "other",
+         "length_m": 0.0314, "midpoint": [0.012, 0.0, 0.04], "distance_m": 0.0005}
+    t = edges_table([e], near=True).splitlines()
+    assert t[0].split() == ["#", "ref", "faces", "curve", "length", "mm", "midpoint", "mm", "distance", "mm"]
+    assert t[1].split() == ["7", "edge:l1.side.0&l1.top", "l1.side.0", "&", "l1.top", "other", "31.4",
+                            "12,0,40", "0.5"]
+    assert "distance" not in edges_table([e], near=False)
+    many = {"part": "p", "edges": [dict(e, index=i) for i in range(EDGES_SHOWN + 5)]}
+    s = summarize("geometry.edges", many)
+    assert len(s["edges"]) == EDGES_SHOWN and s["edge_count"] == EDGES_SHOWN + 5 and "edge_near" in s["note"]
+    assert summarize("geometry.edges", {"part": "p", "edges": [e]})["edges"] == [e]

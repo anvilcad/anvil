@@ -146,6 +146,20 @@ METHODS: tuple[Method, ...] = (
         "What a face index is, and which regions contain it",
         (Arg("part"), Arg("face_index", "int")),
     ),
+    # Finding an edge to fillet (trial2, 2026-11-27: on a lofted part edges came back as curve
+    # "other" with no position, and t2-mech brute-forced 56 refs; engine r96, anvil-f8).
+    Method("geometry.edges",
+           "Every edge of a part: index, ref (use it in a fillet's edges), its two face refs, "
+           "curve kind, length and midpoint (metres). For one edge near a point use edge_near",
+           (Arg("part"),)),
+    Method("geometry.edge_near",
+           "The edges nearest a point, closest first, with distance, ref, faces, start, end, "
+           "midpoint and bounding box (metres); optionally only edges bordering one face",
+           (Arg("part"), Arg("point", "json", "[x, y, z] in metres, e.g. [0.01, 0, 0.02]"),
+            Arg("n", "int", "how many (default 5)", required=False),
+            Arg("face", help="only edges bordering this face ref, e.g. l1.side.0", required=False))),
+    Method("geometry.pick_edge", "What an edge index is: its ref, faces, curve, start, end, "
+           "midpoint, bounding box and length", (Arg("part"), Arg("edge_index", "int"))),
     Method("geometry.measure",
            "Volume, area, mass and bounding box of a part, or the distance between two: "
            "{\"part\": \"plate\"} | {\"part\": \"plate\", \"faces\": [3]} | "

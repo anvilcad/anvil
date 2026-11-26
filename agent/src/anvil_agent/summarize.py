@@ -23,9 +23,18 @@ def field_header(data_b64: str) -> dict[str, Any]:
     return json.loads(raw[4 : 4 + json_len].decode())
 
 
+EDGES_SHOWN = 120
+
+
 def summarize(method: str, result: Any) -> Any:
     if not isinstance(result, dict):
         return result
+    if method == "geometry.edges" and len(result.get("edges") or []) > EDGES_SHOWN:
+        # a lofted part can have 1,042 edges (trial2): the full list floods an agent's context
+        edges = result["edges"]
+        return {**result, "edges": edges[:EDGES_SHOWN], "edge_count": len(edges),
+                "note": f"first {EDGES_SHOWN} of {len(edges)} edges; use geometry.edge_near with a point "
+                        "(and face) to find one, or full=true for all"}
     if method == "geometry.tessellate":
         out = {k: v for k, v in result.items() if k not in _ARRAYS}
         pos = result.get("positions") or []
