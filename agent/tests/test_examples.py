@@ -86,3 +86,18 @@ def test_expected_cost_text() -> None:
                           "note": "peak derived: 1645 MiB over the solve's start + 501 MiB"}) == \
         ("about 30 min, peak 2146 MiB (measured at 73003cf); peak derived: 1645 MiB over the "
          "solve's start + 501 MiB")
+
+
+def test_expected_short_for_the_list() -> None:
+    from anvil_agent.examples import expected_short
+
+    assert expected_short({"wall_s": 0.5, "peak_mib": 483}) == "<1 s, 483 MiB"   # not "0 s"
+    assert expected_short({"wall_s": 1778.9, "peak_mib": 2146, "note": "derived"}) == "30 min, 2146 MiB*"
+    assert expected_short(None) == ""
+
+
+def test_every_shipped_study_states_its_cost() -> None:
+    """anvil-f8 measured them all (3bb7a1f); a new example without a cost fails here."""
+    missing = [s["id"] for e in list_examples() for s in e["studies"]
+               if not (s.get("expected") or {}).get("wall_s")]
+    assert not missing, f"studies without an expected cost: {missing}"

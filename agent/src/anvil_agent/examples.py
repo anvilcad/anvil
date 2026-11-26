@@ -94,12 +94,24 @@ def example_study(name: str, study: str | None = None) -> dict[str, Any]:
     return out
 
 
+def _wall(w: float) -> str:
+    # "about 0 s" read wrongly for rocket-perf's 0.5 s (2026-11-26)
+    return "<1 s" if w < 1 else f"{w:.0f} s" if w < 120 else f"{w / 60:.0f} min"
+
+
+def expected_short(exp: Any) -> str:
+    """For the list: '30 min, 2146 MiB*' (* = a note, printed once below the list)."""
+    if not isinstance(exp, dict) or exp.get("wall_s") is None:
+        return ""
+    peak = f", {exp['peak_mib']:.0f} MiB" if isinstance(exp.get("peak_mib"), (int, float)) else ""
+    return f"{_wall(float(exp['wall_s']))}{peak}{'*' if exp.get('note') else ''}"
+
+
 def expected_text(exp: Any) -> str:
     """'about 12 s, peak 480 MiB (measured at 05d8d9a)', or '' when not measured yet."""
     if not isinstance(exp, dict) or exp.get("wall_s") is None:
         return ""
-    w = float(exp["wall_s"])
-    wall = f"{w:.0f} s" if w < 120 else f"{w / 60:.0f} min"
+    wall = _wall(float(exp["wall_s"]))
     peak = f", peak {exp['peak_mib']:.0f} MiB" if isinstance(exp.get("peak_mib"), (int, float)) else ""
     at = f" (measured at {exp['measured_at']})" if exp.get("measured_at") else ""
     # a free-text note, e.g. how a figure was obtained ("peak derived: ..."; anvil-f8, agreed

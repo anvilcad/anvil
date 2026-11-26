@@ -740,7 +740,7 @@ Ask can read the examples too ("compare my study with the eddy-disc example").
 
 
 def _examples(args: argparse.Namespace) -> int:
-    from .examples import (ExampleError, copy_to, example_study, expected_text, list_examples,
+    from .examples import (ExampleError, copy_to, example_study, expected_short, list_examples,
                            unsaved_changes)
 
     try:
@@ -750,13 +750,22 @@ def _examples(args: argparse.Namespace) -> int:
                 print(json.dumps(items))
             else:
                 w = max((len(e["name"]) for e in items), default=0)
+                notes = []
                 for e in items:
-                    print(f"{e['name']:<{w}}  {e['summary']}")
+                    summ = e["summary"] if len(e["summary"]) <= 100 else e["summary"][:97].rstrip() + "..."
+                    print(f"{e['name']:<{w}}  {summ}")
                     for st in e["studies"]:
-                        cost = expected_text(st.get("expected"))
-                        print(f"{'':<{w}}    study {st['id']}"
-                              + (f": {st['question']}" if st.get("question") else "")
-                              + (f" [{cost}]" if cost else ""))
+                        # the cost next to the id, where it is seen; the question shortened
+                        # (`anvil examples show` has it whole)
+                        cost = expected_short(st.get("expected"))
+                        q = str(st.get("question") or "")
+                        q = q if len(q) <= 90 else q[:87].rstrip() + "..."
+                        print(f"{'':<{w}}    {st['id']}" + (f" [{cost}]" if cost else "")
+                              + (f": {q}" if q else ""))
+                        if (st.get("expected") or {}).get("note"):
+                            notes.append(f"* {st['id']}: {st['expected']['note']}")
+                for n in notes:
+                    print(n)
             return 0
         if not args.name:
             print(f"anvil: examples {args.action}: name an example (anvil examples lists them)",
