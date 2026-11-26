@@ -910,9 +910,11 @@ class Engine:
         """The study kinds study.validate accepts, each with a doc (and an example where it runs here)."""
         import copy
 
-        from .study import STUDY_KINDS, STUDY_KINDS_NOTE
+        from .study import INTERFACES_DOC, STUDY_KINDS, STUDY_KINDS_NOTE
 
-        return {"kinds": copy.deepcopy(STUDY_KINDS), "note": STUDY_KINDS_NOTE}
+        # interfaces are not a kind (kind values are validated against STUDY_KINDS): a sibling key
+        return {"kinds": copy.deepcopy(STUDY_KINDS), "note": STUDY_KINDS_NOTE,
+                "interfaces": copy.deepcopy(INTERFACES_DOC)}
 
     def m_engine_feature_ops(self):
         """Every feature op with its fields, kinds, defaults and an example: the schema feature.add validates

@@ -1442,6 +1442,59 @@ class StudyRun:
                 continue
             self.ifaces.append({"eq": eq, "sides": sides, "text": it["expr"], "where": where})
 
+    @staticmethod
+    def _unilateral(p, unknown: str, where: str):
+        """An interface flux with min(g, 0) or max(g, 0) of the unknown: one-sided contact. Rewrites p in place
+        to __chi*g and returns (kind, g); None for a linear flux. One such term, compared with 0."""
+        us = {unknown, f"{unknown}_other"}
+        nodes = []
+        for side in (p.lhs, p.rhs):
+            if side is None:
+                continue
+            nodes += [n_ for n_ in sp.preorder_traversal(side) if isinstance(n_, (sp.Min, sp.Max))
+                      and {x.name for x in n_.free_symbols} & us]
+        if not nodes:
+            return None
+        if len(nodes) > 1:
+            raise NotSupported("one-sided contact takes one min(gap, 0) (or max(..., 0)) of the unknown", where=where)
+        node = nodes[0]
+        rest = [a_ for a_ in node.args if not (a_.is_number and a_ == 0)]
+        if len(rest) != 1 or len(node.args) != 2:
+            raise NotSupported(f"one-sided contact compares the gap with 0: min(gap, 0), not {node}", where=where)
+        g = rest[0]
+        chi = sp.Symbol("__chi")
+        p.lhs = p.lhs.xreplace({node: chi * g})
+        if p.rhs is not None:
+            p.rhs = p.rhs.xreplace({node: chi * g})
+        p.names = set(p.names) | {"__chi"}
+        return ("min" if isinstance(node, sp.Min) else "max", g)
+
+    def _contact_state(self, e, it, c, vm, S, known) -> np.ndarray:
+        """Per side-A facet of a one-sided interface: closed (the min/max term is active) from the gap at the
+        facet's quadrature points (its mean); the meshes are conformal, so the pair shares the points."""
+        from skfem import FacetBasis
+
+        from .post import numeval
+
+        kind, g = it["unilateral"]
+        U = S.U[-1]
+        e_ = S.asm.basis.elem
+        fb = FacetBasis(vm.mesh, e_, facets=c.facets_a, intorder=S.asm.intorder)
+        fo = FacetBasis(vm.mesh, e_, facets=c.facets_b, quadrature=fb.quadrature)
+        ua, ub = fb.interpolate(U), fo.interpolate(U)
+        part = it["sides"][0][0]
+        st = self._bc_symtab(it["text"], part, it["where"])
+        env = self._env(st, known, None)
+        from types import SimpleNamespace
+
+        w = SimpleNamespace(x=fb.global_coordinates().value if hasattr(fb, "global_coordinates") else fb.mapping.F(fb.X))
+        fmap = {e.unknown: ua, f"{e.unknown}_other": SimpleNamespace(value=ub.value, grad=ub.grad)}
+        G = np.asarray(numeval(g, w, env, fmap, None, fb.normals, 0.0), dtype=float)
+        if G.ndim == 0:
+            G = np.full(w.x[0].shape, float(G))
+        m = G.mean(axis=1)
+        return m < 0 if kind == "min" else m > 0
+
     def _iface_lf(self, e, it, side: int, comp, known: dict | None = None):
         """Compile an interface flux for one side: T is this side, T_other the other."""
         part = it["sides"][side][0]
@@ -1451,6 +1504,12 @@ class StudyRun:
         if known is not None:
             st = self._symtab_with(st, known)
         p = self._parse(str(it["text"]), it["where"])
+        uni = self._unilateral(p, e.unknown, it["where"])
+        if uni is not None:
+            # one-sided contact: min(g, 0) / max(g, 0) of the unknown becomes __chi*g, __chi the contact state
+            # (1 closed, 0 open) as a known field the active-set loop in _solve_pde updates
+            it["unilateral"] = uni
+            st["__chi"] = Sym("__chi", "field", "", ())
         g = check(p.residual, st, it["where"])
         D = check(e.parsed.lhs if e.parsed.lhs != 0 else e.parsed.rhs, e.symtabs[part], f"equations.{e.id}")
         if g.shape != D.shape or g.d != D.d * LEN:
@@ -2268,6 +2327,53 @@ class StudyRun:
                 "post_errors": post_errors}
 
     # -------------------------------------------------------------- pde
+    MAX_CONTACT_ITERS = 40
+
+    def _solve_contact(self, e, P, comp, vm, bcs, prog, known, known_fields, uni):
+        """One-sided contact by an active set: every interface starts closed; solve with __chi = 1 on the
+        closed facets' nodes, re-evaluate each facet's gap, and repeat until no facet changes state. Linear
+        elasticity with a fixed contact set is linear, so each pass is one linear solve."""
+        from dataclasses import replace
+
+        from skfem import ElementTetP1
+
+        from .lower import field_symbols
+
+        nn = vm.mesh.p.shape[1]
+        closed = [np.ones(len(c.facets_a), dtype=bool) for c, _it in uni]
+        log = []
+        vs, gs = field_symbols("__chi", 1)
+        for k in range(self.MAX_CONTACT_ITERS):
+            chi = np.zeros(nn)
+            for (c, _it), cl in zip(uni, closed):
+                chi[np.unique(vm.mesh.facets[:, c.facets_a[cl]])] = 1.0
+                chi[np.unique(vm.mesh.facets[:, c.facets_b[cl]])] = 1.0
+            kf = fem.KnownField("__chi", ElementTetP1(), 1, [0.0], [chi], vs, gs, None)
+            Pk = replace(P, known=list(known_fields) + [kf])
+            try:
+                S = fem.solve(Pk)
+            except StudyError:
+                raise
+            except MemoryError as err:
+                raise StudyError(f"the solve of {e.id!r} ran out of memory ({err}); use a coarser mesh_size",
+                                 "budget") from err
+            new = [self._contact_state(e, it, c, vm, S, known) for c, it in uni]
+            changed = int(sum(int((a_ != b_).sum()) for a_, b_ in zip(new, closed)))
+            log.append({"iteration": k + 1, "closed": int(sum(int(x.sum()) for x in new)),
+                        "facets": int(sum(len(x) for x in new)), "changed": changed})
+            prog(min(0.95, 0.1 + 0.02 * k), f"{e.id}: contact pass {k + 1}: {log[-1]['closed']} of "
+                                            f"{log[-1]['facets']} interface facets closed, {changed} changed")
+            if changed == 0:
+                break
+            closed = new
+        else:
+            raise StudyError(f"{e.id}: the contact set did not settle in {self.MAX_CONTACT_ITERS} passes "
+                             f"(last: {log[-1]['changed']} facets changing); a smaller kn or a finer mesh near "
+                             "the contact edge usually helps", "solver")
+        S.asm.contact_log = log
+        return {"eq": e, "comp": comp, "vm": vm, "sol": S, "bcs": bcs, "ndofs": S.asm.basis.N,
+                "nelem": vm.mesh.nelements, "newton": None, "contact": log}
+
     def _symtab_with(self, st: dict, known: dict) -> dict:
         out = {}
         for n, s in st.items():
@@ -2393,6 +2499,9 @@ class StudyRun:
             if e.plast.get("key") == "topology":
                 return self._solve_topology(e, P, comp, vm, bcs, prog)
             return self._solve_plastic(e, P, comp, vm, bcs, prog)
+        uni = [(c, it) for c, it in zip(vm.contacts, its) if it.get("unilateral")]
+        if uni:
+            return self._solve_contact(e, P, comp, vm, bcs, prog, known, known_fields, uni)
         try:
             S = fem.solve(P)
         except StudyError:
@@ -4152,6 +4261,35 @@ STUDY_KINDS: dict = {
     "motion": {"doc": "Assemblies that move (joints, fits, friction, servos driven by firmware). Stored by "
                       "the engine, validated and run by the motion service, not by study.validate/solve."},
 }
+INTERFACES_DOC = {
+    "doc": ("Interfaces couple ONE field equation across two TOUCHING parts (coincident faces; overlapping parts are "
+            "refused, and there is no gap between separately meshed faces): "
+            "{\"equation\": EQ, \"between\": [\"a.face\", \"b.face\"], \"type\": \"contact\", \"expr\": FLUX}. "
+            "FLUX is the rate INTO this side per area: U is this side's value, U_other the other side's, n this "
+            "side's outward normal."),
+    "forms": {
+        "thermal": {"expr": "h_c*(T_other - T)", "doc": "contact conductance h_c (W/(m^2 K)) between two parts."},
+        "bilateral": {"expr": "kn*(dot(u_other - u, n) - delta)*n",
+                      "doc": "elastic contact that never separates (a normal spring); delta is the interference "
+                             "(0 when the parts just touch)."},
+        "one-sided": {"expr": "kn*min(dot(u_other - u, n) - delta, 0)*n",
+                      "doc": "elastic contact that may separate: the spring acts only where the faces press. "
+                             "Solved by an active set (passes until no interface facet changes state; the result's "
+                             "resources.per_equation[].contact lists the passes)."},
+    },
+    "kn": ("kn is a penalty stiffness: about 100 x E/h (E the softer part's modulus, h the mesh size; steel at "
+           "2.5 mm: 1e16 Pa/m). It leaves a spurious interpenetration of pressure/kn; larger kn makes that smaller "
+           "but the system stiffer, and the iterative solver (AMG-CG) may stall: give the budget room for the "
+           "direct solve, or lower kn."),
+    "sign_check": ("For the bilateral form, check the normal stress on a contact face: an output "
+                   "\"sn_max = max(dot(dot(SIGMA, n), n), a.face)\" on an algebraic equation WITH \"region\": \"a\" "
+                   "(so the material's E and nu resolve). sn_max <= 0: compression everywhere, the result holds. "
+                   "sn_max > 0: the spring is holding faces together where real parts would open; use the "
+                   "one-sided form."),
+    "sign": "\"- delta\" is the right sign: \"+ delta\" mirrors the answer (a shrunk hub grows).",
+    "examples": ["examples/shrink-fit (bilateral, checked against Lame)"],
+}
+
 STUDY_KINDS_NOTE = ("kind is optional: without it the engine runs whatever the equations say (fields, "
                     "lumped scalars, eigen, reactors).")
 
