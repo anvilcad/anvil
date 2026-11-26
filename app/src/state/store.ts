@@ -157,6 +157,8 @@ export async function connect(url: string) {
     if (status === 'open') { c.call<any>('engine.hello', { client: 'ui' }).then((h) => set({ engineChecksVersion: typeof h?.checks_version === 'number' ? h.checks_version : null })).catch(() => {}); void refreshAll(); void refreshHistory(); }
   });
   c.on('project.changed', (p: { parts?: string[]; reason?: string }) => void onProjectChanged(p));
+  // engine sweeps (section 56): their own state; imported lazily to keep the store free of a circular import
+  void import('./engineSweep').then((m) => m.wireEngineSweep(c));
   c.on('engine.progress', (p: EngineProgress) => set((s) => ({ engineWaits: applyEngineProgress(s.engineWaits, p, Date.now()) })));
   c.on('study.progress', (p: { id: string; fraction: number; message?: string }) => set((s) => ({ progress: { ...s.progress, [p.id]: { fraction: p.fraction, message: p.message } } })));
   c.on('study.done', (p: { id: string; status?: string }) => {

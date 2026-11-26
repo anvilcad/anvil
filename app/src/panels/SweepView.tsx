@@ -8,7 +8,10 @@ export function SweepView({ model, onPick, picked }: { model: SweepModel; onPick
   const pts = useMemo(() => sortedPoints(model), [model]);
   const metricNames = useMemo(() => [...new Set(pts.flatMap((p) => Object.keys(p.metrics)))], [pts]);
   const reqNames = useMemo(() => [...new Set(pts.flatMap((p) => p.requirements.map((r) => r.name)))], [pts]);
-  const [metric, setMetric] = useState(0);
+  // open on the first metric that changes across the sweep: a constant one (Tc over a nozzle size) plots a flat line
+  const firstVarying = useMemo(() => Math.max(0, metricNames.findIndex((m) => new Set(pts.map((p) => p.metrics[m]?.value).filter((v) => v !== undefined && Number.isFinite(v)).map((v) => Number(v).toPrecision(6))).size > 1)), [metricNames, pts]);
+  const [metric, setMetric] = useState<number | null>(null);
+  const mi = metric ?? firstVarying;
   const anyConvergence = pts.some((p) => p.convergence && p.convergence !== 'not_requested');
   return (
     <div className="sweep-view">
@@ -19,9 +22,9 @@ export function SweepView({ model, onPick, picked }: { model: SweepModel; onPick
       {model.axes.length === 1 && metricNames.length > 0 && (
         <>
           {metricNames.length > 1 && (
-            <select value={metric} onChange={(e) => setMetric(Number(e.target.value))} aria-label="Metric to plot">{metricNames.map((m, k) => <option key={m} value={k}>{m}</option>)}</select>
+            <select value={mi} onChange={(e) => setMetric(Number(e.target.value))} aria-label="Metric to plot">{metricNames.map((m, k) => <option key={m} value={k}>{m}</option>)}</select>
           )}
-          <SweepPlot model={model} pts={pts} metric={metricNames[metric]} reqNames={reqNames} onPick={onPick} picked={picked} />
+          <SweepPlot model={model} pts={pts} metric={metricNames[mi]} reqNames={reqNames} onPick={onPick} picked={picked} />
         </>
       )}
       <table className="sweep-table">
@@ -68,7 +71,8 @@ function SweepPlot({ model, pts, metric, reqNames, onPick, picked }: { model: Sw
   const sx = (v: number) => PAD.l + ((v - x0) / (x1 - x0 || 1)) * (W - PAD.l - PAD.r);
   const sy = (v: number) => H - PAD.b - ((v - y0) / (y1 - y0 || 1)) * (H - PAD.t - PAD.b);
   const bandH = 5;
-  const unitX = pts[0]?.at[0]?.unit ?? '';
+  // the unit from a point that has a value: the baseline's "study value" has none
+  const unitX = pts.find((p) => Number.isFinite(p.at[0]?.value))?.at[0]?.unit ?? '';
   const unitY = pts.find((p) => p.metrics[metric])?.metrics[metric]?.unit ?? '';
   // a value 1e-12 of the range away from zero is zero (the unloaded arm read 1.1e-19 N*m)
   const tidy = (v: number, span: number) => (Math.abs(v) < Math.abs(span) * 1e-9 ? 0 : v);

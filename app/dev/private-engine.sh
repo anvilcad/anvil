@@ -7,7 +7,6 @@
 #   dev/private-engine.sh start PORT SRC_ROOT DATA_DIR ENV_FILE   (SRC_ROOT: a checkout whose engine/src to run)
 #   dev/private-engine.sh stop ENV_FILE
 set -euo pipefail
-venv=/mnt/anvil/anvil/engine/.venv/bin/python
 # '|| true': nothing listening yet is a normal answer, not a failure (set -e and pipefail would end the script)
 listener() { ss -ltnpH "sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2 || true; }
 case "${1:-}" in
@@ -17,6 +16,9 @@ case "${1:-}" in
     if [ -n "$(listener "$port")" ] || ss -ltnH "sport = :$port" | grep -q .; then
       echo "private-engine: port $port is already in use (pid $(listener "$port")); pick another" >&2; exit 2
     fi
+    # the checkout's own venv when it has one: the shared venv's anvil-lang pin can lag main's (2026-11-26: main
+    # needed 56d3155, the shared venv had 3338fab, and every solve failed with an ImportError)
+    venv="$src/engine/.venv/bin/python"; [ -x "$venv" ] || venv=/mnt/anvil/anvil/engine/.venv/bin/python
     unit="a19-engine-$port-$$"
     mkdir -p "$data"
     ( cd "$data" && ANVIL_DATA="$data" ANVIL_MEM_BUDGET=900M PYTHONPATH="$src/engine/src" setsid nohup \

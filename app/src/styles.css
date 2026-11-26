@@ -890,3 +890,4 @@ button.part-swatch { border: 0; padding: 0; }
 .asm-clear-ok { color: #3fb950; margin: 4px 0 0; font-size: 12px; }
 .asm-clear-note { font-size: 11px; margin: 2px 0 0; }
 .asm-video { margin-top: 6px; } .asm-video-done { margin: 4px 0 0; font-size: 12px; }
+.esweep .sweep-plot { max-width: 460px; display: block; } .esweep { max-height: 86vh; overflow: auto; }

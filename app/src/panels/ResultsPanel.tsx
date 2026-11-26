@@ -4,6 +4,7 @@ import { startRun } from './AskBox';
 import { word, useMode } from '../lib/words';
 import { useExplain } from '../state/explain';
 import { checksOutdated } from '../state/store';
+import { useEngineSweep } from '../state/engineSweep';
 import { useStore, selectStudy, solveStudy, cancelSolve, deleteStudy, setSection, fetchSection, clearProbes, backToModelResult, parentStudy, type SectionState } from '../state/store';
 import type { PlotSeries } from './Plot';
 import { ResourcesSection } from './Resources';
@@ -109,6 +110,7 @@ export function ResultsPanel() {
             <button className="icon-btn" aria-pressed={showResult} aria-label={showResult ? 'Hide result on model' : 'Show result on model'} title={showResult ? 'Hide result on model' : 'Show result on model'} onClick={() => useStore.setState({ showResult: !showResult })}><Icon name="eye" size={16} /></button>
           )}
           {result && <button className="icon-btn" aria-label={expanded ? 'Collapse' : 'Details'} title={expanded ? 'Close details' : 'Checks, values and plots'} onClick={() => setExpanded(!expanded)}><Icon name={expanded ? 'close' : 'details'} size={16} /></button>}
+          {active && <button className="ghost-btn" disabled={!!progress} onClick={() => useEngineSweep.setState({ open: true })} title="Solve this study for several values of one parameter and compare">Sweep…</button>}
           <button className="solid-btn" disabled={!!progress || !active} onClick={() => active && void solveStudy(active)}>
             {progress ? `${Math.round(progress.fraction * 100)}%` : result ? word('solveAgain') : word('solve')}
           </button>

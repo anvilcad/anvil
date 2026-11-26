@@ -100,3 +100,33 @@ describe('engine sweep on the real study.sweep_done (section 56)', () => {
     expect(sortedPoints(mixed).map((p) => sp(p.at[0].text))).toEqual(['15 mm', '20 mm']);
   });
 });
+
+import { sweepParams, sweepValues, sweepPoints, sweepEstimate, onEngineSweepProgress, onEngineSweepDone, useEngineSweep } from '../src/state/engineSweep';
+describe('Sweep on an engine study (section 56)', () => {
+  it.runIf(has('project.get') && has('study.get'))('offers the real project\'s and study\'s plain-number parameters with their units', () => {
+    const ps = sweepParams(recorded('project.get').document, recorded('study.get').study);
+    expect(ps.length).toBeGreaterThan(0);
+    expect(ps.every((p) => Number.isFinite(p.num))).toBe(true);
+    const r = ps.find((p) => p.name === 'r_t');
+    if (r) expect(r.unit).toBe('mm');
+  });
+  it('values from a range or a list, each with the unit; the baseline goes first', () => {
+    expect(sweepValues({ mode: 'range', from: 5, to: 15, steps: 3 }, 'mm')).toEqual(['5 mm', '10 mm', '15 mm']);
+    expect(sweepValues({ mode: 'list', text: '10, 12.5; 15' }, 'mm')).toEqual(['10 mm', '12.5 mm', '15 mm']);
+    expect(sweepPoints('r_t', ['10 mm'])).toEqual([{ overrides: {} }, { overrides: { r_t: '10 mm' } }]);
+  });
+  it('estimates from the last solve, and says nothing without one', () => {
+    expect(sweepEstimate(4, 2.5)).toBe(10);
+    expect(sweepEstimate(4, undefined)).toBeNull();
+  });
+  it.runIf(has('study.sweep') && has('study.sweep_done'))('follows the real progress and done messages to a table', () => {
+    const started = recorded('study.sweep');
+    useEngineSweep.setState({ running: { id: started.sweep_id, done: 0, total: started.points, runningNow: 0, started: Date.now() }, model: null });
+    onEngineSweepProgress({ sweep_id: started.sweep_id, done: 1, total: 2, running: 1, point: { overrides: {} } });
+    expect(useEngineSweep.getState().running).toMatchObject({ done: 1, total: 2, last: 'the study as it is' });
+    onEngineSweepDone(recorded('study.sweep_done'));
+    const s = useEngineSweep.getState();
+    expect(s.running).toBeNull();
+    expect(s.model?.points).toHaveLength(2);
+  });
+});

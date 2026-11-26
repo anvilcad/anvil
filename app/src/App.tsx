@@ -1,4 +1,5 @@
 import { useEffect, useState, Suspense } from 'react';
+import { useEngineSweep } from './state/engineSweep';
 import { lazyPart } from './lib/lazyPart';
 import { mark } from './lib/timing';
 import { Viewport } from './viewport/Viewport';
@@ -21,6 +22,7 @@ const KeySheet = lazyPart(() => import('./panels/KeySheet').then((m) => ({ defau
 const WorkshopSheet = lazyPart(() => import('./panels/WorkshopSheet').then((m) => ({ default: m.WorkshopSheet })), 'WorkshopSheet');
 import { useWorkshop, toggleWorkshop } from './state/workshop';
 const ExportSheet = lazyPart(() => import('./panels/ExportSheet').then((m) => ({ default: m.ExportSheet })), 'ExportSheet');
+const EngineSweepSheet = lazyPart(() => import('./panels/EngineSweepSheet').then((m) => ({ default: m.EngineSweepSheet })), 'EngineSweepSheet');
 import { useExportOpen, openExport } from './state/exportOpen';
 import { useWorkspace, nextWorkspace } from './state/workspace';
 import { word, planeName, useMode, setMode } from './lib/words';
@@ -37,6 +39,7 @@ export function App() {
   const sheetOpen = useSheet((s) => s.open);
   const workshopOpen = useWorkshop((s) => s.open);
   const exportOpen = useExportOpen((s) => s.open);
+  const sweepOpen = useEngineSweep((s) => s.open);
   const workspace = useWorkspace((s) => s.active);
   const model = workspace === 'model';
   const mode = useMode((s) => s.mode); // re-render labels when the mode changes
@@ -60,6 +63,7 @@ export function App() {
       {sheetOpen && <Suspense fallback={null}><KeySheet /></Suspense>}
       {workshopOpen && <Suspense fallback={null}><WorkshopSheet /></Suspense>}
       {exportOpen && <Suspense fallback={null}><ExportSheet /></Suspense>}
+      {sweepOpen && <Suspense fallback={null}><EngineSweepSheet /></Suspense>}
       {model && <MarkupBar />}
       {model && !sketch && <SelectionBar />}
       {model && <HolePanel />}
