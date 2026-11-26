@@ -74,7 +74,19 @@ def _pose(pose) -> dict:
     """{pos: [x, y, z] m, quat: [w, x, y, z]} with the quaternion normalised; anything else is an error."""
     if not isinstance(pose, dict):
         raise StudyError("pose is {pos: [x, y, z] in metres, quat: [w, x, y, z]}")
+    bad = sorted(set(pose) - {"pos", "quat"})
+    if bad:
+        # anvil-ba (trial2): {"t": [...]} was accepted and the part stayed at the origin
+        raise StudyError(f"pose takes pos ([x, y, z] in metres) and quat ([w, x, y, z]), not {', '.join(bad)}")
     pos = pose.get("pos", [0, 0, 0])
+    if isinstance(pos, list) and len(pos) == 3 and any(isinstance(v, str) for v in pos):
+        # lengths as unit strings ("40 mm"), like every other length; plain numbers stay metres
+        from .units import quantity
+
+        try:
+            pos = [float(quantity(v).to("m").magnitude) if isinstance(v, str) else v for v in pos]
+        except Exception as err:  # noqa: BLE001 - pint raises several types; the message names the value
+            raise StudyError(f"pose.pos must be three lengths: {err}") from None
     quat = pose.get("quat", [1, 0, 0, 0])
     if not (isinstance(pos, list) and len(pos) == 3 and all(isinstance(v, (int, float)) for v in pos)):
         raise StudyError("pose.pos must be three numbers (metres)")

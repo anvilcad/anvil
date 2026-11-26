@@ -119,7 +119,8 @@ class Engine:
         from . import feature_schema
 
         out = self.p.get()
-        warnings = feature_schema.open_warnings(self.p.doc) + self.p.material_warnings()
+        warnings = (list(getattr(self.p, "open_problems", [])) + feature_schema.open_warnings(self.p.doc)
+                    + self.p.material_warnings())
         if warnings:
             out = {**out, "warnings": warnings}
         return out
@@ -404,9 +405,30 @@ class Engine:
                            data={"service": "anvil-motion", "url": "ws://127.0.0.1:7881",
                             "method": "motion.study_validate" if what == "validate" else "run.start"})
 
-    def m_study_validate(self, id: str):
+    def m_study_validate(self, id: str | None = None, study: dict | None = None):
+        """study.validate {id} (a stored study) or {study: <document>} (trial2 #1): a document is validated
+        without being stored, so no study is added and no history entry made in the user's project."""
+        if (id is None) == (study is None):
+            raise RpcError("study.validate takes id (a stored study) or study (a document to check without "
+                           "storing it), not " + ("both" if id is not None else "neither"), "validation")
+        if study is not None:
+            from .study import StudyRun
+
+            if study.get("kind") == "motion":
+                raise RpcError("a motion study is validated by the motion service (motion.study_validate at "
+                               "ws://127.0.0.1:7881)", "not_supported")
+            return StudyRun(self.p, study).validate()
         self._not_motion(id, "validate")
         return self._run(id).validate()
+
+    def m_engine_study_functions(self):
+        """The functions an expression may call and the reserved names (trial2 #4, #5): from the same tables
+        parsing and validation use, so a client's listing cannot drift."""
+        from anvil_lang.expr import FUNCTIONS, reserved_names_text
+
+        return {"functions": dict(FUNCTIONS), "reserved": reserved_names_text(),
+                "units_in_equations": "never: a literal 0 takes any unit; any other value with a unit goes in a "
+                                      "constant"}
 
     def m_study_solve(self, id: str, overrides: dict | None = None):
         self._not_motion(id, "solve")

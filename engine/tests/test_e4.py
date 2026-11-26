@@ -3177,7 +3177,7 @@ def test_memory_gate_before_meshing(tmp_path, monkeypatch):
     with pytest.raises(StudyError) as ei:
         StudyRun(p, st).solve(lambda f, m: msgs.append(m))
     e = ei.value
-    assert e.kind == "budget" and "this mesh needs ~" in str(e) and "mm or coarser would fit" in str(e), e
+    assert e.kind == "budget" and "this mesh needs ~" in str(e) and "a mesh_size of" in str(e), e
     assert any("heat: meshing at 0.3 mm" in m and "GiB estimated" in m for m in msgs), msgs
     monkeypatch.delenv("ANVIL_MEM_BUDGET")
     b = LS.budget()
@@ -3283,3 +3283,115 @@ def test_autosave_disk_use_and_full_disk(tmp_path, monkeypatch):
     with pytest.raises(P.DiskSpaceError):
         p.save(str(tmp_path / "proj.anvil.json"))
     assert not list(tmp_path.glob("proj.anvil.json*"))
+
+
+def test_budget_is_fixed_and_low_memory_only_warns(tmp_path, monkeypatch):
+    """manager-18 (2026-11-26): a default budget taken from momentary MemAvailable made the same study pass
+    or fail with the machine's load. The default is fixed per machine (min(3 GiB, 40 % of RAM)); less free
+    memory than a solve's estimate right now is a warning, and the solve still runs."""
+    from helpers import box_project
+    from anvil_engine import solver as LS
+    from anvil_engine.study import StudyRun
+    monkeypatch.delenv("ANVIL_MEM_BUDGET", raising=False)
+    fixed = LS.budget()
+    monkeypatch.setattr(LS, "mem_available", lambda: 1024)  # a machine with 1 KiB free
+    assert LS.budget() == fixed <= LS.DEFAULT_BUDGET_MAX  # unchanged by free memory (a cgroup may lower it)
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="20 mm")
+    st = {"id": "g", "parameters": {"q": "1e5 W/m**3"},
+          "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"}],
+          "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T)) + q"}],
+          "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "300 K"}],
+          "solver": {"mesh_size": "5 mm"}}
+    msgs = []
+    r = StudyRun(p, st).solve(lambda f, m: msgs.append(m))
+    assert r["status"] in ("ok", "warn")
+    assert any("free right now, below this solve's" in m for m in msgs), msgs
+
+
+def test_length_vectors_take_units_and_big_parts_warn(tmp_path):
+    """trial2 / anvil-ba: a sketch-plane origin as unit strings raised "TypeError: Expected floats", a
+    missing x_dir a KeyError, plain numbers meant as mm built a part 100 m tall (151 kg) silently, and a pose
+    {"t": [...]} was accepted with the part left at the origin."""
+    from helpers import box_project
+    from anvil_engine import assembly as A
+    p = box_project(tmp_path)
+    sk = {"op": "sketch", "id": "s9", "plane": {"origin": ["0 mm", "0 mm", "50 mm"], "normal": [0, 0, 1]},
+          "shapes": [{"type": "rect", "w": "10 mm", "h": "10 mm"}]}
+    p.part_add("pb", "steel-304")
+    p.feature_add("pb", sk)  # unit strings, no x_dir: fine
+    r = p.feature_add("pb", {"op": "extrude", "id": "e9", "sketch": "s9", "distance": "5 mm"})
+    assert "warnings" not in r
+    bb = p.built("pb").shape.bounding_box()
+    assert abs(bb.min.Z - 0.05) < 1e-9 and abs(bb.max.Z - 0.055) < 1e-9, (bb.min.Z, bb.max.Z)
+    with pytest.raises(Exception, match="sketch plane needs a normal"):
+        p.feature_add("bar", {**sk, "id": "s8", "plane": {"origin": [0, 0, 0]}})
+    with pytest.raises(Exception, match="unknown field"):
+        p.feature_add("bar", {**sk, "id": "s8", "plane": {"origin": [0, 0, 0], "normal": [0, 0, 1], "up": [0, 1, 0]}})
+    p.feature_add("bar", {**sk, "id": "s7", "plane": {"origin": [0, 0, 100], "normal": [0, 0, 1]}})  # metres
+    r = p.feature_add("bar", {"op": "extrude", "id": "e7", "sketch": "s7", "distance": "5 mm"})
+    assert any("lengths without units are metres. Did you mean mm?" in w for w in r["warnings"]), r
+    with pytest.raises(Exception, match="pose takes pos"):
+        A.instance_add(p, "bar", {"t": ["0 mm", "0 mm", "40 mm"]})
+    iid = A.instance_add(p, "bar", {"pos": ["0 mm", "0 mm", "40 mm"]})["id"]
+    pose = next(i for i in A.get(p)["assembly"]["instances"] if i["id"] == iid)["pose"]
+    assert abs(pose["pos"][2] - 0.04) < 1e-12
+
+
+def test_project_opens_without_a_missing_study_sidecar(tmp_path):
+    """trial2: a missing study sidecar made project.open fail with "no such file" naming the PROJECT file.
+    Saved work always opens: the study is left out, with a warning naming the missing file."""
+    import asyncio
+
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path)
+    p.studies["a"] = {"id": "a", "equations": []}
+    p.studies["b"] = {"id": "b", "equations": []}
+    path = tmp_path / "w.anvil.json"
+    p.save(str(path))
+    (tmp_path / "w.studies" / "b.json").unlink()
+    eng = Engine(p)
+    eng.notify = lambda *a, **k: None
+
+    class WS:
+        anvil_client = "ui"
+    r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": "project.open",
+                                   "params": {"path": str(path)}}, WS()))["result"]
+    assert set(eng.p.studies) == {"a"}
+    w = [x["message"] for x in r.get("warnings", [])]
+    assert any("study sidecar" in m and "b.json is missing; the project opens without that study" in m for m in w), w
+
+
+
+def test_trial2_language_items_through_the_engine(tmp_path):
+    """trial2 #1: study.validate {study: <document>} checks a study WITHOUT storing it (no new study, no
+    history entry). #4: engine.study_functions lists the functions and reserved names. #5: a reserved name
+    says why ("'x' is a coordinate")."""
+    import asyncio
+
+    from helpers import box_project
+    from anvil_engine.server import Engine, dispatch
+    p = box_project(tmp_path)
+    eng = Engine(p)
+    eng.notify = lambda *a, **k: None
+
+    class WS:
+        anvil_client = "cli"
+
+    def call(method, **params):
+        r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
+        return r.get("result", r.get("error"))
+    doc = {"id": "free", "constants": [{"name": "c", "value": "1 s", "source": "t"}],
+           "quantities": [{"name": "x", "kind": "scalar", "unit": "s"}],
+           "equations": [{"id": "a", "kind": "algebraic", "expr": "x = c"}]}
+    n_hist, studies = len(p.history), set(p.studies)
+    v = call("study.validate", study=doc)
+    assert v["valid"] is False and any("quantity name 'x' is reserved: 'x' is a coordinate (position)" in e["message"]
+                                       for e in v["errors"]), v
+    assert set(p.studies) == studies and len(p.history) == n_hist  # nothing stored
+    doc["quantities"][0]["name"] = "xo"
+    doc["equations"][0]["expr"] = "xo = c*step(c)"
+    assert call("study.validate", study=doc)["valid"] is True and "free" not in p.studies
+    assert "neither" in call("study.validate")["message"] and "both" in call("study.validate", id="s", study=doc)["message"]
+    f = call("engine.study_functions")
+    assert any("step(x)" in k for k in f["functions"]) and "coordinates x, y, z, t" in f["reserved"]

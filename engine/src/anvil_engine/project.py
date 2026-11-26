@@ -173,10 +173,23 @@ class Project:
         p = self._absolute(path, "project.open")
         doc = json.loads(p.read_text())
         studies, files = {}, {}
+        self.open_problems = []
         for s in doc.get("studies", []):
             if isinstance(s, str):
                 sp_ = (p.parent / s)
-                sd = json.loads(sp_.read_text())
+                try:
+                    sd = json.loads(sp_.read_text())
+                except FileNotFoundError:
+                    # trial2: "no such file" named the PROJECT file; saved work opens, without that study
+                    self.open_problems.append({"where": f"studies.{Path(s).stem}",
+                                               "message": f"study sidecar {sp_} is missing; the project opens "
+                                                          "without that study"})
+                    continue
+                except (json.JSONDecodeError, OSError) as err:
+                    self.open_problems.append({"where": f"studies.{Path(s).stem}",
+                                               "message": f"study sidecar {sp_} could not be read ({err}); the "
+                                                          "project opens without that study"})
+                    continue
                 studies[sd["id"]] = sd
                 files[sd["id"]] = s
             elif isinstance(s, dict):
@@ -554,7 +567,11 @@ class Project:
             new = copy.deepcopy(self.doc)
             next(p for p in new["parts"] if p["id"] == part)["features"].insert(pos, f)
             self._try(new, part, f["id"])
-            return {"id": f["id"]}
+            out = {"id": f["id"]}
+            big = self._implausible_size(part)
+            if big:
+                out["warnings"] = [big]
+            return out
 
     def feature_preview(self, part: str, feature: dict, after: str | None = None, replace: str | None = None):
         """Section 20: the part as if `feature` were inserted (or replaced
@@ -667,6 +684,24 @@ class Project:
                 raise G.GeometryError(f"no feature {fid!r} in {part!r}")
             self._invalidate()
             return {"id": fid}
+
+    def _implausible_size(self, part: str) -> str | None:
+        """A part over 10 m along any axis is far more often a unit slip than a design (trial2: plain numbers
+        meant as mm made a part 100 m tall, 151 kg). Lengths without units are metres."""
+        try:
+            b = self.built(part)
+            if b.shape is None:
+                return None
+            bb = b.shape.bounding_box()
+            ext = max(bb.max.X - bb.min.X, bb.max.Y - bb.min.Y, bb.max.Z - bb.min.Z)
+        except NameError:
+            raise
+        except Exception:  # noqa: BLE001 - a size check never blocks an edit
+            return None
+        if ext > 10.0:
+            return (f"part {part!r} is {ext:.3g} m across; lengths without units are metres. Did you mean mm? "
+                    "(write \"50 mm\")")
+        return None
 
     def _try(self, new_doc: dict, part: str, fid: str):
         """CR-3: a new/updated feature that fails itself is an error and not applied."""

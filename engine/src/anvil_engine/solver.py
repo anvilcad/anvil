@@ -94,6 +94,15 @@ DEFAULT_BUDGET_MAX = 3 * 2 ** 30
 DEFAULT_BUDGET_MIN = 2 ** 29  # 0.5 GiB: below that no FEM solve is useful; the pre-mesh check then refuses
 
 
+def low_memory_note(need: int) -> str | None:
+    """A warning when the machine has less free memory right now than a solve is expected to need."""
+    avail = mem_available()
+    if avail is not None and need > avail:
+        return (f"~{avail / 2**30:.2f} GiB free right now, below this solve's ~{need / 2**30:.2f} GiB estimate; "
+                "it may swap or be stopped at the budget")
+    return None
+
+
 def mem_available() -> int | None:
     try:
         with open("/proc/meminfo") as fh:
@@ -106,17 +115,14 @@ def mem_available() -> int | None:
 
 
 def budget() -> int:
-    """ANVIL_MEM_BUDGET (e.g. 300M, 6G); without it min(3 GiB, MemAvailable - 1 GiB, floored at 0.5 GiB),
-    measured now; never above 80 % of this process's cgroup memory.max.
-    The default was 40 % of physical RAM (6.4 GB on a 16 GB box): a trial2 Ask solve grew to 3.0 GB on a
-    machine already short of memory, inside its budget (2026-11-26). A shared box needs a default that
-    follows what is free, with headroom for everything else."""
+    """ANVIL_MEM_BUDGET (e.g. 300M, 6G); without it min(3 GiB, 40 % of physical RAM); never above 80 % of this
+    process's cgroup memory.max. FIXED per machine, so a study passes or fails the same way whatever else is
+    running (manager-18, 2026-11-26: a default taken from momentary MemAvailable made results depend on the
+    machine's load). The old default was 40 % of RAM alone (6.4 GB on a 16 GB box), and a trial2 Ask solve
+    grew to 3.7 GB inside it; 3 GiB caps that. Low free memory at solve time is a warning (low_memory_note),
+    not a refusal."""
     s = os.environ.get("ANVIL_MEM_BUDGET")
-    if s:
-        b = _parse_bytes(s)
-    else:
-        avail = mem_available()
-        b = DEFAULT_BUDGET_MAX if avail is None else min(DEFAULT_BUDGET_MAX, max(DEFAULT_BUDGET_MIN, avail - 2 ** 30))
+    b = _parse_bytes(s) if s else min(DEFAULT_BUDGET_MAX, int(0.4 * total_ram()))
     lim = cgroup_limit()
     return min(b, int(0.8 * lim)) if lim else b
 

@@ -247,7 +247,11 @@ class StudyRun:
             n = q.get("name")
             where = f"quantities.{n}"
             if not n or n in RESERVED:
-                I.err(where, f"bad or reserved quantity name {n!r}")
+                from anvil_lang.expr import reserved_reason
+
+                why = reserved_reason(n) if n else None
+                I.err(where, f"quantity name {n!r} is reserved: {why}; pick another name" if why else
+                      f"bad quantity name {n!r}: a name is a letter or _ followed by letters, digits or _")
                 continue
             kind = q.get("kind", "scalar")
             if kind == "mixture":
@@ -1223,7 +1227,11 @@ class StudyRun:
             where = f"definitions[{k}]"
             n = d.get("name")
             if not n or n in RESERVED or not n.isidentifier():
-                self.issues.err(where, f"bad or reserved definition name {n!r}")
+                from anvil_lang.expr import reserved_reason
+
+                why = reserved_reason(n) if n else None
+                self.issues.err(where, f"definition name {n!r} is reserved: {why}; pick another name" if why else
+                                f"bad definition name {n!r}: a name is a letter or _ followed by letters, digits or _")
                 continue
             try:
                 p = parse(d.get("expr", ""), where)
@@ -1932,14 +1940,15 @@ class StudyRun:
 
     def _memory_gate(self, prog):
         """Before any meshing: each field equation's estimated memory (validate's cost model: elements from
-        the volume and mesh size, unknowns, the cheaper of the direct and AMG solve) against the budget. Over
-        it, refuse with the numbers and a mesh_size that fits, instead of growing until the cap or the OOM
-        killer stops it (trial2, 2026-11-26: an Ask shell FEA grew to 3.0 GB). The estimate is reported as
-        progress either way."""
+        the volume and mesh size, unknowns, the cheaper of the direct and AMG solve) against the FIXED budget.
+        Over it, refuse with the numbers and a mesh_size that fits, instead of growing until the cap or the OOM
+        killer stops it (trial2, 2026-11-26: an Ask shell FEA grew to 3.0 GB). Less free memory than the
+        estimate right now is a warning, never a refusal (the same study must not pass or fail with the
+        machine's load). The estimate is reported as progress either way."""
         from . import solver as LS
 
         budget = LS.budget()
-        avail = budget - LS.used()
+        avail = budget  # the FIXED budget (manager-18): live usage is the solver's own check, later
         for e in self.eqs:
             cost = getattr(e, "cost", None)
             if not cost:
@@ -1949,12 +1958,19 @@ class StudyRun:
             where = f"{h * 1e3:.3g} mm, " if h else ""
             prog(0.0, f"{e.id}: meshing at {where}~{nel // 1000}k elements, ~{mem / 2**30:.2f} GiB estimated "
                       f"(budget {budget / 2**30:.2f} GiB)")
+            note = LS.low_memory_note(mem)
+            if note and mem <= avail:
+                self.issues.warn(f"equations.{e.id}", note)
+                prog(0.0, f"{e.id}: {note}")
             if mem > avail:
-                fit = f"; mesh_size {h * (mem / max(avail, 1)) ** (1 / 3) * 1.05 * 1e3:.3g} mm or coarser would fit" \
+                # the solver's own formula and wording (_budget_message): unknowns ~ h^-3, the denominator
+                # floored at 5 % of the budget so a nearly spent budget does not suggest an absurd size
+                room = max(avail, 0.05 * budget, 1.0)
+                fit = f"; a mesh_size of {h * (mem / room) ** (1 / 3) * 1.05 * 1e3:.3g} mm or coarser would fit" \
                     if h else ""
                 raise StudyError(f"{e.id}: this mesh needs ~{mem / 2**30:.2f} GiB ({nel // 1000}k elements, "
-                                 f"{cost['unknowns'] // 1000}k unknowns), over the {max(avail, 0) / 2**30:.2f} GiB "
-                                 f"left in the {budget / 2**30:.2f} GiB budget{fit} (or set ANVIL_MEM_BUDGET)",
+                                 f"{cost['unknowns'] // 1000}k unknowns), over the {budget / 2**30:.2f} GiB memory "
+                                 f"budget{fit} (or set ANVIL_MEM_BUDGET)",
                                  "budget")
 
     def _cost_warnings(self):

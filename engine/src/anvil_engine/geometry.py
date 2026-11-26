@@ -320,6 +320,42 @@ class PartBuilder:
             raise GeometryError(f"face ref {ref!r} matches no face of part {self.part['id']!r}")
         return sel
 
+    def _plane_from_dict(self, spec: dict) -> Plane:
+        """{origin, normal, x_dir?}. origin is three lengths: unit strings or parameter expressions ("50 mm"),
+        or plain numbers in metres (the app sends SI). normal and x_dir are directions (plain numbers); x_dir
+        defaults to one perpendicular to normal. trial2: unit strings raised "TypeError: Expected floats", a
+        missing x_dir a KeyError, and plain numbers meant to be mm built a part 100 m tall."""
+        bad = sorted(set(spec) - {"origin", "normal", "x_dir"})
+        if bad:
+            raise GeometryError(f"sketch plane: unknown field(s) {', '.join(bad)}; a plane is {{origin, normal, x_dir?}}")
+        o = spec.get("origin", [0, 0, 0])
+        if not (isinstance(o, list) and len(o) == 3):
+            raise GeometryError(f"sketch plane origin is three lengths, e.g. [\"0 mm\", \"0 mm\", \"50 mm\"], got {o!r}")
+        origin = tuple(float(c) if isinstance(c, (int, float)) and not isinstance(c, bool) else _len(c, self.params)
+                       for c in o)
+
+        def direction(key, v):
+            if not (isinstance(v, list) and len(v) == 3 and all(isinstance(c, (int, float)) and not isinstance(c, bool)
+                                                                for c in v)):
+                raise GeometryError(f"sketch plane {key} is a direction of three numbers, e.g. [0, 0, 1], got {v!r}")
+            vv = np.asarray(v, dtype=float)
+            if np.linalg.norm(vv) == 0:
+                raise GeometryError(f"sketch plane {key} must not be zero")
+            return vv / np.linalg.norm(vv)
+        if "normal" not in spec:
+            raise GeometryError("sketch plane needs a normal (a direction, e.g. [0, 0, 1])")
+        n = direction("normal", spec["normal"])
+        if "x_dir" in spec:
+            x = direction("x_dir", spec["x_dir"])
+            x = x - n * float(x @ n)
+            if np.linalg.norm(x) < 1e-9:
+                raise GeometryError("sketch plane x_dir is parallel to its normal")
+        else:
+            ref = np.array([1.0, 0, 0]) if abs(n[0]) < 0.9 else np.array([0, 1.0, 0])
+            x = ref - n * float(ref @ n)
+        x = x / np.linalg.norm(x)
+        return Plane(origin=origin, x_dir=tuple(x), z_dir=tuple(n))
+
     def plane_for(self, spec) -> Plane:
         if spec in (None, "XY"):
             return Plane.XY
@@ -328,7 +364,7 @@ class PartBuilder:
         if spec == "XZ":
             return Plane.XZ
         if isinstance(spec, dict):
-            return Plane(origin=tuple(spec["origin"]), x_dir=tuple(spec["x_dir"]), z_dir=tuple(spec["normal"]))
+            return self._plane_from_dict(spec)
         faces = self.resolve_faces(spec)
         fr = face_frame(faces[0])
         if fr is None:
