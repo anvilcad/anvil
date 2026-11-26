@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 
 from .ask import NOT_AGENT, contract_text
+from .contract_status import warning
 
 
 def index(text: str | None = None) -> str:
@@ -28,12 +29,18 @@ def index(text: str | None = None) -> str:
             continue
         title = re.sub(r"\s*\((?:CR|r)[^)]*\)\s*$", "", m.group(2)).strip()
         title = re.sub(r"\s*\([^)]*20\d\d-\d\d-\d\d[^)]*\)\s*$", "", title).strip()
-        st = re.search(r"^Status \(r\d+[^)]*\): ([^\n]+)", part, re.MULTILINE)
+        st = re.search(r"^Status \(r\d+[^)]*\): [^\n]+", part, re.MULTILINE)
+        # the same rule as Ask's contract warnings, so the two never disagree; a shipped status
+        # that lists unshipped extras ("shipped in engine X ... Not shipped: several load
+        # cases") stays shipped (anvil-f8's section 39 status, 2026-11-26)
+        w = warning(st.group(0), {}) if st else None
         note = ""
-        if st and "not shipped" in st.group(1) and "partly" not in st.group(1):
+        if w and w.startswith("NOT AVAILABLE"):
             note = " [planned, not in this engine]"   # manager-18: never promise it
-        elif st and "partly" in st.group(1):
-            note = " [only partly in this engine]"
+        elif w and w.startswith("ONLY PARTLY"):
+            yet = re.search(r"not yet: (.*?) Present only", w)
+            note = (f" [only partly in this engine; not yet: {yet.group(1).rstrip('.')}]" if yet
+                    else " [only partly in this engine]")
         rows.append(f"- {m.group(1)}. {title}{note}")
     return "\n".join(rows)
 

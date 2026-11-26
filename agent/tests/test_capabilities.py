@@ -16,10 +16,12 @@ Status (r90): shipped in engine abc.
 Status (r91): agreed, not shipped.
 ## 92. Half thing
 Status (r92): agreed, partly shipped. Engine half: x.
+## 93. Shipped with extras
+Status (r93): shipped in engine 76c6516 (stages 1-3). Not shipped: several load cases.
 """
     got = index(doc).splitlines()
     assert got == ["- 90. Shipped thing", "- 91. Future thing [planned, not in this engine]",
-                   "- 92. Half thing [only partly in this engine]"]
+                   "- 92. Half thing [only partly in this engine]", "- 93. Shipped with extras [only partly in this engine; not yet: several load cases]"]
 
 
 def test_blocks_come_from_the_contracts_examples() -> None:
@@ -49,3 +51,23 @@ def test_print_blocks_reads_the_engines_shape(capsys) -> None:  # type: ignore[n
     assert "examples/bracket" in out
     _print_blocks(None)                              # an older engine: the contract's own list
     assert "topology: Generative design" in capsys.readouterr().out
+
+
+SECTION_39 = ("Status (r52): shipped in engine 76c6516 (stages 1-3: SIMP, filter, OC, crisp projection, "
+              "surface, mesh_solid, verification, mass bisection; r52, r59) and 2172021 (scaled-AMG CG for "
+              "large designs). Not shipped: several load cases, keep-outs from other parts or STL, "
+              "stress-constrained minimum mass.")
+
+
+def test_the_real_section_39_line_and_the_other_two_forms() -> None:
+    """manager-18: agreed = planned; shipped + "not shipped:" = partly, with the clause; shipped = shipped."""
+    from anvil_agent.contract_status import warning
+
+    w = warning(SECTION_39, {})
+    assert w is not None and w.startswith("ONLY PARTLY AVAILABLE (r52): not yet: several load cases")
+    assert "stress-constrained minimum mass" in w
+    got = index("## 39. Generative design: topology optimisation (CR-x)\n" + SECTION_39 + "\n")
+    assert got == ("- 39. Generative design: topology optimisation [only partly in this engine; not yet: "
+                   "several load cases, keep-outs from other parts or STL, stress-constrained minimum mass]")
+    assert warning("Status (r52): agreed, not shipped.", {}).startswith("NOT AVAILABLE")
+    assert warning("Status (r52): shipped in engine 76c6516.", {}) is None

@@ -45,6 +45,13 @@ def warning(status_line: str, reported: dict[str, int | None]) -> str | None:
         return None
     rev, text = int(m.group(1)), m.group(2)
     low = text.lower()
+    # "shipped in ... Not shipped: X" (section 39, anvil-f8 2026-11-26) is partly shipped, and
+    # the unshipped clause is carried along so nobody promises it (manager-18: a multi-load-case
+    # topology run would be trial2's mistake again)
+    if low.startswith("shipped") and (cut := re.search(r"not shipped:\s*", text, re.IGNORECASE)):
+        rest = text[cut.end():].strip()
+        return (f"ONLY PARTLY AVAILABLE (r{rev}): not yet: {rest} Present only the rest as "
+                "working; say these are planned.")
     if low.startswith("agreed, not shipped") or "not shipped" in low and "shipped in" not in low:
         return (f"NOT AVAILABLE (r{rev} is agreed, not shipped): do not present this as "
                 "working or give its example as something to run; say it is planned.")
