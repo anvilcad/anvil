@@ -4578,3 +4578,33 @@ def test_post_mesh_gate_runs_under_the_cap_within_one_and_a_half_times(tmp_path,
     monkeypatch.setattr(LS, "_rlimited", lambda: False)                 # in-process: no limit, no try
     with pytest.raises(Exception, match=r"(the mesh has .* elements and|this mesh) needs ~"):
         StudyRun(p, json.loads(json.dumps(st))).solve()
+
+
+def test_iterative_path_runs_under_the_cap_within_one_and_a_half_times(monkeypatch):
+    """manager-18 / trial2's cuff at 5 mm (2026-11-26): "1.09 GiB iterative ... over the 0.84 GiB left" was refused,
+    though r92 meant a solve within 1.5x to run under the memory cap: that refusal came from the solver's own AMG
+    check, which r92 did not cover. It follows the same rule now, in a solve child only; the message names the
+    budget's real make-up, not "ANVIL_MEM_BUDGET"."""
+    import scipy.sparse as sp
+    from anvil_engine import solver as LS
+    n = 30
+    T = sp.diags([-1.0, 2.0, -1.0], [-1, 0, 1], shape=(n, n))
+    A = sp.csr_matrix(sp.kron(sp.eye(n), T) + sp.kron(T, sp.eye(n)))
+    monkeypatch.setenv("ANVIL_SOLVER", "amg")
+    monkeypatch.setattr(LS, "budget", lambda: 100 * 2 ** 20)
+    monkeypatch.setattr(LS, "used", lambda: 0)
+    monkeypatch.setattr(LS, "est_direct", lambda n_, nnz_: 10 * 2 ** 30)
+    monkeypatch.setattr(LS, "est_amg", lambda n_, nnz_: 130 * 2 ** 20)
+    monkeypatch.setattr(LS, "_rlimited", lambda: True)
+    log = LS.SolveLog()
+    f = LS.Factor(A, log)
+    assert f.kind == "amg" and log.memory_gate["decision"] == "run under the memory cap", log.memory_gate
+    assert np.allclose(A @ f.solve(np.ones(n * n)), 1.0, atol=1e-6)
+    assert log.as_dict()["solver_memory_gate"]["estimate_bytes"] == 130 * 2 ** 20
+    monkeypatch.setattr(LS, "est_amg", lambda n_, nnz_: 160 * 2 ** 20)
+    with pytest.raises(Exception, match=r"GiB iterative .* left in the memory budget [0-9.]+ GiB = "):
+        LS.Factor(A, LS.SolveLog())
+    monkeypatch.setattr(LS, "est_amg", lambda n_, nnz_: 130 * 2 ** 20)
+    monkeypatch.setattr(LS, "_rlimited", lambda: False)
+    with pytest.raises(Exception, match="iterative"):
+        LS.Factor(A, LS.SolveLog())

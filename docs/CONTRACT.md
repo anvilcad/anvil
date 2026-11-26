@@ -828,6 +828,13 @@ clean "hit the memory cap" error in the child. Progress says "running under the 
 `resources.per_equation[].memory_gate {estimate_bytes, budget_bytes, decision}` records it; the measured peak is
 study-level, `resources.peak_rss` (anvil-ba). Beyond 1.5x, or in-process, it is refused as before, with the honest estimate.
 
+**Addition (r93).** Status (r93): agreed, not shipped. The r92 rule also covers the solver's own iterative-path
+check: an AMG estimate within 1.5x of the memory left runs under the memory cap in a solve child
+(`per_equation[].solver_memory_gate`); before, "N GiB iterative ... over the M GiB left" was refused at 1.30x. That
+refusal now names the budget's real make-up, not "ANVIL_MEM_BUDGET". The pre-mesh gate refuses only above 2.0x the
+budget (was 1.5x): its element count is a volume estimate 1.3-1.4x high, and the post-mesh gate re-checks on the
+real count (trial2's 4 mm half-sole: 49,531 estimated, 36,735 meshed).
+
 ### 23.2 Requirements and locks (agent constraints)
 
 Project-level `requirements`:
@@ -2771,3 +2778,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r90 (2026-11-26): section 39.1, a probe whose verification could not run is `counted: unknown` and does not steer the mass search (vf + 0.05 once; two unknowns stop it); decimation may not cut the coverage of keep and load/support faces by more than 1 % (`decimation.protected_coverage_m2`, `rejected`); topology progress carries n/N and an ETA; islands are vertex-connected, with `pinched_joins`, `pinched_at_m` and a warning. Section 6, one solve at a time per engine, queued (`queued_behind`, "queued behind X" progress, engine.busy `running`/`queued`, cancel while queued); before r90 different studies solved concurrently, so earlier timings and peaks of overlapping solves are suspect. (r88 keep_depth and r89 local refinement are approved and written when they land.) Status: shipped in engine 8a395ff and 69cf046.
 - v0 r91 (2026-11-26): section 23.1 additions: a stalled solve tries the direct solve beyond its estimate (within 4x, inside a solve child only) with direct_fill reported; the in-process budget counts a solve once; chunked assembly and a fixed topology pattern; topology's own memory rate; exact verification failure reasons and verified.budget. Status: shipped in engine 581ba0b, 9e1ae7a, cfaaab2, d9cdab0, affe8ae and 0c99d57.
 - v0 r92 (2026-11-26): section 23.1, the post-mesh gate runs a solve within 1.5x of its budget under the memory cap (solve child only); memory_gate in resources. Status: shipped in engine 62943fa.
+- v0 r93 (2026-11-26): section 23.1, the iterative path within 1.5x runs under the memory cap (solver_memory_gate); its refusal names the real budget; the pre-mesh gate refuses only above 2.0x. Status: agreed, not shipped.

@@ -2252,7 +2252,10 @@ class StudyRun:
                                    "part floating above another), or set \"disconnected_ok\": true if "
                                    "intended")
 
-    PREMESH_SLACK = 1.5  # the pre-mesh gate refuses only above this x the budget (its count runs 1.3-1.4x high)
+    # the pre-mesh gate refuses only above this x the budget. Its element count is a volume estimate that runs 1.3-1.4x
+    # high, and the post-mesh gate re-checks on the real count (and since r92 runs within 1.5x under the cap). At 1.5 it
+    # refused trial2's 4 mm half-sole at 1.65x (49,531 estimated elements; 36,735 real, ~1.03x after meshing)
+    PREMESH_SLACK = 2.0
 
     def _memory_gate(self, prog):
         """Before any meshing: each field equation's estimated memory (validate's cost model: elements from

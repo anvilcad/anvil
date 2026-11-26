@@ -333,6 +333,7 @@ class SolveLog:
     # per solve (target, accepted): plasticity's inexact Newton gives every inner solve its own tolerance
     per_solve: list = field(default_factory=list)
     direct_fill: dict | None = None                  # a stalled solve's direct fallback: measured L+U fill
+    memory_gate: dict | None = None                  # the iterative path ran under the memory cap (r93)
 
     def as_dict(self) -> dict:
         d = {"method": self.method, "dofs": self.dofs, "estimate_bytes": int(self.estimate)}
@@ -356,6 +357,8 @@ class SolveLog:
                 d["direct_checks"] = self.checks
             if self.direct_fill:
                 d["direct_fill"] = self.direct_fill
+        if self.memory_gate:
+            d["solver_memory_gate"] = self.memory_gate
             if self.residuals:
                 # what was reached, not only what was asked (trial2: "tol 1e-10" was reported for a solve that
                 # stopped at the 500-iteration cap, its residual unrecorded)
@@ -407,12 +410,18 @@ class Factor:
             log.estimate = max(log.estimate, ed)
             self.lu = sla.splu(A.tocsc())
             return
-        if ea > avail or cplx:
+        # the iterative path gets the r92 rule too: within TRY_GATE_RATIO of what is left and inside a solve child
+        # (RLIMIT_AS), it runs under the memory cap; an overrun is a clean "hit the memory cap" in the child
+        # (trial2's cuff at 5 mm: 1.09 GiB iterative against 0.84 left, refused although r92 meant it to run)
+        self.under_cap = bool(not cplx and avail < ea <= TRY_GATE_RATIO * avail and _rlimited())
+        if (ea > avail and not self.under_cap) or cplx:
             raise StudyError(_budget_message(n, ed, ea, avail, mesh_h) +
                              ("; complex problems need the direct solver" if cplx else ""), "budget")
         import pyamg
 
         self.kind = "amg"
+        if self.under_cap:
+            log.memory_gate = {"estimate_bytes": int(ea), "left_bytes": int(avail), "decision": "run under the memory cap"}
         sym = abs(A - A.T).max() <= 1e-10 * abs(A).max()
         self.accel = "cg" if sym else "gmres"
         log.method = f"pyamg smoothed aggregation + {self.accel.upper()}"
@@ -539,8 +548,7 @@ def _audit_solve(path, fac, b, x, rel, its):
 def _budget_message(n, ed, ea, avail, h) -> str:
     gib = 2 ** 30
     msg = (f"this solve needs about {ed / gib:.2f} GiB direct or {ea / gib:.2f} GiB iterative "
-           f"({n} unknowns), over the {max(avail, 0) / gib:.2f} GiB left in the memory budget "
-           f"(ANVIL_MEM_BUDGET {budget() / gib:.2f} GiB)")
+           f"({n} unknowns), over the {max(avail, 0) / gib:.2f} GiB left in the memory {budget_text()}")
     if h:
         # AMG memory ~ linear in unknowns ~ h^-3
         h_fit = h * (ea / max(avail, 0.05 * budget(), 1.0)) ** (1 / 3) * 1.05
