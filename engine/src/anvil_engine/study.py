@@ -1493,7 +1493,8 @@ class StudyRun:
         if G.ndim == 0:
             G = np.full(w.x[0].shape, float(G))
         m = G.mean(axis=1)
-        closed = m < 0 if kind == "min" else m > 0
+        sgap = m if kind == "min" else -m          # signed so that < 0 means "the spring acts" (closed)
+        closed = sgap < 0
         # the contact pressure on each facet: -flux.n with the spring on (__chi = 1), the facet mean; a report,
         # so that "no tension where closed" is read from the traction itself, not from the bulk stress (which
         # the contact edge's singularity pollutes)
@@ -1508,6 +1509,7 @@ class StudyRun:
             except (StudyError, NotSupported, ValueError):
                 pres = None
         it["_last_pressure"] = pres
+        it["_last_gap"] = sgap
         return closed
 
     def _iface_lf(self, e, it, side: int, comp, known: dict | None = None):
@@ -2346,6 +2348,7 @@ class StudyRun:
 
     # -------------------------------------------------------------- pde
     MAX_CONTACT_ITERS = 40
+    CONTACT_BAND = 1e-3  # hysteresis band for a facet state change, as a fraction of the largest penetration
 
     def _solve_contact(self, e, P, comp, vm, bcs, prog, known, known_fields, uni):
         """One-sided contact by an active set: every interface starts closed; solve with __chi = 1 on the
@@ -2387,7 +2390,19 @@ class StudyRun:
             except MemoryError as err:
                 raise StudyError(f"the solve of {e.id!r} ran out of memory ({err}); use a coarser mesh_size",
                                  "budget") from err
-            new = [self._contact_state(e, it, c, vm, S, known) for c, it in uni]
+            raw = [self._contact_state(e, it, c, vm, S, known) for c, it in uni]
+            # hysteresis: a facet changes state only when its gap is clearly past zero; inside the band it keeps
+            # its state. Without it, facets straddling the contact edge flipped forever (trial2's lock: 15 of
+            # 334 facets after 40 passes). The band scales with the PENETRATION of pressing facets, not the
+            # largest gap: a wide-open side made it so wide that opening facets stayed closed in tension
+            new, undecided = [], 0
+            for (c, it), r_, prev in zip(uni, raw, closed):
+                g = it["_last_gap"]
+                pen = g[g < 0]
+                band = self.CONTACT_BAND * float(np.abs(pen).max()) if len(pen) else 0.0
+                n_ = np.where(g < -band, True, np.where(g > band, False, prev))
+                undecided += int((np.abs(g) <= band).sum())
+                new.append(n_)
             for pt in list(free) + list(partial):
                 mine = [x for (c, _it), x in zip(uni, new) if pt in (c.part_a, c.part_b)]
                 if mine and not any(x.any() for x in mine):
@@ -2400,7 +2415,8 @@ class StudyRun:
                                      "(a term - k0*u in the equation, k0 about 1e-5 x E/L^2, L the part size)", "validation")
             changed = int(sum(int((a_ != b_).sum()) for a_, b_ in zip(new, closed)))
             log.append({"iteration": k + 1, "closed": int(sum(int(x.sum()) for x in new)),
-                        "facets": int(sum(len(x) for x in new)), "changed": changed})
+                        "facets": int(sum(len(x) for x in new)), "changed": changed,
+                        "in_band": undecided})
             prog(min(0.95, 0.1 + 0.02 * k), f"{e.id}: contact pass {k + 1}: {log[-1]['closed']} of "
                                             f"{log[-1]['facets']} interface facets closed, {changed} changed")
             if changed == 0:
