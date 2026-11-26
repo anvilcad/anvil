@@ -1803,7 +1803,7 @@ what tells a shaft from a hole.
 
 #### 51.2a As built in the engine (r70)
 
-Status (r70): shipped in engine 2facf67, motion 44924cc, app bd40ca9. Status (r79, bond_set and the hole's thread tag): shipped in engine a014ade, motion 3bf4b53.
+Status (r70): shipped in engine 2facf67, motion 44924cc, app bd40ca9. Status (r79, bond_set and the hole's thread tag): shipped in engine a014ade, motion 3bf4b53 and 9b4a110.
 
 - **`assembly.get`** replies `{"assembly": {revision, instances, surfaces}, "warnings"?: [...]}`, the
   wrapped form of every engine getter. The warnings name instances whose part no longer exists. They are
@@ -1971,7 +1971,7 @@ force is `{"force": "(gas.p - p_atm)*A_piston", "on": "piston/cylinder"}`.
 
 ### 51.5 Motion service API (M, JSON-RPC 2.0, ws://127.0.0.1:7881)
 
-Status (r77, recorded-run format): shipped in motion 4d1bbee.
+Status (r77, recorded-run format): shipped in motion 4d1bbee and 27ce185.
 
 The conventions of sections 6 and 9: errors carry `data.kind`, and
 notifications go to every client of the session.
@@ -2095,6 +2095,27 @@ What changed between the CR and the running service (anvil-motion 99e11ca and la
 - **Requirements** in results carry `value` (the evaluated left side) and
   `unit` (SI base). A study's `"metrics": [expr, ...]` come back as
   `run.result.metrics`.
+
+### 51.11 Motion features shipped without a section (r82)
+
+Status (r82): shipped in anvil-motion, per item below (all on its main and live on 7881).
+These were built and shipped before any section described them (anvil-motion-dd's list,
+accepted by manager-18, 2026-11-26). Their full forms, tested as printed, are in
+`anvil-motion --help` and anvil-motion's docs/AUTHORING.md; `motion.hello` lists them by
+name in `features`.
+
+| Feature | Form | Status |
+|---|---|---|
+| Clearance over a seat's range | `seat.clearance {seat, from, to, steps}` -> min, first_contact up/down from where the seat is, summary | shipped in anvil-motion 44f5614, direction fix 6459007 |
+| Render a recorded run | `run.render {run_id, out \| mp4, frames_dir, fps, size, speed, camera, gl, floor, title, time, show}`, with `motion.progress {op: "render"}` | shipped in anvil-motion 3743b6c, b1f1fb1, f0952f9, 6cb6696 |
+| Prescribed motion | study `apply` entry `{"prescribe": EXPR, "on": SEAT, "name": DRIVE}`; the drive series and `result.drives` | shipped in anvil-motion 969c007, exact since 6cb6696 |
+| Tables | study `tables [{name, unit, t, v, interp: linear \| step \| minjerk \| pchip \| cubic}]`, read with `table("name")`; a jump warning | shipped in anvil-motion 969c007, 6cb6696 |
+| Context bodies | study `context [{id, box \| stl (+unit) \| mesh, pose, keyframes, collide, color}]` | shipped in anvil-motion f0952f9, 6cb6696 |
+| Stops per freedom | `checks[seat_limits].stops`: per freedom (turn or slide) and end, value, first reached, duration; contacts with a third part as stops outside the seat | shipped in anvil-motion 6459007 |
+| Starting runs counted | `motion.status.starting` | shipped in anvil-motion d5ab594 |
+| Recorded shapes | recorded runs gain `shapes.bin` (format 1), so a run renders with no project | shipped in anvil-motion 3743b6c |
+| CLI | `anvil-motion spec \| suggest \| runs list \| runs prune \| render` | shipped in anvil-motion fa6bf9e, 4d1bbee, 3743b6c |
+| Hello | `motion.hello -> {contract, features, commit}` | shipped in anvil-motion 69a98f4 |
 
 ### 51.9 Not in this CR
 
@@ -2572,8 +2593,9 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r75 (2026-11-24): section 52, anvil-lang steps 2a (system) and 2b (symbols for values) done; pin 1d8fd1f. Status: shipped in engine cd002fd.
 - v0 r76 (2026-11-24): section 56, study.sweep / sweep_cancel / sweep_check with the shared convergence rule, the quoting rule for inherited points, and memory-based parallelism (CR-33). Status: shipped in engine 11cbbed, agent b94ebd8.
 - v0 r74a (2026-11-24): section 54 as built: per-point convergence markers (section 56's words), values as {value, unit, text}, sweep.rerun_point, condition parameters with range and label. Status: shipped in motion e57b86a, app 5548862.
-- v0 r77 (2026-11-25): section 51.5, recorded runs are `result.json` + `series.bin` (versioned binary header, float64 columns) + `poses.bin`; `series.json` runs still read; readers named (anvil-motion only). CR from anvil-motion-dd (motion 4d1bbee), accepted by manager-18 with the format version. Status: shipped in motion 4d1bbee.
+- v0 r77 (2026-11-25): section 51.5, recorded runs are `result.json` + `series.bin` (versioned binary header, float64 columns) + `poses.bin`; `series.json` runs still read; readers named (anvil-motion only). CR from anvil-motion-dd (motion 4d1bbee), accepted by manager-18 with the format version. Status: shipped in motion 4d1bbee, 27ce185.
 - v0 r78 (2026-11-25): section 51, stable seat ids `a~b` (sorted) and one sign convention (the second part relative to the first; + toward its COM); old `moving/other` ids are exact aliases with a warning and a `migrated` study from validate. CR from anvil-motion-dd (motion c9e1b3e); the `~` separator, changed from the approved `/` to rule out a silent sign flip, accepted by manager-18. Status: shipped in motion c9e1b3e, app bf32194.
-- v0 r79 (2026-11-25): section 51, `assembly.bond_set` (bonded | welded, stored in motion's shape) and a hole's `thread` tag on its wall faces in `geometry.faces`; no fastener op. CR from anvil-motion-dd (M20, motion 3bf4b53), accepted by manager-18. Engine half: f8-dev 372a970 (lands with the next engine batch). Status: shipped in engine a014ade, motion 3bf4b53.
+- v0 r79 (2026-11-25): section 51, `assembly.bond_set` (bonded | welded, stored in motion's shape) and a hole's `thread` tag on its wall faces in `geometry.faces`; no fastener op. CR from anvil-motion-dd (M20, motion 3bf4b53), accepted by manager-18. Engine half: f8-dev 372a970 (lands with the next engine batch). Status: shipped in engine a014ade, motion 3bf4b53, 9b4a110.
 - v0 r80 (2026-11-26): section 5, an error result may carry the fields and the outputs that evaluated, plus `not_computed [{name, reason}]` (trial2: one failed output discarded a finished FEA solve). Section 50: max/min over a region also take a scalar field EXPRESSION (`max(kw*max(-dot(u, n), 0), shell.inner)`), its extreme over the integral's quadrature points (a bare field keeps the vertex extreme), and a dotted face region parses there; max/min/clamp apply pointwise inside integral()/mean() (anvil-lang pin 56d3155). Status: shipped in engine 469e5c0.
 - v0 r81 (2026-11-26): section 37: prices on bought parts and stock, validated by the engine; BOM totals per currency against the budget, material-only for made parts, machine time not costed, rates only with a date (CR-ba-prices, agreed with anvil-f8). Status: agreed, partly shipped: BOM totals in agent 8b7cc19; engine price validation not shipped (anvil-f8).
+- v0 r82 (2026-11-26): section 51.11, motion features shipped without a section: seat.clearance, run.render, prescribed motion, tables, context bodies, stops per freedom, motion.status.starting, shapes.bin, the anvil-motion CLI, motion.hello's contract and features (anvil-motion-dd's list, accepted by manager-18). Status: shipped in anvil-motion (each item's rev in 51.11).
