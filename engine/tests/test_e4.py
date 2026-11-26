@@ -3395,3 +3395,89 @@ def test_trial2_language_items_through_the_engine(tmp_path):
     assert "neither" in call("study.validate")["message"] and "both" in call("study.validate", id="s", study=doc)["message"]
     f = call("engine.study_functions")
     assert any("step(x)" in k for k in f["functions"]) and "coordinates x, y, z, t" in f["reserved"]
+
+
+def test_pointwise_max_min_step_in_integrals(tmp_path):
+    """trial2: `F_found = integral(kw*max(-dot(u, n), 0), face)` (a compression-only foundation) failed with
+    "cannot evaluate Max(0, -dot(u, n))": sympy's Max/Min are not Functions, so post-processing could not
+    evaluate them. They now apply pointwise at the quadrature points (clamp too); step() already did."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="20 mm")
+    base = {"id": "pm", "parameters": {"q": "1e5 W/m**3"},
+            "constants": [{"name": "Tlow", "value": "250 K", "source": "t"}, {"name": "Thigh", "value": "1e6 K", "source": "t"}],
+            "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"},
+                           {"name": "Ipos", "kind": "scalar", "unit": "K*m**2"},
+                           {"name": "Isig", "kind": "scalar", "unit": "K*m**2"},
+                           {"name": "Inone", "kind": "scalar", "unit": "K*m**2"},
+                           {"name": "Aover", "kind": "scalar", "unit": "m**2"}],
+            "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T)) + q"},
+                          {"id": "a", "kind": "algebraic", "expr": "Ipos = integral(max(T - Tlow, 0), bar.top)"},
+                          {"id": "b", "kind": "algebraic", "expr": "Isig = integral(T - Tlow, bar.top)"},
+                          {"id": "c", "kind": "algebraic", "expr": "Inone = integral(clamp(T - Thigh, 0, Thigh), bar.top)"},
+                          {"id": "d", "kind": "algebraic", "expr": "Aover = integral(step(T - Tlow), bar.top)"}],
+            "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "300 K"}],
+            "solver": {"mesh_size": "5 mm"}}
+    r = StudyRun(p, base).solve()
+    sc = {k: r["scalars"][k]["value"] for k in ("Ipos", "Isig", "Inone", "Aover")}
+    assert abs(sc["Ipos"] - sc["Isig"]) < 1e-9 * abs(sc["Isig"]) and sc["Isig"] > 0, sc  # T > Tlow everywhere
+    assert sc["Inone"] == 0.0, sc
+    assert abs(sc["Aover"] - 1e-4) < 1e-9, sc  # the whole 10 mm x 10 mm top face
+
+
+def test_max_min_over_a_region_of_a_field_expression(tmp_path):
+    """trial2 (t2-struct): max(kw*max(-dot(u, n), 0), shell.inner) failed "'Symbol' object has no attribute
+    'inner'", and max(<expression>, shell) "resolves nowhere": a max/min over a region took only a bare field.
+    An expression's extreme is taken over the integral's quadrature points; a dotted face region parses."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="20 mm")
+    st = {"id": "xm", "parameters": {"q": "1e5 W/m**3"},
+          "constants": [{"name": "Tlow", "value": "300 K", "source": "t"}],
+          "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"},
+                         {"name": "Tv", "kind": "scalar", "unit": "K"},
+                         {"name": "Dx", "kind": "scalar", "unit": "K"},
+                         {"name": "Dtop", "kind": "scalar", "unit": "K"},
+                         {"name": "Dmin", "kind": "scalar", "unit": "K"}],
+          "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T)) + q"},
+                        {"id": "a", "kind": "algebraic", "expr": "Tv = max(T, bar)"},
+                        {"id": "b", "kind": "algebraic", "expr": "Dx = max(2*(T - Tlow), bar)"},
+                        {"id": "c", "kind": "algebraic", "expr": "Dtop = max(max(T - Tlow, 0), bar.top)"},
+                        {"id": "d", "kind": "algebraic", "expr": "Dmin = min(T - Tlow, bar.bottom)"}],
+          "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "300 K"}],
+          "solver": {"mesh_size": "5 mm"}}
+    r = StudyRun(p, st).solve()
+    sc = {k: r["scalars"][k]["value"] for k in ("Tv", "Dx", "Dtop", "Dmin")}
+    rise = sc["Tv"] - 300
+    assert rise > 0, sc
+    # quadrature points sit inside the elements: at most the vertex extreme, and close to it
+    assert 0.9 * 2 * rise <= sc["Dx"] <= 2 * rise * (1 + 1e-9), sc
+    assert 0 < sc["Dtop"] <= rise * (1 + 1e-9), sc
+    assert abs(sc["Dmin"]) < 1e-6 * rise, sc  # the dirichlet face
+
+
+def test_a_failed_output_keeps_the_solve(tmp_path):
+    """trial2 (t2-struct): one derived output that could not be evaluated ("cannot evaluate Max(0, ...)") made
+    a finished 20 s FEA solve return nothing, and the study "recorded nothing". The fields and the outputs
+    that evaluate are kept; the result is still an error naming each output not computed, and why."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="20 mm")
+    st = {"id": "rn", "parameters": {"q": "1e5 W/m**3"},
+          "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"},
+                         {"name": "Tmax", "kind": "scalar", "unit": "K"},
+                         {"name": "Bad", "kind": "scalar", "unit": "K/m**2"},
+                         {"name": "Twice", "kind": "scalar", "unit": "K/m**2"}],
+          "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T)) + q"},
+                        {"id": "a", "kind": "algebraic", "expr": "Tmax = max(T, bar)"},
+                        {"id": "b", "kind": "algebraic",
+                         "expr": "Bad = integral(laplacian(T), bar.top)/integral(1, bar.top)"},
+                        {"id": "c", "kind": "algebraic", "expr": "Twice = 2*Bad"}],
+          "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "300 K"}],
+          "solver": {"mesh_size": "5 mm"}}
+    r = StudyRun(p, st).solve()
+    assert r["status"] == "error" and "Tmax" in r["scalars"] and "T" in r["fields"], r.get("error")
+    nc = {x["name"]: x["reason"] for x in r["not_computed"]}
+    assert set(nc) == {"Bad", "Twice"} and nc["Twice"] == "needs Bad, which was not computed", nc
+    m = r["error"]["message"]
+    assert "Bad not computed: not supported" in m and "Twice not computed: needs Bad" in m, m

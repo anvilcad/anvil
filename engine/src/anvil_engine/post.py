@@ -51,6 +51,19 @@ def numeval(e, w, env: dict, field, fdat, normal=None, t: float = 0.0):
             return out
         if isinstance(e, sp.Pow):
             return rec(e.base) ** rec(e.exp)
+        if isinstance(e, (sp.Max, sp.Min)):
+            # pointwise at the quadrature points (trial2: a compression-only foundation reaction
+            # integral(kw*max(-dot(u, n), 0), face) failed "cannot evaluate Max(0, -dot(u, n))": sympy's Max and
+            # Min are not Functions). Scalars only: the max of a vector is ambiguous
+            parts = [rec(a) for a in e.args]
+            for a, r in zip(e.args, parts):
+                if np.ndim(r) > len(qshape):
+                    raise StudyError(f"{'max' if isinstance(e, sp.Max) else 'min'}() of a non-scalar in a "
+                                     f"post-processed integral: {a}; take a component or a norm first")
+            out = np.broadcast_to(parts[0], qshape).astype(float)
+            for r in parts[1:]:
+                out = (np.maximum if isinstance(e, sp.Max) else np.minimum)(out, np.broadcast_to(r, qshape))
+            return out
         if isinstance(e, sp.Function):
             name = type(e).__name__
             if name == "grad":
@@ -151,10 +164,12 @@ def linear_weights(mesh, element, facets, elements, intorder=2):
     return w
 
 
-def integrate(e, mesh, element, U, facets, env, field, t=0.0, intorder=2, elements=None, more=None) -> float:
+def integrate(e, mesh, element, U, facets, env, field, t=0.0, intorder=2, elements=None, more=None,
+              reduce=None) -> float:
     """integral of scalar e over the volume (facets None; optionally only `elements`) or over facets.
     `more`: further fields on the same mesh, [(name, element, U)], interpolated at the same points.
-    intorder 2: these are screens and reductions, not the solve; it keeps P2 bases affordable."""
+    intorder 2: these are screens and reductions, not the solve; it keeps P2 bases affordable.
+    reduce "max"/"min": instead the extreme of e over the same quadrature points (max(expr, region))."""
     b = _basis(mesh, element, facets, elements, intorder)
     uh = b.interpolate(U) if U is not None else None
     extra = {}
@@ -162,6 +177,7 @@ def integrate(e, mesh, element, U, facets, env, field, t=0.0, intorder=2, elemen
         bb = _basis(mesh, el, facets, elements, intorder, like=b)
         extra[f"__m_{name}"] = bb.interpolate(Um)
 
+    seen: list[float] = []
     cplx = (U is not None and np.iscomplexobj(U)) or any(np.iscomplexobj(Um) for _n, _e, Um in (more or []))
 
     @Functional(dtype=np.complex128 if cplx else np.float64)
@@ -177,10 +193,16 @@ def integrate(e, mesh, element, U, facets, env, field, t=0.0, intorder=2, elemen
             r = np.full(w.x[0].shape, float(r))
         if r.ndim != w.x[0].ndim:
             raise StudyError(f"integral() of a non-scalar: {e}")
+        if reduce is not None:
+            seen.append(float(np.max(r) if reduce == "max" else np.min(r)))
         return r
 
     kw = dict(extra)
     if uh is not None:
         kw["u"] = uh
     v = f.assemble(b, **kw)
+    if reduce is not None:
+        if not seen:
+            raise StudyError(f"{reduce}() over an empty region: {e}")
+        return max(seen) if reduce == "max" else min(seen)
     return complex(v) if np.iscomplexobj(v) and abs(np.imag(v)) > 0 else float(np.real(v))

@@ -182,6 +182,12 @@ runs checks, and returns results the UI draws generically.
 - **A result whose checks failed is still returned, flagged.** The UI draws it
   hatched or red with the failing check visible. Hiding it would hide
   information; showing it unflagged would be lying.
+- **An error result may carry data (r80).** When the fields solved but some
+  derived outputs could not be evaluated, the result is `status: "error"` with
+  `error {kind, where, message}`, the fields and every output that did
+  evaluate, and `not_computed: [{name, reason}]` (a reason like "needs Bad,
+  which was not computed" for an output that depends on a failed one). A
+  client checks `status` before treating a result as complete.
 
 ## 6. API (JSON-RPC 2.0 over WebSocket, `ws://127.0.0.1:7878`)
 
@@ -2506,3 +2512,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r77 (2026-11-25): section 51.5, recorded runs are `result.json` + `series.bin` (versioned binary header, float64 columns) + `poses.bin`; `series.json` runs still read; readers named (anvil-motion only). CR from anvil-motion-dd (motion 4d1bbee), accepted by manager-18 with the format version.
 - v0 r78 (2026-11-25): section 51, stable seat ids `a~b` (sorted) and one sign convention (the second part relative to the first; + toward its COM); old `moving/other` ids are exact aliases with a warning and a `migrated` study from validate. CR from anvil-motion-dd (motion c9e1b3e); the `~` separator, changed from the approved `/` to rule out a silent sign flip, accepted by manager-18.
 - v0 r79 (2026-11-25): section 51, `assembly.bond_set` (bonded | welded, stored in motion's shape) and a hole's `thread` tag on its wall faces in `geometry.faces`; no fastener op. CR from anvil-motion-dd (M20, motion 3bf4b53), accepted by manager-18. Engine half: f8-dev 372a970 (lands with the next engine batch).
+- v0 r80 (2026-11-26): section 5, an error result may carry the fields and the outputs that evaluated, plus `not_computed [{name, reason}]` (trial2: one failed output discarded a finished FEA solve). Section 50: max/min over a region also take a scalar field EXPRESSION (`max(kw*max(-dot(u, n), 0), shell.inner)`), its extreme over the integral's quadrature points (a bare field keeps the vertex extreme), and a dotted face region parses there; max/min/clamp apply pointwise inside integral()/mean() (anvil-lang pin 56d3155).

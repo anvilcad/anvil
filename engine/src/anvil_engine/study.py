@@ -460,8 +460,47 @@ class StudyRun:
                             fext[key] = ("max" if isinstance(node, sp.Max) else "min", fld, rg)
                             break
             return ex.xreplace(reps) if reps else ex
+
+        def region_of(a_):
+            """The region an argument of max/min names, or None."""
+            if not isinstance(a_, sp.Symbol):
+                return None
+            rg = p.regions.get(a_.name, a_.name)
+            if is_field(rg) or rg in (self.quantities if hasattr(self, "quantities") else {}):
+                return None
+            return rg if (self.project.has_region(rg) or self.project.is_part(rg)) else None
+
+        xused = set()
+
+        def walk_x(ex):
+            """max(expr, region) / min(expr, region) with expr a FIELD EXPRESSION (not a bare field, which
+            walk() made a vertex extreme): __xmax(expr, region) / __xmin, the extreme over the quadrature
+            points the integral uses (trial2: max(kw*max(-dot(u, n), 0), shell.inner) had no route)."""
+            if ex is None:
+                return ex
+            reps = {}
+            for node in sp.preorder_traversal(ex):
+                if not isinstance(node, (sp.Max, sp.Min)) or any(node in r_.args for r_ in reps):
+                    continue
+                regs = [(a_, region_of(a_)) for a_ in node.args]
+                regs = [(a_, rg) for a_, rg in regs if rg]
+                if len(regs) != 1:
+                    continue
+                a_, rg = regs[0]
+                rest = [b_ for b_ in node.args if b_ is not a_]
+                inner = rest[0] if len(rest) == 1 else type(node)(*rest)
+                key = a_.name if a_.name in p.regions else f"__region_x{len(p.regions)}"
+                p.regions[key] = rg
+                xused.add(rg)
+                op = "__xmax" if isinstance(node, sp.Max) else "__xmin"
+                reps[node] = sp.Function(op)(inner, sp.Symbol(key))
+            return ex.xreplace(reps) if reps else ex
         p.lhs = walk(p.lhs)
         p.rhs = walk(p.rhs)
+        p.lhs = walk_x(p.lhs)
+        p.rhs = walk_x(p.rhs)
+        if xused:
+            p.names = {n for n in p.names if n not in xused}
         if fext:
             left = set()
             for ex in (p.lhs, p.rhs):
@@ -790,7 +829,7 @@ class StudyRun:
                 # (beginner review: "SF = sigma_y / max(svm)" passed validate and failed at solve with
                 # "'svm' has no value")
                 outside = p.residual
-                for node in find_ops(outside, "integral"):
+                for node in find_ops(outside, "integral") + find_ops(outside, "__xmax") + find_ops(outside, "__xmin"):
                     outside = outside.xreplace({node: sp.Integer(1)})
                 bad = sorted(n.name for n in outside.free_symbols
                              if n.name in self.base and self.base[n.name].role == "field")
@@ -1817,7 +1856,16 @@ class StudyRun:
                 checks.append({"name": c, "status": "not_run", "detail": f"unknown check {c!r}"})
         checks += self._requirement_checks(base)
         status = "failed_checks" if any(c["status"] == "fail" for c in checks) else "ok"
+        pe = base.get("post_errors") or []
+        if pe:
+            status = "error"
         res = self._results(base, checks, status)
+        if pe:
+            # the solve's fields and the outputs that did evaluate are kept; the error names the rest
+            res["error"] = {"kind": pe[0]["kind"], "where": pe[0]["where"],
+                            "message": "; ".join(x["message"] for x in pe)
+                            + " (the fields and the other outputs are in this result)"}
+            res["not_computed"] = [{"name": q, "reason": x["why"]} for x in pe for q in x["quantities"]]
         res["warnings"] = v["warnings"]
         res["solve_seconds"] = round(_time.time() - t0, 3)
         res["checks_version"] = CHECKS_VERSION
@@ -2051,6 +2099,8 @@ class StudyRun:
         fields: dict[str, dict] = {}
         pde_info: list[dict] = []
         derived: list[dict] = []  # fields computed alongside a pde (plasticity outputs)
+        post_failed: list[str] = []  # derived scalars that could not be evaluated after the fields solved
+        post_errors: list[dict] = []
         n_blocks = max(1, len(self.order))
         for bi, comp in enumerate(self.order):
             kinds = {e.kind for e in comp}
@@ -2096,8 +2146,23 @@ class StudyRun:
                                              lambda f, m: prog(frac + f / n_blocks, m)))
             else:
                 prog(frac, "algebraic " + ",".join(e.id for e in comp))
-                known.update(self._solve_alg(comp, known, fields, tgrid))
-        return {"scalars": known, "fields": fields, "pde": pde_info, "tgrid": tgrid, "derived": derived}
+                try:
+                    known.update(self._solve_alg(comp, known, fields, tgrid))
+                except (StudyError, NotSupported) as err:
+                    if not fields:
+                        raise
+                    # trial2 (t2-struct): one derived output that could not be evaluated threw away a finished
+                    # field solve, and the study "recorded nothing". The fields and every other output are
+                    # kept; the result is still an error, naming what was not computed and why.
+                    failed = [e.unknown for e in comp]
+                    miss = [n for n in post_failed if re.search(rf"\b{re.escape(n)}\b", str(err))]
+                    why = f"needs {', '.join(miss)}, which was not computed" if miss else str(err)
+                    post_failed.extend(failed)
+                    post_errors.append({"where": f"equations.{comp[0].id}", "quantities": failed, "why": why,
+                                        "kind": getattr(err, "kind", "not_supported"),
+                                        "message": f"{', '.join(failed)} not computed: {why}"})
+        return {"scalars": known, "fields": fields, "pde": pde_info, "tgrid": tgrid, "derived": derived,
+                "post_errors": post_errors}
 
     # -------------------------------------------------------------- pde
     def _symtab_with(self, st: dict, known: dict) -> dict:
@@ -2860,7 +2925,10 @@ class StudyRun:
             if len(per) > 1:
                 self._series_times[key] = list(info["sol"].times)
                 self._series_axis[key] = info.get("axis", "times")
-        for k, node in enumerate(find_ops(e.parsed.residual, "integral")):
+        res_ = e.parsed.residual
+        nodes = [(n_, None) for n_ in find_ops(res_, "integral")] + \
+            [(n_, "max") for n_ in find_ops(res_, "__xmax")] + [(n_, "min") for n_ in find_ops(res_, "__xmin")]
+        for k, (node, reduce_) in enumerate(nodes):
             inner, rkey = node.args
             rname = e.parsed.regions[rkey.name]
             fnames = sorted(n for n in (s.name for s in inner.free_symbols) if n in fields)
@@ -2885,7 +2953,7 @@ class StudyRun:
                 st = self._material_overlay({s.name for s in inner.free_symbols}, part, f"equations.{e.id}")
                 vals[sym.name] = integrate(inner, vm.mesh, ElementTetP1(), None, facets,
                                            self._env(st, known, None), None, 0.0,
-                                           elements=vm.part_tets[part] if vol else None)
+                                           elements=vm.part_tets[part] if vol else None, reduce=reduce_)
                 continue
             if part not in info["eq"].parts:
                 raise StudyError(f"integral over {rname!r} but field {fld!r} lives on {info['eq'].parts}")
@@ -2900,7 +2968,7 @@ class StudyRun:
             infos = [fields[n] for n in fnames]
             grid_info = min(infos, key=lambda i: len(i["sol"].times))
             times = list(grid_info["sol"].times)
-            if inner == sp.Symbol(fld) and len(fnames) == 1 and getattr(info["comp"], "ncomp", 1) == 1:
+            if reduce_ is None and inner == sp.Symbol(fld) and len(fnames) == 1 and getattr(info["comp"], "ncomp", 1) == 1:
                 # the integral of the bare field is linear in its dofs: one weight vector, one dot per step
                 from .post import linear_weights
 
@@ -2917,7 +2985,7 @@ class StudyRun:
                 env = self._env(st, known, ti if len(times) > 1 else None, t if len(times) > 1 else None)
                 more = [(n, o["sol"].asm.elem, _field_at(o["sol"], t)) for n, o in zip(fnames[1:], infos[1:])]
                 out.append(integrate(inner, vm.mesh, S.asm.basis.elem, U, facets, env, fld, t, elements=elements,
-                                     more=more))
+                                     more=more, reduce=reduce_))
             vals[sym.name] = np.array(out) if len(out) > 1 else out[0]
             if len(times) > 1:
                 self._series_times[sym.name] = times
