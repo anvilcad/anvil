@@ -1,5 +1,6 @@
 {
   "id": "shrink-fit-spin",
+  "expected": {"wall_s": 4.7, "peak_mib": 782, "measured_at": "18e4c63", "machine": "archserver (Ryzen 5 5600, 15 GiB)"},
   "question": "The same shrink fit (2 um interference) spun up: one-sided contact, so the fit loosens with speed and lifts off near 1,966 rad/s. Below that the rings press, above it they turn separately. The tiny foundation k0 holds the rings, which are otherwise free in x and y, once contact opens.",
   "parameters": {"kn": "1e16 Pa/m", "delta": "2 um", "w": "983 rad/s", "rho_s": "8000 kg/m**3", "k0": "1e10 Pa/m**2"},
   "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": ["hub", "rim"], "shape": "vector"},
