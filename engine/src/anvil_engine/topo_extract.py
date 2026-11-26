@@ -452,7 +452,7 @@ def repair_t_junctions(P: np.ndarray, F: np.ndarray, tol: float = 1e-7, rounds: 
 
 def check_closed_mesh(P: np.ndarray, F: np.ndarray, max_self_tests: int = 2_000_000) -> tuple[list[str], list[str]]:
     """(errors, warnings) for a triangle surface as a solid, in words. Errors: holes, non-manifold edges, flipped
-    triangles, self-intersection, overlapping or same-facing nested shells. Warning: several separate bodies. trial2's cuff (2026-11-26): an STL that was not one
+    triangles, overlapping or same-facing nested shells. Warnings: self-intersection, several separate bodies. trial2's cuff (2026-11-26): an STL that was not one
     closed manifold shell imported, then failed at solve as "gmsh produced no tetrahedra"; overlapping shells
     imported and counted the overlap's mass twice (0.6705 kg). Problems are found here, at import, by name."""
     from scipy.sparse import coo_matrix
@@ -535,7 +535,11 @@ def check_closed_mesh(P: np.ndarray, F: np.ndarray, max_self_tests: int = 2_000_
                 bad_t.update(a_[hit].tolist())
                 bad_t.update(b_[hit].tolist())
         if bad_t:
-            out.append(f"self-intersecting: {len(bad_t)} triangle(s) cross another triangle of the surface")
+            # a WARNING, not an error: topology's own extracted surface had 2 crossing triangles after decimation on
+            # trial2's cuff (2026-11-27), and refusing it stopped a verification that meshing would have handled
+            # (it falls back to the undecimated surface); a badly self-intersecting STL still fails at meshing, named
+            warn.append(f"self-intersecting: {len(bad_t)} triangle(s) cross another triangle of the surface; "
+                        "meshing may fail there")
     return out, warn
 
 

@@ -3155,7 +3155,10 @@ class StudyRun:
             soft = [f"{b_.get('on')} ({b_.get('type')}: " + ", ".join(f"{k} {b_[k]}" for k in sorted(b_)
                                                                       if k not in ("equation", "on", "type")) + ")"
                     for b_ in self.study.get("boundary_conditions", [])
-                    if b_.get("equation") == e.id and str(b_.get("type", "")).lower() in ("robin", "spring")]
+                    if b_.get("equation") == e.id and (str(b_.get("type", "")).lower() in ("robin", "spring") or (
+                        str(b_.get("type", "")).lower() == "traction" and e.unknown
+                        and re.search(rf"\b{re.escape(e.unknown)}\b", str(b_.get("expr", "")))))]
+            # a traction depending on the unknown is a spring too (trial2 writes its pad as -kw*dot(u, n)*n - ...)
             if soft:
                 err.args = (f"{err.args[0]} Soft supports on {e.id!r}: {'; '.join(soft)}.",) + err.args[1:]
             err.partial = {"topology": [{"equation": e.id, **tl, **({"soft_supports": soft} if soft else {})}]}
