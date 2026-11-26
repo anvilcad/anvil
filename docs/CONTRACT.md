@@ -532,6 +532,43 @@ boundary condition (section 12). `T` is this side's value and `T_other` is
 the other side's (in general `<field>_other`). A gap with no conduction is
 contact with `h_c = 0`; there is no separate type.
 
+**Elastic contact on interfaces (r84, written from the engine's INTERFACES_DOC, f8/contact 43fc7a9).**
+The same `interfaces` list couples a vector elasticity field across two touching parts. `u` is
+this side's displacement, `u_other` the other side's, `n` this side's outward normal; `delta` is
+the interference (0 when the parts just touch). `engine.study_kinds` carries this text as its
+`interfaces` key (`anvil study kinds` prints it).
+
+Status (r84, bilateral): shipped in engine 9b5a8c1 (the generic interface term solves it);
+validated against Lame and documented with the shrink-fit example only on f8/contact (agreed, not
+shipped there).
+Status (r84, one-sided): agreed, not shipped. f8/contact, pending its oracle.
+
+| Form | `expr` | Meaning |
+|---|---|---|
+| bilateral | `kn*(dot(u_other - u, n) - delta)*n` | elastic contact that never separates (a normal spring) |
+| one-sided | `kn*min(dot(u_other - u, n) - delta, 0)*n` | elastic contact that may separate: the spring acts only where the faces press; solved by an active set (passes until no interface facet changes state; `resources.per_equation[].contact` lists the passes) |
+
+- **kn** is a penalty stiffness: about 100 x E/h (E the softer part's modulus, h the mesh size;
+  steel at 2.5 mm: 1e16 Pa/m). It leaves a spurious interpenetration of pressure/kn; larger kn
+  makes that smaller but the system stiffer, and the iterative solver (AMG-CG) may stall: give the
+  budget room for the direct solve, or lower kn.
+- **Sign.** "- delta" is the right sign: "+ delta" mirrors the answer (a shrunk hub grows).
+- **Sign check (bilateral).** An output `sn_max = max(dot(dot(SIGMA, n), n), a.face)` on an
+  algebraic equation WITH `"region": "a"`. sn_max <= 0: compression everywhere, the result holds.
+  sn_max > 0: the spring is holding faces together where real parts would open; use the one-sided
+  form.
+- **Support (one-sided).** When the contact opens fully, a part held only by it moves freely: the
+  solve stops, naming the part. Give it a support (a dirichlet condition) or a weak foundation,
+  a term `- k0*u` in the equation with k0 about 1e-5 x E/L^2.
+- **Limitations.**
+  - The active set may not settle on large stiff contacts (trial C40, kn = 100 E/h: cycling among
+    15-30 of 334 facets after 40 passes); the solve then refuses ("the contact set did not settle
+    in 40 passes") rather than report a result.
+  - Stiff kn can stall AMG-CG (C40: 1.49e-7 after 501 iterations against 1e-7 accepted); under
+    solver method auto it falls back to a direct solve where that fits the memory budget.
+- **Example.** examples/shrink-fit: studies/shrink-fit.json (bilateral, against Lame) and
+  studies/shrink-fit-spin.json (one-sided, lift-off under spin, against the exact solution).
+
 **Coupling between equations.** A field solved by one equation may appear in
 another equation. There is no new grammar for this.
 - The engine orders the solves by dependency and solves them in sequence.
@@ -2632,3 +2669,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r81 (2026-11-26): section 37: prices on bought parts and stock, validated by the engine; BOM totals per currency against the budget, material-only for made parts, machine time not costed, rates only with a date (CR-ba-prices, agreed with anvil-f8). Status: shipped in agent 8b7cc19 (BOM totals) and engine 2612b4a (price validation).
 - v0 r82 (2026-11-26): section 51.11, motion features shipped without a section: seat.clearance, run.render, prescribed motion, tables, context bodies, stops per freedom, motion.status.starting, shapes.bin, the anvil-motion CLI, motion.hello's contract and features (anvil-motion-dd's list, accepted by manager-18). Status: shipped in anvil-motion (each item's rev in 51.11).
 - v0 r83 (2026-11-26): section 37, budgets per project and group and design options on BOM lines: project.set_bom, part.set_bom, tags on purchased items, no dangling tags, totals per group and per option (CR-ba-budgets, agreed with anvil-f8). Status: shipped in engine 881333c, agent ecd7fa0.
+- v0 r84 (2026-11-26): section 16, elastic contact on interfaces: the bilateral and one-sided forms, kn, the sign, the sign check, support after lift-off, limitations (written from the engine's INTERFACES_DOC at f8/contact 43fc7a9; manager-18: an engine feature with no contract entry). Status: agreed, partly shipped: the bilateral form works in engine 9b5a8c1 (the generic interface term) and is validated and documented on f8/contact; the one-sided form is not shipped.
