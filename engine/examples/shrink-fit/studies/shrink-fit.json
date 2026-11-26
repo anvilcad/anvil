@@ -1,0 +1,26 @@
+{
+  "id": "shrink-fit",
+  "question": "Shrink fit of a steel hub (10-20 mm) in a steel rim (20-30 mm) with 10 um radial interference, plane strain: the bore's and the rim's radial displacement and the contact pressure, against Lame. A bilateral (no-separation) contact: the normal stress on the contact face must stay compressive.",
+  "parameters": {"kn": "1e16 Pa/m", "delta": "10 um"},
+  "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": ["hub", "rim"], "shape": "vector"},
+                 {"name": "ur_bore", "kind": "scalar", "unit": "um"},
+                 {"name": "ur_rim", "kind": "scalar", "unit": "um"},
+                 {"name": "sn_max", "kind": "scalar", "unit": "MPa"},
+                 {"name": "sn_min", "kind": "scalar", "unit": "MPa"}],
+  "equations": [
+    {"id": "el", "kind": "pde", "region": ["hub", "rim"],
+     "expr": "0 = div(E*nu/((1+nu)*(1-2*nu))*tr(sym_grad(u))*I + E/(1+nu)*sym_grad(u))"},
+    {"id": "bore", "kind": "algebraic", "expr": "ur_bore = mean((x*dot(u, vec(1, 0, 0)) + y*dot(u, vec(0, 1, 0)))/sqrt(x**2 + y**2), hub.bore)"},
+    {"id": "rim", "kind": "algebraic", "expr": "ur_rim = mean((x*dot(u, vec(1, 0, 0)) + y*dot(u, vec(0, 1, 0)))/sqrt(x**2 + y**2), rim.outer)"},
+    {"id": "snmax", "kind": "algebraic", "region": "hub", "expr": "sn_max = max(dot(dot(E*nu/((1+nu)*(1-2*nu))*tr(sym_grad(u))*I + E/(1+nu)*sym_grad(u), n), n), hub.outer)"},
+    {"id": "snmin", "kind": "algebraic", "region": "hub", "expr": "sn_min = min(dot(dot(E*nu/((1+nu)*(1-2*nu))*tr(sym_grad(u))*I + E/(1+nu)*sym_grad(u), n), n), hub.outer)"}],
+  "boundary_conditions": [
+    {"equation": "el", "on": "hub.faces", "type": "dirichlet", "expr": "[0, 0, 0]", "components": ["z"]},
+    {"equation": "el", "on": "rim.faces", "type": "dirichlet", "expr": "[0, 0, 0]", "components": ["z"]}],
+  "interfaces": [{"equation": "el", "between": ["hub.outer", "rim.inner"], "type": "contact",
+                  "expr": "kn*(dot(u_other - u, n) - delta)*n"}],
+  "outputs": [{"quantity": "ur_bore", "viz": "value"}, {"quantity": "ur_rim", "viz": "value"},
+              {"quantity": "sn_max", "viz": "value"}, {"quantity": "sn_min", "viz": "value"},
+              {"quantity": "u", "viz": "deformed", "display_unit": "um"}],
+  "solver": {"mesh_size": "2.5 mm"}
+}
