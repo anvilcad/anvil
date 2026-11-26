@@ -1,8 +1,9 @@
 """example_run.py EXAMPLE STUDY [CHANGE_JSON]: validate and solve one shipped example study from a copy in
-a temporary directory, and print one JSON line {valid, errors, status, scalars, checks, wall_s}.
+a temporary directory, and print one JSON line {valid, errors, status, scalars, checks, wall_s,
+peak_mib}.
 
-test_examples.py runs it as a child process so the study's peak memory is its own (os.wait4 rusage), not
-the pytest process's high-water mark. CHANGE_JSON overrides study keys; "solver" merges, anything else
+test_examples.py runs it as a child process so the study's peak memory is its own (its VmHWM), not the
+pytest process's high-water mark. CHANGE_JSON overrides study keys; "solver" merges, anything else
 (time) is replaced whole."""
 import json
 import pathlib
@@ -35,6 +36,11 @@ def main(example, sid, change):
                     "scalars": {k: x.get("value") for k, x in (r.get("scalars") or {}).items()},
                     "checks": {c["name"]: c["status"] for c in r.get("checks", [])}}
         out["wall_s"] = time.time() - t0
+    # VmHWM is this process's own high-water mark: it starts fresh at exec. ru_maxrss as seen by the
+    # parent does not: Linux carries it across exec from the forked parent's image, so late in a full
+    # suite every study read pytest's ~860 MiB (oracle at fe0d510).
+    with open("/proc/self/status") as f:
+        out["peak_mib"] = next(int(ln.split()[1]) for ln in f if ln.startswith("VmHWM")) / 1024
     print(json.dumps(out, default=str))
 
 
