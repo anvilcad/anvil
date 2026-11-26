@@ -125,6 +125,8 @@ def _probe_verdict(ver: dict) -> tuple[str, str]:
     verification warned (a load or support face partly removed) is not counted (contract 39.1)."""
     if ver.get("error"):
         return "fail", f"verification failed: {ver['error']}"
+    if not ver:
+        return "fail", "verification did not run (no verified block)"
     lim = ver.get("limits") or {}
     if lim.get("overall") != "pass":
         bad = [k for k, v_ in lim.items() if k != "overall" and v_ == "fail"]
@@ -2881,6 +2883,10 @@ class StudyRun:
                               "manifold_repair_narrow": int(getattr(TX.threshold_surface, "repaired_narrow", 0))}
         except Exception as err:
             rep["surface"] = {"error": f"surface extraction failed: {err}"}
+            # a verification that could not run is never silent (manager-18: trial2's "0.500 not_run" probe):
+            # the reason travels with the verdict
+            rep.setdefault("verified", {"error": f"not run: surface extraction failed: {type(err).__name__}: {err}",
+                                        "limits": {"overall": "not_run"}})
         return info
 
     def _verify_topology(self, e: Eq, pt: str, tb: dict, stl_path: str, E: float, nu: float) -> dict:

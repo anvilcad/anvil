@@ -4062,3 +4062,39 @@ def test_topology_mass_search_goes_down_from_a_counted_pass(tmp_path, monkeypatc
     except Exception:
         pass
     assert np.allclose(seen, [0.5, 0.275, 0.3875]), seen
+
+
+def test_topology_surface_failure_is_a_counted_failure_with_its_reason(tmp_path, monkeypatch):
+    """manager-18 on trial2's "0.500 not_run": a probe whose surface extraction fails (here a write error, as
+    on a full disk) must say so in its verified block and its counted reason, never pass or a bare not_run."""
+    from helpers import box_project
+    from anvil_engine import topo_extract as TX
+    from anvil_engine.study import StudyRun, _probe_verdict
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="2 mm")
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        if abs(c.X + 0.02) < 1e-9:
+            p.doc["regions"]["bar.left"] = {"part": "bar", "select": f"face:{i}"}
+        if abs(c.X - 0.02) < 1e-9:
+            p.doc["regions"]["bar.right"] = {"part": "bar", "select": f"face:{i}"}
+    p._invalidate()
+    s = {"id": "topo", "parameters": {"Ey": "1 GPa", "tau": "1 MPa"},
+         "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+         "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": "0 = div(sig)", "solve_for": "u",
+                        "topology": {"stress": "sig", "E": "Ey", "nu": "0.3", "volume_fraction": 0.5,
+                                     "filter_radius": "3 mm", "iterations": 5,
+                                     "limits": {"displacement": "2 mm"}}}],
+         "boundary_conditions": [{"equation": "el", "on": "bar.left", "type": "dirichlet", "expr": "[0, 0, 0]"},
+                                 {"equation": "el", "on": "bar.right", "type": "traction", "expr": "[0, -tau, 0]"}],
+         "solver": {"mesh_size": "4 mm"}}
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(TX, "write_stl", full)
+    res = StudyRun(p, s).solve()
+    tp = res["topology"][0]
+    assert "No space left on device" in tp["surface"]["error"]
+    ver = tp["verified"]
+    assert ver["limits"]["overall"] == "not_run" and "surface extraction failed" in ver["error"], ver
+    counted, reason = _probe_verdict(ver)
+    assert counted == "fail" and "No space left on device" in reason, reason
