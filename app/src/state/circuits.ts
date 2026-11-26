@@ -6,7 +6,8 @@ import { setCircuitsSelection } from '../ask/where';
 // Client for the anvil-circuits service (its PLAN.md section 4; Run-stage shapes
 // agreed with anvil-circuits-13 on 2026-11-24, not yet in its CONTRACT.md).
 // Connected only when the Electronics workspace opens.
-export interface DPart { id: string; type: string; x: number; y: number; rotate?: number; attrs: Record<string, unknown> }
+// attrs is absent on a part with none (the board, in a real wiring.get): every reader guards it
+export interface DPart { id: string; type: string; x: number; y: number; rotate?: number; attrs?: Record<string, unknown> }
 export interface DWire { id: string; from: string; to: string; color?: string }
 export interface Wiring { name: string; revision: number; board?: string; parts: DPart[]; wires: DWire[] }
 export interface SimFrame {
@@ -93,6 +94,12 @@ export function rememberCircuitsDir(dir: string) {
   const p = useStore.getState().projectPath ?? '';
   try { const all = JSON.parse(globalThis.localStorage?.getItem(DIRS) ?? '{}'); all[p] = dir; globalThis.localStorage?.setItem(DIRS, JSON.stringify(all)); } catch { /* this session only */ }
 }
+/** fw.list in any of its shapes: a list, {firmware: [...]}, or {names: [...]}, entries as names or {name}. */
+export function firmwareNames(r: any): string[] {
+  const list = Array.isArray(r) ? r : r?.firmware ?? r?.names ?? [];
+  return list.map((x: any) => (typeof x === 'string' ? x : x?.name)).filter((x: unknown): x is string => typeof x === 'string');
+}
+
 export async function openSession(path = circuitsProjectPath()) {
   try { await crpc('circuits.hello', { client: 'ui' }); } catch { /* an older service without hello still works */ }
   if (!path) { useCircuits.setState({ project: { state: 'none' }, wiring: null }); return; }
@@ -100,7 +107,8 @@ export async function openSession(path = circuitsProjectPath()) {
   try {
     const info = await crpc<{ name?: string; firmware?: string[] }>('project.open', { path });
     let firmware = info.firmware;
-    if (!firmware) { try { const r = await crpc<any>('fw.list', {}); firmware = Array.isArray(r) ? r.map((x: any) => (typeof x === 'string' ? x : x.name)) : (r?.firmware ?? r?.names ?? []).map((x: any) => (typeof x === 'string' ? x : x.name)); } catch { firmware = []; } }
+    // the real project.open names no firmware, so the list comes from fw.list ({firmware: [{name, files}]})
+    if (!firmware) { try { firmware = firmwareNames(await crpc<any>('fw.list', {})); } catch { firmware = []; } }
     useCircuits.setState({ project: { state: 'open', path, name: info.name, firmware } });
     await loadWiring();
   } catch (e) {

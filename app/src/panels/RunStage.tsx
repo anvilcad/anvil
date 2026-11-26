@@ -148,7 +148,7 @@ function PartBox({ part, pos, running, selected, pending, onPins, onDrag, onDrop
   );
 }
 
-function HeaterBox({ id, attrs }: { id: string; attrs: Record<string, unknown> }) {
+function HeaterBox({ id, attrs }: { id: string; attrs?: Record<string, unknown> }) {
   const h = useCircuits((s) => s.heaters[id]);
   const p = Number(attrs?.power_W);
   return (

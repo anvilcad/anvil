@@ -6,6 +6,7 @@ import { checksOutdated } from '../src/state/store';
 import { checkRows, passText } from '../src/panels/ResultsPanel';
 import { clearanceMark } from '../src/state/motion';
 import { powerRows, wattText } from '../src/lib/power';
+import { firmwareNames, type Wiring } from '../src/state/circuits';
 
 // The app's own readers, run on replies recorded from the real engine, motion service and circuitsd
 // (agent/dev/record_fixtures.py). Each test asserts real values came out, not merely that nothing crashed.
@@ -62,5 +63,22 @@ describe('power view on the real circuits power.table', () => {
     expect(rows.slice(known.length).every(([, r]) => !Number.isFinite(r.P_W))).toBe(true); // unknowns last
     expect(total).toBeCloseTo(known.reduce((s, [, r]) => s + r.P_W, 0));
     for (const [, r] of rows) expect(wattText(r.P_W as number)).not.toMatch(/NaN|null|undefined/);
+  });
+});
+
+describe('Electronics on the real circuitsd replies', () => {
+  it.runIf(has('circuits.project.open') && has('circuits.fw.list'))('the project names no firmware, so the list comes from fw.list', () => {
+    const info = recorded('circuits.project.open');
+    expect(info.name).toBe('heater');
+    expect(info.firmware).toBeUndefined();
+    expect(firmwareNames(recorded('circuits.fw.list'))).toEqual(['heater']);
+  });
+  it.runIf(has('circuits.wiring.get'))('every wire joins two parts the diagram has; a part may carry no attrs', () => {
+    const w = recorded('circuits.wiring.get') as Wiring;
+    const ids = new Set(w.parts.map((p) => p.id));
+    expect(w.parts.length).toBeGreaterThan(1);
+    for (const x of w.wires) for (const end of [x.from, x.to]) expect(ids.has(end.split(':')[0])).toBe(true);
+    expect(w.parts.some((p) => p.attrs === undefined)).toBe(true); // the board: readers must guard attrs
+    expect(w.parts.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
   });
 });
