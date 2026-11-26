@@ -1,5 +1,6 @@
 {
   "id": "shrink-fit",
+  "expected": {"wall_s": 3.9, "peak_mib": 788, "measured_at": "18e4c63", "machine": "archserver (Ryzen 5 5600, 15 GiB)"},
   "question": "Shrink fit of a steel hub (10-20 mm) in a steel rim (20-30 mm) with 10 um radial interference, plane strain: the bore's and the rim's radial displacement and the contact pressure, against Lame. A bilateral (no-separation) contact: the normal stress on the contact face must stay compressive.",
   "parameters": {"kn": "1e16 Pa/m", "delta": "10 um"},
   "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": ["hub", "rim"], "shape": "vector"},
