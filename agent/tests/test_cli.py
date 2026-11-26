@@ -294,3 +294,24 @@ def test_engine_warnings_and_notes_reach_stderr(capsys) -> None:  # type: ignore
     err = capsys.readouterr().err.splitlines()
     assert err == ["anvil: warning: studies.rc: study sidecar x.json is missing",
                    "anvil: warning: plain text", "anvil: note: stored as competent"]
+
+
+def test_bom_help_example_runs_verbatim(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """`anvil bom --help`'s worked example, every command as printed and every claimed output
+    line checked (trial2: fractional per-kg/m quantities were undocumented). Opt-in: it makes
+    a new project on ANVIL_LIVE_URL's engine, so point it at a private one."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    import pytest
+
+    if not os.environ.get("ANVIL_LIVE_URL"):
+        pytest.skip("ANVIL_LIVE_URL not set")
+    env = {**os.environ, "ANVIL_ENGINE_URL": os.environ["ANVIL_LIVE_URL"],
+           "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
+    script = Path(__file__).parents[1] / "dev" / "run_help_example.py"
+    r = subprocess.run([sys.executable, str(script), "anvil_agent.cli:BOM_HELP"], cwd=tmp_path,
+                       env=env, capture_output=True, text=True, timeout=600, check=False)
+    assert r.returncode == 0 and "ALL OK" in r.stdout, r.stdout[-2000:]

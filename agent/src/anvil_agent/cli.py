@@ -436,7 +436,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     bp = sub.add_parser("bom", parents=leaf,
                         help="bill of materials matched against the workshop profile "
-                             "(have/short/buy), with costs where prices are given")
+                             "(have/short/buy), with costs where prices are given",
+                        epilog=BOM_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     bp.add_argument("--rate", action="append", metavar="FROM:TO=RATE@DATE",
                     help="an exchange rate with its date, e.g. USD:EUR=0.92@2026-11-26; "
                          "without one, totals stay per currency (repeatable)")
@@ -564,6 +565,47 @@ def _study_functions(args: argparse.Namespace) -> int:
     if got.get("units_in_equations"):
         print(f"\nUnits inside equations: {got['units_in_equations']}")
     return 0
+
+
+# trial2 (2026-11-26): a fractional quantity priced per kg or per m was not documented.
+# The example below runs as printed in tests (dev/run_help_example.py anvil_agent.cli:BOM_HELP).
+BOM_HELP = """\
+Prices: a bought part (anvil purchased set / purchased.set) or a workshop stock item may
+carry a price {amount, currency, per, pack_qty?, breaks?, source, as_of}. per is each,
+pack (with pack_qty), kg or m; for kg and m the part's qty is in that unit and may be a
+fraction (0.35 kg of filament, 2.5 m of wire). source is a URL or a text such as
+"receipt, local shop"; as_of is the date the price was read.
+
+A complete worked example (it starts a new project; your workshop is not touched):
+
+  anvil project new --name bom-demo
+  anvil part add plate --material al-6061-t6
+  anvil feature add plate '{"op":"sketch","id":"s1","plane":"XY",
+      "shapes":[{"type":"rect","w":"100 mm","h":"50 mm"}]}'
+  anvil feature add plate '{"op":"extrude","id":"e1","sketch":"s1","distance":"6 mm"}'
+  anvil call purchased.set '{"items": [
+      {"name": "PETG filament", "spec": "1.75 mm", "qty": 0.35,
+       "price": {"amount": 22, "currency": "EUR", "per": "kg",
+                 "source": "https://shop.example/petg", "as_of": "2026-11-26"}},
+      {"name": "silicone wire", "spec": "22 AWG", "qty": 2.5,
+       "price": {"amount": 0.8, "currency": "EUR", "per": "m",
+                 "source": "receipt, local shop", "as_of": "2026-11-26"}},
+      {"name": "M3x10 screw", "qty": 12,
+       "price": {"amount": 3.5, "currency": "EUR", "per": "pack", "pack_qty": 50,
+                 "source": "https://shop.example/m3", "as_of": "2026-11-26"}}]}'
+  anvil bom
+  #   7.70 EUR (0.35 kg x 22;
+  #   2.00 EUR (2.5 m x 0.8;
+  #   3.50 EUR (1 pack(s) of 50;
+  #   EUR: total 13.20, still to spend 13.20
+  #  (with no priced aluminium stock in the workshop, the plate's material is listed
+  #   unpriced and the total is "at least"; priced stock would add it)
+
+Totals are per currency; a budget is compared only when every line is in its currency
+or converted with a dated rate: anvil bom --rate USD:EUR=0.92@2026-11-26. A made
+part costs its material only (mass x per-kg price of matched stock); machine time is
+not costed.
+"""
 
 
 def _print_costs(rep: dict[str, Any]) -> None:

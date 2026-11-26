@@ -58,7 +58,8 @@ def test_guide_runs_verbatim(tmp_path: Path) -> None:
     env = {**os.environ, "ANVIL_ENGINE_URL": os.environ["ANVIL_LIVE_URL"],
            "ANVIL_MOTION_URL": os.environ["ANVIL_LIVE_MOTION_URL"],
            "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
-    script = Path(__file__).parents[1] / "dev" / "run_motion_guide.py"
-    r = subprocess.run([sys.executable, str(script)], cwd=tmp_path, env=env,
+    script = Path(__file__).parents[1] / "dev" / "run_help_example.py"
+    r = subprocess.run([sys.executable, str(script), "anvil_agent.motion_cli:GUIDE"],
+                       cwd=tmp_path, env=env,
                        capture_output=True, text=True, timeout=600, check=False)
     assert r.returncode == 0 and "ALL OK" in r.stdout, r.stdout[-2000:]
