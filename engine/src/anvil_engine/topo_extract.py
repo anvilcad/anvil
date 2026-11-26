@@ -382,3 +382,49 @@ def drop_islands(mesh, tets: np.ndarray, density: np.ndarray, anchors: np.ndarra
                    dropped_volume_m3=float(vol.sum()))
         density[solid[drop]] = 0.0
     return density, rep
+
+
+def within_depth(mesh, tets: np.ndarray, facets: np.ndarray, depth: float) -> np.ndarray:
+    """Positions (into tets) of the design elements whose centroid lies within `depth` of the given boundary
+    facets: the exact point-to-triangle distance, for the candidates a KD-tree on facet centroids finds within
+    depth + the largest facet radius (contract r88, keep_depth)."""
+    from scipy.spatial import cKDTree
+
+    if len(facets) == 0 or len(tets) == 0 or depth <= 0:
+        return np.zeros(0, dtype=np.int64)
+    V = mesh.p[:, mesh.facets[:, facets]]                     # (3, 3 vertices, m)
+    A, B, C = V[:, 0].T, V[:, 1].T, V[:, 2].T                  # (m, 3) each
+    fc = (A + B + C) / 3.0
+    rad = float(max(np.linalg.norm(A - fc, axis=1).max(), np.linalg.norm(B - fc, axis=1).max(),
+                    np.linalg.norm(C - fc, axis=1).max()))
+    X = mesh.p[:, mesh.t[:, tets]].mean(axis=1).T              # (n, 3) element centroids
+    hits = cKDTree(fc).query_ball_point(X, depth + rad)
+    out = []
+    for i, cand in enumerate(hits):
+        if cand and _point_triangles_distance(X[i], A[cand], B[cand], C[cand]).min() <= depth:
+            out.append(i)
+    return np.asarray(out, dtype=np.int64)
+
+
+def _point_triangles_distance(p, A, B, C) -> np.ndarray:
+    """Distance from point p (3,) to each triangle (A, B, C rows): Ericson's closest-point regions, vectorised."""
+    ab, ac, ap = B - A, C - A, p - A
+    d1, d2 = (ab * ap).sum(1), (ac * ap).sum(1)
+    bp = p - B
+    d3, d4 = (ab * bp).sum(1), (ac * bp).sum(1)
+    cp = p - C
+    d5, d6 = (ab * cp).sum(1), (ac * cp).sum(1)
+    va, vb, vc = d3 * d6 - d5 * d4, d5 * d2 - d1 * d6, d1 * d4 - d3 * d2
+    den = np.where(np.abs(va + vb + vc) > 0, va + vb + vc, 1.0)
+    v, w = vb / den, vc / den
+    q = A + ab * v[:, None] + ac * w[:, None]                  # interior projection
+    # edge and vertex regions
+    with np.errstate(divide="ignore", invalid="ignore"):
+        tab = np.clip(d1 / np.where(d1 - d3 != 0, d1 - d3, 1), 0, 1)
+        tac = np.clip(d2 / np.where(d2 - d6 != 0, d2 - d6, 1), 0, 1)
+        tbc = np.clip((d4 - d3) / np.where((d4 - d3) + (d5 - d6) != 0, (d4 - d3) + (d5 - d6), 1), 0, 1)
+    qab, qac, qbc = A + ab * tab[:, None], A + ac * tac[:, None], B + (C - B) * tbc[:, None]
+    inside = (va >= 0) & (vb >= 0) & (vc >= 0)
+    cands = np.stack([np.linalg.norm(p - qab, axis=1), np.linalg.norm(p - qac, axis=1),
+                      np.linalg.norm(p - qbc, axis=1)])
+    return np.where(inside, np.linalg.norm(p - q, axis=1), cands.min(axis=0))
