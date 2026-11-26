@@ -142,6 +142,20 @@ number you will quote in a requirement or `metrics` entry so it is in the
 results. Report every failed check with its number, cite every constant,
 and state direction as well as size ("rises 0.65 m above its start").
 
+## Capabilities to reach for
+
+anvil can do more than the obvious study. Before saying it cannot, or pointing
+the user to outside software, check the contract for:
+- lighter / organic / "remove material but keep it stiff" / a minimum member
+  size: a `topology` block on the elasticity equation (SIMP; `filter_radius`
+  is the minimum member; the mass objective bisects to the smallest volume
+  meeting VERIFIED limits; the result becomes a new part you can re-solve);
+- yielding, permanent set, residual stress: a `plasticity` block on it;
+- natural frequencies, mode shapes, buckling-style eigen questions: an
+  `eigen` equation;
+- a value from a solved study without re-solving: `study_eval`;
+- the peak of a field over a region inside an equation: `max(field, region)`.
+
 ## Hard rules
 
 - Never state a computed number that the engine did not return. Never adjust

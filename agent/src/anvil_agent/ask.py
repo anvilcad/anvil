@@ -787,7 +787,11 @@ def advise(need: str, *, url: str | None = None, context: str | None = None,
     q = "\n\n".join(x for x in (need, f"Context: {context}" if context else "",
                                  where_text(where, _link_status(url, where)),
                                  audience_text(audience) if audience == "plain" else "") if x)
-    return run_claude(q, prompt("advise.md"), url=url, tools="WebSearch,WebFetch", model=model,
+    from .capabilities import index
+
+    # trial2: advise recommended CalculiX/Fusion for topology optimisation, which anvil has
+    system = prompt("advise.md").replace("{capabilities}", index())
+    return run_claude(q, system, url=url, tools="WebSearch,WebFetch", model=model,
                       max_turns=max_turns, on_event=tee, transcript=transcript, on_proc=on_proc,
                       typical=TYPICAL["advise"])
 

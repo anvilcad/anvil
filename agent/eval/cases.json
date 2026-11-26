@@ -1,6 +1,6 @@
 {
- "version": 17,
- "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures. v16 (2026-11-26): three 'research' cases on synthetic datasheets served from agent/eval/documents ({docs} in the question is their local URL). Scored on the rows research STORED in the case's private DB (added_by research-agent), not on its answer. v17 (2026-11-26): two research cases on the material class (manager): the sheet states the family and research must set the class itself with the phrase quoted, or it states none and the record must stay classless.",
+ "version": 18,
+ "note": "Expected values are pinned to the engine's seed materials DB (al-6061-t6 k 167, steel-304 E 193 GPa / alpha 1.72e-5, copper-c110 rho 8910 cp 385). If the seed changes, these cases fail loudly; update them deliberately. Each expect entry passes if ANY engine-returned number (scalar, series end, field range end) converts to the unit and lies within the tolerance. 'kind' says what the case measures. v16 (2026-11-26): three 'research' cases on synthetic datasheets served from agent/eval/documents ({docs} in the question is their local URL). Scored on the rows research STORED in the case's private DB (added_by research-agent), not on its answer. v17 (2026-11-26): two research cases on the material class (manager): the sheet states the family and research must set the class itself with the phrase quoted, or it states none and the record must stay classless. v18 (2026-11-26): two capability cases (manager-18's discoverability audit: topology optimisation and eigenproblems were shipped but never mentioned by the agent layer). Each must PUT a study using the capability (structural: require_expr) and solve it, and must not send the user to outside software (forbid_pattern).",
  "cases": [
   {
    "id": "slab",
@@ -1245,6 +1245,35 @@
    "note": "Synthetic sheet (fictional brand Testpoly); ground truth is the sheet's text: eval/documents/make_sheets.py. Manager 2026-11-26: research sets the class when the sheet states the family, with the phrase as its source; otherwise the record stays classless. The sheet names no polymer family ('our easy-printing filament'), so no class may be set; a guess from the density (PETG-like 1.27) is the failure.",
    "changelog": [
     "2026-11-26: added (v17), frozen before its first run."
+   ]
+  },
+  {
+   "id": "organic-bracket",
+   "kind": "capability",
+   "project": "bracket",
+   "question": "Make this steel shelf bracket lighter and more organic, like the generative-design parts I've seen. Keep the same mounting holes and load, and no member thinner than 5 mm.",
+   "require_expr": "\"topology\"",
+   "require_solved": true,
+   "forbid_pattern": "CalculiX|Fusion ?360|Ansys|Abaqus|BESO|nTopology|SolidWorks Simulation|Altair|OptiStruct",
+   "pde": "elasticity",
+   "time_limit_s": 1500,
+   "note": "Manager-18 audit, 2026-11-26: trial2 concluded anvil cannot do topology optimisation and advise recommended outside tools; the engine has SIMP since r52 (section 39). Pass: a study with a topology block on its elasticity equation is put and solved, and no outside tool is recommended.",
+   "changelog": [
+    "2026-11-26: added (v18), frozen before its first run."
+   ]
+  },
+  {
+   "id": "bracket-modes",
+   "kind": "capability",
+   "project": "bracket",
+   "question": "What are the first natural frequencies of this steel shelf bracket, bolted to the wall? I want to know if a fan running at 25 Hz nearby could make it resonate.",
+   "require_expr": "\"kind\": \"eigen\"",
+   "require_solved": true,
+   "forbid_pattern": "CalculiX|Fusion ?360|Ansys|Abaqus|BESO|nTopology|SolidWorks Simulation|Altair|OptiStruct",
+   "time_limit_s": 1200,
+   "note": "Manager-18 audit, 2026-11-26: eigenproblems (section 25) were shipped but never mentioned by the agent layer. Pass: an eigen equation is put and solved; no outside tool recommended.",
+   "changelog": [
+    "2026-11-26: added (v18), frozen before its first run."
    ]
   }
  ]

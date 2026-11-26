@@ -552,9 +552,28 @@ def _study_kinds(args: argparse.Namespace) -> int:
         if k.get("example"):
             print("example:\n" + json.dumps(k["example"], indent=1))
         print()
+    _print_blocks(got.get("blocks") if isinstance(got, dict) else None)
     if isinstance(got, dict) and got.get("note"):
         print(got["note"])
     return 0
+
+
+def _print_blocks(engine_blocks: Any) -> None:
+    """Blocks are not study kinds, so `kinds` never showed them (trial2 concluded anvil cannot do
+    topology optimisation). The engine's own "blocks" key when it has one, else the contract's."""
+    if isinstance(engine_blocks, dict) and engine_blocks:
+        items = [{"name": k, "title": (v or {}).get("title", ""), "doc": (v or {}).get("doc", "")}
+                 for k, v in engine_blocks.items()]
+    else:
+        from .capabilities import blocks
+
+        items = blocks()
+    if not items:
+        return
+    print("== blocks on an elasticity equation (added to its pde, not a study kind)")
+    for b in items:
+        print(f"  {b['name']}: {b['title']}" + (f". {b['doc']}" if b.get("doc") else ""))
+    print()
 
 
 def _study_functions(args: argparse.Namespace) -> int:

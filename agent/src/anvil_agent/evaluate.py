@@ -952,6 +952,12 @@ def _score(case: dict[str, Any], final: dict[str, Any], studies: list[dict[str, 
                                             for st in m_studies)
         detail["motion_runs"] = [{"status": r.get("status"), "requirements": r.get("requirements"),
                                   "metrics": r.get("metrics")} for r in m_runs]
+    if case.get("forbid_pattern"):
+        # The answer must not send the user elsewhere for something anvil does (trial2: advise
+        # recommended CalculiX/Fusion for topology optimisation, 2026-11-26).
+        crit["no_outside_tool"] = not re.search(case["forbid_pattern"], text, re.IGNORECASE)
+    if case.get("require_solved"):
+        crit["solved"] = any(r.get("status") in ("ok", "failed_checks") for r in results)
     if case.get("require_expr"):
         # Structural: the study the agent wrote uses the construct the case is about.
         crit["uses_" + re.sub(r"\W", "", case["require_expr"])] = any(

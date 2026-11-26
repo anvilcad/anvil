@@ -140,7 +140,9 @@ def tool_list() -> list[dict[str, Any]]:
                        "{stage: 'validate', validation} with every error when the study is not "
                        "valid (fix it and call study_run again), or {stage: 'solved', "
                        "validation, result} with the results and checks. Use study_put / "
-                       "study_validate / study_solve separately only for unusual steps.",
+                       "study_validate / study_solve separately only for unusual steps. An "
+                       "elasticity pde may carry a plasticity or a topology block (see "
+                       "study_put).",
         "inputSchema": {"type": "object",
                         "properties": {"study": {"type": "object"},
                                        "solve": {"type": "boolean", "default": True}},

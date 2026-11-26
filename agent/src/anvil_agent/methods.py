@@ -157,7 +157,16 @@ METHODS: tuple[Method, ...] = (
     Method("geometry.export",
            "Export parts as STL/STEP/3MF: {target, format, tolerance?, units?, split?, inline?}",
            open_params=True),
-    Method("study.put", "Store (create or replace) a study document", (Arg("study", "json"),)),
+    Method("study.put", "Store (create or replace) a study document. An elasticity pde may carry "
+           "a `plasticity` block (yield, residual stress) or a `topology` block (organic, "
+           "lighter parts: SIMP, filter_radius = minimum member, verified result as a new part)",
+           (Arg("study", "json"),)),
+    # Contract 45, shipped at r61 but never exposed (audit 2026-11-26): Ask was pointed at it.
+    Method("study.eval", "Evaluate an expression against a SOLVED study's stored result without "
+           "re-solving (scalars, parameters, geometry: `p_shelf*area(bracket.shelf)`); field "
+           "reductions (max/min over a field) are refused: use a requirement in the study",
+           (Arg("id"), Arg("expr"), Arg("region", required=False),
+            Arg("time_index", "int", required=False))),
     Method("study.list", "List studies"),
     Method("study.get", "Return a study document", (Arg("id"),)),
     Method(

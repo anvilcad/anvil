@@ -575,3 +575,21 @@ def test_research_class_cases() -> None:
     assert not ok("research-class-stated", rows("pa6-cf-testpoly-carbonmax", 1.18, 6100, "polymer", quoted))
     assert ok("research-class-unstated", rows("testpoly-blend-x1", 1.27, 2300, None, None))
     assert not ok("research-class-unstated", rows("testpoly-blend-x1", 1.27, 2300, "polymer", quoted))
+
+
+def test_capability_cases_score_structure() -> None:
+    """v18: the topology and eigen cases need the capability PUT and solved, and no outside tool."""
+    from anvil_agent.evaluate import _score, load_cases
+
+    cases = {c["id"]: c for c in load_cases()}
+    topo = {"id": "lite", "equations": [{"id": "stress", "kind": "pde", "expr": "0 = div(sig)",
+                                         "topology": {"stress": "sig", "objective": "mass"}}]}
+    ok_res = [{"study": "lite", "status": "ok", "scalars": {}, "checks": []}]
+    good = {"type": "final", "text": "ANSWER: anvil's topology optimisation removed 38 %..."}
+    assert _score(cases["organic-bracket"], good, [topo], ok_res, events=[])["pass"]
+    bad = {"type": "final", "text": "ANSWER: use CalculiX with a BESO script for that."}
+    r = _score(cases["organic-bracket"], bad, [], [], events=[])
+    assert not r["pass"] and r["criteria"]["no_outside_tool"] is False
+    eig = {"id": "modes", "equations": [{"id": "m", "kind": "eigen", "expr": "0 = div(sig) + rho*lam*u"}]}
+    assert _score(cases["bracket-modes"], {"type": "final", "text": "ANSWER: 41 Hz."}, [eig],
+                  [{"study": "modes", "status": "ok", "scalars": {}, "checks": []}], events=[])["pass"]
