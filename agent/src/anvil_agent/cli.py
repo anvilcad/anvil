@@ -246,7 +246,10 @@ def _validate_document(args: argparse.Namespace, doc: dict[str, Any], given: str
         with EngineClient(args.url) as client:
             result = client.call("study.validate", {"study": doc})
     except EngineError as exc:
-        if exc.code == -32602 or "unexpected keyword" in str(exc) or "missing" in str(exc):
+        # An engine without study.validate {study}: TypeError wording before M17, the
+        # parameter check's "takes: id (got: study)" after it (trial2 #1, 2026-11-26).
+        if exc.code == -32602 or any(w in str(exc) for w in ("unexpected keyword", "missing",
+                                                              "takes:")):
             sid = doc.get("id", "ID")
             src = given if given.endswith(".json") else "FILE.json"
             print("anvil: study validate: this engine checks stored studies only. Store it, "
@@ -348,6 +351,14 @@ def _build_parser() -> argparse.ArgumentParser:
         if m.name == "study.solve":
             vp.add_argument("--no-wait", action="store_true",
                             help="return the study.solve reply instead of waiting for the result")
+        if m.name in ("study.result", "study.solve"):
+            # trial2: an impact result printed 12,000 points per scalar; they wanted the peak.
+            vp.add_argument("--output", action="append", metavar="EXPR",
+                            help="print one value: NAME, or FUNC(NAME) with FUNC one of initial, "
+                                 "final, max, min, maxabs, mean, max_t, min_t (repeatable), "
+                                 "e.g. --output 'max(F_shin)'")
+            vp.add_argument("--series", action="store_true",
+                            help="print every series point (default: a summary per series)")
 
     # Headless engines for users (exo-trial: 3 agents, one engine each, no Electron).
     for verb, hlp in (("start", "start a headless engine on a port, recorded by pid file"),
@@ -730,7 +741,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         if exc.data is not None:
             print(json.dumps(exc.data, indent=2), file=sys.stderr)
         return 1
-    _emit(result, method_name, args.json)
+    if method_name == "study.result" and isinstance(result, dict) and \
+            (getattr(args, "output", None) or not (args.json or getattr(args, "series", False))):
+        from .result_view import OutputError, evaluate, line, summarize_result
+
+        if getattr(args, "output", None):
+            try:
+                picked = [evaluate(e, result) for e in args.output]
+            except OutputError as exc:
+                print(f"anvil: {exc}", file=sys.stderr)
+                return 2
+            print(json.dumps(picked) if args.json else "\n".join(map(line, picked)))
+        else:
+            print(json.dumps(summarize_result(result), indent=2, ensure_ascii=False))
+    else:
+        _emit(result, method_name, args.json)
     if method_name == "study.result" and isinstance(result, dict):
         if result.get("status") not in (None, "ok"):
             log(f"anvil: study status is {result.get('status')!r}; see checks")
