@@ -30,6 +30,9 @@ and in contract section 39.
 ## Limitations
 
 - One load case. Keep-outs only as `void` regions on the design part.
+- A kept face (here the wall and load ends, via `keep_bc_regions`) keeps the whole element layer under
+  it: 3 mm at this mesh. On a coarse mesh that can be most of the design's volume; a `keep_depth`
+  setting is planned.
 - The mass objective (not used here) bisects the volume fraction; it is not stress-constrained
   minimum mass.
 - The stress check on the verified part is the quadrature-point maximum on a faceted surface:
