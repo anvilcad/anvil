@@ -3810,10 +3810,14 @@ def test_one_sided_contact_spun_shrink_fit(tmp_path):
                contact=json.dumps(res["resources"]["per_equation"][0].get("contact")))
         assert abs(sc["ur_bore"] - ub * 1e6) < tol * abs(ub * 1e6) + 0.01, (w, sc, ub)
         assert abs(sc["ur_rim"] / (ur * 1e6) - 1) < tol, (w, sc, ur)
+        cs = res["resources"]["per_equation"][0]["contact_state"][0]
+        assert res["resources"]["per_equation"][0]["contact"][-1]["changed"] == 0
         if pc == 0:
             assert max(abs(sc["sn_max"]), abs(sc["sn_min"])) < 0.05 * 4.94, sc   # open: no contact stress
+            assert cs["closed"] == 0 and cs["closed_area_fraction"] == 0.0, cs
         else:
             assert abs((sc["sn_max"] + sc["sn_min"]) / 2 / (-pc / 1e6) - 1) < 0.06, (sc, pc)
+            assert cs["closed_area_fraction"] > 0.99, cs
     # at rest the one-sided form equals the bilateral one
     st = json.loads(json.dumps(base))
     st["parameters"]["w"] = "0 rad/s"
@@ -3833,3 +3837,61 @@ def test_contact_that_opens_names_the_unsupported_part(tmp_path):
     st["parameters"]["k0"] = "0 Pa/m**2"
     with pytest.raises(Exception, match=r"after contact opened, part '(hub|rim)' is held only in z \(free rigid-body"):
         StudyRun(p, st).solve()
+
+
+def test_one_sided_contact_with_open_and_closed_regions(tmp_path):
+    """A block on a block under compression plus a moment: one side presses, the other opens. The one-sided
+    form must leave no tension on the contact face while the bilateral form shows it (trial2's lock: a nodal
+    contact state smeared closed facets onto open ones and the one-sided result equalled the bilateral)."""
+    import copy
+
+    from anvil_lang.materials import MaterialsDB
+    from anvil_engine.project import Project
+    from anvil_engine.study import StudyRun
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+
+    def blk(pid, z0):
+        return {"id": pid, "material": "steel-304", "features": [
+            {"op": "sketch", "id": "s", "plane": {"origin": ["0 mm", "0 mm", f"{z0} mm"], "normal": [0, 0, 1]},
+             "shapes": [{"type": "rect", "w": "20 mm", "h": "10 mm"}]},
+            {"op": "extrude", "id": "e", "sketch": "s", "distance": "10 mm"}]}
+    p.doc = {"contract_version": 0, "name": "m", "parameters": {}, "parts": [blk("a", 0), blk("b", 10)],
+             "regions": {"a.bottom": {"part": "a", "select": "faces_of:e.bottom"},
+                         "a.top": {"part": "a", "select": "faces_of:e.top"},
+                         "b.bottom": {"part": "b", "select": "faces_of:e.bottom"},
+                         "b.top": {"part": "b", "select": "faces_of:e.top"}}, "studies": []}
+    p._invalidate()
+    sig = "E*nu/((1+nu)*(1-2*nu))*tr(sym_grad(u))*I + E/(1+nu)*sym_grad(u)"
+    # eccentricity e = 6 mm between L/6 and L/2 of the 20 mm contact: part of it opens, the block does not tip
+    # (M = 40 MPa put e at 13.3 mm, outside the block: no no-tension equilibrium, and the block lifted)
+    st = {"id": "m", "parameters": {"kn": "1e16 Pa/m", "P0": "10 MPa", "M": "18 MPa", "Lm": "10 mm"},
+          "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": ["a", "b"], "shape": "vector"},
+                         {"name": "sn_max", "kind": "scalar", "unit": "MPa"},
+                         {"name": "sn_min", "kind": "scalar", "unit": "MPa"}],
+          "equations": [{"id": "el", "kind": "pde", "region": ["a", "b"], "expr": f"0 = div({sig})"},
+                        {"id": "s1", "kind": "algebraic", "region": "a", "expr": f"sn_max = max(dot(dot({sig}, n), n), a.top)"},
+                        {"id": "s2", "kind": "algebraic", "region": "a", "expr": f"sn_min = min(dot(dot({sig}, n), n), a.top)"}],
+          # compression P0 plus a linear moment term (x/10 mm)*M: the +x half is pulled up, the -x half pressed
+          "boundary_conditions": [{"equation": "el", "on": "a.bottom", "type": "dirichlet", "expr": "[0, 0, 0]"},
+                                  {"equation": "el", "on": "b.top", "type": "dirichlet", "expr": "[0, 0, 0]",
+                                   "components": ["x", "y"]},
+                                  {"equation": "el", "on": "b.top", "type": "traction",
+                                   "expr": "(-P0 + M*x/Lm)*n"}],
+          "interfaces": [{"equation": "el", "between": ["a.top", "b.bottom"], "type": "contact",
+                          "expr": "kn*(dot(u_other - u, n))*n"}],
+          "solver": {"mesh_size": "2 mm"}}
+    two = StudyRun(p, copy.deepcopy(st)).solve()
+    st["interfaces"][0]["expr"] = "kn*min(dot(u_other - u, n), 0)*n"
+    one = StudyRun(p, copy.deepcopy(st)).solve()
+    s2 = {k: two["scalars"][k]["value"] for k in ("sn_max", "sn_min")}
+    s1 = {k: one["scalars"][k]["value"] for k in ("sn_max", "sn_min")}
+    cs = one["resources"]["per_equation"][0]["contact_state"][0]
+    record("contact_mixed", bilateral=json.dumps(s2), one_sided=json.dumps(s1), state=json.dumps(cs))
+    # measured 2026-11-26: closed 0.5601 of the area (rigid-block estimate 3(L/2 - e)/L = 0.6), contact pressure
+    # 1.8 kPa..31.0 MPa (estimate of the peak 2N/(3(L/2 - e) b) = 33.3 MPa), mean x area = 2000 N = the load
+    pr = cs["pressure"]
+    assert s2["sn_max"] > 5, s2                          # the bilateral spring pulls on the open side
+    assert pr["min"] >= 0, pr                            # no tension where closed: read from the traction itself
+    assert 0.45 < cs["closed_area_fraction"] < 0.7, cs   # pressed on one side, open on the other
+    assert abs(pr["mean"] * cs["closed_area_fraction"] * 200e-6 / 2000.0 - 1) < 0.01, cs  # equilibrium
+    assert pr["max"] > -s2["sn_min"] * 1e6, (pr, s2)     # less area carries the load: a higher peak

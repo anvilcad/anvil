@@ -678,10 +678,23 @@ class Assembler:
 
 
 def _near_null(asm, I):
-    """Rigid-body modes on the free dofs: AMG's near-null space for vector fields."""
+    """Rigid-body modes on the free dofs: AMG's near-null space for vector fields. With contact interfaces,
+    6 modes PER PART (each masked to its own dofs): once contact opens the parts move rigidly relative to
+    each other, which global modes do not span, and AMG-CG crawled (trial2's lock: stalled at 1e-7 after 500
+    iterations with the contact partly open)."""
     if asm.scalar or getattr(asm, "hcurl", False):
         return None
-    return np.ascontiguousarray(rigid_modes(asm)[:, I].T)
+    R = rigid_modes(asm)
+    if getattr(asm.P, "contacts", None) and len(asm.P.subs) > 1:
+        ed = asm.basis.element_dofs
+        blocks = []
+        for sub in asm.P.subs:
+            mask = np.zeros(R.shape[1], dtype=bool)
+            mask[np.unique(ed[:, np.asarray(sub.elements)])] = True
+            Rp = np.where(mask[None, :], R, 0.0)
+            blocks.append(Rp)
+        R = np.vstack(blocks)
+    return np.ascontiguousarray(R[:, I].T)
 
 
 def _factor(asm, A, I):
