@@ -25,8 +25,8 @@ GUIDE = """\
 Joints come from GEOMETRY. There is no joint or hinge command: put a shaft in
 a bore and it becomes a hinge (or a cylindrical seat, which can also slide);
 a ball in a socket is a ball joint; a prism in a channel is a slider. A seat
-needs a real fit (radial play 0 to 0.5 mm). Its limits come from contact:
-where the parts first touch (`anvil motion clearance` finds it). Everything
+needs a real fit (radial play 0 to 0.5 mm). Its limits come from contact
+with another part: where they first touch (`anvil motion clearance` finds it). Everything
 that pushes or turns (motors, servos, springs, gas) is written in a motion
 study, as equations.
 
@@ -47,23 +47,40 @@ A complete worked example (run end to end before it was written here):
       "shapes":[{"type":"circle","r":"4.95 mm","c":["25 mm","0 mm"]}]}'
   anvil feature add arm '{"op":"extrude","id":"e2","sketch":"s2","distance":"25 mm"}'
 
-  # 2. Place them; the first is grounded. Poses are {"pos": [x,y,z] m, "quat": [w,x,y,z]}
+  # 2. A stop post, as its own part: a limit comes from contact with a THIRD part
+  #    (the block is the arm's seat partner, so a post on the block would not count)
+  anvil part add stop --material al-6061-t6
+  anvil feature add stop '{"op":"sketch","id":"s1","plane":"XY",
+      "shapes":[{"type":"circle","r":"3 mm"}]}'
+  anvil feature add stop '{"op":"extrude","id":"e1","sketch":"s1","distance":"10 mm"}'
+
+  # 3. Place them; grounded parts are fixed to the world.
+  #    Poses are {"pos": [x,y,z] in m, "quat": [w,x,y,z]}
   anvil assembly instance-add block --grounded
+  anvil assembly instance-add stop --grounded --pose '{"pos":[-0.00126,-0.01796,0.02],"quat":[1,0,0,0]}'
   anvil assembly instance-add arm --pose '{"pos":[0,0,0.04],"quat":[1,0,0,0]}'
 
-  # 3. Seat the arm: motion lists every way it fits; --apply 0 commits the first
+  # 4. Seat the arm: motion lists every way it fits; --apply 0 commits the first
   anvil motion suggest arm --onto block
-  #   0: cylindrical: arm turns and slides in block's 10 mm bore, 0.05 mm play ...
+  #   0: cylindrical: arm turns and slides in block's 10 mm bore, 0.05 mm play
   anvil motion suggest arm --onto block --apply 0
   anvil motion seats
   #   arm~block  cylindrical  (seat ids are the two instance ids, sorted, joined by ~)
 
-  # 4. A motion study: a PD torque drives the angle along a 1 s ramp to 90 deg
+  # 5. The hinge's limit, from the geometry: sweep the seat and find the first contact
+  anvil motion clearance arm~block --from "0 deg" --to "180 deg"
+  #   arm touches stop at 59.61 deg (swept 0.0 to 180.0 deg)
+
+  # 6. A motion study: a PD torque drives the angle toward 90 deg along a 1 s ramp;
+  #    the post stops it at about 60 deg
   cat > swing.json <<'EOF'
   {"id": "swing", "kind": "motion",
    "constants": [
-    {"name": "theta_end", "value": "90 deg", "source": "the swing we want"},
-    {"name": "T_ramp", "value": "1 s", "source": "the swing we want"},
+    {"name": "theta_end", "value": "90 deg", "source": "the swing we ask for"},
+    {"name": "T_ramp", "value": "1 s", "source": "the swing we ask for"},
+    {"name": "theta_stop", "value": "59.61 deg",
+     "source": "anvil motion clearance arm~block: arm touches stop at 59.61 deg"},
+    {"name": "tol", "value": "1 deg", "source": "chosen"},
     {"name": "Kp", "value": "0.05 N*m/rad", "source": "chosen for a 13 g arm"},
     {"name": "Kd", "value": "0.001 N*m*s/rad", "source": "chosen: I/Kd about 10 ms > 2*dt"}],
    "quantities": [{"name": "theta_t", "kind": "scalar", "unit": "rad"},
@@ -76,15 +93,19 @@ A complete worked example (run end to end before it was written here):
      "expr": "tau = Kp*(theta_t - theta) - Kd*omega(arm~block)"}],
    "apply": [{"torque": "tau", "on": "arm~block"}],
    "time": {"end": "1.5 s", "dt": "1 ms"},
-   "requirements": [{"name": "follows",
-                     "expr": "abs(final(theta) - theta_end) < 0.05*theta_end"}]}
+   "requirements": [{"name": "stops_at_post",
+                     "expr": "abs(final(theta) - theta_stop) < tol"}]}
   EOF
   anvil motion validate swing.json
-  anvil motion run swing.json --output 'final(theta)' --output 'max(omega(arm~block))'
-  #   final(theta) = 1.5708 rad   (90 deg; the requirement passes)
+  anvil motion run swing.json --output 'final(theta)' --output 'max_t(theta)' --output 'max(tau)'
+  #   final(theta) = 1.04 rad          (59.7 deg: held by the post, not the 90 asked for)
+  #   max_t(theta) = 0.68 s            (when it reached the stop)
+  #   requirement stops_at_post: pass
+  #  (the run's checks agree: impact_penetration says "arm / stop at t = 0.684 s")
 
-  # 5. Video: `anvil motion render RUN --mp4 out.mp4` once anvil-motion can render
-  #    (asked of anvil-motion; until then the command says so).
+  # 7. Video (anvil-motion b1f1fb1+): the run id is printed by `motion run`
+  anvil motion status
+  anvil motion render RUN --mp4 swing.mp4 --speed 0.5 --camera iso
 
 Writing studies: the full guide (symbols, apply entries, servo/motor/band/gas
 patterns, pitfalls) is anvil-motion's docs/AUTHORING.md.
@@ -138,9 +159,13 @@ def add_parser(sub: Any, leaf: list[argparse.ArgumentParser]) -> None:
     p = verb("result", "a finished run's result")
     p.add_argument("run")
     _result_args(p)
-    p = verb("render", "render a run to video (needs an anvil-motion with run.render)")
+    p = verb("render", "render a recorded run to video (anvil-motion 3743b6c+)")
     p.add_argument("run")
     p.add_argument("--mp4", required=True, metavar="FILE")
+    p.add_argument("--fps", type=float, help="frames per second (default 30)")
+    p.add_argument("--size", help="WIDTHxHEIGHT (default 1280x720)")
+    p.add_argument("--speed", type=float, help="playback speed, 0.25 = 4x slow motion (default 1)")
+    p.add_argument("--camera", help="iso | front | side | top | az=..,el=..,dist=..")
 
 
 def _result_args(p: argparse.ArgumentParser) -> None:
@@ -212,9 +237,9 @@ def main(args: argparse.Namespace) -> int:
     try:
         study = _load_study(args.study, eng) if cmd in ("validate", "run") else None
         with _client() as c:
-            # status needs the load too: run.list reads the runs recorded for this
-            # assembly's project; result/render find any run by id.
-            if cmd not in ("result", "render"):
+            # status and render need the load: they find runs recorded for this assembly's
+            # project; result finds any run by id.
+            if cmd != "result":  # render too: run.render finds the run in the loaded project's runs
                 c.call("assembly.load", {"engine": eng})
             if cmd == "seats":
                 out: Any = c.call("seats.list")
@@ -277,8 +302,11 @@ def main(args: argparse.Namespace) -> int:
                 return _print_result(args, c.call("run.result", {"run_id": args.run}) or {})
             elif cmd == "render":
                 try:
+                    opts = {k: getattr(args, k) for k in ("fps", "size", "speed", "camera")
+                            if getattr(args, k) is not None}
+                    print(f"anvil motion: rendering {args.run}", file=sys.stderr)
                     out = c.call("run.render", {"run_id": args.run,
-                                                "out": str(Path(args.mp4).resolve())})
+                                                "out": str(Path(args.mp4).resolve()), **opts})
                 except EngineError as exc:
                     if exc.code == -32601 or "not found" in str(exc).lower():
                         print("anvil: motion render: this anvil-motion cannot render yet "
