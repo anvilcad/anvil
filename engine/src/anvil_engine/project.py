@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import os
 import re
 import threading
 from pathlib import Path
@@ -33,6 +34,38 @@ FEATURE_PREFIX = {"sketch": "s", "extrude": "e", "hole": "h", "fillet": "f", "ch
                   "loft": "l", "mesh_solid": "ms"}
 
 log = logging.getLogger("anvil.project")
+
+class DiskSpaceError(OSError):
+    pass
+
+
+DISK_MARGIN = 64 * 2 ** 20
+
+
+def atomic_write(path: Path, data: bytes) -> None:
+    """Write `path` whole or not at all. Free space is checked first (the data plus a margin); the bytes go to
+    a .tmp that replaces the file only when complete, and any failure removes the .tmp. trial2 (2026-11-26):
+    autosave rewrote a 250 MB session.json plus its .tmp on every change, root filled up, and a failed write
+    left a 76 MB .tmp behind while project.save failed with ENOSPC."""
+    import shutil
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(path.parent).free
+    old = path.stat().st_size if path.exists() else 0
+    if free + 0 < len(data) + DISK_MARGIN:  # the .tmp exists next to the old file until the swap
+        raise DiskSpaceError(28, f"not enough free space to write {path.name}: {len(data) / 2**20:.1f} MiB "
+                                 f"needed, {free / 2**20:.1f} MiB free (old file {old / 2**20:.1f} MiB kept)")
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
 
 def _drop_fields_dir(d: Path):
     """Remove a <id>.fields directory the engine wrote: only its .bin/.npz files, then the directory if
@@ -176,14 +209,12 @@ class Project:
             for sid, sd in self.studies.items():
                 rel = self.study_files.get(sid) or f"{stem}.studies/{sid}.json"
                 f = p.parent / rel
-                f.parent.mkdir(parents=True, exist_ok=True)
-                f.write_text(json.dumps(sd, indent=2) + "\n")
+                atomic_write(f, (json.dumps(sd, indent=2) + "\n").encode())
                 self.study_files[sid] = rel
                 refs.append(rel)
                 self._save_result(sid, f)
             doc["studies"] = refs
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(json.dumps(doc, indent=2) + "\n")
+            atomic_write(p, (json.dumps(doc, indent=2) + "\n").encode())  # a failed save keeps the old file
             self._drop_orphans(p.parent / f"{stem}.studies")
             self.path = p
             self.saved_revision = self.revision
@@ -210,8 +241,11 @@ class Project:
             rf.unlink(missing_ok=True)
             _drop_fields_dir(fd)
             return
-        rf.write_text(json.dumps({"result": res, "stale": sid in self.stale, "fingerprints": self._fingerprints(sid)},
-                                 default=_jsonable))
+        payload = json.dumps({"result": res, "stale": sid in self.stale, "fingerprints": self._fingerprints(sid)},
+                             default=_jsonable).encode()
+        if rf.exists() and rf.stat().st_size == len(payload) and rf.read_bytes() == payload:
+            return  # unchanged: no rewrite (a project's sidecars were rewritten whole on every save)
+        atomic_write(rf, payload)
         _drop_fields_dir(fd)
         if self.blobs.get(sid) or self.sections.get(sid):
             fd.mkdir(exist_ok=True)
@@ -911,15 +945,38 @@ class Project:
         The user's own file is only written by project.save."""
         with self.lock:
             d = self.session_dir()
+            # results are not inlined (trial2: 266 MB of 12k-point series in one session.json, rewritten whole
+            # with a .tmp copy on every change): one gzip file per study, written when its result changes
+            import gzip
+
+            rd = d / "results"
+            written = self.__dict__.setdefault("_autosaved_results", {})
+            keep = {k for k in self.results if WHATIF not in k}
+            for sid in keep:
+                res = self.results[sid]
+                f = rd / f"{sid}.json.gz"
+                if written.get(sid) is res and f.exists():
+                    continue
+                try:
+                    atomic_write(f, gzip.compress(json.dumps(res, default=_jsonable).encode(), compresslevel=3))
+                    written[sid] = res
+                except DiskSpaceError as err:
+                    log.warning("autosave skipped the result of %s: %s", sid, err)
+            if rd.is_dir():
+                for f in rd.glob("*.json.gz"):
+                    if f.name[:-len(".json.gz")] not in keep:
+                        f.unlink(missing_ok=True)
+                        written.pop(f.name[:-len(".json.gz")], None)
             state = {"path": str(self.path) if self.path else None, "doc": self.doc, "studies": self.studies,
-                     "study_files": self.study_files,
-                     "results": {k: v for k, v in self.results.items() if WHATIF not in k},  # never committed
+                     "study_files": self.study_files, "results_files": sorted(keep),
                      "stale": sorted(self.stale),
                      "revision": self.revision, "max_revision": self.max_revision,
                      "saved_revision": self.saved_revision, "annotations": self.annotations}
-            tmp = d / "session.json.tmp"
-            tmp.write_text(json.dumps(state, default=_jsonable))
-            tmp.replace(d / "session.json")
+            try:
+                atomic_write(d / "session.json", json.dumps(state, default=_jsonable).encode())
+            except DiskSpaceError as err:
+                log.warning("autosave skipped: %s", err)
+                return
             if blobs:
                 import numpy as np
 
@@ -953,7 +1010,17 @@ class Project:
             self.path = Path(st["path"]) if st.get("path") else None
             self.studies = st.get("studies", {})
             self.study_files = st.get("study_files", {})
-            self.results = st.get("results", {})
+            self.results = st.get("results", {})  # sessions written before the per-study files
+            if "results_files" in st:
+                import gzip
+
+                for sid in st["results_files"]:
+                    f = d / "results" / f"{sid}.json.gz"
+                    try:
+                        self.results[sid] = json.loads(gzip.decompress(f.read_bytes()))
+                    except (OSError, ValueError) as err:
+                        log.warning("restore: the result of %s was not read (%s); re-solve it", sid, err)
+                self.__dict__["_autosaved_results"] = {sid: r for sid, r in self.results.items()}
             self.stale = set(st.get("stale", []))
             self.blobs = {}
             bd = d / "blobs"

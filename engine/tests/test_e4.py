@@ -3245,3 +3245,41 @@ def test_stored_workshop_skills_with_name_are_read_as_skill(tmp_path, monkeypatc
     W.patch("add", "/skills/-", {"skill": "drilling", "level": "basic"})
     assert json.loads(f.read_text())["profile"]["skills"][0] == {"skill": "soldering and small electronics",
                                                                  "level": "competent"}
+
+
+def test_autosave_disk_use_and_full_disk(tmp_path, monkeypatch):
+    """trial2 (2026-11-26): autosave rewrote a 250 MB session.json (12k-point series inline) plus its .tmp
+    on every change, root filled up, a failed write left a 76 MB .tmp and project.save failed with ENOSPC.
+    Results now go to one gzip file per study, written only when the result changes; every engine write
+    checks free space first and never leaves a partial file or a .tmp; a short disk skips the autosave."""
+    import collections
+    import os
+    import shutil
+
+    from helpers import box_project
+    from anvil_engine import project as P
+    monkeypatch.setenv("ANVIL_SESSION_DIR", str(tmp_path / "sess"))
+    p = box_project(tmp_path)
+    p.results["s"] = {"study": "s", "status": "ok", "scalars": {"F": {"value": 1.0, "series": {"times": list(range(5000)),
+                                                                                              "values": [0.5] * 5000}}}}
+    p.autosave()
+    d = tmp_path / "sess"
+    assert (d / "results" / "s.json.gz").exists() and os.path.getsize(d / "session.json") < 50_000
+    m1 = os.path.getmtime(d / "results" / "s.json.gz")
+    p.autosave()  # unchanged result: not rewritten
+    assert os.path.getmtime(d / "results" / "s.json.gz") == m1
+    q = P.Project(p.db)
+    assert q.restore() and q.results["s"]["scalars"]["F"]["series"]["values"][-1] == 0.5
+    # a full disk: nothing partial, no .tmp, the old session.json intact, the autosave skipped (no exception)
+    good = (d / "session.json").read_bytes()
+    Usage = collections.namedtuple("Usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: Usage(10**9, 10**9, 1000))
+    p.doc["name"] = "changed"
+    p.autosave()
+    assert (d / "session.json").read_bytes() == good and not list(d.glob("*.tmp"))
+    with pytest.raises(P.DiskSpaceError, match="not enough free space"):
+        P.atomic_write(tmp_path / "x.json", b"{}")
+    assert not (tmp_path / "x.json").exists() and not (tmp_path / "x.json.tmp").exists()
+    with pytest.raises(P.DiskSpaceError):
+        p.save(str(tmp_path / "proj.anvil.json"))
+    assert not list(tmp_path.glob("proj.anvil.json*"))

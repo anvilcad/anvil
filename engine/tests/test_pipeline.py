@@ -414,7 +414,8 @@ def test_what_if_solve_commits_nothing(tmp_path):
     assert "h" not in p.results and "h" not in p.stale
     p.autosave(blobs=True)
     sess = json.loads((p.session_dir() / "session.json").read_text())
-    assert not any("~whatif-" in k for k in sess["results"])
+    # session.json lists the per-study result files now (trial2 autosave fix): no what-if among them
+    assert not any("~whatif-" in k for k in sess.get("results_files", sess.get("results", [])))
     assert not any("~whatif-" in f.name for f in (p.session_dir() / "blobs").iterdir())
 
     # a hypothetical solve never satisfies a real performance requirement
