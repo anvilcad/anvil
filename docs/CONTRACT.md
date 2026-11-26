@@ -337,7 +337,10 @@ vectors such as displacement; the UI draws magnitude and may warp.
 - **study.solve replies at start**: `{id, started: true}`. Completion is the
   `study.done {id, status}` notification; data comes from `study.result`.
   Progress streams as `study.progress`. Clients must not hold a request open
-  for the length of a solve.
+  for the length of a solve. A solve never goes silent (r87): while the last
+  `study.progress` is older than 45 s, the engine repeats it with the same
+  fraction and ", m:ss elapsed" (counted from that message), so a client may
+  treat 10 minutes without progress as a dead solve.
 - **study.validate returns a result, not an error**:
   `{id, valid, errors:[{where, kind, message, hint?}], warnings:[...]}`, with
   every problem reported at once. `study.solve` on an invalid study is a
@@ -1495,7 +1498,15 @@ the whole argument of `div()`):
     - `manifold_repair_elements`: elements added where the design touched only along an edge or at a
       vertex;
     - `surface_pieces`: edge-connected pieces;
-    - `decimation {triangles_in, triangles_out, reduction, max_error_bound_m, error_m, note?}`.
+    - `decimation {triangles_in, triangles_out, reduction, max_error_bound_m, error_m, note?,
+      verified_on?, decimated_failed?}`. When the verification mesh of the decimated surface fails
+      (overlapping facets are the usual cause), verification retries once on the surface as extracted:
+      `verified_on` is `decimated` or `undecimated`, and `decimated_failed` holds the first error. If both
+      fail, `verified.error` reads "extracted surface not meshable: decimated: ...; undecimated: ..." (r86).
+  - `islands {pieces, dropped_pieces, dropped_elements, dropped_volume_m3}` (r86): solid pieces (rho >= 0.5,
+    connected through element faces) that hold no keep, load or support element are dropped before the
+    surface is extracted. A piece is anchored by the keep set and every boundary-condition region of the
+    equation on the part, even with `keep_bc_regions` false. An internal void is not a piece.
     Decimation is quadric. Its bound is a quarter of `filter_radius`, and `error_m` is the measured
     symmetric vertex-to-surface distance. When the library is absent or no reduction meets the bound,
     it is skipped and a note says so.
@@ -1522,7 +1533,11 @@ the whole argument of `div()`):
     them as failures, and the failed result had no topology block).
 - **study.validate** replies gain `estimates: [{equation, elements, unknowns, seconds_per_iteration,
   iterations, runs, seconds, peak_memory_bytes, note}]` for topology equations. The figures are rough,
-  calibrated on one measured case and stated so. A warning is added above 10 minutes.
+  calibrated on one measured case and stated so. A warning is added above 10 minutes. The memory figure
+  is elastic: a topology block was costed as plasticity until r86 (115 against 60 kB per element).
+  validate warns when `filter_radius` is below 1.5 x `mesh_size`: the filter then no longer sets the
+  member size. The warning names the mesh size that would work, with its element count and estimated
+  memory, or the filter the mesh supports (r86).
 - **RPC `topology.make_part {study, id?}`** -> `{part, file, volume_m3, faces}`. MUTATING, one history
   entry.
   - Writes the extracted surface to `exports/<part>.stl` beside the project (in the data directory
@@ -2689,3 +2704,5 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r83 (2026-11-26): section 37, budgets per project and group and design options on BOM lines: project.set_bom, part.set_bom, tags on purchased items, no dangling tags, totals per group and per option (CR-ba-budgets, agreed with anvil-f8). Status: shipped in engine 881333c, agent ecd7fa0.
 - v0 r84 (2026-11-26): section 16, elastic contact on interfaces: the bilateral and one-sided forms, kn, the sign, the sign check, support after lift-off, limitations (written from the engine's INTERFACES_DOC at f8/contact 43fc7a9; manager-18: an engine feature with no contract entry). Status: shipped in engine 2480edd (bilateral solving since 9b5a8c1), agent: anvil study kinds.
 - v0 r85 (2026-11-26): section 39 gains its Status line (shipped in engine 76c6516 and 2172021; not shipped: several load cases, keep-outs from other parts or STL, stress-constrained minimum mass) and the worked example examples/bracket. 39.1: mass_search probes carry `counted` and `reason`; a failed search lists them and keeps `topology` in its error result (section 5). engine.study_kinds gains `blocks` {plasticity, topology}; validate refuses a P1 topology block. Status: shipped in engine 063c755 and f0bc3e2.
+- v0 r86 (2026-11-26): section 39.1: floating pieces dropped before extraction (`topology.islands`); verification retried on the undecimated surface (`decimation.verified_on`, `decimated_failed`; "extracted surface not meshable" when both fail); validate warns on filter_radius < 1.5 x mesh_size; the memory estimate is elastic (trial2's sole). Status: agreed, not shipped.
+- v0 r87 (2026-11-26): section 6, study.progress never goes silent: the last message repeats every 45 s with ", m:ss elapsed" (anvil-ba's client waits on progress, 18b22f0). Status: agreed, not shipped.
