@@ -1485,7 +1485,12 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
         raise NotSupported("plasticity with 'rigid' boundaries or contact interfaces")
     mesh, N = P.mesh, asm.basis.N
     tets = np.unique(np.concatenate([np.asarray(s.elements) for s in P.subs]))
-    pb = Basis(mesh, asm.elem, elements=tets, intorder=asm.intorder)
+    if len(tets) == mesh.nelements:  # asm.basis is Basis(mesh, asm.elem, intorder=asm.intorder) over every element
+        # plastic everywhere: the assembler's whole-mesh basis is this exact basis (same element, quadrature and
+        # element order); a second one cost ~22 kB/element on P2 vector (profiled 2026-11-26)
+        pb = asm.basis
+    else:
+        pb = Basis(mesh, asm.elem, elements=tets, intorder=asm.intorder)
     nel, nq = len(tets), pb.X.shape[-1]  # Basis.X: reference quadrature points (3, nq)
     # memory (23.1): committed + trial history (9 + 1 doubles each) and ~4 tensor temporaries per point
     hist_bytes = nel * nq * 8 * (2 * 10 + 4 * 9 + 4)
@@ -1974,6 +1979,58 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
                            "homogeneous supports; apply the load as a force or traction)")
     I = np.setdiff1d(np.arange(N), D)
     F = -L
+    # The reduced operator A(rho) = (K_gen + sum_e (s_e - 1) K_e)[I][:, I] on a FIXED sparsity pattern: a scatter
+    # map from each element-block entry to its slot in A's data, built once. Each iteration is then one bincount
+    # into the pattern. Profiled 2026-11-26: rebuilding it per iteration (COO -> CSR, K + Kd, K[I][:, I], the
+    # D A D scaling) made 4-5 full-operator copies per iteration, and the int64 rows/cols stayed all run.
+    # The pattern: K_gen's own, plus the few element-block entries its CSR dropped (entries that summed to an exact
+    # zero are pruned), merged in a first pass. Both passes run in element chunks (int32 results), so the set-up
+    # adds no all-elements int64 temporaries (a first version's np.unique over them cost ~100 MiB at 15k elements).
+    red = np.full(N, -1, dtype=np.int64)
+    red[I] = np.arange(len(I))
+    nI = len(I)
+    A0 = Kg[I][:, I].tocsr()
+    A0.sum_duplicates()
+    A0.sort_indices()
+    del Kg
+    g_row = np.repeat(np.arange(nI, dtype=np.int64), np.diff(A0.indptr))
+    keys_g = g_row * nI + A0.indices
+    del g_row
+    nloc = Ke.shape[1] * Ke.shape[2]
+    step = TOPO_CHUNK * nloc
+
+    def chunk_keys(c0):
+        rr = red[rows[c0:c0 + step]]
+        cc = red[cols[c0:c0 + step]]
+        ok = np.flatnonzero((rr >= 0) & (cc >= 0))
+        return ok, rr[ok] * nI + cc[ok]
+
+    missing = []
+    for c0 in range(0, len(rows), step):
+        _ok, k_ = chunk_keys(c0)
+        ps = np.minimum(np.searchsorted(keys_g, k_), len(keys_g) - 1)
+        miss = k_[keys_g[ps] != k_]
+        if len(miss):
+            missing.append(np.unique(miss))
+    if missing:
+        extra = np.unique(np.concatenate(missing))
+        keys = np.union1d(keys_g, extra)
+        data0 = np.zeros(len(keys))
+        data0[np.searchsorted(keys, keys_g)] = A0.data
+    else:
+        keys, data0 = keys_g, A0.data
+    del missing, keys_g, A0
+    a_row = (keys // nI).astype(np.int32)
+    a_ind = (keys % nI).astype(np.int32)
+    a_ptr = np.concatenate([[0], np.cumsum(np.bincount(a_row, minlength=nI))]).astype(np.int64)
+    sel_l, pos_l = [], []
+    for c0 in range(0, len(rows), step):
+        ok, k_ = chunk_keys(c0)
+        sel_l.append((ok + c0).astype(np.int64))
+        pos_l.append(np.searchsorted(keys, k_).astype(np.int32))
+    sel, pos = np.concatenate(sel_l), np.concatenate(pos_l)
+    del sel_l, pos_l, keys, rows, cols
+    Ke_flat = Ke.reshape(-1)
     vol_e = np.asarray(pb.dx).sum(axis=1)
     cen = mesh.p[:, mesh.t[:, tets]].mean(axis=1).T  # (nel, 3)
     tree = cKDTree(cen)
@@ -2035,10 +2092,10 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
         contrast; the rigid-body near-null space is scaled to match (A B ~ 0 -> (DAD)(B/d) ~ 0); CG starts from
         the previous design iteration's solution. tol 1e-8: compared head to head with the direct solve."""
         import pyamg
-        from scipy.sparse import diags
 
         d = 1.0 / np.sqrt(np.maximum(A.diagonal(), 1e-300))
-        As = (diags(d) @ A @ diags(d)).tocsr()
+        # D A D by scaling the data on the fixed pattern: one array, not three matrix products
+        As = csr_matrix((A.data * d[a_row] * d[A.indices], A.indices, A.indptr), shape=A.shape)
         B = _near_null(asm, I)
         Bs = None if B is None else np.ascontiguousarray(B / d[:, None])
         ml = pyamg.smoothed_aggregation_solver(As, B=Bs, symmetry="symmetric")
@@ -2054,12 +2111,15 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
         warm["x"] = x
         return x
 
+    from scipy.sparse import csr_matrix
+
     def solve_u(xp):
         s_e = Emin + xp ** p * (1 - Emin)
-        Kd = coo_matrix((((s_e - 1.0)[:, None, None] * Ke).ravel(), (rows, cols)), shape=(N, N)).tocsr()
-        K = Kg + Kd
+        w_ = np.repeat(s_e - 1.0, nloc)[sel] * Ke_flat[sel]
+        data = data0 + np.bincount(pos, weights=w_, minlength=len(data0))
+        del w_
+        A = csr_matrix((data, a_ind, a_ptr), shape=(nI, nI))
         U = np.zeros(N)
-        A = K[I][:, I].tocsr()
         if topo_log["path"] is None:
             import os as _os
 
