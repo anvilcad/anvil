@@ -3895,3 +3895,36 @@ def test_one_sided_contact_with_open_and_closed_regions(tmp_path):
     assert 0.45 < cs["closed_area_fraction"] < 0.7, cs   # pressed on one side, open on the other
     assert abs(pr["mean"] * cs["closed_area_fraction"] * 200e-6 / 2000.0 - 1) < 0.01, cs  # equilibrium
     assert pr["max"] > -s2["sn_min"] * 1e6, (pr, s2)     # less area carries the load: a higher peak
+
+
+def test_stalled_auto_solve_measures_headroom_without_amg(monkeypatch):
+    """trial2's one-sided C40 (2026-11-26) was refused: AMG stalled at 1.49e-7, and the direct fallback needed
+    ~2.02 GiB with 1.23 GiB "left", because the AMG hierarchy still held its share of the cap. The fallback
+    now releases AMG first. Here AMG holds 150 MiB of a 200 MiB budget and the factorisation needs 100 MiB:
+    measured with AMG held it would be refused (50 MiB left); released, it fits, and the answer is direct's."""
+    import scipy.sparse as sp
+    from anvil_engine import solver as LS
+    n = 40
+    T = sp.diags([-1.0, 2.0, -1.0], [-1, 0, 1], shape=(n, n))
+    A = sp.csr_matrix(sp.kron(sp.eye(n), T) + sp.kron(T, sp.eye(n)))
+    b = np.ones(n * n)
+    monkeypatch.setenv("ANVIL_SOLVER", "amg")          # AMG at construction, method still "auto"
+    monkeypatch.setattr(LS, "ITER_ACCEPT", 1e-300)     # every iterative solve "stalls"
+    monkeypatch.setattr(LS, "est_direct", lambda n_, nnz_: 100 * 2 ** 20)
+    monkeypatch.setattr(LS, "budget", lambda: 200 * 2 ** 20)
+    holder = []
+    monkeypatch.setattr(LS, "used", lambda: 150 * 2 ** 20 if holder and holder[0].ml is not None else 0)
+    log = LS.SolveLog()
+    f = LS.Factor(A, log)
+    holder.append(f)
+    assert f.kind == "amg"
+    x = f.solve(b)
+    assert f.kind == "direct" and log.method.startswith("direct (SuperLU) after the iterative solve stalled"), log.method
+    assert np.allclose(A @ x, b, atol=1e-10)
+    # and where even the released budget is short, the refusal says what held what
+    monkeypatch.setattr(LS, "est_direct", lambda n_, nnz_: 500 * 2 ** 20)
+    holder.clear()
+    f2 = LS.Factor(A, LS.SolveLog())
+    holder.append(f2)
+    with pytest.raises(Exception, match=r"a direct solve needs ~0\.49 GiB, over the 0\.20 GiB left \(budget .*this solve holds 0\.00 GiB"):
+        f2.solve(b)

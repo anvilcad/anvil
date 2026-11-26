@@ -403,15 +403,29 @@ class Factor:
             stalled = f"relative residual {rel:.2e} after {len(res)} iterations, method {self.log.method}"
             # exo-trial M27: a small elastic plate stalled at 3.39e-06; under "auto", solve it directly when
             # the factorisation fits the memory budget (direct_max is a speed preference, not a limit)
-            if self.method_asked == "auto" and self.ed <= budget() - used():
-                self.kind = "direct"
-                self.lu = sla.splu(self.A.tocsc())
-                self.log.method = f"direct (SuperLU) after the iterative solve stalled ({stalled})"
-                return self.lu.solve(b)
+            freed = 0
+            if self.method_asked == "auto":
+                # the headroom is measured with the AMG hierarchy and CG's vectors released: the direct solve
+                # replaces them (manager-18 / trial2's C40, 2026-11-26: refused at 1.23 GiB left for a 2.02 GiB
+                # factorisation while AMG still held its share of the 3 GiB cap)
+                held = rss()
+                self.ml, x, res = None, None, None
+                import gc
+                gc.collect()
+                freed = max(0, held - rss())
+                if self.ed <= budget() - used():
+                    self.kind = "direct"
+                    self.lu = sla.splu(self.A.tocsc())
+                    self.log.method = f"direct (SuperLU) after the iterative solve stalled ({stalled})"
+                    return self.lu.solve(b)
+            g = 2 ** 30
             raise StudyError(f"iterative solve did not converge ({stalled})"
                              + ("" if self.method_asked == "iterative" else
-                                f"; a direct solve needs ~{self.ed / 2**30:.2f} GiB, over the "
-                                f"{max(budget() - used(), 0) / 2**30:.2f} GiB left: coarsen mesh_size"),
+                                f"; a direct solve needs ~{self.ed / g:.2f} GiB, over the "
+                                f"{max(budget() - used(), 0) / g:.2f} GiB left ({budget_text()}; this solve holds "
+                                f"{used() / g:.2f} GiB for its mesh, matrices and fields"
+                                + (f", after releasing {freed / g:.2f} GiB of AMG" if freed else "")
+                                + "): coarsen mesh_size"),
                              "solver")
         if len(res) >= CHECK_ITERS and self.ed <= budget() - used():
             # converged, but only after many iterations: a badly conditioned system, where a small residual
