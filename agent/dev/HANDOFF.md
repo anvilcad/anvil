@@ -35,9 +35,13 @@
   every value against the PDFs and seeded them (engine 5ebc4fe, anvil-lang
   20a05fa) as composite, with the sheets' phrases as class sources.
 - First research-eval run: 0/3, a harness bug (no datasheets in the
-  snapshot, so every link was a 404). Raw result kept in
-  dev/data/eval-research. Rerun 3/3 (dev/data/eval-research2). Class cases
-  2/2 (dev/data/eval-class).
+  snapshot, so every link was a 404); rerun 3/3; class cases 2/2.
+  Those three runs' raw files are LOST: they were written under my worktree's
+  ignored dev/data and deleted with `git worktree remove` (commit 772fbb9
+  says "raw kept"; it no longer is). Their numbers are in the commit bodies
+  and my messages to the manager. A fresh run of all five research cases at
+  7784af6, 5/5, is the record now: dev/data/eval-research-rerun in the
+  shared tree.
 
 ## Open: the next steps
 
