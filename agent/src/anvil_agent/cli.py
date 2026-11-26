@@ -816,8 +816,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     # Design options are contract r83: an older engine has none to choose.
                     from .contract_status import revision
 
-                    rev = revision((client.call("engine.hello", {"client": "cli"}) or {})
-                                   .get("contract"))
+                    try:
+                        hello = client.call("engine.hello", {"client": "cli"}) or {}
+                    except EngineError:
+                        hello = {}  # an engine without engine.hello is older still
+                    rev = revision(hello.get("contract"))
                     if rev is None or rev < 83:
                         print("anvil: bom: --option needs design options (contract r83), not in "
                               f"your installed engine ({'r' + str(rev) if rev else 'older'}); "
