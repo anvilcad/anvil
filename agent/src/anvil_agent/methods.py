@@ -25,6 +25,46 @@ class Arg:
     required: bool = True
 
 
+# trial2 (2026-11-26): skills written as plain strings crashed workshop.put, and the
+# help gave no shape. The shape is contract section 37's, checked against the engine's
+# workshop.validate (which reads every field below).
+WORKSHOP_DOC = """\
+The profile describes what you HAVE; Ask designs for it and says when a build
+needs something you lack. Every list is optional. A complete example:
+
+  {"currency": "EUR", "budget": "300 EUR",
+   "machines": [{"id": "mk4", "kind": "printer_fdm", "name": "Prusa MK4",
+                 "envelope": ["250 mm", "210 mm", "220 mm"],
+                 "materials": ["PLA", "PETG"],
+                 "params": {"nozzle_d": "0.4 mm", "min_wall": "0.8 mm",
+                            "max_overhang_deg": 45}},
+                {"id": "bench", "kind": "hand", "name": "hacksaw, files, drill"}],
+   "stock": [{"material_id": "al-6061-t6", "form": "bar",
+              "size": "20 mm x 20 mm x 1 m", "qty": 2, "unit": "pcs"}],
+   "parts": [{"name": "608 bearing", "spec": "8x22x7 mm", "qty": 4}],
+   "skills": [{"skill": "soldering", "level": "competent"},
+              {"skill": "welding_mig", "level": "basic"}],
+   "safety": [{"rule": "no_mains_hv", "text": "no work on mains or high voltage"}]}
+
+Fields:
+  currency     ISO 4217 code (EUR, USD, ...)
+  budget       a number (in currency), "<amount> <CODE>" or {amount, currency}
+  machines     id (unique), kind, name?, envelope? (three positive lengths),
+               materials?, params? (unit strings, kind-specific)
+    kind       printer_fdm | printer_resin | cnc_mill | lathe | laser | welder |
+               soldering | furnace | hand   (hand tools are a "hand" machine)
+  stock        material_id (an id from `anvil materials search`), form, size,
+               qty (a number), unit
+  parts        bought parts on hand: name, spec, qty (a number)
+  skills       objects, not plain strings: {skill, level}
+    level      none | basic | competent | expert
+  safety       {rule, text}: Ask never proposes a route that breaks one
+
+put REPLACES the whole profile (`anvil workshop get` first to keep what is
+there); `anvil workshop patch` changes one field.
+"""
+
+
 @dataclass(frozen=True)
 class Method:
     name: str  # JSON-RPC method, e.g. "study.validate"
@@ -35,6 +75,9 @@ class Method:
     # Offered to agents over MCP. Undo/redo are not: an agent rewinding the
     # user's edits is a silent change to their model (same rule as regions).
     mcp: bool = True
+    # Longer CLI help (shape, a complete example). CLI only: the MCP tool description is
+    # `help`, and what the agent reads is measured by the eval.
+    doc: str = ""
 
     @property
     def group(self) -> str:
@@ -197,7 +240,9 @@ METHODS: tuple[Method, ...] = (
     # Agent tools since exo-trial M22: when a user describes their printer, writing the
     # profile is what they asked for (same "only when asked" rule as model edits).
     Method("workshop.put", "Replace the workshop profile (machines with envelopes and params, "
-           "stock, parts, skills, budget, safety rules)", (Arg("profile", "json"),)),
+           "stock, parts, skills, budget, safety rules)",
+           (Arg("profile", "json", "the profile: JSON, @file.json or - for stdin"),),
+           doc=WORKSHOP_DOC),
     Method("workshop.patch", "One RFC 6902 edit to the workshop profile", open_params=True),
     Method("purchased.get", "The project's bought parts: {items: [{name, spec, qty, url?}]}"),
     Method("purchased.set", "Replace the project's bought parts list", (Arg("items", "json"),),

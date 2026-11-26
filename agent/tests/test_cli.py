@@ -232,3 +232,18 @@ def test_progress_from_other_clients_is_not_printed(capsys) -> None:  # type: ig
     assert _ids_of_interest({"id": "heat"}) == {"heat"}
     assert _ids_of_interest({"study": {"id": "s2", "equations": []}}) == {"s2"}
     assert _ids_of_interest({"name": "x"}) == {"\0none"}
+
+
+def test_workshop_put_help_example_is_a_valid_profile() -> None:
+    """trial2: the help gave no shape. Its example must stay valid JSON in the contract's shape
+    (checked on a live engine at 5ebc4fe when written: workshop.put accepted it)."""
+    import json
+
+    from anvil_agent.methods import WORKSHOP_DOC
+
+    ex = json.loads(WORKSHOP_DOC.split("A complete example:")[1].split("Fields:")[0])
+    kinds = {"printer_fdm", "printer_resin", "cnc_mill", "lathe", "laser", "welder", "soldering",
+             "furnace", "hand"}
+    assert all(m["kind"] in kinds for m in ex["machines"])
+    assert all(set(s) == {"skill", "level"} and s["level"] in
+               {"none", "basic", "competent", "expert"} for s in ex["skills"])

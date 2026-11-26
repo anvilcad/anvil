@@ -341,8 +341,10 @@ def _build_parser() -> argparse.ArgumentParser:
             gp = sub.add_parser(m.group, help=f"{m.group}.* methods")
             groups[m.group] = gp.add_subparsers(dest="verb", required=True,
                                                 parser_class=_ArgumentParser)
-        vp = groups[m.group].add_parser(m.verb.replace("_", "-"), help=m.help, description=m.help,
-                                            parents=leaf)
+        vp = groups[m.group].add_parser(
+            m.verb.replace("_", "-"), help=m.help, description=m.help, parents=leaf,
+            epilog=m.doc or None,
+            formatter_class=argparse.RawDescriptionHelpFormatter if m.doc else argparse.HelpFormatter)
         vp.set_defaults(method=m.name)
         if m.open_params:
             vp.add_argument("params", nargs="?", help="params as JSON, @file, or - for stdin")
