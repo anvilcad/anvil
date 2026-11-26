@@ -1493,7 +1493,22 @@ class StudyRun:
         if G.ndim == 0:
             G = np.full(w.x[0].shape, float(G))
         m = G.mean(axis=1)
-        return m < 0 if kind == "min" else m > 0
+        closed = m < 0 if kind == "min" else m > 0
+        # the contact pressure on each facet: -flux.n with the spring on (__chi = 1), the facet mean; a report,
+        # so that "no tension where closed" is read from the traction itself, not from the bulk stress (which
+        # the contact edge's singularity pollutes)
+        fx = it.get("flux_expr")
+        pres = None
+        if fx is not None:
+            try:
+                env1 = dict(env)
+                env1["__chi"] = 1.0
+                F = np.asarray(numeval(fx, w, env1, fmap, None, fb.normals, 0.0), dtype=float)
+                pres = -(F * fb.normals).sum(axis=0).mean(axis=1)
+            except (StudyError, NotSupported, ValueError):
+                pres = None
+        it["_last_pressure"] = pres
+        return closed
 
     def _iface_lf(self, e, it, side: int, comp, known: dict | None = None):
         """Compile an interface flux for one side: T is this side, T_other the other."""
@@ -1505,6 +1520,8 @@ class StudyRun:
             st = self._symtab_with(st, known)
         p = self._parse(str(it["text"]), it["where"])
         uni = self._unilateral(p, e.unknown, it["where"])
+        if uni is not None and side == 0:
+            it["flux_expr"] = p.residual  # the rewritten flux (with __chi), for the contact pressure report
         if uni is not None:
             # one-sided contact: min(g, 0) / max(g, 0) of the unknown becomes __chi*g, __chi the contact state
             # (1 closed, 0 open) as a known field the active-set loop in _solve_pde updates
@@ -1988,7 +2005,8 @@ class StudyRun:
         res["engine_rev"] = engine_rev()
         sampler.stop()
         per = [{"equation": i["eq"].id, "elements": int(i["nelem"]), **i["sol"].asm.slog.as_dict(),
-                **({"gauge_eps": i["sol"].asm.gauge_eps} if getattr(i["sol"].asm, "gauge_eps", None) else {})}
+                **({"gauge_eps": i["sol"].asm.gauge_eps} if getattr(i["sol"].asm, "gauge_eps", None) else {}),
+                **({"contact": i["contact"], "contact_state": self._contact_summary(i)} if i.get("contact") else {})}
                for i in base["pde"]]
         res["resources"] = {
             "peak_rss": int(sampler.peak), "peak_rss_over_start": int(max(0, sampler.peak - sampler.start_rss)),
@@ -2331,15 +2349,17 @@ class StudyRun:
 
     def _solve_contact(self, e, P, comp, vm, bcs, prog, known, known_fields, uni):
         """One-sided contact by an active set: every interface starts closed; solve with __chi = 1 on the
-        closed facets' nodes, re-evaluate each facet's gap, and repeat until no facet changes state. Linear
+        closed facets (per facet, on the tet behind it), re-evaluate each facet's gap, and repeat until no
+        facet changes state. Linear
         elasticity with a fixed contact set is linear, so each pass is one linear solve."""
         from dataclasses import replace
 
-        from skfem import ElementTetP1
+        from skfem import ElementTetP0
 
         from .lower import field_symbols
 
-        nn = vm.mesh.p.shape[1]
+        ne = vm.mesh.nelements
+        f2t = vm.mesh.f2t
         closed = [np.ones(len(c.facets_a), dtype=bool) for c, _it in uni]
         held = self._held_components(e, P, bcs)
         free = [pt for pt, h in held.items() if h == set()]
@@ -2347,11 +2367,15 @@ class StudyRun:
         log = []
         vs, gs = field_symbols("__chi", 1)
         for k in range(self.MAX_CONTACT_ITERS):
-            chi = np.zeros(nn)
+            # PER FACET, as a piecewise-constant field on the interface's tets: after the split each interface
+            # facet has one tet on its side, which carries that facet's state. A nodal (P1) field smeared a
+            # closed facet's state onto its open neighbours, and on trial2's lock (open and closed facets
+            # interleaved) that kept the spring on everywhere: the one-sided result equalled the bilateral one.
+            chi = np.zeros(ne)
             for (c, _it), cl in zip(uni, closed):
-                chi[np.unique(vm.mesh.facets[:, c.facets_a[cl]])] = 1.0
-                chi[np.unique(vm.mesh.facets[:, c.facets_b[cl]])] = 1.0
-            kf = fem.KnownField("__chi", ElementTetP1(), 1, [0.0], [chi], vs, gs, None)
+                chi[f2t[0, c.facets_a[cl]]] = 1.0
+                chi[f2t[0, c.facets_b[cl]]] = 1.0
+            kf = fem.KnownField("__chi", ElementTetP0(), 1, [0.0], [chi], vs, gs, None)
             Pk = replace(P, known=list(known_fields) + [kf])
             try:
                 S = fem.solve(Pk)
@@ -2390,7 +2414,29 @@ class StudyRun:
                              "solver")
         S.asm.contact_log = log
         return {"eq": e, "comp": comp, "vm": vm, "sol": S, "bcs": bcs, "ndofs": S.asm.basis.N,
-                "nelem": vm.mesh.nelements, "newton": None, "contact": log}
+                "nelem": vm.mesh.nelements, "newton": None, "contact": log,
+                "contact_closed": [(c, it, x) for (c, it), x in zip(uni, new)]}
+
+    @staticmethod
+    def _contact_summary(info) -> list:
+        """Per one-sided interface: closed facets and the closed share of its area (what a user reads first:
+        how much of the fit still bears)."""
+        out = []
+        m = info["vm"].mesh
+        for c, it, closed in info.get("contact_closed", []):
+            P = m.p[:, m.facets[:, c.facets_a]]
+            area = 0.5 * np.linalg.norm(np.cross((P[:, 1] - P[:, 0]).T, (P[:, 2] - P[:, 0]).T), axis=1)
+            d = {"between": [it["sides"][0][0], it["sides"][1][0]], "where": it["where"],
+                 "facets": int(len(closed)), "closed": int(closed.sum()),
+                 "closed_area_fraction": round(float(area[closed].sum() / max(area.sum(), 1e-300)), 4)}
+            pres = it.get("_last_pressure")
+            if pres is not None and closed.any():
+                pc = pres[closed]
+                # Pa; compression positive. On open facets the spring is off: their pressure is 0
+                d["pressure"] = {"max": float(pc.max()), "min": float(pc.min()),
+                                 "mean": float((pc * area[closed]).sum() / area[closed].sum()), "unit": "Pa"}
+            out.append(d)
+        return out
 
     def _held_components(self, e, P, bcs) -> dict:
         """Per part of e: the directions a dirichlet condition holds ({"all"} for every component, {"x", ...}
