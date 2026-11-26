@@ -128,3 +128,20 @@ def test_no_bom_block_is_r81_exactly() -> None:
     c = totals(_tagged(), {"budget": "50 USD"})
     assert c["budget_from"] == "workshop" and "groups" not in c and "options" not in c
     assert c["by_currency"]["USD"]["total"] == 11.30 and c["budget"]["compared"]
+
+
+def test_rate_converts_group_and_option_subtotals() -> None:
+    """trial2 on 4918dc8: --rate converted the budget compare but not the subtotals shown."""
+    rep = _tagged()
+    rep["purchased"].append({"name": "magnet", "qty": 1, "on_hand": 0, "group": "wheels",
+                             "price": {"amount": 10, "currency": "EUR", "per": "each", **P}})
+    c = totals(rep, {}, [parse_rate("EUR:USD=1.10@2026-11-26")], project_bom=BOM,
+               part_tags=TAGS)
+    w = c["groups"]["wheels"]
+    assert w["by_currency"] == {"USD": {"total": 5.8, "to_spend": 5.8},
+                                "EUR": {"total": 10.0, "to_spend": 10.0}}
+    assert w["converted"] == {"currency": "USD", "total": 16.8, "to_spend": 16.8}  # 5.80 + 11.00
+    assert c["options"]["o1"]["converted"]["total"] == pytest.approx(22.3)        # 11.30 + 11.00
+    assert c["groups"]["frame"]["converted"] is None       # one currency: nothing to convert
+    no_rate = totals(_tagged(), {}, project_bom=BOM, part_tags=TAGS)
+    assert no_rate["groups"]["wheels"]["converted"] is None

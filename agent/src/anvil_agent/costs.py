@@ -129,6 +129,22 @@ def _compare(by: dict[str, dict[str, float]], budget: tuple[float, str | None] |
             "rates": [used[c] for c in by if c in used]}
 
 
+def _convert(by: dict[str, dict[str, float]], target: str | None,
+             rates: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    """A per-currency sum in one currency, when every currency is that one or has a dated rate
+    to it (trial2: group and option subtotals stayed per currency under --rate). None when
+    nothing needs converting or something cannot be."""
+    if not target or not by or set(by) == {target}:
+        return None
+    used = {r["from"]: r for r in rates or [] if r["to"] == target}
+    if any(cur != target and cur not in used for cur in by):
+        return None
+    f = {cur: 1.0 if cur == target else used[cur]["rate"] for cur in by}
+    return {"currency": target,
+            "total": round(sum(t["total"] * f[c] for c, t in by.items()), 2),
+            "to_spend": round(sum(t["to_spend"] * f[c] for c, t in by.items()), 2)}
+
+
 def _in(line: dict[str, Any], option: str | None) -> bool:
     """A line with no options is common to every option."""
     return option is None or not line.get("options") or option in line["options"]
@@ -194,7 +210,8 @@ def totals(rep: dict[str, Any], profile: dict[str, Any] | None,
         budget, budget_from = money(pbom["budget"], profile.get("currency")), "project"
     else:
         budget, budget_from = money(profile.get("budget"), profile.get("currency")), "workshop"
-    out: dict[str, Any] = {"by_currency": _sum(sel),
+    target = (budget[1] if budget else None) or (rates[0]["to"] if rates else None)
+    out: dict[str, Any] = {"by_currency": _sum(sel), "converted": _convert(_sum(sel), target, rates),
                            "unpriced": [u["label"] for u in sel_unpriced], "scope": SCOPE,
                            "at_least": bool(sel_unpriced), "option": option,
                            "budget_from": budget_from if budget is not None else None,
@@ -216,6 +233,7 @@ def totals(rep: dict[str, Any], profile: dict[str, Any] | None,
                          "why": "it holds lines of different options: use --option ID"}
             out["groups"][gid or "(no group)"] = {
                 "label": g.get("label"), "by_currency": _sum(g_lines),
+                "converted": _convert(_sum(g_lines), target, rates),
                 "at_least": bool(g_unp), "budget": g_cmp}
     if declared and option is None:
         # Options are alternatives: every option's lines added together is no real design,
@@ -224,11 +242,13 @@ def totals(rep: dict[str, Any], profile: dict[str, Any] | None,
         out["budget"] = None
         out["options"] = {}
         common = [c for c in lines if not c.get("options")]
-        out["common"] = {"by_currency": _sum(common)}
+        out["common"] = {"by_currency": _sum(common),
+                         "converted": _convert(_sum(common), target, rates)}
         for oid, o in declared.items():
             o_lines = [c for c in lines if _in(c, oid)]
             o_unp = [u for u in unpriced if _in(u, oid)]
             out["options"][oid] = {"label": (o or {}).get("label"),
                                    "by_currency": _sum(o_lines), "at_least": bool(o_unp),
+                                   "converted": _convert(_sum(o_lines), target, rates),
                                    "budget": _compare(_sum(o_lines), budget, rates, bool(o_unp))}
     return out

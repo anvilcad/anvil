@@ -502,6 +502,20 @@ def _build_parser() -> argparse.ArgumentParser:
     adp.add_argument("--max-turns", type=int, default=80)
     adp.add_argument("--transcript")
 
+    xp = sub.add_parser("examples", parents=leaf,
+                        help="the worked examples anvil ships: list, show a study, open a copy",
+                        description="The worked examples anvil ships (engine/examples). "
+                                    "`open` copies one into a directory of yours and opens the "
+                                    "copy; the installed files are never changed.",
+                        epilog=EXAMPLES_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    xp.add_argument("action", nargs="?", choices=["list", "show", "open"], default="list")
+    xp.add_argument("name", nargs="?", help="an example's name (for show and open)")
+    xp.add_argument("--study", help="show: which study, when the example has several")
+    xp.add_argument("--to", metavar="DIR", default=str(Path.home() / "anvil-examples"),
+                    help="open: where the copy goes (default ~/anvil-examples)")
+    xp.add_argument("--force", action="store_true",
+                    help="open even if the engine's project has unsaved changes (they are lost)")
+
     from .motion_cli import add_parser as add_motion
 
     add_motion(sub, leaf)
@@ -604,15 +618,24 @@ A complete worked example (it starts a new project; your workshop is not touched
                  "source": "receipt, local shop", "as_of": "2026-11-26"}},
       {"name": "M3x10 screw", "qty": 12,
        "price": {"amount": 3.5, "currency": "EUR", "per": "pack", "pack_qty": 50,
-                 "source": "https://shop.example/m3", "as_of": "2026-11-26"}}]}'
+                 "source": "https://shop.example/m3", "as_of": "2026-11-26"}},
+      {"name": "USB cable", "qty": 1, "group": "wiring",
+       "price": {"amount": 4, "currency": "USD", "per": "each",
+                 "source": "https://shop.example/usb", "as_of": "2026-11-26"}}]}'
   anvil bom
   #   7.70 EUR (0.35 kg x 22;
   #   2.00 EUR (2.5 m x 0.8;
   #   3.50 EUR (1 pack(s) of 50;
-  #   common to every option: 5.50 EUR
-  #   option pla (PLA): 12.50 EUR
-  #   option petg (PETG): 13.20 EUR
+  #   common to every option: 5.50 EUR, 4.00 USD
+  #   option pla (PLA): 12.50 EUR, 4.00 USD
+  #   option petg (PETG): 13.20 EUR, 4.00 USD
   #   budget from the project
+  #  (the USD cable keeps the options from being held against the EUR budget until a
+  #   dated rate is given)
+  anvil bom --rate USD:EUR=0.92@2026-11-26
+  #   common to every option: 5.50 EUR, 4.00 USD = 9.18 EUR at the given rate(s)
+  #   option petg (PETG): 13.20 EUR, 4.00 USD = 16.88 EUR at the given rate(s)
+  #   group wiring (Wiring): 2.00 EUR, 4.00 USD = 5.68 EUR at the given rate(s)
   #  (each option against the project's 30 EUR; the sum of both options' lines is no
   #   design, so it is shown but never held against a budget)
   anvil bom --option petg
@@ -620,6 +643,10 @@ A complete worked example (it starts a new project; your workshop is not touched
   #   budget 10.00 EUR: 2.30 left
   #  (with no priced aluminium stock in the workshop, the plate's material is listed
   #   unpriced and the totals are "at least"; priced stock would add it)
+
+Group and option ids: 1 to 32 characters, lowercase letters, digits, "_" and "-",
+starting with a letter or digit ([a-z0-9][a-z0-9_-]{0,31}); labels are free text. A line
+may name one group and several options; a line with no options is common to all.
 
 Totals are per currency; a budget is compared only when every line is in its currency
 or converted with a dated rate: anvil bom --rate USD:EUR=0.92@2026-11-26. A made
@@ -641,14 +668,22 @@ def _print_costs(rep: dict[str, Any]) -> None:
     if c.get("every_option_together"):
         print("  every option's lines together (options are alternatives: see each option "
               "below, or --option ID):")
+    if c.get("converted"):
+        cv = c["converted"]
+        print(f"  all in {cv['currency']} at the given rate(s): total {cv['total']:.2f}, "
+              f"still to spend {cv['to_spend']:.2f}")
     for cur, t in (c.get("by_currency") or {}).items():
         print(f"  {cur}: total {t['total']:.2f}, still to spend {t['to_spend']:.2f}"
               f"{' (at least)' if c.get('at_least') else ''}")
     if c.get("unpriced"):
         print("  unpriced: " + "; ".join(c["unpriced"]))
-    def money_line(by: dict[str, Any], at_least: bool) -> str:
-        return ", ".join(f"{t['total']:.2f} {cur}" for cur, t in by.items()) + \
-            (" (at least)" if at_least and by else "") if by else "nothing priced"
+    def money_line(by: dict[str, Any], at_least: bool, conv: dict[str, Any] | None = None) -> str:
+        if not by:
+            return "nothing priced"
+        text = ", ".join(f"{t['total']:.2f} {cur}" for cur, t in by.items())
+        if conv:
+            text += f" = {conv['total']:.2f} {conv['currency']} at the given rate(s)"
+        return text + (" (at least)" if at_least else "")
 
     def budget_line(b: dict[str, Any] | None) -> str:
         if not b:
@@ -660,12 +695,15 @@ def _print_costs(rep: dict[str, Any]) -> None:
 
     for gid, g in (c.get("groups") or {}).items():
         print(f"  group {gid}{' (' + g['label'] + ')' if g.get('label') else ''}: "
-              f"{money_line(g['by_currency'], g['at_least'])}{budget_line(g.get('budget'))}")
+              f"{money_line(g['by_currency'], g['at_least'], g.get('converted'))}"
+              f"{budget_line(g.get('budget'))}")
     if c.get("options"):
-        print(f"  common to every option: {money_line(c['common']['by_currency'], False)}")
+        print(f"  common to every option: "
+              f"{money_line(c['common']['by_currency'], False, c['common'].get('converted'))}")
         for oid, o in c["options"].items():
             print(f"  option {oid}{' (' + o['label'] + ')' if o.get('label') else ''}: "
-                  f"{money_line(o['by_currency'], o['at_least'])}{budget_line(o.get('budget'))}")
+                  f"{money_line(o['by_currency'], o['at_least'], o.get('converted'))}"
+                  f"{budget_line(o.get('budget'))}")
     if c.get("budget_from") and (c.get("groups") or c.get("options")
                                  or c.get("budget_from") == "project"):
         print(f"  budget from the {c['budget_from']}")   # only when a bom block makes it a choice
@@ -678,6 +716,69 @@ def _print_costs(rep: dict[str, Any]) -> None:
             print(f"    rate {r['from']}->{r['to']} {r['rate']} as of {r['as_of']}")
     elif b:
         print(f"  budget {b['amount']:.2f} {b['currency']}: not compared, {b['why']}")
+
+
+EXAMPLES_HELP = """\
+`open` replaces the engine's open project with the copy; it refuses if that project has
+unsaved changes, unless --force.
+
+A complete worked example:
+
+  anvil examples
+  #   eddy-disc  braking torque of a rotating disc under a magnet pole
+  anvil examples show eddy-disc
+  #   "id": "eddy-disc-torque",
+  # open replaces the engine's project: save yours first (open refuses otherwise)
+  anvil project save --path my-work.anvil.json
+  anvil examples open eddy-disc --to my-examples
+  #   opened a copy of eddy-disc
+  anvil study list
+  #   eddy-disc-torque
+
+Ask can read the examples too ("compare my study with the eddy-disc example").
+"""
+
+
+def _examples(args: argparse.Namespace) -> int:
+    from .examples import ExampleError, copy_to, example_study, list_examples, unsaved_changes
+
+    try:
+        if args.action == "list":
+            items = list_examples()
+            if args.json:
+                print(json.dumps(items))
+            else:
+                w = max((len(e["name"]) for e in items), default=0)
+                for e in items:
+                    print(f"{e['name']:<{w}}  {e['summary']}")
+                    for st in e["studies"]:
+                        print(f"{'':<{w}}    study {st['id']}"
+                              + (f": {st['question']}" if st.get("question") else ""))
+            return 0
+        if not args.name:
+            print(f"anvil: examples {args.action}: name an example (anvil examples lists them)",
+                  file=sys.stderr)
+            return 2
+        if args.action == "show":
+            got = example_study(args.name, args.study)
+            print(json.dumps(got if args.json else got["study"], indent=None if args.json else 2))
+            return 0
+        with EngineClient(args.url) as client:
+            if unsaved_changes(client.call("project.get") or {}) and not args.force:
+                print("anvil: examples open: the engine's open project has unsaved changes; "
+                      "save it (anvil project save) or pass --force to drop them",
+                      file=sys.stderr)
+                return 1
+            dest = copy_to(args.name, Path(args.to).expanduser().resolve())
+            client.call("project.open", {"path": str(dest / f"{args.name}.anvil.json")})
+        print(f"opened a copy of {args.name} at {dest} (the installed example is unchanged)")
+        return 0
+    except ExampleError as exc:
+        print(f"anvil: examples: {exc}", file=sys.stderr)
+        return 2
+    except EngineError as exc:
+        _print_error("examples open", exc, args)
+        return 1
 
 
 def _print_error(method: str, exc: EngineError, args: argparse.Namespace) -> None:
@@ -803,6 +904,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.verbose:
             log(f"<- {method} {json.dumps(params)}")
 
+    if args.group == "examples":
+        return _examples(args)
     if args.group == "motion":
         from .motion_cli import main as motion_main
 

@@ -86,6 +86,25 @@ def tool_list() -> list[dict[str, Any]]:
         "inputSchema": {"type": "object", "required": ["url"], "additionalProperties": False,
                         "properties": {"url": {"type": "string"},
                                        "pages": {"type": "string"}}}})
+    # trial2 (2026-11-26): asked to compare with the shipped eddy-disc example, Ask guessed study
+    # ids in the user's project and answered "could not be found". Examples are read here,
+    # without opening anything.
+    tools.append({
+        "name": "examples",
+        "description": "Agent-layer tool: the worked examples anvil ships (eddy-disc, rocket, "
+                       "torch, ...): name, one-line summary, and each study's id and question. "
+                       "Use it when the user mentions an example, or to find a worked model of "
+                       "the same physics. They are NOT in the user's project: read one with "
+                       "example_study.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}})
+    tools.append({
+        "name": "example_study",
+        "description": "Agent-layer tool: one shipped example's study document (read-only) and its "
+                       "README, e.g. to compare the user's study with it. Nothing is opened or "
+                       "changed; the user runs `anvil examples open NAME` to get a copy.",
+        "inputSchema": {"type": "object", "required": ["example"], "additionalProperties": False,
+                        "properties": {"example": {"type": "string"},
+                                       "study": {"type": "string"}}}})
     tools.append({
         "name": "params_set",
         "description": "Agent-layer tool, ONE call for many parameters: {params: {name: value | "
@@ -414,6 +433,15 @@ class Server:
             except EngineError as exc:
                 return _text({"error": exc.to_json()}, error=True)
             return _text(match(facts or {}, (shop or {}).get("profile")))
+        if name in ("examples", "example_study"):
+            from .examples import ExampleError, example_study, list_examples
+
+            a = arguments or {}
+            try:
+                return _text(list_examples() if name == "examples"
+                             else example_study(str(a.get("example", "")), a.get("study")))
+            except ExampleError as exc:
+                return _text({"error": str(exc)}, error=True)
         if name == "document_fetch":
             if self.ledger is None:
                 return _text({"error": "document_fetch is for research sessions"}, error=True)

@@ -47,6 +47,11 @@ while i < len(lines):
         steps.append((cmd, claims))
     i += 1
 
+if not steps:
+    # A block that ends before its first command passes vacuously; that happened
+    # (EXAMPLES_HELP's intro wrapped onto an unindented line), so it is an error now.
+    print("FAILED: no commands found in the worked example block")
+    sys.exit(1)
 norm = lambda t: " ".join(t.split())
 run_id, failed = None, 0
 for cmd, claims in steps:
