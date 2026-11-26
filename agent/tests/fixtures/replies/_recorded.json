@@ -1,5 +1,5 @@
 {
- "anvil": "05d8d9a",
+ "anvil": "e285592",
  "anvil_motion": "3b85c6e",
  "anvil_circuits": "1e586f4",
  "replies": [
@@ -46,6 +46,7 @@
   "study.list",
   "study.result.fea",
   "study.result.lumped",
+  "study.result.plastic",
   "study.sweep",
   "study.sweep_done",
   "study.validate",

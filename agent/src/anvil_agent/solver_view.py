@@ -43,15 +43,19 @@ def lines(result: dict[str, Any]) -> list[str]:
                 line += (f"; checked directly after {c.get('iterations')} iterations: answers differ "
                          f"by {_g(c.get('max_rel_difference'))} at most")
         out.append(line)
-    p = result.get("plasticity")
-    if isinstance(p, dict):
+    # result.plasticity is a LIST, one report per equation (anvil-19 on 3db2f80); a dict is read too.
+    # The inner CG's own figures are not printed: under inexact Newton its accepted_below is stale
+    # (it said 1e-8 against a real 0.01); the equation's line carries worst_residual_over_tol.
+    reports = result.get("plasticity")
+    reports = [reports] if isinstance(reports, dict) else reports if isinstance(reports, list) else []
+    for p in reports:
+        if not isinstance(p, dict):
+            continue
         res = [r for r in p.get("newton_final_residual") or [] if isinstance(r, (int, float))]
-        cg = p.get("inner_cg") or {}
         its = [n for n in p.get("newton_iterations") or [] if isinstance(n, (int, float))]
         newton = (f", Newton {min(its)}-{max(its)} iterations per increment" if its and min(its) != max(its)
                   else f", Newton {its[0]} iterations per increment" if its else "")
-        out.append(f"plasticity: {p.get('increments', '?')} increments{newton}, Newton residual at "
-                   f"most {_g(max(res) if res else None)} (tol {_g(p.get('newton_tol'))}), inner CG "
-                   f"worst {_g(cg.get('worst_residual'))} (accepted below "
-                   f"{_g(cg.get('accepted_below'))})")
+        who = f" ({p['equation']})" if p.get("equation") else ""
+        out.append(f"plasticity{who}: {p.get('increments', '?')} increments{newton}, Newton residual "
+                   f"at most {_g(max(res) if res else None)} (tol {_g(p.get('newton_tol'))})")
     return out

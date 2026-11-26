@@ -125,9 +125,13 @@ def record_engine(rec: Recorder, url: str) -> None:
         rec.save("study.validate", c.call("study.validate", {"id": "rocket-wall"}))
         rec.save("study.result.lumped", c.solve("rocket-perf"))
         rec.save("study.result.fea", c.solve("rocket-wall"))
-        # A plasticity result is wanted (engine 05d8d9a: Newton per increment, inner CG), but the
-        # rocket's plastic study ran > 15 min here (2026-11-26); a seconds-long one is due from
-        # anvil-f8, then it is recorded here.
+        # A plasticity result: the SHORT variant anvil-f8's oracle runs (engine/tests/test_examples.py
+        # SHORT: the first 4 of 319 increments, ~31 s; the full run takes ~30 min). The same file
+        # feeds the app's tests (anvil-19), so both read one recorded reply.
+        plastic = c.call("study.get", {"id": "rocket-wall-plastic"})
+        plastic = plastic.get("study", plastic)
+        c.call("study.put", {"study": {**plastic, "time": {"end": "0.08 s", "steps": 4}}})
+        rec.save("study.result.plastic", c.solve("rocket-wall-plastic"))
         sid = rec.save("study.sweep", c.call("study.sweep", {
             "id": "rocket-perf", "points": [{"overrides": {}}, {"overrides": {"r_t": "2 cm"}}]}))
         rec.save("study.sweep_done", c.wait_for(

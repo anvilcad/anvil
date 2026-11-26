@@ -1,0 +1,361 @@
+{
+ "checks": [
+  {
+   "detail": "x = T spans 280.898..498.341 K against the table 294.3..799.8 K; 40.2% of the evaluation points are outside (clamped to the end value)",
+   "name": "interp_range",
+   "status": "warn",
+   "value": 0.4021784666945957,
+   "where": "equations.stress.plasticity.yield",
+   "x_max": 498.3408831833333,
+   "x_min": 280.8976370802912
+  },
+  {
+   "detail": "x = T spans 280.898..498.341 K against the table 800..1358 K; 100% of the evaluation points are outside (clamped to the end value)",
+   "name": "interp_range",
+   "status": "warn",
+   "value": 1.0,
+   "where": "equations.stress.plasticity.yield",
+   "x_max": 498.3408831833333,
+   "x_min": 280.8976370802912
+  },
+  {
+   "detail": "T: not run: a boundary reference value varies in space or time",
+   "name": "field_bounds",
+   "status": "not_run",
+   "where": "equations.heat"
+  },
+  {
+   "detail": "u: not run: a vector field has no maximum principle",
+   "name": "field_bounds",
+   "status": "not_run",
+   "where": "equations.stress"
+  },
+  {
+   "detail": "14 equations and 5 boundary conditions dimensionally consistent",
+   "name": "units",
+   "status": "pass"
+  },
+  {
+   "detail": "max(T, nozzle) = 498.341 (SI) <= 1065 degC = 1338.15 (SI); margin +62.8%; max(T, nozzle) at t = 0.08 s",
+   "name": "req:no_melt",
+   "status": "pass",
+   "value": "225.191 \u00b0C",
+   "value_si": 498.3408831833333
+  }
+ ],
+ "checks_version": 2,
+ "chemistry": {
+  "cantera": "3.2.0",
+  "mechanism_files": [
+   {
+    "bundled": true,
+    "file": "gri30.yaml",
+    "licence": "distributed with Cantera (BSD-3-Clause)",
+    "name": "gri30.yaml",
+    "sha256": null,
+    "source": "bundled with Cantera 3.2.0"
+   }
+  ],
+  "mechanisms": [
+   "gri30.yaml"
+  ]
+ },
+ "engine_rev": "3bb7a1f",
+ "fields": {
+  "T": {
+   "axis": "times",
+   "components": 1,
+   "dofs": 2387,
+   "elements": 6972,
+   "mesh": "study.field:rocket-wall-plastic/T",
+   "range": [
+    7.747637080291213,
+    225.1908831833333
+   ],
+   "region": "nozzle",
+   "times": [
+    0.0,
+    0.02,
+    0.04,
+    0.06,
+    0.08
+   ],
+   "unit": "degC",
+   "viz": "heatmap"
+  },
+  "ep": {
+   "axis": "times",
+   "components": 1,
+   "dofs": 2387,
+   "elements": 6972,
+   "mesh": "study.field:rocket-wall-plastic/ep",
+   "range": [
+    0.0,
+    0.0015392402009617573
+   ],
+   "region": "nozzle",
+   "times": [
+    0.0,
+    0.02,
+    0.04,
+    0.06,
+    0.08
+   ],
+   "unit": "1",
+   "viz": "heatmap"
+  },
+  "svm": {
+   "axis": "times",
+   "components": 1,
+   "dofs": 2387,
+   "elements": 6972,
+   "mesh": "study.field:rocket-wall-plastic/svm",
+   "range": [
+    2.361235152350048e-19,
+    52.388156028403344
+   ],
+   "region": "nozzle",
+   "times": [
+    0.0,
+    0.02,
+    0.04,
+    0.06,
+    0.08
+   ],
+   "unit": "MPa",
+   "viz": "heatmap"
+  },
+  "u": {
+   "axis": "times",
+   "components": 3,
+   "dofs": 42399,
+   "elements": 6972,
+   "mesh": "study.field:rocket-wall-plastic/u",
+   "range": [
+    0.0,
+    9.151236297216467e-05
+   ],
+   "region": "nozzle",
+   "times": [
+    0.0,
+    0.02,
+    0.04,
+    0.06,
+    0.08
+   ],
+   "unit": "m"
+  }
+ },
+ "order": [
+  "tc",
+  "gam",
+  "mm",
+  "cpg",
+  "mug",
+  "prg",
+  "cs",
+  "ht",
+  "heat",
+  "th",
+  "stress",
+  "svh",
+  "eph",
+  "tm"
+ ],
+ "plasticity": [
+  {
+   "cutback_steps": [],
+   "cutbacks": 0,
+   "equation": "stress",
+   "increments": 5,
+   "inner_cg": {
+    "accepted_below": 1e-08,
+    "tol": 1e-10,
+    "worst_residual": 0.0009955103528337173
+   },
+   "newton_final_residual": [
+    2.6641620752245806e-11,
+    3.953942977974548e-10,
+    9.626807127668874e-13,
+    4.247990671108541e-10,
+    2.831248724765485e-11
+   ],
+   "newton_iterations": [
+    4,
+    6,
+    6,
+    5,
+    5
+   ],
+   "newton_tol": 1e-08,
+   "path": "driver",
+   "plastic_volume_fraction": [
+    0.0,
+    0.04962975998574595,
+    0.15122152042427647,
+    0.23283772782566398,
+    0.25909631097111363
+   ],
+   "sign": 1.0
+  }
+ ],
+ "resources": {
+  "budget": 3221225472,
+  "dofs": 41367,
+  "elements": 6972,
+  "method": "direct (SuperLU); pyamg SA on the elastic operator, preconditioning CG on the plastic tangent",
+  "peak_rss": 1265147904,
+  "peak_rss_over_start": 711413760,
+  "per_equation": [
+   {
+    "dofs": 2387,
+    "elements": 6972,
+    "equation": "heat",
+    "estimate_bytes": 18361575,
+    "method": "direct (SuperLU)"
+   },
+   {
+    "dofs": 41367,
+    "elements": 6972,
+    "equation": "stress",
+    "estimate_bytes": 13386240,
+    "final_residual_max": 0.0009955103528337173,
+    "inexact_newton": true,
+    "method": "pyamg SA on the elastic operator, preconditioning CG on the plastic tangent",
+    "tol": 0.01,
+    "tol_target": 0.001,
+    "worst_residual_over_tol": 0.09955103528337172
+   }
+  ],
+  "solve_threads": 2,
+  "wall_s": 23.109
+ },
+ "scalars": {
+  "M": {
+   "unit": "g/mol",
+   "value": 21.00647189905691
+  },
+  "Pr_g": {
+   "unit": "1",
+   "value": 0.6016633906231735
+  },
+  "T_hot": {
+   "series": {
+    "times": [
+     0.0,
+     0.02,
+     0.04,
+     0.06,
+     0.08
+    ],
+    "values": [
+     293.15000000000003,
+     317.3356354303719,
+     334.86996260937315,
+     347.58296289202366,
+     357.94287674786415
+    ]
+   },
+   "unit": "K",
+   "value": 357.94287674786415
+  },
+  "T_mean": {
+   "series": {
+    "times": [
+     0.0,
+     0.02,
+     0.04,
+     0.06,
+     0.08
+    ],
+    "values": [
+     293.1499999999999,
+     302.6937049890572,
+     312.1918126498839,
+     321.6417603673309,
+     331.0488685819507
+    ]
+   },
+   "unit": "K",
+   "value": 331.0488685819507
+  },
+  "Tc": {
+   "unit": "K",
+   "value": 3449.069635392948
+  },
+  "cp_g": {
+   "unit": "J/(kg*K)",
+   "value": 2320.279595325303
+  },
+  "cstar": {
+   "unit": "m/s",
+   "value": 1798.5629574414268
+  },
+  "ep_hot": {
+   "series": {
+    "times": [
+     0.0,
+     0.02,
+     0.04,
+     0.06,
+     0.08
+    ],
+    "values": [
+     0.0,
+     1.6344520668764805e-05,
+     6.194371356823152e-05,
+     9.651986911933717e-05,
+     0.00011727917667373512
+    ]
+   },
+   "unit": "1",
+   "value": 0.00011727917667373512
+  },
+  "g": {
+   "unit": "1",
+   "value": 1.2056690027753831
+  },
+  "h_throat": {
+   "unit": "kW/(m**2*K)",
+   "value": 7.999141910753278
+  },
+  "mu_g": {
+   "unit": "Pa*s",
+   "value": 0.00010112362915297653
+  },
+  "svm_hot": {
+   "series": {
+    "times": [
+     0.0,
+     0.02,
+     0.04,
+     0.06,
+     0.08
+    ],
+    "values": [
+     1.1741983677897956e-14,
+     21.331930160298825,
+     30.329547065097767,
+     33.2769104379349,
+     34.040634486922364
+    ]
+   },
+   "unit": "MPa",
+   "value": 34.040634486922364
+  }
+ },
+ "solve_seconds": 23.109,
+ "stale": false,
+ "status": "ok",
+ "study": "rocket-wall-plastic",
+ "warnings": [
+  {
+   "message": "interp() table [800 K, 1358 K] (and its ys) is typed inline with no source; put it in a vector constant with a source (contract section 34)",
+   "where": "equations.stress"
+  },
+  {
+   "message": "copper-c110#nu = 0.34  is an unverified value",
+   "where": "equations.stress"
+  }
+ ]
+}

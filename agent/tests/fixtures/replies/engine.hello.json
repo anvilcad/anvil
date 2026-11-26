@@ -3,7 +3,7 @@
  "client": "cli",
  "contract": "r83",
  "contract_version": 0,
- "engine_rev": "05d8d9a",
+ "engine_rev": "3bb7a1f",
  "lang_rev": "56d3155b1180e00a2b85c5850fbe03ab6d97a67d",
  "ok": true
 }

@@ -33,8 +33,11 @@ def test_direct_checks_and_plasticity_shapes() -> None:
     assert "checked directly after 412 iterations: answers differ by 2.1e-05 at most" in got[0]
     assert "NOT VERIFIED after 501 iterations (not checked: the direct solve does not fit" in got[1]
     assert got[2] == ("plasticity: 8 increments, Newton 3-5 iterations per increment, Newton "
-                      "residual at most 3.0e-09 (tol 1.0e-08), inner CG worst 4.0e-11 (accepted "
-                      "below 1.0e-08)")
+                      "residual at most 3.0e-09 (tol 1.0e-08)")
+    assert "accepted below 1.0e-08" not in got[2]       # the inner CG's stale figure is not shown
+    listed = lines({"plasticity": [{**res["plasticity"], "equation": "stress"}]})
+    assert listed == ["plasticity (stress): 8 increments, Newton 3-5 iterations per increment, "
+                      "Newton residual at most 3.0e-09 (tol 1.0e-08)"]
     assert lines({}) == [] and lines({"status": "ok"}) == []
 
 
@@ -48,3 +51,17 @@ def test_inexact_newton_and_uncounted_iterations() -> None:
     assert got.endswith("inexact Newton: each inner solve met its own tolerance (worst at 0.42 of it)")
     bad = lines({"resources": {"per_equation": [{**eq, "worst_residual_over_tol": 1.3}]}})[0]
     assert "AN INNER SOLVE MISSED ITS TOLERANCE (1.30 times it)" in bad
+
+
+def test_real_plasticity_result() -> None:
+    """The rocket-wall-plastic SHORT variant (4 increments), recorded under the heavy lock;
+    anvil-19's app tests read the same file. plasticity is a list per equation, and the inner
+    CG's stale accepted_below (1e-8 under inexact Newton) must not reach the text."""
+    r = json.loads((F / "study.result.plastic.json").read_text())
+    assert isinstance(r["plasticity"], list)
+    got = lines(r)
+    stress = next(x for x in got if x.startswith("stress:"))
+    assert "inexact Newton: each inner solve met its own tolerance (worst at 0.10 of it)" in stress
+    plast = next(x for x in got if x.startswith("plasticity (stress):"))
+    assert "Newton 4-6 iterations per increment" in plast and "1.0e-08)" in plast
+    assert not any("accepted below 1.0e-08" in x for x in got)

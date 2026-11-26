@@ -90,6 +90,12 @@
     "kind": "algebraic"
    }
   ],
+  "expected": {
+   "machine": "archserver (Ryzen 5 5600, 15 GiB)",
+   "measured_at": "b025c6c",
+   "peak_mib": 483,
+   "wall_s": 0.5
+  },
   "id": "rocket-perf",
   "outputs": [
    {
