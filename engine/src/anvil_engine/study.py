@@ -2238,12 +2238,16 @@ class StudyRun:
             vec = self.base.get(e.unknown) is not None and self.base[e.unknown].shape == (3,)
             order = int(sol_cfg.get("order", 2 if vec else 1))
             hc = getattr(self.base.get(e.unknown), "space", "h1") == "hcurl"
-            pk = LS.peak_estimate(int(nel), order, vec, bool(getattr(e, "plast", None)), hcurl=hc)
+            # plasticity's per-element cost (tangent re-assembly, quadrature history) only for plasticity: a
+            # topology block lives in the same slot (e.plast) and was costed as plastic, 115 kB/el against
+            # elastic's 60 (trial2's 4 mm half-sole: 5.4-5.7 GiB estimated)
+            plastic = bool(getattr(e, "plast", None)) and (getattr(e, "plast", None) or {}).get("key") != "topology"
+            pk = LS.peak_estimate(int(nel), order, vec, plastic, hcurl=hc)
             dofs, mem = pk["dofs"], pk["bytes"]
             # the pre-mesh gate refuses on the solid count only: the thin-wall factor uses the "thinnest
             # member", which is tiny on organic topology parts (9.85 GiB estimated for a verification solve
             # that peaks under 2 GiB); the post-mesh gate then decides on the real element count
-            solid = LS.peak_estimate(int(nel / thin_f), order, vec, bool(getattr(e, "plast", None)), hcurl=hc)["bytes"]
+            solid = LS.peak_estimate(int(nel / thin_f), order, vec, plastic, hcurl=hc)["bytes"]
             mult = 4.1 if "mesh_convergence" in checks else 1.0
             e.cost = {"elements": int(nel), "unknowns": int(dofs), "memory_bytes": int(mem), "convergence_x": mult,
                       "mesh_size_m": float(h), "thin": bool(thin and thin < h), "order": order, "vector": vec,
@@ -2260,6 +2264,22 @@ class StudyRun:
                                "iterations": its, "runs": runs, "seconds": int(secs),
                                "peak_memory_bytes": int(max(mem, 0.66 * 2 ** 30)),
                                "note": "calibrated on one measured case; rough (about +-50 % or worse)"}
+                try:
+                    rmin = float(quantity(tb["filter_radius"]).to("m").magnitude)
+                except Exception:
+                    rmin = None
+                if rmin is not None and rmin < 1.5 * h:
+                    # below ~1.5 elements the filter no longer sets the member size: ragged, pinched surfaces
+                    # (trial2's sole, filter 5 mm on a 6 mm mesh: 4 pieces, 1,831 manifold repairs, unmeshable)
+                    h_need = rmin / 1.5
+                    n_need = d["volume"] / (self._TET_PER_H3 * h_need ** 3) * (h_need / thin if thin and thin < h_need else 1.0)
+                    m_need = LS.peak_estimate(int(n_need), order, vec, False, hcurl=hc)["bytes"]
+                    self.issues.warn(f"equations.{e.id}.topology",
+                                     f"the filter cannot enforce a {rmin * 1e3:.3g} mm member on a {h * 1e3:.3g} mm mesh "
+                                     f"(filter_radius should be at least 1.5 x mesh_size): refine to mesh_size "
+                                     f"<= {h_need * 1e3:.3g} mm (about {int(n_need):,} elements, "
+                                     f"{m_need / 2 ** 30:.1f} GiB estimated) or raise filter_radius to "
+                                     f">= {1.5 * h * 1e3:.3g} mm")
                 if secs > 600:
                     self.issues.warn(f"equations.{e.id}.topology",
                                      f"long run: about {secs / 60:.0f} min ({runs} optimisation run(s) x {its} "
@@ -2773,6 +2793,14 @@ class StudyRun:
             "volume_fraction": hi, "bracket": [lo, hi], "probes": probes}
         return best
 
+    def _region_on(self, rn: str, pt: str) -> bool:
+        try:
+            return self.project.region_part(rn) == pt
+        except NameError:
+            raise  # a bug, never a fallback (silent-except audit, F14)
+        except Exception:
+            return False
+
     def _topo_once(self, e: Eq, P, comp, vm, bcs, prog, vf: float) -> dict:
         """One SIMP compliance minimisation on one design part, then surface extraction and verification."""
         from types import SimpleNamespace
@@ -2826,6 +2854,10 @@ class StudyRun:
                         raise  # a bug, never a fallback (silent-except audit, F14)
                     except Exception:
                         pass
+        bc_names = [b_.get("on") for b_ in self.study.get("boundary_conditions", [])
+                    if b_.get("equation") == e.id and b_.get("on") and not self.project.is_part(b_["on"])
+                    and self._region_on(b_["on"], pt)]
+        anchors = np.union1d(region_elems(keep_names), region_elems(bc_names)).astype(np.int64)
         spec = fem.TopoSpec(low("E"), low("nu"), vf, float(tb.get("penal", 3)),
                             float(quantity(tb["filter_radius"]).to("m").magnitude), int(tb.get("iterations", 100)),
                             float(tb.get("tol", 0.01)), region_elems(keep_names), region_elems(tb.get("void")),
@@ -2856,22 +2888,46 @@ class StudyRun:
 
             from . import topo_extract as TX
 
-            Pp, Fp, keep = TX.threshold_surface(vm.mesh, q["tets"], q["density"], 0.5)
+            # floating pieces (touching no keep, load or support region) are dropped before extraction
+            dens_x, isl = TX.drop_islands(vm.mesh, q["tets"], q["density"], anchors, 0.5)
+            rep["islands"] = isl
+            Pp, Fp, keep = TX.threshold_surface(vm.mesh, q["tets"], dens_x, 0.5)
             vol_thr = TX.volume_of(Pp, Fp)
+            P0, F0 = Pp, Fp
             # quadric decimation, error bound a quarter of the filter radius (the minimum member size)
             Pp, Fp, drep = TX.decimate(Pp, Fp, 0.25 * spec.rmin)
-            with _tf.NamedTemporaryFile(suffix=".stl", delete=False) as fh:
-                tmp_ = fh.name
-            TX.write_stl(tmp_, Pp, Fp, header=f"anvil topology {e.id}: rho >= 0.5, Taubin-smoothed, mm")
-            info["topology_stl"] = open(tmp_, "rb").read()
             import os as _os
 
+            def stl(P_, F_):
+                with _tf.NamedTemporaryFile(suffix=".stl", delete=False) as fh:
+                    path_ = fh.name
+                TX.write_stl(path_, P_, F_, header=f"anvil topology {e.id}: rho >= 0.5, Taubin-smoothed, mm")
+                return path_
+
+            tmp_ = stl(Pp, Fp)
+            info["topology_stl"] = open(tmp_, "rb").read()
             if not getattr(self, "_no_verify", False):
                 try:
                     rep["verified"] = self._verify_topology(e, pt, tb, tmp_, float(spec.E), float(spec.nu))
+                    drep["verified_on"] = "decimated"
                 except Exception as err:
-                    rep["verified"] = {"error": f"verification solve failed: {err}",
-                                       "limits": {"overall": "not_run"}}
+                    first = f"{err}"
+                    rep["verified"] = {"error": f"verification solve failed: {err}", "limits": {"overall": "not_run"}}
+                    if drep.get("triangles_out", len(F0)) < len(F0):
+                        # quadric decimation can fold triangles over each other (trial2's sole: "Invalid boundary
+                        # mesh (overlapping facets)"); retry once on the surface as extracted
+                        tmp2 = stl(P0, F0)
+                        try:
+                            rep["verified"] = self._verify_topology(e, pt, tb, tmp2, float(spec.E), float(spec.nu))
+                            drep["verified_on"] = "undecimated"
+                            drep["decimated_failed"] = first
+                            info["topology_stl"] = open(tmp2, "rb").read()
+                            Pp, Fp = P0, F0
+                        except Exception as err2:
+                            rep["verified"] = {"error": f"extracted surface not meshable: decimated: {first}; "
+                                                        f"undecimated: {err2}", "limits": {"overall": "not_run"}}
+                        finally:
+                            _os.unlink(tmp2)
             _os.unlink(tmp_)
             rep["surface"] = {"triangles": int(len(Fp)), "closed": TX.is_closed(Fp),
                               "volume_m3": TX.volume_of(Pp, Fp), "smoothed_volume_m3": vol_thr,

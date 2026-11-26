@@ -341,3 +341,44 @@ def solid_from_triangles(P: np.ndarray, F: np.ndarray):
     except Exception:
         pass  # unmerged triangles are still a valid solid
     return Solid(sol)
+
+
+def drop_islands(mesh, tets: np.ndarray, density: np.ndarray, anchors: np.ndarray, thr: float = 0.5):
+    """(density with floating solid pieces set to 0, report). A piece is a face-connected set of elements at
+    or above thr; it is kept when it holds an anchor element (keep and load/support regions, positions into
+    tets). Material touching nothing that carries load is a casting defect and breaks the verification mesh
+    (trial2's sole, 2026-11-26: 4 surface pieces). Solid connectivity, not surface pieces: an internal void is
+    a second surface of the same piece. No anchors: nothing is dropped."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    density = np.asarray(density, dtype=float).copy()
+    solid = np.flatnonzero(density >= thr)
+    rep = {"pieces": 0, "dropped_pieces": 0, "dropped_elements": 0, "dropped_volume_m3": 0.0}
+    if len(solid) == 0 or len(anchors) == 0:
+        return density, rep
+    T = np.sort(mesh.t[:, tets[solid]].T, axis=1)                      # (n, 4) vertex ids per solid element
+    faces = np.concatenate([T[:, [1, 2, 3]], T[:, [0, 2, 3]], T[:, [0, 1, 3]], T[:, [0, 1, 2]]])
+    owner = np.tile(np.arange(len(solid)), 4)
+    _, inv = np.unique(faces, axis=0, return_inverse=True)
+    inv = inv.ravel()
+    order = np.argsort(inv, kind="stable")
+    si_, so = inv[order], owner[order]
+    pair = np.flatnonzero(si_[1:] == si_[:-1])                          # a face shared by two solid elements
+    n = len(solid)
+    g = coo_matrix((np.ones(len(pair)), (so[pair], so[pair + 1])), shape=(n, n))
+    k, lab = connected_components(g, directed=False)
+    rep["pieces"] = int(k)
+    loc = {int(s_): i for i, s_ in enumerate(solid)}
+    anchored = {int(lab[loc[int(a)]]) for a in anchors if int(a) in loc}
+    if not anchored:
+        return density, rep  # the anchors are all below threshold: leave the design as the optimiser made it
+    drop = ~np.isin(lab, list(anchored))
+    if drop.any():
+        P = mesh.p[:, mesh.t[:, tets[solid[drop]]]]                      # (3, 4, m)
+        a, b, c, d = (P[:, i] for i in range(4))
+        vol = np.abs(np.einsum("ij,ij->j", np.cross((b - a).T, (c - a).T).T, d - a)) / 6.0
+        rep.update(dropped_pieces=int(len(set(lab[drop]))), dropped_elements=int(drop.sum()),
+                   dropped_volume_m3=float(vol.sum()))
+        density[solid[drop]] = 0.0
+    return density, rep
