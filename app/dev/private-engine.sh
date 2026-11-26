@@ -51,6 +51,11 @@ case "${1:-}" in
   stop)
     envf=$2; [ -f "$envf" ] || { echo "private-engine: no $envf" >&2; exit 2; }
     . "$envf"
+    # the scope's cgroup disappears on stop, and its memory.peak with it: read it first (cgroup figure, page cache
+    # included) so every heavy run can quote a measured peak
+    cg=$(systemctl --user show -p ControlGroup --value "$UNIT.scope" 2>/dev/null)
+    pk=$([ -n "$cg" ] && cat "/sys/fs/cgroup$cg/memory.peak" 2>/dev/null)
+    [ -n "$pk" ] && echo "private-engine: $UNIT memory peak $((pk / 1048576)) MiB (cgroup, includes page cache)"
     # stop only our own scope (it holds exactly the process we started)
     systemctl --user stop "$UNIT.scope" 2>/dev/null || true
     rm -f "$envf"; echo "private-engine: stopped $UNIT" ;;
