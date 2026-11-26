@@ -154,7 +154,10 @@ describe('solver convergence (engine 05d8d9a)', () => {
       .toBe('Newton residual up to 7e-9 (accepted 1e-8) over 2 increments, 1 cut back; inner solve up to 4e-9 (accepted below 1e-8)');
     expect(plasticityText({ newton_final_residual: [] })).toBeNull();
   });
-  it.runIf(has('study.result.fea'))('the recorded (direct) result shows no convergence line rather than an empty one', () => {
-    for (const e of recorded('study.result.fea').resources?.per_equation ?? []) expect(convergenceText(e)).toEqual([]);
+  it.runIf(has('study.result.fea'))('on the real rocket-wall result: the direct heat solve says nothing, the iterative stress solve its residual', () => {
+    const per = recorded('study.result.fea').resources.per_equation;
+    const by = Object.fromEntries(per.map((e: any) => [e.equation, convergenceText(e)]));
+    expect(by.heat).toEqual([]);
+    expect(by.stress).toEqual(['residual 1e-10 (accepted 1e-7, aimed at 1e-10)']);
   });
 });
