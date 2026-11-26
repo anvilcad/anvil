@@ -492,7 +492,7 @@ class Engine:
                 if getattr(e, "trace", None):
                     log.error("solve %s failed in the child:\n%s", id, e.trace)
                 self.p.results[id] = {"study": id, "status": "error", "error": e.to_dict(), "scalars": {},
-                                      "fields": {}, "checks": []}
+                                      "fields": {}, "checks": [], **(getattr(e, "partial", None) or {})}
                 self.notify("study.done", {**origin, "id": id, "status": "error", "error": e.to_dict()})
             except Exception as e:
                 log.exception("solve %s", id)
@@ -539,7 +539,8 @@ class Engine:
             except StudyError as e:
                 res, blobs, sections = ({"study": id, "result_id": rid, "status": "error", "error": e.to_dict(),
                                          "scalars": {}, "fields": {}, "checks": [], "what_if": True,
-                                         "overrides": ov, "overridden_locks": locked}, {}, {})
+                                         "overrides": ov, "overridden_locks": locked,
+                                         **(getattr(e, "partial", None) or {})}, {}, {})
             except Exception as e:
                 log.exception("what-if solve %s", rid)
                 res, blobs, sections = ({"study": id, "result_id": rid, "status": "error",
@@ -910,11 +911,11 @@ class Engine:
         """The study kinds study.validate accepts, each with a doc (and an example where it runs here)."""
         import copy
 
-        from .study import INTERFACES_DOC, STUDY_KINDS, STUDY_KINDS_NOTE
+        from .study import BLOCKS_DOC, INTERFACES_DOC, STUDY_KINDS, STUDY_KINDS_NOTE
 
-        # interfaces are not a kind (kind values are validated against STUDY_KINDS): a sibling key
+        # interfaces and blocks are not kinds (kind values are validated against STUDY_KINDS): sibling keys
         return {"kinds": copy.deepcopy(STUDY_KINDS), "note": STUDY_KINDS_NOTE,
-                "interfaces": copy.deepcopy(INTERFACES_DOC)}
+                "interfaces": copy.deepcopy(INTERFACES_DOC), "blocks": copy.deepcopy(BLOCKS_DOC)}
 
     def m_engine_feature_ops(self):
         """Every feature op with its fields, kinds, defaults and an example: the schema feature.add validates

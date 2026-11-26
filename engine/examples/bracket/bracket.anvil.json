@@ -1,0 +1,24 @@
+{
+  "contract_version": 0,
+  "name": "bracket",
+  "parameters": {
+    "w": "60 mm",
+    "h": "30 mm",
+    "t": "3 mm"
+  },
+  "parts": [
+    {
+      "id": "plate",
+      "material": "steel-304",
+      "features": [
+        {"op": "sketch", "id": "s1", "plane": "XY", "shapes": [{"type": "rect", "w": "w", "h": "h"}]},
+        {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "t"}
+      ]
+    }
+  ],
+  "regions": {
+    "plate.wall": {"part": "plate", "select": "face:0"},
+    "plate.load": {"part": "plate", "select": "face:2"}
+  },
+  "studies": ["studies/bracket-topology.json"]
+}

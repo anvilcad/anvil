@@ -4,7 +4,7 @@ peak_mib}.
 
 test_examples.py runs it as a child process so the study's peak memory is its own (its VmHWM), not the
 pytest process's high-water mark. CHANGE_JSON overrides study keys; "solver" merges, anything else
-(time) is replaced whole."""
+(time) is replaced whole; a dotted key is a path ("equations.0.topology.iterations")."""
 import json
 import pathlib
 import shutil
@@ -27,7 +27,14 @@ def main(example, sid, change):
         p.open(str(tmp / example / f"{example}.anvil.json"))
         sd = json.loads(json.dumps(p.studies[sid]))
         for k, val in change.items():
-            sd[k] = {**sd[k], **val} if k == "solver" and isinstance(sd.get(k), dict) else val
+            if "." in k:  # a path into the study: "equations.0.topology.iterations"
+                *head, last = k.split(".")
+                node = sd
+                for h in head:
+                    node = node[int(h)] if isinstance(node, list) else node[h]
+                node[int(last) if isinstance(node, list) else last] = val
+            else:
+                sd[k] = {**sd[k], **val} if k == "solver" and isinstance(sd.get(k), dict) else val
         v = StudyRun(p, sd).validate()
         out = {"valid": v["valid"], "errors": v["errors"]}
         if v["valid"]:
@@ -36,7 +43,8 @@ def main(example, sid, change):
             out["residual_violations"] = residual_violations(r)
             out |= {"status": r["status"], "error": r.get("error"),
                     "scalars": {k: x.get("value") for k, x in (r.get("scalars") or {}).items()},
-                    "checks": {c["name"]: c["status"] for c in r.get("checks", [])}}
+                    "checks": {c["name"]: c["status"] for c in r.get("checks", [])},
+                    "topology": r.get("topology")}
         out["wall_s"] = time.time() - t0
     # VmHWM is this process's own high-water mark: it starts fresh at exec. ru_maxrss as seen by the
     # parent does not: Linux carries it across exec from the forked parent's image, so late in a full

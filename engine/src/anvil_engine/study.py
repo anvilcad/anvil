@@ -120,6 +120,20 @@ def probe(info: dict, points: np.ndarray, step: int = -1) -> np.ndarray:
     return S.asm.basis.probes(np.asarray(points, dtype=float)) @ S.U[step]
 
 
+def _probe_verdict(ver: dict) -> tuple[str, str]:
+    """A mass-search probe as the search counts it: (pass | fail, why). A probe whose limits pass but whose
+    verification warned (a load or support face partly removed) is not counted (contract 39.1)."""
+    if ver.get("error"):
+        return "fail", f"verification failed: {ver['error']}"
+    lim = ver.get("limits") or {}
+    if lim.get("overall") != "pass":
+        bad = [k for k, v_ in lim.items() if k != "overall" and v_ == "fail"]
+        return "fail", (f"limits fail ({', '.join(bad)})" if bad else f"limits {lim.get('overall', 'not_run')}")
+    if ver.get("warning"):
+        return "fail", f"limits pass, but not counted: {ver['warning']}"
+    return "pass", "limits pass"
+
+
 class StudyRun:
     def _plain(self, txt) -> bool:
         """A plain quantity ("300 K") unless a token names a study symbol used as a name: a parameter
@@ -1151,11 +1165,7 @@ class StudyRun:
             I.err(w, f"the stress {name!r} may appear only as the whole argument of div(), "
                      f"as in '0 = div({name}) + f'")
             return None
-        known_keys = ({"stress", "E", "nu", "yield", "hardening", "eigenstrain", "increments", "outputs"}
-                      if key == "plasticity" else
-                      {"stress", "E", "nu", "objective", "volume_fraction", "limits", "keep", "void",
-                       "filter_radius", "penal", "iterations", "tol", "symmetry", "outputs", "crisp", "beta_max", "bisection_steps",
-                       "keep_bc_regions"})
+        known_keys = set(PLASTICITY_KEYS if key == "plasticity" else TOPOLOGY_KEYS)
         for k in sorted(set(blk) - known_keys):
             hint = " (Newton settings go in solver.newton: {tol, max_iter})" if k == "newton" else ""
             I.warn(w, f"unknown {key} key {k!r} is ignored{hint}")
@@ -1164,6 +1174,10 @@ class StudyRun:
             I.err(w, "increments must be an integer from 1 to 1000")
             return None
         if key == "topology" and not self._topo_checks(blk, w):
+            return None
+        if key == "topology" and (self.study.get("solver") or {}).get("order") == 1:
+            # the solve refuses P1 (fem.solve_topology); validate passed it (found writing the bracket example)
+            I.err(w, "topology optimisation needs quadratic elements: drop solver.order 1 (order 2 is the default)")
             return None
         vec = [n for n, s_ in self.base.items() if s_.role == "field" and s_.shape == (3,)
                and getattr(s_, "space", "h1") == "h1" and not self.quantities.get(n, {}).get("derived")]
@@ -2714,27 +2728,44 @@ class StudyRun:
             return self._topo_once(e, P, comp, vm, bcs, prog, float(tb["volume_fraction"]))
         lo, hi = 0.05, 0.95
         n = int(tb.get("bisection_steps", 5))
-        probes, best = [], None
+        probes, best, last = [], None, None
         vf = 0.5
         for k in range(n):
             info = self._topo_once(e, P, comp, vm, bcs,
                                    lambda f, m, k=k: prog((k + f) / n, f"volume fraction {vf:.3f}: {m}"), vf)
+            last = info
             ver = info["topology"].get("verified") or {}
-            ok = (ver.get("limits") or {}).get("overall") == "pass" and "warning" not in ver
-            probes.append({"volume_fraction": vf, "verified": ver.get("limits"),
+            counted, reason = _probe_verdict(ver)
+            probes.append({"volume_fraction": vf, "counted": counted, "reason": reason, "verified": ver.get("limits"),
                            "max_von_mises_Pa": ver.get("max_von_mises_Pa"),
                            "max_displacement_m": ver.get("max_displacement_m"),
                            "error": ver.get("error"), "warning": ver.get("warning")})
-            if ok:
+            # the search moves on the COUNTED verdict, the one printed (trial2, 2026-11-26: probes printed
+            # "pass" from the limits alone while area-ratio warnings made the search count them as failures)
+            if counted == "pass":
                 best, hi = info, vf
             else:
                 lo = vf
             vf = 0.5 * (lo + hi)
         if best is None:
-            raise StudyError(f"no probed volume fraction (up to {probes[-1]['volume_fraction']:.3f}, "
-                             f"bracket [{lo:.3f}, {hi:.3f}]) met the verified limits; probes: "
-                             + "; ".join(f"{p_['volume_fraction']:.3f} {(p_['verified'] or {}).get('overall', p_['error'])}"
-                                         for p_ in probes))
+            def mm(p_):
+                a = p_.get("max_von_mises_Pa")
+                b = p_.get("max_displacement_m")
+                return "" if a is None or b is None else f" (von Mises {a / 1e6:.4g} MPa, displacement {b * 1e3:.4g} mm)"
+            msg = (f"no probed volume fraction (up to {probes[-1]['volume_fraction']:.3f}, bracket [{lo:.3f}, "
+                   f"{hi:.3f}]) met the verified limits; probes: "
+                   + "; ".join(f"{p_['volume_fraction']:.3f} {p_['counted']}: {p_['reason']}{mm(p_)}" for p_ in probes))
+            if all(p_["reason"].startswith("limits pass, but not counted") and "area ratio" in (p_["warning"] or "")
+                   for p_ in probes):
+                msg += ("; every probe met the limits but its load/support faces were partly removed: set "
+                        "keep_bc_regions true, or put the load and support faces in keep")
+            err = StudyError(msg, "solver", f"equations.{e.id}")
+            # a failed search keeps its diagnostics (trial2: the error result had no topology block)
+            tp = dict(last["topology"]) if last else {}
+            tp["mass_search"] = {"label": "no volume fraction met the verified limits", "volume_fraction": None,
+                                 "bracket": [lo, hi], "probes": probes}
+            err.partial = {"topology": [{"equation": e.id, **tp}]}
+            raise err
         best["topology"]["mass_search"] = {
             "label": "smallest volume fraction found meeting the verified limits (not a proven minimum mass)",
             "volume_fraction": hi, "bracket": [lo, hi], "probes": probes}
@@ -4414,6 +4445,55 @@ INTERFACES_DOC = {
                "method auto it falls back to a direct solve where that fits the memory budget."],
     "examples": ["examples/shrink-fit: studies/shrink-fit.json (bilateral, against Lame) and "
                  "studies/shrink-fit-spin.json (one-sided, lift-off under spin, against the exact solution)"],
+}
+
+PLASTICITY_KEYS = ("stress", "E", "nu", "yield", "hardening", "eigenstrain", "increments", "outputs")
+TOPOLOGY_KEYS = ("stress", "E", "nu", "objective", "volume_fraction", "limits", "keep", "void", "filter_radius",
+                 "penal", "iterations", "tol", "symmetry", "outputs", "crisp", "beta_max", "bisection_steps",
+                 "keep_bc_regions")
+
+# engine.study_kinds "blocks" (anvil-ba, 2026-11-26: trial2 could not find topology optimisation). Keys are
+# the validator's own lists, so the doc cannot drift from what validate accepts.
+BLOCKS_DOC = {
+    "doc": ("A block on an elasticity pde changes its constitutive law or what it solves for: "
+            "{\"id\": \"el\", \"kind\": \"pde\", \"expr\": \"0 = div(sig)\", \"solve_for\": \"u\", "
+            "\"plasticity\" | \"topology\": {\"stress\": \"sig\", ...}}. The named stress may appear only as the "
+            "whole argument of div(). One block per equation."),
+    "plasticity": {
+        "doc": ("J2 (von Mises) plasticity with linear isotropic hardening, solved by Newton increments along the "
+                "load (or the time grid). Contract section 32."),
+        "keys": {k: d for k, d in zip(PLASTICITY_KEYS, (
+            "the stress name used in div()", "Young's modulus (expression)", "Poisson's ratio",
+            "yield stress (required)", "hardening modulus H (default 0)", "eigenstrain tensor, e.g. thermal",
+            "load increments, 1-1000 (default 10; with a time block the time steps)",
+            "names for result fields, e.g. {\"plastic_strain\": \"ep\"}"))},
+        "limits": ["Small strain; no kinematic hardening; no contact in the same equation.",
+                   "Long runs: rocket-wall-plastic (319 increments) takes about 30 minutes."],
+        "example": "examples/rocket: studies/rocket-wall-plastic.json",
+    },
+    "topology": {
+        "doc": ("Topology optimisation by SIMP densities with a density filter and OC updates: the stiffest design "
+                "at a volume fraction (objective compliance), or the smallest volume fraction whose extracted, "
+                "re-solved shape meets the limits (objective mass, by bisection; not a true minimum mass). The "
+                "result is ALWAYS verified: the iso-surface becomes a part and a normal elasticity solve runs on "
+                "it. Contract section 39."),
+        "keys": {k: d for k, d in zip(TOPOLOGY_KEYS, (
+            "the stress name used in div()", "Young's modulus", "Poisson's ratio",
+            "compliance (default) or mass", "kept share of the design volume, 0-1", 
+            "{displacement, stress}: checked on the verified part", "regions forced solid",
+            "regions forced empty", "filter radius: the minimum member size",
+            "SIMP penalty (default 3)", "optimiser iterations", "convergence on the density change",
+            "{plane}: a mirror-symmetric design", "names for result fields, e.g. {\"density\": \"rho\"}",
+            "Heaviside projection for a crisp 0/1 design (default true)", "final projection sharpness (default 16)",
+            "mass objective: bisection steps, 1-10 (default 5)",
+            "boundary-condition regions kept solid (default true)"))},
+        "limits": ["One load case per study; keep-outs only as void regions on the design part.",
+                   "Quadratic elements only (solver.order 1 is refused); homogeneous supports.",
+                   "No dt(), plasticity or contact in the same equation.",
+                   "Mass objective is a volume-fraction bisection, not stress-constrained minimum mass.",
+                   "validate's time and memory estimates are rough (one calibration case)."],
+        "example": "examples/bracket: studies/bracket-topology.json",
+    },
 }
 
 STUDY_KINDS_NOTE = ("kind is optional: without it the engine runs whatever the equations say (fields, "

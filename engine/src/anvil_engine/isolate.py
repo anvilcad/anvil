@@ -170,6 +170,10 @@ def _child(conn, payload, study, budget, parent=None, errpath=None):
                     os.write(2, b"OpenBLAS : Program is Terminated. Because you tried to allocate too many "
                                 b"memory regions.\n")
                     os._exit(1)
+                if os.environ.get("ANVIL_TEST_FAKE_PARTIAL_ERROR"):  # tests only: a failure that keeps diagnostics
+                    err = StudyError("fake failure with diagnostics", "solver")
+                    err.partial = {"topology": [{"equation": "el", "mass_search": {"probes": [{"counted": "fail"}]}}]}
+                    raise err
                 res = run.solve(lambda f, m: conn.send(("progress", f, m)))
             except Exception:
                 if BLAS_OOM in cap.text():
@@ -182,7 +186,10 @@ def _child(conn, payload, study, budget, parent=None, errpath=None):
         res.setdefault("resources", {})["solve_threads"] = _blas_threads()
         conn.send(("ok", res, run.blobs, run.sections))
     except StudyError as e:
-        conn.send(("err", e.to_dict()))
+        d = e.to_dict()
+        if getattr(e, "partial", None):
+            d["partial"] = e.partial  # diagnostics a failed solve keeps (a topology search's probes)
+        conn.send(("err", d))
     except MemoryError:
         conn.send(("err", {"kind": "budget", "message": "the solve hit the memory cap (RLIMIT_AS = budget) "
                                                          "and was stopped; use a coarser mesh_size"}))
@@ -288,6 +295,7 @@ def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | 
                     err = msg[1]
                     exc = StudyError(err.get("message", "solve failed"), err.get("kind", "internal"), err.get("where"))
                     exc.trace = err.get("trace")  # internal errors: the child's traceback, for the log
+                    exc.partial = err.get("partial")
                     raise exc
             elif not proc.is_alive():
                 break
