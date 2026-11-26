@@ -1548,7 +1548,10 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
     times, Us, outs = [], _store(), {"plastic_strain": _store(), "von_mises": _store()}
     residuals = _store()  # converged total residual per recorded state: reactions for flux()
     report = {"increments": 0, "newton_iterations": [], "cutbacks": 0, "plastic_volume_fraction": [],
-              "path": "driver" if drivers else "ramp", "cutback_steps": []}
+              "path": "driver" if drivers else "ramp", "cutback_steps": [],
+              # what each increment reached, so a result can be checked (manager-18 / t2-struct, 2026-11-26)
+              "newton_final_residual": [], "newton_tol": None,
+              "inner_cg": {"tol": 1e-10, "accepted_below": 1e-8, "worst_residual": None}}
     c = None
     tol = P.newton_tol
     state_prev = (0.0, 0, 0.0)  # (t, tindex, load factor) of the last converged state
@@ -1675,6 +1678,13 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
             lin["I"] = I.copy()
         x, info = cg(A, rhs, rtol=rtol, maxiter=1000, M=lin["pre"])
         rel = float(np.linalg.norm(A @ x - rhs)) / max(float(np.linalg.norm(rhs)), 1e-300)
+        asm.slog.residuals.append(rel)
+        asm.slog.tol = asm.slog.tol if asm.slog.tol is not None else rtol
+        if _os.environ.get("ANVIL_RESIDUAL_AUDIT") and rel > LS_.ITER_TOL:
+            from types import SimpleNamespace
+
+            LS_._audit_solve(_os.environ["ANVIL_RESIDUAL_AUDIT"],
+                             SimpleNamespace(n=n, A=A, ed=LS_.est_direct(n, nnz), log=asm.slog), rhs, x, rel, -1)
         if info == 0 or rel < max(1e-8, 10 * rtol):
             return x
         avail_ = LS_.budget() - LS_.used()
@@ -1712,6 +1722,10 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
                 last_inc = (U, Un, (tt, kt_, ff), st) if report["increments"] else None
                 U, ep, al = Un, st[1], st[2]
                 report["newton_iterations"].append(len(hist))
+                report["newton_final_residual"].append(float(hist[-1]) if hist else None)
+                report["newton_tol"] = float(max(tol, 1e-10))
+                if asm.slog.residuals:
+                    report["inner_cg"]["worst_residual"] = float(max(asm.slog.residuals))
                 report["increments"] += 1
                 state_prev = (tt, kt_, ff)
                 t0, k0, f0 = state_prev

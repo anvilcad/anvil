@@ -265,12 +265,17 @@ class SolveLog:
     iterations: list = field(default_factory=list)
     tol: float | None = None
     estimate: float = 0.0
+    residuals: list = field(default_factory=list)  # final relative residual of each iterative solve
 
     def as_dict(self) -> dict:
         d = {"method": self.method, "dofs": self.dofs, "estimate_bytes": int(self.estimate)}
         if self.tol is not None:
             d["tol"] = self.tol
             d["max_iterations"] = max(self.iterations) if self.iterations else 0
+            if self.residuals:
+                # what was reached, not only what was asked (trial2: "tol 1e-10" was reported for a solve that
+                # stopped at the 500-iteration cap, its residual unrecorded)
+                d["final_residual_max"] = float(max(self.residuals))
         return d
 
 
@@ -349,6 +354,10 @@ class Factor:
         x = self.ml.solve(b, x0=self.x0, tol=ITER_TOL, accel=self.accel, maxiter=500, residuals=res)
         rel = float(np.linalg.norm(b - self.A @ x)) / bn
         self.log.iterations.append(len(res))
+        self.log.residuals.append(rel)
+        audit = os.environ.get("ANVIL_RESIDUAL_AUDIT")
+        if audit and rel > ITER_TOL:
+            _audit_solve(audit, self, b, x, rel, len(res))
         if not np.isfinite(rel) or rel > 1e3 * ITER_TOL:
             stalled = f"relative residual {rel:.2e} after {len(res)} iterations, method {self.log.method}"
             # exo-trial M27: a small elastic plate stalled at 3.39e-06; under "auto", solve it directly when
@@ -365,6 +374,31 @@ class Factor:
                              "solver")
         self.x0 = x  # warm start for the next time step
         return x
+
+
+def _audit_solve(path, fac, b, x, rel, its):
+    """Measurement only (ANVIL_RESIDUAL_AUDIT=<jsonl>, never set in use): an iterative solve that ended above
+    ITER_TOL, re-solved directly where that fits in memory now, and the solution's relative error against
+    the direct answer recorded. manager-18 (2026-11-26): is the 1e-7 acceptance ever harmful?"""
+    import json as _json
+    import time as _time
+
+    rec = {"n": int(fac.n), "nnz": int(fac.A.nnz), "iterations": int(its), "residual": rel,
+           "method": fac.log.method, "test": os.environ.get("PYTEST_CURRENT_TEST", "").split(" ")[0]}
+    try:
+        if fac.ed > max(budget() - used(), 0):
+            rec["direct"] = "skipped: over the memory budget"
+        else:
+            t0 = _time.time()
+            xd = sla.splu(fac.A.tocsc()).solve(b)
+            rec["direct_s"] = round(_time.time() - t0, 2)
+            dn = float(np.linalg.norm(xd))
+            rec["x_rel_err"] = float(np.linalg.norm(x - xd)) / dn if dn else 0.0
+            rec["x_max_rel_err"] = float(np.abs(x - xd).max() / max(float(np.abs(xd).max()), 1e-300))
+    except MemoryError:
+        rec["direct"] = "skipped: out of memory"
+    with open(path, "a") as f:
+        f.write(_json.dumps(rec) + "\n")
 
 
 def _budget_message(n, ed, ea, avail, h) -> str:
