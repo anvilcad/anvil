@@ -683,6 +683,22 @@ surface finish, k by temperature).
     same rule as face refs.
   - Edge refs are accepted in `fillet`/`chamfer` `edges: [...]`.
 
+**Fillets on cast parts (r94).** Status (r94): agreed, not shipped.
+- An edge ref resolves with its two face refs in either order (`edge:e4.side.0&e2.top` and `edge:e2.top&e4.side.0`
+  are the same edge); the name stays sorted.
+- A `fillet` that fails names its failing edges: each selected edge is tried alone and those that fail are listed by
+  ref, or the message says they fail only together (the fillets meet at corners).
+- `skip_failing: true` (default false) fillets the edges that take `r` and skips the rest. The skipped edges become a
+  warning on the part (`geometry.tessellate` `warnings`), and every study that uses the part warns at validate:
+  "part P: f: fillet r 3 mm applied to 2 of 10 edges; 8 skipped: ...". A partial casting-fillet set is never silent.
+- A drafted extrusion of straight edges has PLANAR side faces (they were B-spline, which OCC's fillet could not
+  blend: trial2's cast sole failed at any radius). Arc sides stay curved. Volume is unchanged (to 1e-6); named face
+  and edge refs are unchanged. Positional `face:N` / `edge:N` refs may point at different faces on drafted parts:
+  positional refs are valid for the current build only (any boolean can reorder faces), and validate warns when a
+  study uses one on a drafted part, naming the named ref.
+- Limits: a fillet that must end against an adjacent unfilleted corner (a T-junction) can still fail; `skip_failing`
+  then lists it. `max_fillet` is not exposed (a per-edge bisection, too slow for `all` on a large part).
+
 **Revolve axis.** It may also be `"<sketch id>.line[k]"`, a line shape of
 that sketch, which then becomes construction geometry and leaves the
 profile. It may also be an edge ref. Both keep the axis parametric.
@@ -2779,3 +2795,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r91 (2026-11-26): section 23.1 additions: a stalled solve tries the direct solve beyond its estimate (within 4x, inside a solve child only) with direct_fill reported; the in-process budget counts a solve once; chunked assembly and a fixed topology pattern; topology's own memory rate; exact verification failure reasons and verified.budget. Status: shipped in engine 581ba0b, 9e1ae7a, cfaaab2, d9cdab0, affe8ae and 0c99d57.
 - v0 r92 (2026-11-26): section 23.1, the post-mesh gate runs a solve within 1.5x of its budget under the memory cap (solve child only); memory_gate in resources. Status: shipped in engine 62943fa.
 - v0 r93 (2026-11-26): section 23.1, the iterative path within 1.5x runs under the memory cap (solver_memory_gate); its refusal names the real budget; the pre-mesh gate refuses only above 2.0x. Status: shipped in engine 71640ef and ea02c2d.
+- v0 r94 (2026-11-26): section 18, fillets on cast parts: edge refs in either face order; failing edges named; skip_failing with part and study warnings; drafted straight-edged extrusions get planar sides (named refs unchanged, positional refs may move; validate warns); positional refs are current-build only. Status: agreed, not shipped.

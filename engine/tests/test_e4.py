@@ -4608,3 +4608,113 @@ def test_iterative_path_runs_under_the_cap_within_one_and_a_half_times(monkeypat
     monkeypatch.setattr(LS, "_rlimited", lambda: False)
     with pytest.raises(Exception, match="iterative"):
         LS.Factor(A, LS.SolveLog())
+
+
+def _plate_rib(tmp_path, draft=True, extra=None):
+    """A 100 x 60 x 4 mm plate and a 60 x 5 x 20 mm rib on its far face, both optionally drafted 1.5 deg (trial2's cast
+    sole in miniature); the sketches are clockwise in their plane, the case build123d tapers with B-spline sides."""
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    rect = lambda w, h: [{"type": "polygon", "points": [["0 mm", "0 mm"], [f"{w} mm", "0 mm"], [f"{w} mm", f"-{h} mm"],
+                                                      ["0 mm", f"-{h} mm"]]}]
+    f = [{"op": "sketch", "id": "s1", "plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "normal": [0, 0, 1]}, "shapes": rect(100, 60)},
+         {"op": "extrude", "id": "e2", "sketch": "s1", "distance": "4 mm"},
+         {"op": "sketch", "id": "s3", "plane": {"origin": [0.02, -0.03, 0.004], "x_dir": [1, 0, 0], "normal": [0, 0, 1]}, "shapes": rect(60, 5)},
+         {"op": "extrude", "id": "e4", "sketch": "s3", "distance": "20 mm"}]
+    if draft:
+        f[1]["draft"] = "1.5 deg"
+        f[3]["draft"] = "1.5 deg"
+    f += extra or []
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p.doc = {"contract_version": 0, "name": "m", "parameters": {}, "parts": [{"id": "p", "material": "steel-304", "features": f}],
+             "regions": {}, "studies": []}
+    p._invalidate()
+    return p
+
+
+def test_drafted_extrusions_have_planar_sides_and_fillet(tmp_path):
+    """trial2's cast sole (2026-11-26): with a 1.5 deg draft, the rib/skin junctions failed to fillet at any radius
+    (0.3 mm included). build123d tapers a sketch whose normal is opposite to the extrusion with B-spline sides,
+    though they are exactly planar; OCC's fillet cannot blend against them. The sides are planes now, and the
+    junctions fillet alone and together at R3 and R5, through the engine's own fillet feature."""
+    from anvil_engine.geometry import edge_table
+    p = _plate_rib(tmp_path)
+    b = p.built("p")
+    assert all(f.geom_type.name == "PLANE" for f in b.faces), sorted({f.geom_type.name for f in b.faces})
+    junc = sorted({r for _e, r, _a in edge_table(b.shape, b.faces, b.refs) if "e2.top&e4.side" in r})
+    assert len(junc) == 4, junc
+    for r in ("3 mm", "5 mm"):
+        for j in junc:
+            q = _plate_rib(tmp_path, extra=[{"op": "fillet", "id": "fx", "r": r, "edges": [j]}])
+            assert not q.built("p").errors, (r, j, q.built("p").errors)
+        q = _plate_rib(tmp_path, extra=[{"op": "fillet", "id": "fx", "r": r, "edges": junc}])
+        assert not q.built("p").errors, (r, q.built("p").errors)
+
+
+def test_planar_draft_keeps_volume_names_and_arc_sides(tmp_path, monkeypatch):
+    """Step 0's checks (manager-18): the rebuilt drafted solid has the same volume and the same NAMED refs as the
+    B-spline one (positional face:N order may change: a boolean reorders faces anyway); and a slot (two lines,
+    two arcs) drafted keeps its arc sides curved while its straight sides become planes."""
+    import anvil_engine.geometry as G
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    new = _plate_rib(tmp_path).built("p")
+    monkeypatch.setattr(G, "_planar_taper", lambda tool, taper: tool)
+    old = _plate_rib(tmp_path).built("p")
+    monkeypatch.undo()
+    assert abs(new.shape.volume - old.shape.volume) <= 1e-6 * old.shape.volume, (new.shape.volume, old.shape.volume)
+    assert sorted(new.refs) == sorted(old.refs)
+    slot = [{"type": "line", "a": ["0 mm", "-3 mm"], "b": ["20 mm", "-3 mm"]},
+            {"type": "arc", "c": ["20 mm", "0 mm"], "r": "3 mm", "start": "-90 deg", "end": "90 deg"},
+            {"type": "line", "a": ["20 mm", "3 mm"], "b": ["0 mm", "3 mm"]},
+            {"type": "arc", "c": ["0 mm", "0 mm"], "r": "3 mm", "start": "90 deg", "end": "270 deg"}]
+    p = Project(MaterialsDB(tmp_path / "m2.db"))
+    p.doc = {"contract_version": 0, "name": "s", "parameters": {}, "regions": {}, "studies": [],
+             "parts": [{"id": "s", "material": "steel-304", "features": [
+                 {"op": "sketch", "id": "k", "plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "normal": [0, 0, -1]}, "shapes": slot},
+                 {"op": "extrude", "id": "x", "sketch": "k", "distance": "10 mm", "draft": "2 deg"}]}]}
+    p._invalidate()
+    b = p.built("s")
+    assert not b.errors, b.errors
+    sides = [f for f, r in zip(b.faces, b.refs) if ".side" in r]
+    kinds = sorted(f.geom_type.name for f in sides)
+    assert kinds.count("PLANE") == 2 and len(kinds) == 4 and all(k != "PLANE" for k in kinds if k != "PLANE"), kinds
+
+
+def test_fillet_edge_refs_in_either_order_and_failures_named(tmp_path):
+    """trial2-df: 'edge:e4.side.0&e2.top' matched no edge (it is named 'edge:e2.top&e4.side.0'): either order resolves
+    now. A fillet that fails names the edges that fail alone; skip_failing fillets the rest and the skipped edges
+    become a warning on the part and on any study that uses it."""
+    p = _plate_rib(tmp_path, extra=[{"op": "fillet", "id": "fx", "r": "3 mm", "edges": ["edge:e4.side.0&e2.top"]}])
+    assert not p.built("p").errors, p.built("p").errors
+    # an impossible radius on a 4 mm skin edge plus a good junction: named, then skipped
+    bad = {"op": "fillet", "id": "fx", "r": "5 mm", "edges": ["edge:e2.side.0&e2.top", "edge:e2.top&e4.side.0"]}
+    p = _plate_rib(tmp_path, extra=[bad])
+    err = p.built("p").errors.get("fx", {}).get("message", "")
+    assert "fail at r 5 mm even alone: edge:e2.side.0&e2.top" in err and "skip_failing" in err, err
+    p = _plate_rib(tmp_path, extra=[{**bad, "skip_failing": True}])
+    b = p.built("p")
+    assert not b.errors and b.warnings["fx"]["skipped_edges"] == ["edge:e2.side.0&e2.top"] and b.warnings["fx"]["applied"] == 1, (b.errors, b.warnings)
+    p.doc["regions"]["p.top"] = {"part": "p", "select": "e4.top"}
+    p._invalidate()
+    st = {"id": "h", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "p"}],
+          "equations": [{"id": "h", "kind": "pde", "region": "p", "expr": "0 = div(grad(T))"}],
+          "boundary_conditions": [{"equation": "h", "on": "p.top", "type": "dirichlet", "expr": "300 K"}]}
+    from anvil_engine.study import StudyRun
+    w = [x["message"] for x in StudyRun(p, st).validate()["warnings"]]
+    assert any("part 'p': fx: fillet r 5 mm applied to 1 of 2 edges; 1 skipped: edge:e2.side.0&e2.top" in m for m in w), w
+
+
+def test_positional_refs_on_drafted_parts_warn_at_validate(tmp_path):
+    """manager-18: face:N is positional; on a part with a drafted feature, validate warns and names the named ref."""
+    from anvil_engine.study import StudyRun
+    p = _plate_rib(tmp_path)
+    b = p.built("p")
+    i = b.refs.index("e4.top")
+    p.doc["regions"]["p.cap"] = {"part": "p", "select": f"face:{i}"}
+    p._invalidate()
+    st = {"id": "h", "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "p"}],
+          "equations": [{"id": "h", "kind": "pde", "region": "p", "expr": "0 = div(grad(T))"}],
+          "boundary_conditions": [{"equation": "h", "on": "p.cap", "type": "dirichlet", "expr": "300 K"}]}
+    w = [x["message"] for x in StudyRun(p, st).validate()["warnings"]]
+    assert any(f"selects 'face:{i}' on part 'p', which has a drafted feature" in m and "today that is e4.top" in m for m in w), w

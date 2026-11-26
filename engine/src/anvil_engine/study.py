@@ -290,6 +290,70 @@ class StudyRun:
                     self.issues.err(f"equations.{e.id}", f"{e.id}: 'at' {t:g} s is outside the simulated time "
                                                          f"0..{grid[-1]:g} s")
 
+    def _skipped_fillet_warnings(self, names, regions):
+        """A part this study uses was built with fillets skipped (skip_failing): say so at study level, so a part
+        reported with "R3 fillets" is never silently missing some (manager-18)."""
+        parts = {regions[n]["part"] for n in names if isinstance(regions.get(n), dict) and regions[n].get("part")}
+        for n in names:
+            try:
+                if self.project.is_part(n):
+                    parts.add(n)
+            except NameError:
+                raise
+            except Exception:
+                pass
+        for pt in sorted(parts):
+            try:
+                w_ = self.project.built(pt).warnings
+            except NameError:
+                raise
+            except Exception:
+                continue
+            for fid, w in sorted((w_ or {}).items()):
+                self.issues.warn(f"parts.{pt}.{fid}", f"part {pt!r}: {w.get('message', fid)}")
+
+    def _positional_ref_warnings(self):
+        """face:N / edge:N in a region this study uses, on a part with a drafted feature: positional refs are valid for
+        the current build only, and a drafted extrude reorders faces (r94: its sides are rebuilt as planes). Names the
+        part and the ref, and the named ref the face carries now."""
+        doc = getattr(self.project, "doc", None) or {}
+        drafted = {p_["id"] for p_ in doc.get("parts", []) if any(f.get("draft") for f in p_.get("features", []))}
+        names = set()
+        for b_ in self.study.get("boundary_conditions", []) or []:
+            if b_.get("on"):
+                names.add(b_["on"])
+        for e_ in self.study.get("equations", []) or []:
+            for k in ("region",):
+                if isinstance(e_.get(k), str):
+                    names.add(e_[k])
+            tb = e_.get("topology") or {}
+            for k in ("keep", "void"):
+                for n_ in tb.get(k) or []:
+                    names.add(n_)
+        regions = doc.get("regions") or {}
+        self._skipped_fillet_warnings(names, regions)
+        for rn in sorted(names):
+            r_ = regions.get(rn)
+            if not isinstance(r_, dict) or r_.get("part") not in drafted:
+                continue
+            sel = str(r_.get("select", ""))
+            pos = re.findall(r"(?:face|edge):(\d+)", sel)
+            if not pos:
+                continue
+            hint = ""
+            try:
+                b = self.project.built(r_["part"])
+                named = [b.refs[int(i)] for i in re.findall(r"face:(\d+)", sel) if int(i) < len(b.refs)]
+                if named:
+                    hint = f"; today that is {', '.join(dict.fromkeys(named))}"
+            except NameError:
+                raise
+            except Exception:
+                pass
+            self.issues.warn(f"regions.{rn}", f"region {rn!r} selects {sel!r} on part {r_['part']!r}, which has a drafted "
+                                              f"feature: positional refs are valid for the current build only (a drafted "
+                                              f"extrude or a boolean can reorder faces); use the named ref{hint}")
+
     # ================================================================ validate
     def validate(self) -> dict:
         self.issues, self.base, self.eqs, self.bcs, self.order, self.quantities = Issues(), {}, [], [], [], {}
@@ -328,6 +392,7 @@ class StudyRun:
             self._scope()
         except StudyError as e:
             I.add(e, "study")
+        self._positional_ref_warnings()
         for c in self.study.get("checks", []):
             if c not in KNOWN_CHECKS:
                 I.warn(f"checks.{c}", f"unknown check {c!r}; it will be reported not_run")
