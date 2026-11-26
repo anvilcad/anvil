@@ -4098,3 +4098,83 @@ def test_topology_surface_failure_is_a_counted_failure_with_its_reason(tmp_path,
     assert ver["limits"]["overall"] == "not_run" and "surface extraction failed" in ver["error"], ver
     counted, reason = _probe_verdict(ver)
     assert counted == "fail" and "No space left on device" in reason, reason
+
+
+def _bracket(tmp_path):
+    import shutil
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    root = pathlib.Path(__file__).resolve().parents[1] / "examples" / "bracket"
+    shutil.copytree(root, tmp_path / "bracket")
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p.open(str(tmp_path / "bracket" / "bracket.anvil.json"))
+    return p, json.loads(json.dumps(p.studies["bracket-topology"]))
+
+
+def test_topology_floating_pieces_are_dropped_before_extraction():
+    """manager-18 / trial2's sole (4 surface pieces, unmeshable): solid pieces touching no keep, load or support
+    element are removed before the surface is extracted, and reported; connectivity is through shared faces."""
+    from skfem import MeshTet
+    from anvil_engine.topo_extract import drop_islands
+    m = MeshTet.init_tensor(np.linspace(0, 1, 7), np.linspace(0, 1, 3), np.linspace(0, 1, 3))
+    tets = np.arange(m.nelements)
+    cx = m.p[0, m.t].mean(axis=0)
+    dens = np.where((cx < 0.3) | (cx > 0.7), 1.0, 0.0)          # two blocks with a void slab between
+    d2, rep = drop_islands(m, tets, dens, anchors=np.flatnonzero(cx < 0.1))
+    assert rep["pieces"] == 2 and rep["dropped_pieces"] == 1 and abs(rep["dropped_volume_m3"] - 1 / 3) < 1e-9
+    assert (d2[cx > 0.7] == 0).all() and (d2[cx < 0.3] == 1).all()
+    d3, rep3 = drop_islands(m, tets, dens, anchors=np.flatnonzero((cx < 0.1) | (cx > 0.9)))
+    assert rep3["dropped_pieces"] == 0 and (d3 == dens).all()   # both pieces carry a region: both stay
+    d4, rep4 = drop_islands(m, tets, dens, anchors=np.array([], dtype=int))
+    assert (d4 == dens).all()                                    # nothing to anchor on: nothing dropped
+
+
+def test_topology_verification_retries_on_the_undecimated_surface(tmp_path, monkeypatch):
+    """trial2's c50: "Invalid boundary mesh (overlapping facets)" on the decimated surface, verification not run.
+    Verification now retries once on the surface as extracted, and says so; both failing reads "extracted
+    surface not meshable" with both errors."""
+    from anvil_engine.study import StudyRun
+    p, st = _bracket(tmp_path)
+    st["equations"][0]["topology"]["iterations"] = 40
+    orig = StudyRun._verify_topology
+    calls = []
+
+    def flaky(self, *a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("meshing plate failed: Invalid boundary mesh (overlapping facets) on surface 41")
+        return orig(self, *a, **k)
+    monkeypatch.setattr(StudyRun, "_verify_topology", flaky)
+    tp = StudyRun(p, json.loads(json.dumps(st))).solve()["topology"][0]
+    dec = tp["surface"]["decimation"]
+    assert dec["verified_on"] == "undecimated" and "overlapping facets" in dec["decimated_failed"], dec
+    assert "error" not in tp["verified"] and tp["verified"]["limits"]["overall"] == "pass", tp["verified"]
+    assert tp["islands"]["dropped_pieces"] == 0 and tp["islands"]["pieces"] >= 1
+
+    def never(self, *a, **k):
+        raise RuntimeError("gmsh produced no tetrahedra")
+    monkeypatch.setattr(StudyRun, "_verify_topology", never)
+    tp = StudyRun(p, json.loads(json.dumps(st))).solve()["topology"][0]
+    v = tp["verified"]
+    assert v["error"].startswith("extracted surface not meshable: decimated: gmsh produced no tetrahedra; "
+                                 "undecimated: gmsh produced no tetrahedra") and v["limits"]["overall"] == "not_run", v
+
+
+def test_topology_validate_warns_when_the_filter_is_below_one_and_a_half_elements(tmp_path):
+    """t2-struct worked it out alone (filter 5 mm on a 6 mm mesh); validate now says it, with the mesh that would
+    work and its estimated cost. The bracket example sits exactly at 1.5 x and does not warn. The memory figure
+    is elastic (a topology block was costed as plasticity: 115 against 60 kB per element)."""
+    from anvil_engine import solver as LS
+    from anvil_engine.study import StudyRun
+    p, st = _bracket(tmp_path)
+    v = StudyRun(p, json.loads(json.dumps(st))).validate()
+    assert v["valid"] and not [w for w in v["warnings"] if "filter cannot enforce" in w["message"]], v["warnings"]
+    st["solver"]["mesh_size"] = "4 mm"
+    v = StudyRun(p, json.loads(json.dumps(st))).validate()
+    w = [w["message"] for w in v["warnings"] if "filter cannot enforce" in w["message"]]
+    assert w and "a 4.5 mm member on a 4 mm mesh" in w[0] and "mesh_size <= 3 mm" in w[0] and ">= 6 mm" in w[0], w
+    st["solver"]["mesh_size"] = "1 mm"
+    est = StudyRun(p, json.loads(json.dumps(st))).validate()["estimates"][0]
+    elastic = LS.peak_estimate(est["elements"], 2, True, False)["bytes"]
+    assert est["peak_memory_bytes"] == elastic, (est, elastic)
+    assert elastic < 0.6 * LS.peak_estimate(est["elements"], 2, True, True)["bytes"]
