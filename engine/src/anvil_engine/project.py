@@ -851,9 +851,10 @@ class Project:
                 raise StudyError(f"purchased[{k}] needs a name")
             if not isinstance(it.get("qty", 1), (int, float)) or it.get("qty", 1) <= 0:
                 raise StudyError(f"purchased[{k}].qty must be a positive number")
-            extra = set(it) - {"name", "spec", "qty", "url", "price"}
+            extra = set(it) - {"name", "spec", "qty", "url", "price", "group", "options"}
             if extra:
                 raise StudyError(f"purchased[{k}]: unknown keys {sorted(extra)}")
+            self._bom_tags(it, f"purchased[{k}]")
             if it.get("price") is not None:
                 from .workshop import PER_PURCHASED, price
 
@@ -862,6 +863,107 @@ class Project:
             self.doc["purchased"] = items
             self._bump()
         return {"purchased": items}
+
+    # ---------------------------------------------------------------- bom (contract 37, r83)
+    _BOM_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+
+    def _bom_money(self, v, where: str) -> dict:
+        """r83: a budget in r81's money form. A bare number is in the workshop's currency (refused without
+        one); an explicit currency may differ from the workshop's (a USD project in an RSD workshop)."""
+        from . import workshop as W
+
+        explicit = isinstance(v, dict) and v.get("currency") or (isinstance(v, str) and re.search(r"[A-Z]{3}", v))
+        if explicit:
+            return W.money(v, None, where)
+        cur = (W.get().get("profile") or {}).get("currency")
+        if not cur:
+            raise StudyError(f"{where}: {v!r} has no currency and the workshop profile has none; write e.g. "
+                             f"\"{v} EUR\"")
+        return W.money(v, cur, where)
+
+    def _bom_tags(self, it: dict, where: str, bom: dict | None = None) -> None:
+        bom = self.doc.get("bom") or {} if bom is None else bom
+        g = it.get("group")
+        if g is not None and g not in (bom.get("groups") or {}):
+            raise StudyError(f"{where}.group {g!r} is not declared in the project's bom.groups "
+                             f"({', '.join(sorted(bom.get('groups') or {})) or 'none'}); project.set_bom declares it")
+        if "options" in it:
+            o = it["options"]
+            if not isinstance(o, list) or not o:
+                raise StudyError(f"{where}.options is a non-empty list of option ids; omit it for a line common "
+                                 "to every option")
+            if len(set(o)) != len(o):
+                raise StudyError(f"{where}.options lists an id twice: {o}")
+            bad = [x for x in o if x not in (bom.get("options") or {})]
+            if bad:
+                raise StudyError(f"{where}.options {bad} not declared in the project's bom.options "
+                                 f"({', '.join(sorted(bom.get('options') or {})) or 'none'})")
+
+    def _bom_users(self) -> list[tuple[str, dict]]:
+        """(label, tags) of every tagged line: bought parts and parts."""
+        out = []
+        for k, it in enumerate(self.doc.get("purchased") or []):
+            out.append((f"purchased[{k}] {it.get('name')!r}", it))
+        for pt in self.doc.get("parts") or []:
+            if pt.get("bom"):
+                out.append((f"part {pt.get('id')!r}", pt["bom"]))
+        return out
+
+    def bom_set(self, bom: dict | None) -> dict:
+        """The project's BOM block (r83): {budget?, groups?: {id: {budget?, label?}}, options?: {id: {label?}}},
+        replaced whole; None clears it. Removing a group or option still used by a line is refused."""
+        if bom is not None:
+            if not isinstance(bom, dict):
+                raise StudyError("bom is {budget?, groups?, options?}")
+            bad = sorted(set(bom) - {"budget", "groups", "options"})
+            if bad:
+                raise StudyError(f"bom: unknown field(s) {', '.join(bad)}; it takes budget, groups, options")
+            if bom.get("budget") is not None:
+                self._bom_money(bom["budget"], "bom.budget")
+            for key, allowed in (("groups", {"budget", "label"}), ("options", {"label"})):
+                d = bom.get(key) or {}
+                if not isinstance(d, dict):
+                    raise StudyError(f"bom.{key} is an object {{id: {{...}}}}")
+                for gid, g in d.items():
+                    w = f"bom.{key}.{gid}"
+                    if not self._BOM_ID.fullmatch(str(gid)):
+                        raise StudyError(f"{w}: ids are lowercase letters, digits, '_' and '-', up to 32 characters")
+                    if not isinstance(g, dict) or set(g) - allowed:
+                        raise StudyError(f"{w} takes {', '.join(sorted(allowed))}, got {g!r}"[:200])
+                    if "label" in g and not (isinstance(g["label"], str) and g["label"].strip()):
+                        raise StudyError(f"{w}.label is a non-empty string")
+                    if g.get("budget") is not None:
+                        self._bom_money(g["budget"], f"{w}.budget")
+        new = bom or {}
+        users = []
+        for label, it in self._bom_users():
+            if it.get("group") is not None and it["group"] not in (new.get("groups") or {}):
+                users.append(f"group {it['group']!r} is used by {label}")
+            for o in it.get("options") or []:
+                if o not in (new.get("options") or {}):
+                    users.append(f"option {o!r} is used by {label}")
+        if users:
+            raise StudyError("; ".join(users[:6]) + ("; ..." if len(users) > 6 else "") + "; retag them first")
+        with self.lock:
+            if bom is None:
+                self.doc.pop("bom", None)
+            else:
+                self.doc["bom"] = bom
+            self._bump()
+        return {"bom": self.doc.get("bom")}
+
+    def part_set_bom(self, part: str, group: str | None = None, options: list | None = None) -> dict:
+        """A part's BOM tags (r83): group and options; None clears each."""
+        pd = self.part_doc(part)
+        tags = {k: v for k, v in (("group", group), ("options", options)) if v is not None}
+        self._bom_tags(tags, f"part {part!r}")
+        with self.lock:
+            if tags:
+                pd["bom"] = tags
+            else:
+                pd.pop("bom", None)
+            self._bump()
+        return {"part": part, "bom": pd.get("bom")}
 
     def locked(self, target: str) -> bool:
         return any(l_.get("target") == target for l_ in self.doc.get("locks", []))

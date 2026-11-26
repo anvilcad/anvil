@@ -23,7 +23,7 @@ from .project import Project, _jsonable
 
 # The CONTRACT.md revision this engine implements (manager-18: a client cites a section only if the connected
 # engine has shipped it). Bumped in the commit that ships an engine-side revision.
-CONTRACT_REV = "r82"
+CONTRACT_REV = "r83"
 
 log = logging.getLogger("anvil-engine")
 
@@ -826,6 +826,14 @@ class Engine:
     def m_purchased_set(self, items: list):
         return self.p.purchased_set(items)
 
+    def m_project_set_bom(self, bom: dict | None = None):
+        return self.p.bom_set(bom)
+
+    def m_part_set_bom(self, part: str, group: str | None = None, options: list | None = None):
+        r = self.p.part_set_bom(part, group, options)
+        self.changed("part", [part])
+        return r
+
     # mechanisms (contract section 28): data like materials rows; agents may put them
     def m_mechanisms_put(self, name: str, yaml: str, source: str, licence: str | None = None,
                          url: str | None = None, citation: str | None = None, added_by: str = "user"):
@@ -933,6 +941,7 @@ MUTATING = {"project.new", "project.open", "project.save", "param.set", "param.d
             "feature.add", "feature.update",
             "feature.delete", "part.add", "part.delete", "part.set_material", "part.set_color", "region.set",
             "study.put", "study.delete", "requirements.put", "requirements.delete", "locks.set", "purchased.set",
+            "project.set_bom", "part.set_bom",
             "param.set_label", "link.put", "link.update", "link.delete", "link.reset_override",
             "topology.make_part", "assembly.instance_add", "assembly.instance_set_pose",
             "assembly.instance_delete", "assembly.set_grounded", "assembly.surface_set", "assembly.bond_set"}

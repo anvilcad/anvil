@@ -3648,3 +3648,37 @@ def test_budget_leaves_room_for_the_server_in_a_capped_cgroup(monkeypatch):
     # a roomy cap leaves the fixed default alone
     monkeypatch.setattr(LS, "cgroup_limit", lambda: 64 * G)
     assert LS.budget_parts()["source"] == "default" and LS.budget() == min(LS.DEFAULT_BUDGET_MAX, int(0.4 * LS.total_ram()))
+
+
+def test_bom_budgets_groups_and_options(tmp_path, monkeypatch):
+    """Contract r83 (CR-ba-budgets, trial2): a project BOM block with its own budget, groups and design
+    options; bought parts and parts carry group/options tags; undeclared ids are refused, and so is removing
+    a declared id a line still uses (no dangling tags either way)."""
+    from helpers import box_project
+    from anvil_engine import workshop as W
+    monkeypatch.setattr(W, "get", lambda: {"profile": {"currency": "RSD"}, "revision": 1})
+    p = box_project(tmp_path)
+    bom = {"budget": "90 USD", "groups": {"wheels": {"budget": 4000, "label": "Wheel module"}},
+           "options": {"o1": {"label": "printed hub"}, "o2": {"label": "machined hub"}}}
+    assert p.bom_set(bom)["bom"] == bom   # a USD project in an RSD workshop; a bare number is RSD
+    p.purchased_set([{"name": "bearing", "qty": 4, "group": "wheels"},
+                     {"name": "hub", "qty": 1, "options": ["o2"]}, {"name": "glue", "qty": 1}])
+    assert p.part_set_bom("bar", "wheels", ["o1"])["bom"] == {"group": "wheels", "options": ["o1"]}
+    for items, msg in (([{"name": "x", "qty": 1, "group": "tyres"}], "group 'tyres' is not declared"),
+                       ([{"name": "x", "qty": 1, "options": []}], "omit it for a line common"),
+                       ([{"name": "x", "qty": 1, "options": ["o1", "o1"]}], "lists an id twice"),
+                       ([{"name": "x", "qty": 1, "options": ["o9"]}], r"\['o9'\] not declared")):
+        with pytest.raises(Exception, match=msg):
+            p.purchased_set(items)
+    with pytest.raises(Exception, match="group 'wheels' is used by purchased\\[0\\] 'bearing'"):
+        p.bom_set({"options": bom["options"]})
+    with pytest.raises(Exception, match="option 'o1' is used by part 'bar'"):
+        p.bom_set({**bom, "options": {"o2": {"label": "machined hub"}}})
+    for b, msg in (({"budget": "90 USD", "extra": 1}, "unknown field"), ({"groups": {"Wheels": {}}}, "lowercase"),
+                   ({"groups": {"w": {"label": ""}}}, "non-empty string"), ({"options": {"o1": {"budget": 1}}}, "takes label")):
+        with pytest.raises(Exception, match=msg):
+            p.bom_set(b)
+    monkeypatch.setattr(W, "get", lambda: {"profile": {}, "revision": 1})
+    with pytest.raises(Exception, match="has no currency"):
+        p.bom_set({**bom, "budget": 90})
+    assert p.part_set_bom("bar")["bom"] is None
