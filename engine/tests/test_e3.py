@@ -598,3 +598,27 @@ def test_user_mechanisms_lifecycle(tmp_path):
     assert "error" in call(ui, "mechanisms.delete", name="gri30")
     v = StudyRun(p, study("h2-test")).validate()
     assert any("neither a stored user mechanism" in x["message"] for x in v["errors"]), v["errors"]
+
+
+def test_eddy_disc_torque_against_smythe(tmp_path):
+    """examples/eddy-disc: a thin copper disc under one circular pole at low speed. The electric potential
+    phi carries the currents' return paths; the torque is checked against Smythe 1942 eq. 22 (SI form in the
+    example's README). Measured: 1.053 / 1.036 / 1.025 at 2.5 / 1.5 / 1.0 mm (first order in h, step() cuts
+    the pole edge); without phi (no return paths) it would be 2.12x."""
+    import shutil
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    from anvil_engine.study import StudyRun
+    src = pathlib.Path(__file__).resolve().parents[1] / "examples" / "eddy-disc"
+    dst = tmp_path / "eddy-disc"
+    shutil.copytree(src, dst)
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p.open(str(dst / "eddy-disc.anvil.json"))
+    sd = json.loads(json.dumps(p.studies["eddy-disc-torque"]))
+    res = StudyRun(p, sd).solve()
+    T = res["scalars"]["T_brake"]["value"]
+    sig, b, B0, a, c, w, A = 5.8e7, 2e-3, 0.5, 15e-3, 60e-3, 1.0, 0.1
+    smythe = math.pi / 2 * sig * b * B0 ** 2 * a ** 2 * c ** 2 * w * (1 - A ** 2 * a ** 2 / (A ** 2 - c ** 2) ** 2)
+    record("eddy_disc_smythe", T_Nm=T, smythe_Nm=smythe, ratio=T / smythe, mesh="1.5 mm",
+           elements=res["resources"]["elements"])
+    assert 1.0 < T / smythe < 1.06, (T, smythe)

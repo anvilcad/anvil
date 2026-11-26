@@ -1,0 +1,10 @@
+{
+  "contract_version": 0,
+  "name": "eddy-disc",
+  "parameters": {"R_disc": "100 mm", "t_disc": "2 mm"},
+  "parts": [{"id": "disc", "material": "copper-c110", "features": [
+    {"op": "sketch", "id": "s1", "plane": "XY", "shapes": [{"type": "circle", "r": "R_disc"}]},
+    {"op": "extrude", "id": "e1", "sketch": "s1", "distance": "t_disc"}]}],
+  "regions": {},
+  "studies": ["studies/eddy-disc-torque.json"]
+}
