@@ -12,6 +12,8 @@ listener() { ss -ltnpH "sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | head -
 case "${1:-}" in
   start)
     port=$2 src=$3 data=$4 envf=$5
+    # a SRC without engine code would silently run the shared venv's editable install (the shared tree), not SRC
+    [ -d "$src/engine/src/anvil_engine" ] || { echo "private-engine: $src has no engine/src/anvil_engine; refusing (it would run another tree's engine)" >&2; exit 2; }
     case "$port" in 179[2][0-9]) ;; *) echo "private-engine: $port is outside anvil-19's range 17920-17929 (manager-18, 2026-11-26)" >&2; exit 2 ;; esac
     if [ -n "$(listener "$port")" ] || ss -ltnH "sport = :$port" | grep -q .; then
       echo "private-engine: port $port is already in use (pid $(listener "$port")); pick another" >&2; exit 2
@@ -20,21 +22,25 @@ case "${1:-}" in
     # needed 56d3155, the shared venv had 3338fab, and every solve failed with an ImportError)
     venv="$src/engine/.venv/bin/python"; [ -x "$venv" ] || venv=/mnt/anvil/anvil/engine/.venv/bin/python
     unit="a19-engine-$port-$$"
+    # any exit before the engine is verified as ours stops what was launched: on 2026-11-26 a crash after the launch
+    # (set -e on an empty lookup) left an engine running for 5 h 42 min with no env file to stop it by
+    trap 'systemctl --user stop "$unit.scope" 2>/dev/null || true' EXIT
     mkdir -p "$data"
     ( cd "$data" && ANVIL_DATA="$data" ANVIL_MEM_BUDGET=900M PYTHONPATH="$src/engine/src" setsid nohup \
         systemd-run --user --scope -q --unit "$unit" -p MemoryMax=1200M -p MemorySwapMax=0 \
         "$venv" -m anvil_engine.server serve --port "$port" > "$data/engine.log" 2>&1 & )
-    for _ in $(seq 1 60); do
+    for i in $(seq 1 60); do
       pid=$(listener "$port")
       if [ -n "$pid" ]; then
         if grep -q "/$unit.scope" "/proc/$pid/cgroup" 2>/dev/null; then
           printf 'UNIT=%s\nEPID=%s\nPORT=%s\n' "$unit" "$pid" "$port" > "$envf"
+          trap - EXIT  # verified and recorded: it is now stopped by 'stop ENV_FILE'
           echo "private-engine: pid $pid on $port, in $unit.scope"; exit 0
         fi
         echo "private-engine: port $port answered by pid $pid, which is NOT in $unit.scope; refusing" >&2
         systemctl --user stop "$unit.scope" 2>/dev/null || true; exit 3
       fi
-      if ! systemctl --user is-active -q "$unit.scope" 2>/dev/null && [ "$_" -gt 3 ]; then
+      if ! systemctl --user is-active -q "$unit.scope" 2>/dev/null && [ "$i" -gt 3 ]; then
         echo "private-engine: the engine exited before listening:" >&2; tail -3 "$data/engine.log" >&2; exit 4
       fi
       sleep 0.5
