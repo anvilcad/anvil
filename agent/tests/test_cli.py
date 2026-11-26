@@ -315,3 +315,12 @@ def test_bom_help_example_runs_verbatim(tmp_path) -> None:  # type: ignore[no-un
     r = subprocess.run([sys.executable, str(script), "anvil_agent.cli:BOM_HELP"], cwd=tmp_path,
                        env=env, capture_output=True, text=True, timeout=600, check=False)
     assert r.returncode == 0 and "ALL OK" in r.stdout, r.stdout[-2000:]
+
+
+def test_bom_option_on_an_engine_without_r83(engine_url: str, capsys) -> None:  # type: ignore[no-untyped-def]
+    """manager-18: on the shipping engine (r82) --option must say why, not fail obscurely."""
+    from anvil_agent.cli import main
+
+    assert main(["--url", engine_url, "bom", "--option", "o1"]) == 2
+    err = capsys.readouterr().err
+    assert "--option needs design options (contract r83), not in your installed engine" in err

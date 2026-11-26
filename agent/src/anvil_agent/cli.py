@@ -649,8 +649,9 @@ def _print_costs(rep: dict[str, Any]) -> None:
         for oid, o in c["options"].items():
             print(f"  option {oid}{' (' + o['label'] + ')' if o.get('label') else ''}: "
                   f"{money_line(o['by_currency'], o['at_least'])}{budget_line(o.get('budget'))}")
-    if c.get("budget_from"):
-        print(f"  budget from the {c['budget_from']}")
+    if c.get("budget_from") and (c.get("groups") or c.get("options")
+                                 or c.get("budget_from") == "project"):
+        print(f"  budget from the {c['budget_from']}")   # only when a bom block makes it a choice
     b = c.get("budget")
     if b and b.get("compared"):
         side = "left" if b["left"] >= 0 else "over budget"
@@ -811,6 +812,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             rates = [parse_rate(r) for r in args.rate or []]
             with EngineClient(args.url) as client:
+                if args.option:
+                    # Design options are contract r83: an older engine has none to choose.
+                    from .contract_status import revision
+
+                    rev = revision((client.call("engine.hello", {"client": "cli"}) or {})
+                                   .get("contract"))
+                    if rev is None or rev < 83:
+                        print("anvil: bom: --option needs design options (contract r83), not in "
+                              f"your installed engine ({'r' + str(rev) if rev else 'older'}); "
+                              "update anvil to use them", file=sys.stderr)
+                        return 2
                 profile = (client.call("workshop.get") or {}).get("profile")
                 rep = match(client.call("geometry.bom") or {}, profile)
                 doc = (client.call("project.get") or {}).get("document") or {}
