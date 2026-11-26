@@ -3713,3 +3713,16 @@ def test_iterative_solves_state_what_they_reached(tmp_path, monkeypatch):
     pe = StudyRun(p, json.loads(json.dumps(st))).solve()["resources"]["per_equation"][0]
     ch = pe["direct_checks"][0]
     assert ch["iterations"] >= 1 and ch["max_rel_difference"] is not None and ch["max_rel_difference"] < 1e-6, pe
+
+
+def test_stepped_progress_says_how_long_is_left(monkeypatch):
+    """Bogdan: progress everywhere there is a wait. Stepped solves (transient, quasi-static, plasticity) add
+    ", ~m:ss left" from the mean time per step so far; nothing in the first two seconds or at the end."""
+    import time as _t
+
+    from anvil_engine import fem
+    now = _t.time()
+    assert fem._eta(now - 90, 30, 318) == ", ~14:24 left"
+    assert fem._eta(now - 1, 5, 10) == ""     # too early to tell
+    assert fem._eta(now - 90, 10, 10) == ""   # done
+    assert fem._eta(now - 90, 0, 10) == ""    # nothing measured yet

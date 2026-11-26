@@ -942,6 +942,9 @@ def solve(P: Problem) -> Solution:
                 I = np.setdiff1d(np.arange(N), D)
                 lu = _factor(asm, K[I][:, I], I)
                 KID = K[I][:, D]
+                import time as _tm
+
+                qs_t0 = _tm.time()
                 for k, t in enumerate(times):
                     asm.ctx.tindex = k
                     L = asm.load(t)
@@ -949,25 +952,44 @@ def solve(P: Problem) -> Solution:
                     U[D] = xD
                     U[I] = lu.solve(-L[I] - KID @ xD)
                     Us.append(U)
-                    prog(0.1 + 0.8 * (k + 1) / len(times), f"quasi-static {k + 1}/{len(times)}")
+                    prog(0.1 + 0.8 * (k + 1) / len(times), f"quasi-static {k + 1}/{len(times)}"
+                                                           f"{_eta(qs_t0, k + 1, len(times))}")
                 return Solution(asm, list(times), Us)
+            import time as _tm
+
+            qs_t0 = _tm.time()
             for k, t in enumerate(times):
                 asm.ctx.tindex = k
                 Us.append(_steady(asm, t))
-                prog(0.1 + 0.8 * (k + 1) / len(times), f"quasi-static {k + 1}/{len(times)}")
+                prog(0.1 + 0.8 * (k + 1) / len(times), f"quasi-static {k + 1}/{len(times)}"
+                                                       f"{_eta(qs_t0, k + 1, len(times))}")
             return Solution(asm, list(times), Us)
         prog(0.1, "assembling")
         return Solution(asm, [0.0], [_steady(asm, 0.0)])
     return _march(Stepper(P, asm=asm), prog)
 
 
+def _eta(t0: float, done: int, total: int) -> str:
+    """", ~m:ss left" from the mean time per unit so far; empty at the end or in the first two seconds."""
+    import time as _tm
+
+    el = _tm.time() - t0
+    if done >= total or done <= 0 or el <= 2:
+        return ""
+    left = el / done * (total - done)
+    return f", ~{int(left // 60)}:{int(left % 60):02d} left"
+
+
 def _march(st: "Stepper", prog) -> Solution:
+    import time as _tm
+
+    t0 = _tm.time()
     for n in range(1, st.steps + 1):
         st.step(n)
         st.accept(n)
         if n % max(1, st.steps // 20) == 0:
             extra = f" ({len(st.asm.newton_log[-1])} Newton iterations)" if st.asm.nonlinear else ""
-            prog(0.1 + 0.8 * n / st.steps, f"step {n}/{st.steps}{extra}")
+            prog(0.1 + 0.8 * n / st.steps, f"step {n}/{st.steps}{extra}{_eta(t0, n, st.steps)}")
     return st.solution
 
 
@@ -1707,6 +1729,9 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
         return float(d @ (k_tan(prm, st) @ d)) / ke if ke > 0 else 1.0
 
     total = len(path)
+    import time as _tm
+
+    loop_t0 = _tm.time()
     for kk, (t, k, lam_f) in enumerate(path):
         t0, k0, f0 = state_prev
         sub = [(t, k, lam_f)]
@@ -1765,8 +1790,10 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
         outs["plastic_strain"].append(al.copy())
         outs["von_mises"].append(PL.von_mises(sig))
         report["plastic_volume_fraction"].append(pvf_of(al))
+        # an ETA from the mean time per step so far (Bogdan: progress everywhere there is a wait)
+        eta = _eta(loop_t0, kk + 1, total)
         prog(0.1 + 0.8 * (kk + 1) / total, f"plasticity {'step' if drivers else 'increment'} {kk + 1}/{total}: "
-                                           f"{report['newton_iterations'][-1]} Newton iterations")
+                                           f"{report['newton_iterations'][-1]} Newton iterations{eta}")
     report.pop("_last_inc", None)
     if report["cutback_steps"] and drivers:
         report["note"] = ("driving field linearly interpolated within cut steps (an approximation; the "
