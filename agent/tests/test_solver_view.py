@@ -109,3 +109,20 @@ def test_a_verification_refused_for_memory_names_its_budget() -> None:
     ver2 = {"error": "mesh failed: Invalid boundary mesh (overlapping facets)", "limits": {"overall": "not_run"},
             "budget": {"text": "budget 1.61 GiB"}}
     assert "budget" not in topology_lines({"topology": [{"equation": "el", "verified": ver2}]})[0]
+
+
+def test_a_solve_run_under_the_memory_cap_says_so() -> None:
+    """r92 (engine 62943fa): per_equation[].memory_gate; the study's peak_rss is in resources."""
+    from anvil_agent.solver_view import lines
+
+    g = 2 ** 30
+    res = {"resources": {"peak_rss": int(2.28 * g), "per_equation": [
+        {"equation": "el", "method": "direct (SuperLU)",
+         "memory_gate": {"estimate_bytes": int(2.79 * g), "budget_bytes": int(2.25 * g),
+                         "decision": "run under the memory cap"}},
+        {"equation": "heat", "method": "direct (SuperLU)",
+         "memory_gate": {"estimate_bytes": 1, "budget_bytes": 2, "decision": "run"}}]}}
+    got = lines(res)
+    assert got[0] == ("el: direct (SuperLU); ran under the memory cap (estimate 2.79 GiB over the "
+                      "2.25 GiB budget, study peak 2.28 GiB)")
+    assert got[1] == "heat: direct (SuperLU)"

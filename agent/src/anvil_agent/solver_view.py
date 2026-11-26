@@ -17,14 +17,30 @@ def _g(x: Any) -> str:
     return f"{x:.1e}" if isinstance(x, (int, float)) else "?"
 
 
+def _gated(line: str, eq: dict[str, Any], peak: Any = None) -> str:
+    """r92 (engine 62943fa): a solve whose estimate was over its budget (within 1.5x) ran under the
+    memory cap. Say so with the measured peak, so an answer from a near-limit solve is not read as
+    a comfortable one; a plain "run" adds nothing."""
+    g = eq.get("memory_gate") or {}
+    if g.get("decision") != "run under the memory cap":
+        return line
+    gib = 2 ** 30
+    # peak_rss is the study's (resources.peak_rss), not this equation's own
+    est, bud, pk = g.get("estimate_bytes"), g.get("budget_bytes"), peak
+    num = (lambda v: f"{v / gib:.2f} GiB" if isinstance(v, (int, float)) else "?")
+    return (line + f"; ran under the memory cap (estimate {num(est)} over the {num(bud)} budget"
+            + (f", study peak {num(pk)}" if isinstance(pk, (int, float)) else "") + ")")
+
+
 def lines(result: dict[str, Any]) -> list[str]:
     out = []
+    peak = (result.get("resources") or {}).get("peak_rss")
     for eq in ((result.get("resources") or {}).get("per_equation") or []):
         if not isinstance(eq, dict):
             continue
         name, method = eq.get("equation", "?"), eq.get("method", "?")
         if eq.get("tol") is None:
-            out.append(f"{name}: {method}")
+            out.append(_gated(f"{name}: {method}", eq, peak))
             continue
         # max_iterations is absent where a path does not count them (engine 73003cf: never a false 0)
         its = f", {eq['max_iterations']} iterations" if eq.get("max_iterations") is not None else ""
@@ -42,7 +58,7 @@ def lines(result: dict[str, Any]) -> list[str]:
             else:
                 line += (f"; checked directly after {c.get('iterations')} iterations: answers differ "
                          f"by {_g(c.get('max_rel_difference'))} at most")
-        out.append(line)
+        out.append(_gated(line, eq, peak))
     # result.plasticity is a LIST, one report per equation (anvil-19 on 3db2f80); a dict is read too.
     # The inner CG's own figures are not printed: under inexact Newton its accepted_below is stale
     # (it said 1e-8 against a real 0.01); the equation's line carries worst_residual_over_tol.
