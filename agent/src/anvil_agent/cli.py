@@ -285,6 +285,17 @@ def build_params(method: Method, ns: argparse.Namespace) -> dict[str, Any]:
     return params
 
 
+class _VersionAction(argparse.Action):
+    def __call__(self, parser: argparse.ArgumentParser, ns: argparse.Namespace,
+                 values: Any, option_string: str | None = None) -> None:
+        from .client import engine_url
+        from .version import default_agent_url, report
+
+        # --url may come before --version; anything after it is not parsed yet.
+        print(report(engine_url(getattr(ns, "url", None)), default_agent_url()))
+        parser.exit()
+
+
 def _add_arg(p: argparse.ArgumentParser, a: Arg) -> None:
     kw: dict[str, Any] = {"help": a.help or None}
     if a.kind == "bool":
@@ -315,7 +326,9 @@ def _common(defaults: bool) -> _ArgumentParser:
 def _build_parser() -> argparse.ArgumentParser:
     parser = _ArgumentParser(prog="anvil", description="Drive the anvil engine.",
                              parents=[_common(True)])
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("--version", action=_VersionAction, nargs=0,
+                        help="version, the install's git revision, and whether the engine and "
+                             "agent service it would use run the same code")
     leaf = [_common(False)]
     sub = parser.add_subparsers(dest="group", required=True, parser_class=_ArgumentParser)
 

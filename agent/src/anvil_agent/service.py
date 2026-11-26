@@ -165,8 +165,15 @@ class Service:
                                           "error": {"code": -32700, "message": "parse error"}}))
                 continue
             try:
-                if method == "agent.ask":
-                    result: Any = await self.start(ws, "ask", p)
+                if method == "agent.hello":
+                    # What code this service runs: `anvil --version` compares it with the
+                    # install (trial2: a service left running across an update).
+                    from . import __version__
+                    from .version import agent_rev
+
+                    result: Any = {"ok": True, "version": __version__, "agent_rev": agent_rev()}
+                elif method == "agent.ask":
+                    result = await self.start(ws, "ask", p)
                 elif method == "agent.research":
                     result = await self.start(ws, "research", p)
                 elif method == "agent.explain":
