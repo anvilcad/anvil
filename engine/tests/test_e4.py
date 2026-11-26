@@ -673,6 +673,11 @@ def test_iterative_tangent_tolerance_follows_newton_tol(tmp_path, monkeypatch):
         F = res["scalars"]["F"]["series"]["values"]
         errs[tol] = max(abs(a - b) for a, b in zip(F, ref)) / max(abs(x) for x in ref)
         assert "pyamg SA on the elastic operator" in json.dumps(res["resources"])
+        # one meaning for tol on every path (t2-struct, manager-18): the loosest accepted residual, so the
+        # worst residual reached never exceeds it, and each inexact-Newton solve met its OWN tolerance
+        pe = next(x for x in res["resources"]["per_equation"] if "inexact_newton" in x)
+        assert pe["final_residual_max"] <= pe["tol"], pe
+        assert pe["worst_residual_over_tol"] <= 1.0, pe
     record("tangent_tol_tied", err_tol_1e6=errs[1e-6], err_tol_1e11=errs[1e-11])
     # measured: 5.7e-9 at tol 1e-6 -> 1.1e-10 at tol 1e-11, which is the floor every solver path reaches
     # (direct, elastic-LU-preconditioned CG): roundoff of the reaction force against the reference
