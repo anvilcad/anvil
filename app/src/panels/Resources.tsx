@@ -8,7 +8,8 @@ export function fmtBytes(b: number): string {
 }
 export function fmtSeconds(s: number): string { return s >= 90 ? `${fmtNum(s / 60, 2)} min` : `${fmtNum(s, 3)} s`; }
 
-const methodText = (e: EquationResources) => `${e.method}${e.tol !== undefined ? `, tol ${fmtNum(e.tol, 2)}, ${e.max_iterations ?? '?'} iterations max` : ''}`;
+// max_iterations is absent where a path does not count them (plastic CG, 73003cf): say nothing rather than '?'
+const methodText = (e: EquationResources) => `${e.method}${e.tol !== undefined ? `, tol ${fmtNum(e.tol, 2)}${e.max_iterations !== undefined ? `, ${e.max_iterations} iterations max` : ''}` : ''}`;
 
 const e2 = (x: number) => x.toExponential(0).replace('e+', 'e');
 /**
@@ -31,20 +32,30 @@ export function convergenceText(e: EquationResources): string[] {
   }
   return out;
 }
-/** Plastic solves: the worst Newton residual against its tolerance, and the inner CG's. */
-export function plasticityText(p: PlasticityReport): string | null {
+/**
+ * Plastic solves: the worst Newton residual against its tolerance, and the inner CG's. Under inexact Newton the
+ * inner_cg block's accepted_below is not the per-solve tolerance actually used (seen live 2026-11-26: 'accepted
+ * below 1e-8' beside a worst residual of 1e-3 that met its own 1e-2), so it is left out then: the equation's
+ * convergence line says it right.
+ */
+export function plasticityText(p: PlasticityReport, inexact = false): string | null {
   const rs = (p.newton_final_residual ?? []).filter((x): x is number => typeof x === 'number');
   if (!rs.length && !p.inner_cg?.worst_residual) return null;
   const parts = [];
   if (rs.length) parts.push(`Newton residual up to ${e2(Math.max(...rs))}${p.newton_tol ? ` (accepted ${e2(p.newton_tol)})` : ''} over ${rs.length} increment${rs.length === 1 ? '' : 's'}${p.cutbacks ? `, ${p.cutbacks} cut back` : ''}`);
-  if (p.inner_cg?.worst_residual != null) parts.push(`inner solve up to ${e2(p.inner_cg.worst_residual)}${p.inner_cg.accepted_below ? ` (accepted below ${e2(p.inner_cg.accepted_below)})` : ''}`);
+  if (p.inner_cg?.worst_residual != null && !inexact) parts.push(`inner solve up to ${e2(p.inner_cg.worst_residual)}${p.inner_cg.accepted_below ? ` (accepted below ${e2(p.inner_cg.accepted_below)})` : ''}`);
   return parts.join('; ');
 }
 
 /** What the solve cost (contract 23.1): peak memory against the budget, method, size, time. */
-export function ResourcesSection({ r, plasticity }: { r: Resources; plasticity?: PlasticityReport }) {
+export function ResourcesSection({ r, plasticity }: { r: Resources; plasticity?: PlasticityReport | PlasticityReport[] }) {
   const conv = r.per_equation.map((e) => ({ eq: e.equation, lines: convergenceText(e), unverified: (e.direct_checks ?? []).some((c) => c.max_rel_difference === null) })).filter((x) => x.lines.length);
-  const plast = plasticity ? plasticityText(plasticity) : null;
+  // result.plasticity is one report per plastic equation (a list); an older engine sent one object
+  const plast = (Array.isArray(plasticity) ? plasticity : plasticity ? [plasticity] : []).map((p) => {
+    const eq = r.per_equation.find((e) => e.equation === p.equation);
+    const t = plasticityText(p, !!eq?.inexact_newton);
+    return t ? `${r.per_equation.length > 1 && p.equation ? `${p.equation}: ` : ''}${t}` : null;
+  }).filter(Boolean).join('; ') || null;
   const share = r.budget > 0 ? r.peak_rss / r.budget : 0;
   return (
     <section className="sheet-section flush resources">

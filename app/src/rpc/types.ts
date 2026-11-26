@@ -87,7 +87,7 @@ export interface EquationResources { equation: string; elements: number; method:
   /** inexact Newton (73003cf): each inner solve had its own tolerance; the worst residual as a share of its own (<= 1 met) */
   worst_residual_over_tol?: number; inexact_newton?: boolean }
 /** result.plasticity (05d8d9a): per-increment Newton convergence and the inner CG's worst residual */
-export interface PlasticityReport { increments?: number; cutbacks?: number; newton_tol?: number | null; newton_final_residual?: (number | null)[]; inner_cg?: { tol?: number; accepted_below?: number; worst_residual?: number | null } }
+export interface PlasticityReport { equation?: string; increments?: number; cutbacks?: number; newton_tol?: number | null; newton_final_residual?: (number | null)[]; inner_cg?: { tol?: number; accepted_below?: number; worst_residual?: number | null } }
 export interface Resources {
   peak_rss: number; peak_rss_over_start: number; budget: number; method: string; dofs: number; elements: number; wall_s: number;
   per_equation: EquationResources[];

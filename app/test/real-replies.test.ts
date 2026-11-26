@@ -166,3 +166,14 @@ describe('solver convergence (engine 05d8d9a)', () => {
     expect(by.stress).toEqual(['residual 1e-10 (accepted 1e-7, aimed at 1e-10)']);
   });
 });
+
+describe('plasticity line on a real plastic result (engine 3db2f80, captured live 2026-11-26)', () => {
+  // rocket-wall-plastic cut to 4 increments, solved on a private engine: result.plasticity is a LIST per equation,
+  // and inner_cg's accepted_below (1e-8) is stale under inexact Newton (the solve met its own 1e-2)
+  const plasticity = [{ equation: 'stress', increments: 5, cutbacks: 0, newton_final_residual: [2.66e-11, 3.95e-10, 9.64e-13, 4.25e-10, 2.83e-11], newton_tol: 1e-8, inner_cg: { tol: 1e-10, accepted_below: 1e-8, worst_residual: 9.954e-4 } }];
+  const stress = { equation: 'stress', elements: 6972, method: 'pyamg SA on the elastic operator, preconditioning CG on the plastic tangent', dofs: 41367, estimate_bytes: 13386240, tol: 0.01, tol_target: 0.001, worst_residual_over_tol: 0.0995, inexact_newton: true, final_residual_max: 9.954e-4 };
+  it('reads the Newton line and leaves out the stale inner-solve figure under inexact Newton', () => {
+    expect(plasticityText(plasticity[0], true)).toBe('Newton residual up to 4e-10 (accepted 1e-8) over 5 increments');
+    expect(convergenceText(stress)).toEqual(['every inner solve met its own tolerance (the worst reached 10 % of it)']);
+  });
+});
