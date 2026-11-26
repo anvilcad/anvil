@@ -119,8 +119,9 @@ def record_engine(rec: Recorder, url: str) -> None:
         rec.save("study.validate", c.call("study.validate", {"id": "rocket-wall"}))
         rec.save("study.result.lumped", c.solve("rocket-perf"))
         rec.save("study.result.fea", c.solve("rocket-wall"))
-        # engine 05d8d9a: plasticity reports Newton per increment and the inner CG
-        rec.save("study.result.plastic", c.solve("rocket-wall-plastic"))
+        # A plasticity result is wanted (engine 05d8d9a: Newton per increment, inner CG), but the
+        # rocket's plastic study ran > 15 min here (2026-11-26); a seconds-long one is due from
+        # anvil-f8, then it is recorded here.
         sid = rec.save("study.sweep", c.call("study.sweep", {
             "id": "rocket-perf", "points": [{"overrides": {}}, {"overrides": {"r_t": "2 cm"}}]}))
         rec.save("study.sweep_done", c.wait_for(
@@ -235,6 +236,9 @@ def main() -> int:
     ap.add_argument("--only", choices=["engine", "motion", "circuits"], action="append",
                     help="record only these (default: all that are installed)")
     a = ap.parse_args()
+    # A killed run (timeout sends SIGTERM) must still stop the services it started: Python's
+    # default SIGTERM skips `finally`, and an engine was left listening on 17912 (2026-11-26).
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     data = Path(tempfile.mkdtemp(prefix="anvil-fixtures-"))
     env = {**os.environ, "ANVIL_DATA": str(data)}
     eng_bin = ROOT / "engine" / ".venv" / "bin" / "anvil-engine"
