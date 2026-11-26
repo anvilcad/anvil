@@ -1311,6 +1311,41 @@ Status (r81): shipped. BOM totals: in agent 8b7cc19. Price validation: in engine
   (`--rate USD:EUR=0.92@2026-11-26`). The budget is compared only when every line is in its
   currency or converted that way, and only if something is priced.
 
+**Budgets per project and group; design options (r83, CR-ba-budgets, 2026-11-26).**
+
+Status (r83): agreed, not shipped. Engine half: anvil-f8 (branch f8/bom-groups, with its own
+oracle). Totals: anvil-ba, built against the engine half.
+
+From trial2: one budget per workshop judged a $90 proof of concept against a $3,000 project,
+and two design options needed two projects with their common lines duplicated.
+
+- **Project `bom` block**, set whole with `project.set_bom {bom}` (`null` clears it; one history
+  entry):
+
+  ```json
+  {"budget": "90 USD",
+   "groups": {"wheels": {"budget": "40 USD", "label": "Wheel module"}},
+   "options": {"o1": {"label": "3D-printed hub"}, "o2": {"label": "Machined hub"}}}
+  ```
+
+  `budget` and `groups.*.budget` take r81's money form; a bare number is in the workshop's
+  currency (refused if the workshop has none); an explicit currency may differ from the
+  workshop's. When set, the project's budget is the BOM's budget, and the workshop's is used only
+  when the project has none. Group and option ids match `[a-z0-9][a-z0-9_-]{0,31}`; labels are
+  non-empty; no other keys in `bom`, `groups.*` or `options.*`.
+- **Tags on lines.** A purchased item (`purchased.set`) and a part (`part.set_bom {part, group?,
+  options?}`, `null` clears a tag; one history entry) may carry `group` (one declared id) and
+  `options` (a non-empty list of declared ids, no duplicates; `[]` is refused: omit it for a line
+  common to every option).
+- **No dangling tags.** A tag with an undeclared id is refused, and so is a `project.set_bom` that
+  removes a group or option still in use, naming the lines ("group 'wheels' is used by
+  purchased[3] 'M4 screws' and part 'hub'; retag them first").
+- **Totals (agent layer, `anvil bom`).** The report says which budget applies (project or
+  workshop). A subtotal per group, compared with its budget under r81's currency rules;
+  ungrouped lines as "(no group)". `--option o1` totals the common lines and o1's; with options
+  declared and no `--option`, one total per option (common + that option) side by side, plus the
+  common subtotal. A line tagged with several options counts in each.
+
 ## 38. Export and bill-of-materials facts (CR-25, accepted 2026-11-24)
 
 **Export.**
@@ -2597,3 +2632,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r80 (2026-11-26): section 5, an error result may carry the fields and the outputs that evaluated, plus `not_computed [{name, reason}]` (trial2: one failed output discarded a finished FEA solve). Section 50: max/min over a region also take a scalar field EXPRESSION (`max(kw*max(-dot(u, n), 0), shell.inner)`), its extreme over the integral's quadrature points (a bare field keeps the vertex extreme), and a dotted face region parses there; max/min/clamp apply pointwise inside integral()/mean() (anvil-lang pin 56d3155). Status: shipped in engine 469e5c0.
 - v0 r81 (2026-11-26): section 37: prices on bought parts and stock, validated by the engine; BOM totals per currency against the budget, material-only for made parts, machine time not costed, rates only with a date (CR-ba-prices, agreed with anvil-f8). Status: shipped in agent 8b7cc19 (BOM totals) and engine 2612b4a (price validation).
 - v0 r82 (2026-11-26): section 51.11, motion features shipped without a section: seat.clearance, run.render, prescribed motion, tables, context bodies, stops per freedom, motion.status.starting, shapes.bin, the anvil-motion CLI, motion.hello's contract and features (anvil-motion-dd's list, accepted by manager-18). Status: shipped in anvil-motion (each item's rev in 51.11).
+- v0 r83 (2026-11-26): section 37, budgets per project and group and design options on BOM lines: project.set_bom, part.set_bom, tags on purchased items, no dangling tags, totals per group and per option (CR-ba-budgets, agreed with anvil-f8). Status: agreed, not shipped.
