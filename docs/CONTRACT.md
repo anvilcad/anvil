@@ -1431,7 +1431,7 @@ tolerance?: "0.05 mm", units?: "mm", split?: false, inline?: false}`
 
 Status (r85): shipped in engine 76c6516 (stages 1-3: SIMP, filter, OC, crisp projection,
 surface, mesh_solid, verification, mass bisection; r52, r59) and 2172021 (scaled-AMG CG for
-large designs); r85's additions in engine 92aec05. Not shipped: several load cases, keep-outs
+large designs); r85's additions in engine 92aec05 and 2c02fd3. Not shipped: several load cases, keep-outs
 from other parts or STL, stress-constrained minimum mass. Worked example: engine
 `examples/bracket` (`studies/bracket-topology.json`, about 42 s). `engine.study_kinds` lists the
 block's keys and limits under `blocks.topology` (and `blocks.plasticity`); the keys are the
@@ -1513,7 +1513,8 @@ the whole argument of `div()`):
     `{volume_fraction, counted, reason, verified, max_von_mises_Pa, max_displacement_m, error?, warning?}`.
     `counted` (pass | fail) is the verdict the search moved on; `reason` says why ("limits pass",
     "limits fail (displacement)", "limits pass, but not counted: <warning>", "verification failed:
-    <error>"). A probe with a `warning` does not count as a pass. When no probe passes, the solve fails
+    <error>", including "not run: surface extraction failed: <error>"; a verification that could
+    not run is never silent). A probe with a `warning` does not count as a pass. When no probe passes, the solve fails
     with every probe listed by its counted verdict, reason, verified von Mises and displacement; when
     area ratio was the only cause it adds "set keep_bc_regions true, or put the load and support faces
     in keep". The error result keeps `topology` (the last probe's history and `mass_search` with every
@@ -2687,4 +2688,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r82 (2026-11-26): section 51.11, motion features shipped without a section: seat.clearance, run.render, prescribed motion, tables, context bodies, stops per freedom, motion.status.starting, shapes.bin, the anvil-motion CLI, motion.hello's contract and features (anvil-motion-dd's list, accepted by manager-18). Status: shipped in anvil-motion (each item's rev in 51.11).
 - v0 r83 (2026-11-26): section 37, budgets per project and group and design options on BOM lines: project.set_bom, part.set_bom, tags on purchased items, no dangling tags, totals per group and per option (CR-ba-budgets, agreed with anvil-f8). Status: shipped in engine 881333c, agent ecd7fa0.
 - v0 r84 (2026-11-26): section 16, elastic contact on interfaces: the bilateral and one-sided forms, kn, the sign, the sign check, support after lift-off, limitations (written from the engine's INTERFACES_DOC at f8/contact 43fc7a9; manager-18: an engine feature with no contract entry). Status: shipped in engine 2480edd (bilateral solving since 9b5a8c1), agent: anvil study kinds.
-- v0 r85 (2026-11-26): section 39 gains its Status line (shipped in engine 76c6516 and 2172021; not shipped: several load cases, keep-outs from other parts or STL, stress-constrained minimum mass) and the worked example examples/bracket. 39.1: mass_search probes carry `counted` and `reason`; a failed search lists them and keeps `topology` in its error result (section 5). engine.study_kinds gains `blocks` {plasticity, topology}; validate refuses a P1 topology block. Status: shipped in engine 92aec05.
+- v0 r85 (2026-11-26): section 39 gains its Status line (shipped in engine 76c6516 and 2172021; not shipped: several load cases, keep-outs from other parts or STL, stress-constrained minimum mass) and the worked example examples/bracket. 39.1: mass_search probes carry `counted` and `reason`; a failed search lists them and keeps `topology` in its error result (section 5). engine.study_kinds gains `blocks` {plasticity, topology}; validate refuses a P1 topology block. Status: shipped in engine 92aec05 and 2c02fd3.
