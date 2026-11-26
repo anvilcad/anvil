@@ -821,7 +821,7 @@ is direct sparse factorisation (`spsolve`/`splu`) on 3D meshes. Rules:
   converge (its residual) / error. `topology.verified.budget {released_before_bytes, text}` says what the
   verification ran under, after the optimiser's freed memory is returned.
 
-**Addition (r92).** Status (r92): agreed, not shipped. The post-mesh memory gate runs a solve whose estimate is
+**Addition (r92).** Status (r92): shipped in engine 62943fa. The post-mesh memory gate runs a solve whose estimate is
 over the budget by at most 1.5x under the memory cap, inside a solve child (RLIMIT_AS set): the estimate is an upper
 bound (trial2's 4 mm half-sole: 2.79 GiB estimated, 2.28 measured, refused at 2.78 GiB of room). A real overrun is a
 clean "hit the memory cap" error in the child. Progress says "running under the memory cap", and
@@ -2770,4 +2770,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r87 (2026-11-26): section 6, study.progress never goes silent: the last message repeats every 45 s with ", m:ss elapsed" (anvil-ba's client waits on progress, 18b22f0). Status: shipped in engine 041aaf1.
 - v0 r90 (2026-11-26): section 39.1, a probe whose verification could not run is `counted: unknown` and does not steer the mass search (vf + 0.05 once; two unknowns stop it); decimation may not cut the coverage of keep and load/support faces by more than 1 % (`decimation.protected_coverage_m2`, `rejected`); topology progress carries n/N and an ETA; islands are vertex-connected, with `pinched_joins`, `pinched_at_m` and a warning. Section 6, one solve at a time per engine, queued (`queued_behind`, "queued behind X" progress, engine.busy `running`/`queued`, cancel while queued); before r90 different studies solved concurrently, so earlier timings and peaks of overlapping solves are suspect. (r88 keep_depth and r89 local refinement are approved and written when they land.) Status: shipped in engine 8a395ff and 69cf046.
 - v0 r91 (2026-11-26): section 23.1 additions: a stalled solve tries the direct solve beyond its estimate (within 4x, inside a solve child only) with direct_fill reported; the in-process budget counts a solve once; chunked assembly and a fixed topology pattern; topology's own memory rate; exact verification failure reasons and verified.budget. Status: shipped in engine 581ba0b, 9e1ae7a, cfaaab2, d9cdab0, affe8ae and 0c99d57.
-- v0 r92 (2026-11-26): section 23.1, the post-mesh gate runs a solve within 1.5x of its budget under the memory cap (solve child only); memory_gate in resources. Status: agreed, not shipped.
+- v0 r92 (2026-11-26): section 23.1, the post-mesh gate runs a solve within 1.5x of its budget under the memory cap (solve child only); memory_gate in resources. Status: shipped in engine 62943fa.
