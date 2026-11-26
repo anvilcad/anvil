@@ -412,7 +412,7 @@ export function ResultsDrawer() {
           </section>
         )}
         {result.coupling && <CouplingSection coupling={result.coupling} />}
-        {result.resources && <ResourcesSection r={result.resources} />}
+        {result.resources && <ResourcesSection r={result.resources} plasticity={(result as any).plasticity} />}
       </div>
     </aside>
   );

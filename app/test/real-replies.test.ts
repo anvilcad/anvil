@@ -130,3 +130,31 @@ describe('Sweep on an engine study (section 56)', () => {
     expect(s.model?.points).toHaveLength(2);
   });
 });
+
+import { convergenceText, plasticityText } from '../src/panels/Resources';
+describe('solver convergence (engine 05d8d9a)', () => {
+  // shapes from engine/src/anvil_engine/solver.py SolveLog.as_dict and fem.py's plasticity report
+  const eq = { equation: 'elasticity', elements: 9000, method: 'amg-cg', dofs: 40000, estimate_bytes: 1e8, tol: 1e-7, tol_target: 1e-10, max_iterations: 320, final_residual_max: 3.2e-9 };
+  it('says the residual reached against the one accepted, and what was aimed at', () => {
+    expect(convergenceText(eq)).toEqual(['residual 3e-9 (accepted 1e-7, aimed at 1e-10)']);
+  });
+  it('a cross-checked solve says by how much it differed; one not checked is marked not verified', () => {
+    const lines = convergenceText({ ...eq, direct_checks: [
+      { iterations: 320, residual: 3.2e-9, max_rel_difference: 2.1e-6 },
+      { iterations: 410, residual: 6e-8, max_rel_difference: null, note: 'not checked: the direct solve does not fit the memory budget' },
+    ] });
+    expect(lines[1]).toBe('checked against a direct solve after 320 iterations: differs by 2e-6');
+    expect(lines[2]).toBe('not verified: needed 410 iterations, and the direct check did not run (the direct solve does not fit the memory budget)');
+  });
+  it('a direct solve has nothing to report', () => {
+    expect(convergenceText({ equation: 'heat', elements: 10, method: 'direct', dofs: 100, estimate_bytes: 1e6 })).toEqual([]);
+  });
+  it('plasticity: the worst Newton and inner residuals against their tolerances', () => {
+    expect(plasticityText({ newton_tol: 1e-8, newton_final_residual: [2e-10, 7e-9, null], cutbacks: 1, inner_cg: { tol: 1e-10, accepted_below: 1e-8, worst_residual: 4e-9 } }))
+      .toBe('Newton residual up to 7e-9 (accepted 1e-8) over 2 increments, 1 cut back; inner solve up to 4e-9 (accepted below 1e-8)');
+    expect(plasticityText({ newton_final_residual: [] })).toBeNull();
+  });
+  it.runIf(has('study.result.fea'))('the recorded (direct) result shows no convergence line rather than an empty one', () => {
+    for (const e of recorded('study.result.fea').resources?.per_equation ?? []) expect(convergenceText(e)).toEqual([]);
+  });
+});

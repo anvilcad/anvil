@@ -80,7 +80,12 @@ export interface Result {
 }
 
 /** Contract 23.1: what a solve cost. Bytes and seconds. */
-export interface EquationResources { equation: string; elements: number; method: string; dofs: number; estimate_bytes: number; tol?: number; max_iterations?: number }
+/** A slow iterative solve re-solved directly (engine 05d8d9a); max_rel_difference null = the direct solve did not fit, not checked */
+export interface DirectCheck { iterations: number; residual: number; max_rel_difference: number | null; note?: string }
+/** tol is the relative residual ACCEPTED as converged, tol_target what the iterative solver was asked for (05d8d9a) */
+export interface EquationResources { equation: string; elements: number; method: string; dofs: number; estimate_bytes: number; tol?: number; tol_target?: number; max_iterations?: number; final_residual_max?: number; direct_checks?: DirectCheck[] }
+/** result.plasticity (05d8d9a): per-increment Newton convergence and the inner CG's worst residual */
+export interface PlasticityReport { increments?: number; cutbacks?: number; newton_tol?: number | null; newton_final_residual?: (number | null)[]; inner_cg?: { tol?: number; accepted_below?: number; worst_residual?: number | null } }
 export interface Resources {
   peak_rss: number; peak_rss_over_start: number; budget: number; method: string; dofs: number; elements: number; wall_s: number;
   per_equation: EquationResources[];
