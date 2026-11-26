@@ -23,10 +23,10 @@ from urllib.parse import urlparse
 from .client import EngineClient, EngineError
 
 POINTS = 30
-RUN_TIMEOUT_S = 60.0
-# A run longer than this in simulated steps is refused before it starts: the expensive
-# mistake is chemistry at small dt over seconds (anvil-motion-dd, 2026-11-24).
-MAX_STEPS = 400_000
+CALL_TIMEOUT_S = 60.0  # one request's reply; a run's wait is wait_run, which has no wall cap
+# No step cap here (anvil-motion-dd, manager-18, 2026-11-26): motiond refuses a run whose full-rate
+# arrays would pass its memory budget, naming what to change, and every run is its own process
+# under a cap. A step count was a stale proxy that refused a valid 100 s run at 0.25 ms.
 
 
 def url() -> str:
@@ -52,7 +52,7 @@ def guide_path() -> Path | None:
 
 
 def client() -> EngineClient:
-    return EngineClient(url(), client_name="agent", hello="motion.hello", timeout=RUN_TIMEOUT_S)
+    return EngineClient(url(), client_name="agent", hello="motion.hello", timeout=CALL_TIMEOUT_S)
 
 
 def load_assembly(c: EngineClient, engine_url: str) -> dict[str, Any]:
@@ -100,17 +100,23 @@ def trim_result(res: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _steps(study: dict[str, Any]) -> float | None:
-    tm = study.get("time") or {}
-    try:
-        import pint
+def wait_run(c: EngineClient, rid: str) -> None:
+    """Wait for motion.done while the run sends frames (motiond sends one per 1/frame_hz of wall
+    time, each with its run_id); a wall-clock cap would drop a long run that is progressing, as
+    the solve wait once did (trial2). Gives up only after the stall time with no frame."""
+    from .client import solve_stall_s
 
-        ureg = pint.UnitRegistry()
-        end = ureg.Quantity(str(tm.get("end"))).to("s").magnitude
-        dt = ureg.Quantity(str(tm.get("dt"))).to("s").magnitude
-        return float(end / dt) if dt else None
-    except Exception:  # noqa: BLE001 - unparseable: let motiond judge it
-        return None
+    def alive(m: str, p: dict[str, Any]) -> bool:
+        return m in ("motion.frame", "motion.progress") and p.get("run_id", rid) == rid
+
+    try:
+        c.wait_for("motion.done", lambda p: p.get("run_id") == rid, alive=alive, stall=solve_stall_s())
+    except EngineError as exc:
+        if exc.kind != "stalled":
+            raise
+        raise EngineError(f"{exc}. Run {rid!r} may still be going on motiond: check `anvil motion "
+                          f"status`, and fetch it with `anvil motion result {rid}` when it is done.",
+                          kind="stalled") from exc
 
 
 TOOLS: list[dict[str, Any]] = [
@@ -171,12 +177,10 @@ def call_tool(c: EngineClient | None, name: str, a: dict[str, Any]) -> Any:
     if name == "motion_validate":
         return c.call("motion.study_validate", {"study": a["study"]})
     if name == "motion_run":
-        steps = _steps(a["study"])
-        if steps is not None and steps > MAX_STEPS:
-            raise EngineError(f"refused before starting: {steps:.0f} steps (end/dt) is over "
-                              f"{MAX_STEPS}; shorten the run or raise dt", kind="budget")
         started = c.call("run.start", {"study": a["study"], "realtime": False}) or {}
         rid = started.get("run_id")
-        c.wait_for("motion.done", lambda p: p.get("run_id") == rid, timeout=RUN_TIMEOUT_S)
+        if not rid:
+            raise EngineError(f"motiond's run.start gave no run_id: {started!r:.200}", kind="transport")
+        wait_run(c, rid)
         return trim_result(c.call("run.result", {"run_id": rid}) or {})
     raise EngineError(f"unknown motion tool {name}", kind="validation")

@@ -38,10 +38,41 @@ def test_spec_studies_are_stripped(tmp_path, monkeypatch) -> None:  # type: igno
     assert "studies" not in seen["doc"] and seen["doc"]["name"] == "a"
 
 
-def test_run_refuses_huge_step_counts() -> None:
-    study = {"time": {"end": "60 s", "dt": "0.05 ms"}}
-    with pytest.raises(EngineError, match="refused before starting"):
-        motion.call_tool(object(), "motion_run", {"study": study})  # type: ignore[arg-type]
+# motiond's own refusal, word for word (anvil-motion run.py, VALUES_BUDGET; installed d00959c)
+MOTIOND_REFUSAL = ("this run would hold 512 MB of series (4800001 steps x 13 values), over its 400 MB "
+                   "budget: use a larger dt, a shorter end, or fewer quantities")
+
+
+class FakeMotiond:
+    """run.start -> a run id; motion.done when waited for; run.result -> `result`."""
+
+    def __init__(self, result: dict) -> None:
+        self.result, self.calls, self.waited = result, [], {}
+
+    def call(self, m, p=None):  # type: ignore[no-untyped-def]
+        self.calls.append(m)
+        return {"run_id": "r1"} if m == "run.start" else self.result
+
+    def wait_for(self, method, match, **kw):  # type: ignore[no-untyped-def]
+        self.waited = {"method": method, **kw}
+        return {"run_id": "r1", "status": self.result.get("status")}
+
+
+def test_a_long_run_is_not_refused_client_side() -> None:
+    """anvil-motion-dd / manager-18: the 400,000-step guard refused a valid 100 s run at 0.25 ms
+    (400,001 steps); motiond judges memory itself now."""
+    c = FakeMotiond({"status": "ok", "series": {}})
+    out = motion.call_tool(c, "motion_run", {"study": {"time": {"end": "100 s", "dt": "0.25 ms"}}})  # type: ignore[arg-type]
+    assert c.calls == ["run.start", "run.result"] and out["status"] == "ok"
+    # waited on progress, not on a wall clock: no timeout, a stall rule
+    assert c.waited["method"] == "motion.done" and "timeout" not in c.waited and c.waited["stall"] > 0
+
+
+def test_motionds_refusal_reaches_ask_word_for_word() -> None:
+    c = FakeMotiond({"status": "error", "error": {"message": MOTIOND_REFUSAL, "kind": "validation"},
+                     "series": {}})
+    out = motion.call_tool(c, "motion_run", {"study": {"time": {"end": "1200 s", "dt": "0.25 ms"}}})  # type: ignore[arg-type]
+    assert out["status"] == "error" and out["error"]["message"] == MOTIOND_REFUSAL
 
 
 def test_clearance_tool_passes_through_and_degrades() -> None:
@@ -59,3 +90,15 @@ def test_clearance_tool_passes_through_and_degrades() -> None:
     assert r["seen"] == {"seat": "arm~roof", "to": "120 deg"} and "6.10 deg" in r["summary"]
     with pytest.raises(EngineError, match="no clearance sweep yet"):
         motion.call_tool(C(False), "motion_clearance", {"seat": "a~b"})  # type: ignore[arg-type]
+
+
+def test_the_cli_prints_motionds_refusal_and_fails(capsys) -> None:  # type: ignore[no-untyped-def]
+    import argparse
+
+    from anvil_agent.motion_cli import _print_result
+
+    args = argparse.Namespace(output=None, series=False, json=False)
+    rc = _print_result(args, {"run_id": "r1", "status": "error", "series": {},
+                              "error": {"message": MOTIOND_REFUSAL, "kind": "validation"}})
+    assert rc == 1
+    assert capsys.readouterr().err.strip().endswith(f"anvil motion: run r1 failed: {MOTIOND_REFUSAL}")

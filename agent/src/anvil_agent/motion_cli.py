@@ -224,6 +224,13 @@ def _print_result(args: argparse.Namespace, res: dict[str, Any]) -> int:
     for r in res.get("requirements") or []:
         print(f"requirement {r.get('name')}: {r.get('status')} ({r.get('detail')})",
               file=sys.stderr)
+    if res.get("status") == "error":
+        # motiond's own words (e.g. its memory refusal, which names what to change), and a
+        # failing exit code: a refused run used to exit 0 with the message only inside the JSON
+        err = res.get("error") or {}
+        print(f"anvil motion: run {res.get('run_id', '')} failed: "
+              f"{err.get('message', err) if isinstance(err, dict) else err}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -292,8 +299,9 @@ def main(args: argparse.Namespace) -> int:
                     print(rid)
                     return 0
                 print(f"anvil motion: running {rid}", file=sys.stderr)
-                c.wait_for("motion.done", lambda p: p.get("run_id") == rid,
-                           timeout=RUN_TIMEOUT_S)
+                from .motion import wait_run
+
+                wait_run(c, rid)
                 return _print_result(args, c.call("run.result", {"run_id": rid}) or {})
             elif cmd == "status":
                 runs = c.call("run.list") or []
