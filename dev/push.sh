@@ -96,6 +96,14 @@ if [ "$dry" -eq 1 ]; then
     echo "push.sh: --dry-run: every gate passed; not pushing"
     exit 0
 fi
-git push -q origin HEAD:main
+if ! git push -q origin HEAD:main 2>"$log/push.err"; then
+    if grep -q "non-fast-forward\|fetch first" "$log/push.err"; then
+        # Someone pushed while the gates ran (2026-11-26, anvil-19's app commit during the agent
+        # suite). Nothing reached main; the gates must run again on the new base.
+        fail "main moved while the gates ran (someone pushed); run dev/push.sh again: it rebases and re-checks"
+    fi
+    cat "$log/push.err" >&2
+    fail "git push failed"
+fi
 echo "push.sh: pushed $(git rev-parse --short HEAD)"
 rm -rf "$log"
