@@ -120,6 +120,53 @@ def probe(info: dict, points: np.ndarray, step: int = -1) -> np.ndarray:
     return S.asm.basis.probes(np.asarray(points, dtype=float)) @ S.U[step]
 
 
+class _Heartbeat:
+    """Progress that never goes silent (manager-18 / anvil-ba, 2026-11-26: clients now give up after 10 minutes
+    without a progress notification, and a direct factorisation, a topology verification or a mesh can block
+    for minutes). Every emit passes straight through; while the last one is older than EVERY seconds, a daemon
+    thread repeats it with the time elapsed in that phase ("..., 3:40 elapsed"), same fraction. One lock
+    serialises the sends: a solve child's pipe (multiprocessing Connection) is not safe from two threads."""
+
+    EVERY = 45.0
+
+    def __init__(self, fn):
+        import threading
+        import time as _t
+
+        self.fn, self._t = fn, _t
+        self.lock = threading.Lock()
+        self.last = None          # (fraction, message, time of the real emit)
+        self.sent = 0.0           # time of the last send, real or beat
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self._run, name="progress-heartbeat", daemon=True)
+        self.thread.start()
+
+    def emit(self, f, m):
+        with self.lock:
+            now = self._t.time()
+            self.last, self.sent = (f, m, now), now
+            self.fn(f, m)
+
+    def _run(self):
+        while not self.done.wait(min(5.0, self.EVERY / 3)):
+            with self.lock:
+                if self.last is None:
+                    continue
+                now = self._t.time()
+                if now - self.sent < self.EVERY:
+                    continue
+                f, m, t0 = self.last
+                el = int(now - t0)  # since the phase's real message, not since the last beat
+                try:
+                    self.fn(f, f"{m}, {el // 60}:{el % 60:02d} elapsed")
+                except Exception:
+                    return  # the receiver is gone (a closed pipe): the solve itself will report
+                self.sent = now
+
+    def stop(self):
+        self.done.set()
+
+
 class StudyRun:
     def _plain(self, txt) -> bool:
         """A plain quantity ("300 K") unless a token names a study symbol used as a name: a parameter
@@ -1915,9 +1962,12 @@ class StudyRun:
         old = _LS.METHOD
         _LS.METHOD = ((self.study.get("solver") or {}).get("method") or "auto") \
             if isinstance(self.study.get("solver"), dict) else "auto"
+        beat = _Heartbeat(progress) if progress is not None else None
         try:
-            return self._solve(progress)
+            return self._solve(beat.emit if beat else None)
         finally:
+            if beat:
+                beat.stop()
             _LS.METHOD = old
 
     def _solve(self, progress: Callable[[float, str], None] | None = None) -> dict:
