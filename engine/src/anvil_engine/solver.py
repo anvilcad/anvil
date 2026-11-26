@@ -119,6 +119,8 @@ def mem_available() -> int | None:
     return None
 
 
+TRY_GATE_RATIO = 1.5  # the post-mesh gate runs a solve under the memory cap when its estimate is within this x the
+# budget (inside a solve child only): the topology estimate is an upper bound (2.79 GiB estimated, 2.28 measured)
 TRY_DIRECT_RATIO = 4.0  # a stalled solve tries direct when est_direct is at most this x the memory left: the worst
 # measured overestimate is 3.8x (a thin topology part); trial2's thin cuff stood at 6.11 GiB estimated against 1.62 left
 

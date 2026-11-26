@@ -2136,6 +2136,7 @@ class StudyRun:
         res["engine_rev"] = engine_rev()
         sampler.stop()
         per = [{"equation": i["eq"].id, "elements": int(i["nelem"]), **i["sol"].asm.slog.as_dict(),
+                **({"memory_gate": i["eq"].gate} if getattr(i["eq"], "gate", None) else {}),
                 **({"gauge_eps": i["sol"].asm.gauge_eps} if getattr(i["sol"].asm, "gauge_eps", None) else {}),
                 **({"contact": i["contact"], "contact_state": self._contact_summary(i)} if i.get("contact") else {})}
                for i in base["pde"]]
@@ -2311,7 +2312,19 @@ class StudyRun:
         budget = LS.budget()
         prog(0.0, f"{e.id}: {nel // 1000}k elements meshed, ~{pk['bytes'] / 2**30:.2f} GiB expected "
                   f"({LS.budget_text()}; {LS.PEAK_NOTE})")
+        e.gate = {"estimate_bytes": int(pk["bytes"]), "budget_bytes": int(budget), "decision": "run"}
+        if budget < pk["bytes"] <= LS.TRY_GATE_RATIO * budget and LS._rlimited():
+            # over the estimate, but the estimate is an upper bound (trial2's 4 mm half-sole: 2.79 GiB estimated,
+            # 2.28 measured, refused at 2.78 GiB of room). Inside a solve child the run proceeds under RLIMIT_AS
+            # (= start VSZ + budget, within the cgroup's room): a real overrun is a clean "hit the memory cap" in
+            # the child, never a cgroup OOM kill (manager-18). The honest estimate stays in the message.
+            e.gate["decision"] = "run under the memory cap"
+            prog(0.0, f"{e.id}: ~{pk['bytes'] / 2**30:.2f} GiB estimated, over the {budget / 2**30:.2f} GiB budget by "
+                      f"{(pk['bytes'] / budget - 1) * 100:.0f} %; running under the memory cap (the estimate is an "
+                      "upper bound; an overrun stops the solve cleanly)")
+            return
         if pk["bytes"] > budget:
+            e.gate["decision"] = "refused"
             h = cost.get("mesh_size_m")
             p_ = 0.5 if cost.get("thin") else 1 / 3  # thin walls: elements grow with h^-2, solids h^-3
             room = max(budget - LS.PEAK_FIXED, 0.05 * budget)
