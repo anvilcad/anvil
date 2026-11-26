@@ -511,11 +511,13 @@ class Server:
             if m.name == "study.solve":
                 self.progress = []
                 result = self.client.solve(args["id"])
-                out: Any = {"result": result, "progress": self.progress[-40:]}
+                out: Any = {"result": _with_solver(result), "progress": self.progress[-40:]}
             else:
                 result = self.client.call(m.name, args)
                 if m.name == "study.validate":
                     result = with_lint(result, self._study(args.get("id")))
+                if m.name == "study.result":
+                    result = _with_solver(result)
                 out = result if full else summarize(m.name, result)
         except EngineError as exc:
             if exc.kind == "transport":
@@ -669,6 +671,18 @@ class Server:
             return {"jsonrpc": "2.0", "id": mid,
                     "error": {"code": -32601, "message": f"method not found: {method}"}}
         return {"jsonrpc": "2.0", "id": mid, "result": result}
+
+
+def _with_solver(result: Any) -> Any:
+    """Each equation's convergence in words (engine 05d8d9a's fields), so Ask can say whether a
+    solve was checked: "solver": ["stress: ... final residual 1.0e-10 (accepted below 1.0e-07 ...)"]."""
+    if isinstance(result, dict):
+        from .solver_view import lines
+
+        got = lines(result)
+        if got:
+            return {**result, "solver": got}
+    return result
 
 
 def _text(obj: Any, *, error: bool = False) -> dict[str, Any]:

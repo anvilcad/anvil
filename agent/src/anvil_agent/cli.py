@@ -1126,6 +1126,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         _emit(result, method_name, args.json)
     _surface(result)
     if method_name == "study.result" and isinstance(result, dict):
+        if not args.json:
+            # engine 05d8d9a: how each equation converged, one line each (full fields in --json)
+            from .solver_view import lines as solver_lines
+
+            for ln in solver_lines(result):
+                print(f"anvil: solver: {ln}", file=sys.stderr)
         if result.get("status") not in (None, "ok"):
             log(f"anvil: study status is {result.get('status')!r}; see checks")
     return 0

@@ -119,6 +119,8 @@ def record_engine(rec: Recorder, url: str) -> None:
         rec.save("study.validate", c.call("study.validate", {"id": "rocket-wall"}))
         rec.save("study.result.lumped", c.solve("rocket-perf"))
         rec.save("study.result.fea", c.solve("rocket-wall"))
+        # engine 05d8d9a: plasticity reports Newton per increment and the inner CG
+        rec.save("study.result.plastic", c.solve("rocket-wall-plastic"))
         sid = rec.save("study.sweep", c.call("study.sweep", {
             "id": "rocket-perf", "points": [{"overrides": {}}, {"overrides": {"r_t": "2 cm"}}]}))
         rec.save("study.sweep_done", c.wait_for(
