@@ -49,7 +49,8 @@ def warning(status_line: str, reported: dict[str, int | None]) -> str | None:
     # the unshipped clause is carried along so nobody promises it (manager-18: a multi-load-case
     # topology run would be trial2's mistake again)
     if low.startswith("shipped") and (cut := re.search(r"not shipped:\s*", text, re.IGNORECASE)):
-        rest = text[cut.end():].strip()
+        # only the clause's own sentence: the status paragraph goes on ("Worked example: ...")
+        rest = re.split(r"(?<=\.)\s", text[cut.end():].strip(), maxsplit=1)[0]
         return (f"ONLY PARTLY AVAILABLE (r{rev}): not yet: {rest} Present only the rest as "
                 "working; say these are planned.")
     if low.startswith("agreed, not shipped") or "not shipped" in low and "shipped in" not in low:
@@ -67,6 +68,17 @@ def warning(status_line: str, reported: dict[str, int | None]) -> str | None:
     return None
 
 
+def status_paragraph(lines: list[str], i: int) -> tuple[str, int]:
+    """The status line at lines[i] joined with its wrapped continuation; returns it and the
+    index of its last line. It runs to the next blank line, heading, status, table or list."""
+    para = [lines[i].strip()]
+    while i + 1 < len(lines) and lines[i + 1].strip() and not lines[i + 1].startswith(
+            ("#", "Status (", "|", "- ")):
+        i += 1
+        para.append(lines[i].strip())
+    return " ".join(para), i
+
+
 def annotate(text: str, reported: dict[str, int | None] | None = None) -> str:
     """A status line may wrap: its paragraph runs to the next blank line, heading or status."""
     reported = reported or {}
@@ -77,13 +89,10 @@ def annotate(text: str, reported: dict[str, int | None] | None = None) -> str:
         ln = lines[i]
         out.append(ln)
         if _STATUS.match(ln.strip()):
-            para = [ln.strip()]
-            while i + 1 < len(lines) and lines[i + 1].strip() and not lines[i + 1].startswith(
-                    ("#", "Status (", "|", "- ")):
-                i += 1
-                out.append(lines[i])
-                para.append(lines[i].strip())
-            w = warning(" ".join(para), reported)
+            para, end = status_paragraph(lines, i)
+            out.extend(lines[i + 1:end + 1])
+            i = end
+            w = warning(para, reported)
             if w:
                 out.append(f"**{w}**\n")
         i += 1

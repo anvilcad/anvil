@@ -71,3 +71,18 @@ def test_the_real_section_39_line_and_the_other_two_forms() -> None:
                    "several load cases, keep-outs from other parts or STL, stress-constrained minimum mass]")
     assert warning("Status (r52): agreed, not shipped.", {}).startswith("NOT AVAILABLE")
     assert warning("Status (r52): shipped in engine 76c6516.", {}) is None
+
+
+def test_section_39_as_the_contract_has_it() -> None:
+    """The real, wrapped status paragraph (r85): the clause is on its third line, and the
+    paragraph goes on past it."""
+    got = [ln for ln in index().splitlines() if ln.startswith("- 39.")]
+    assert got == ["- 39. Generative design: topology optimisation [only partly in this engine; not yet: "
+                   "several load cases, keep-outs from other parts or STL, stress-constrained minimum mass]"]
+    from anvil_agent.ask import contract_text
+    from anvil_agent.contract_status import annotate
+
+    ann = annotate(contract_text(), {})
+    sec = ann[ann.index("## 39."):]
+    w = next(ln for ln in sec.splitlines() if ln.startswith("**ONLY PARTLY"))
+    assert "not yet: several load cases" in w and "Worked example" not in w

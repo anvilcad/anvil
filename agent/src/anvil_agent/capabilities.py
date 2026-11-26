@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 
 from .ask import NOT_AGENT, contract_text
-from .contract_status import warning
+from .contract_status import status_paragraph, warning
 
 
 def index(text: str | None = None) -> str:
@@ -29,11 +29,10 @@ def index(text: str | None = None) -> str:
             continue
         title = re.sub(r"\s*\((?:CR|r)[^)]*\)\s*$", "", m.group(2)).strip()
         title = re.sub(r"\s*\([^)]*20\d\d-\d\d-\d\d[^)]*\)\s*$", "", title).strip()
-        st = re.search(r"^Status \(r\d+[^)]*\): [^\n]+", part, re.MULTILINE)
-        # the same rule as Ask's contract warnings, so the two never disagree; a shipped status
-        # that lists unshipped extras ("shipped in engine X ... Not shipped: several load
-        # cases") stays shipped (anvil-f8's section 39 status, 2026-11-26)
-        w = warning(st.group(0), {}) if st else None
+        # the whole wrapped status paragraph, read by Ask's own rule so the two never disagree
+        # (section 39's "Not shipped:" clause sits on its third line)
+        at = next((k for k, ln in enumerate(lines) if ln.startswith("Status (r")), None)
+        w = warning(status_paragraph(lines, at)[0], {}) if at is not None else None
         note = ""
         if w and w.startswith("NOT AVAILABLE"):
             note = " [planned, not in this engine]"   # manager-18: never promise it
