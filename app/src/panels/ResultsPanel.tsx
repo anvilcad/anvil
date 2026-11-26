@@ -92,6 +92,9 @@ export function ResultsPanel() {
           </button>
         )}
         {progress && <div className="progress" role="progressbar" aria-valuenow={Math.round(progress.fraction * 100)}><span style={{ width: `${progress.fraction * 100}%` }} /></div>}
+        {/* what the engine is doing, with its heartbeat (041aaf1: ", 3:40 elapsed" every 45 s): a bar that sits
+            still through a long factorisation otherwise reads as frozen */}
+        {progress?.message && <span className="results-hint solve-phase" role="status">{progress.message}</span>}
         {progress && active && <button className="ghost-btn danger solve-cancel" onClick={() => void cancelSolve(active)} title="Stop this solve; the last finished result stays">Cancel</button>}
         {!result && !progress && <span className="results-hint">{word('notSolved')}</span>}
         {field && !progress && (

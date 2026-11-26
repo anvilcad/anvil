@@ -38,3 +38,18 @@ describe('results bar renders on a real-shaped result', () => {
     root.unmount();
   });
 });
+
+describe('the solve phase line (engine heartbeat 041aaf1)', () => {
+  it('shows the engine\'s progress message under the bar, heartbeat included', async () => {
+    const { useStore } = await import('../src/state/store');
+    const { ResultsPanel } = await import('../src/panels/ResultsPanel');
+    const { createRoot } = await import('react-dom/client');
+    const { act, createElement } = await import('react');
+    useStore.setState({ studies: [{ id: 's1' } as any], activeStudy: 's1', result: null, progress: { s1: { fraction: 0.4, message: 'el: factorising, 3:40 elapsed' } } } as any);
+    const host = document.createElement('div'); document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => { root.render(createElement(ResultsPanel)); });
+    expect(host.querySelector('.solve-phase')?.textContent).toBe('el: factorising, 3:40 elapsed');
+    await act(async () => root.unmount()); host.remove();
+  });
+});
