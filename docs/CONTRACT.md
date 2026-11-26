@@ -825,8 +825,8 @@ is direct sparse factorisation (`spsolve`/`splu`) on 3D meshes. Rules:
 over the budget by at most 1.5x under the memory cap, inside a solve child (RLIMIT_AS set): the estimate is an upper
 bound (trial2's 4 mm half-sole: 2.79 GiB estimated, 2.28 measured, refused at 2.78 GiB of room). A real overrun is a
 clean "hit the memory cap" error in the child. Progress says "running under the memory cap", and
-`resources.per_equation[].memory_gate {estimate_bytes, budget_bytes, decision}` records it beside the measured
-`peak_rss`. Beyond 1.5x, or in-process, it is refused as before, with the honest estimate.
+`resources.per_equation[].memory_gate {estimate_bytes, budget_bytes, decision}` records it; the measured peak is
+study-level, `resources.peak_rss` (anvil-ba). Beyond 1.5x, or in-process, it is refused as before, with the honest estimate.
 
 ### 23.2 Requirements and locks (agent constraints)
 
