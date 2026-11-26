@@ -57,11 +57,19 @@
      then, a value-less `materials:<id>#<prop>@<row>` reference already works.
    - Seat ids a~b and the sign rule (live in anvil-motion 79cacba).
    - Memory (trial2 incident, 2026-11-26: a t2-struct Ask meshed a shell FEA
-     itself and its solve worker grew to 3.0 GB, uncapped). Once anvil-f8's
-     engine reports a memory estimate: the MCP study_solve/study_run results
-     lead with "meshing at 2 mm, ~1.1 GB", and the prompt says so before
-     solving. On a budget refusal: coarsen once to the engine's number and
-     say so, or ask; never retry the same mesh.
+     itself and its solve worker reached 3.0 GB, inside the old default
+     budget of 40 % of RAM). The engine has the pieces since 4229710
+     (anvil-f8): the default budget is min(3 GiB, MemAvailable - 1 GiB),
+     floored at 0.5 GiB. study.validate replies with `memory`:
+     {budget_bytes, equations: [{equation, mesh_size_mm, elements, unknowns,
+     memory_bytes}]}. A solve's first progress message says "heat: meshing at
+     0.3 mm, ~12k elements, ~0.40 GiB estimated (budget 2.25 GiB)". Over
+     budget, the solve is refused before meshing, with kind budget and a
+     mesh_size that would fit. To do: study_run/study_solve lead with that
+     estimate (from validate), and the prompt says it before solving. On a
+     budget refusal, coarsen once to the engine's mesh_size and say so, or
+     ask; never retry the same mesh. The estimate is a cost model (a screen),
+     and the RLIMIT is the hard stop.
    - Run a fresh main baseline on the current engine at the eval's normal
      cap. At a 1.5 GiB cap, beginner-bracket can now end in the engine's
      honest out-of-memory error (anvil-f8's 7cd3921); that is not a
