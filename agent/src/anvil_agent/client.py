@@ -124,7 +124,8 @@ class EngineClient:
         if self.on_notify:
             self.on_notify(method, params)
 
-    def call(self, method: str, params: dict[str, Any] | None = None) -> Any:
+    def call(self, method: str, params: dict[str, Any] | None = None,
+             timeout: float | None = None) -> Any:
         self.connect()
         assert self._ws is not None
         req_id = self._next_id
@@ -144,11 +145,12 @@ class EngineClient:
             except WebSocketException as exc:
                 self._ws = None
                 raise EngineError(f"engine connection lost: {exc}", kind="transport") from exc
-        deadline = time.monotonic() + self.timeout
+        limit = timeout or self.timeout
+        deadline = time.monotonic() + limit
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise EngineError(f"{method}: no reply in {self.timeout:.0f} s", kind="transport")
+                raise EngineError(f"{method}: no reply in {limit:.0f} s", kind="transport")
             try:
                 msg = self._recv(remaining)
             except TimeoutError:

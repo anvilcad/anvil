@@ -24,6 +24,9 @@ from .client import EngineClient, EngineError
 
 POINTS = 30
 CALL_TIMEOUT_S = 60.0  # one request's reply; a run's wait is wait_run, which has no wall cap
+# run.start replies only after motiond has decomposed concave parts for collision, which it bounds
+# at 180 s (typically 5-10 s, cached after; anvil-motion-dd, 2026-11-26): wait past that bound.
+RUN_START_TIMEOUT_S = 240.0
 # No step cap here (anvil-motion-dd, manager-18, 2026-11-26): motiond refuses a run whose full-rate
 # arrays would pass its memory budget, naming what to change, and every run is its own process
 # under a cap. A step count was a stale proxy that refused a valid 100 s run at 0.25 ms.
@@ -177,7 +180,8 @@ def call_tool(c: EngineClient | None, name: str, a: dict[str, Any]) -> Any:
     if name == "motion_validate":
         return c.call("motion.study_validate", {"study": a["study"]})
     if name == "motion_run":
-        started = c.call("run.start", {"study": a["study"], "realtime": False}) or {}
+        started = c.call("run.start", {"study": a["study"], "realtime": False},
+                         timeout=RUN_START_TIMEOUT_S) or {}
         rid = started.get("run_id")
         if not rid:
             raise EngineError(f"motiond's run.start gave no run_id: {started!r:.200}", kind="transport")

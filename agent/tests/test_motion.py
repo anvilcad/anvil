@@ -49,8 +49,10 @@ class FakeMotiond:
     def __init__(self, result: dict) -> None:
         self.result, self.calls, self.waited = result, [], {}
 
-    def call(self, m, p=None):  # type: ignore[no-untyped-def]
+    def call(self, m, p=None, timeout=None):  # type: ignore[no-untyped-def]
         self.calls.append(m)
+        if m == "run.start":
+            self.start_timeout = timeout
         return {"run_id": "r1"} if m == "run.start" else self.result
 
     def wait_for(self, method, match, **kw):  # type: ignore[no-untyped-def]
@@ -66,6 +68,8 @@ def test_a_long_run_is_not_refused_client_side() -> None:
     assert c.calls == ["run.start", "run.result"] and out["status"] == "ok"
     # waited on progress, not on a wall clock: no timeout, a stall rule
     assert c.waited["method"] == "motion.done" and "timeout" not in c.waited and c.waited["stall"] > 0
+    # run.start waits out motiond's collision decomposition (bounded at 180 s there)
+    assert c.start_timeout > 180
 
 
 def test_motionds_refusal_reaches_ask_word_for_word() -> None:
