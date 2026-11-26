@@ -21,6 +21,10 @@ from .expr import StudyError
 from .materials import MaterialsDB, prop_si
 from .project import Project, _jsonable
 
+# The CONTRACT.md revision this engine implements (manager-18: a client cites a section only if the connected
+# engine has shipped it). Bumped in the commit that ships an engine-side revision.
+CONTRACT_REV = "r82"
+
 log = logging.getLogger("anvil-engine")
 
 
@@ -1155,7 +1159,7 @@ async def dispatch(engine: Engine, r: dict, ws=None):
         from .study import CHECKS_VERSION, engine_rev, lang_rev
 
         return ({"jsonrpc": "2.0", "id": rid, "result": {"ok": True, "client": getattr(ws, "anvil_client", None),
-                                                        "contract_version": 0, "checks_version": CHECKS_VERSION,
+                                                        "contract_version": 0, "contract": CONTRACT_REV, "checks_version": CHECKS_VERSION,
                                                         "engine_rev": engine_rev(), "lang_rev": lang_rev()}}
                 if rid is not None else None)
     if getattr(ws, "anvil_client", "ui") == "agent" and isinstance(params, dict):

@@ -1654,7 +1654,10 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
         if lin["pre"] is None or lin["I"] is None or len(lin["I"]) != len(I) or np.any(lin["I"] != I):
             K0 = Kg[I][:, I].tocsr()
             avail0 = LS_.budget() - LS_.used()
-            if forced != "amg" and LS_.est_direct(n, nnz) <= avail0:
+            asm.slog.dofs, asm.slog.nnz = max(asm.slog.dofs, n), max(asm.slog.nnz, nnz)
+            # capped at direct_max like every other direct solve: uncapped, the factor of trial2's 86k-unknown
+            # greave could take the whole budget on top of assembly and the tangent (out of memory in 3 GB)
+            if forced != "amg" and LS_.est_direct(n, nnz) <= min(avail0, LS_.direct_max()):
                 # the elastic operator factorised once: CG on the tangent then needs a few iterations
                 # while plasticity is a modest perturbation (smoothed aggregation on P2 elasticity needed
                 # ~400 per solve on the rocket wall)

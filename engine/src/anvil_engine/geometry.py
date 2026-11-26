@@ -1415,8 +1415,9 @@ def build_all(doc: dict, params: dict, strict: tuple[str, str] | None = None) ->
 
 
 def select_faces(built: Built, select: str) -> list[int]:
-    """Region selector -> face indices. 'faces_of:<ref>', '<ref>', 'face:<i>', 'all'."""
-    sels = [s.strip() for s in select.split("|")]
+    """Region selector -> face indices. 'faces_of:<ref>', '<ref>', 'face:<i>', 'all', joined by '|' (or ',':
+    trial2 wrote "face:5,face:6,..." and validate died with an internal ValueError)."""
+    sels = [s.strip() for s in re.split(r"[|,]", select) if s.strip()]
     idx: list[int] = []
     for s in sels:
         if s in ("all", "faces_of:all"):
@@ -1425,7 +1426,10 @@ def select_faces(built: Built, select: str) -> list[int]:
         if s.startswith("faces_of:"):
             s = s.split(":", 1)[1]
         if s.startswith("face:"):
-            idx.append(int(s.split(":", 1)[1]))
+            try:
+                idx.append(int(s.split(":", 1)[1]))
+            except ValueError:
+                raise GeometryError(f"selector {s!r}: face:<index> takes an integer (join several with '|')") from None
             continue
         idx.extend(i for i, r in enumerate(built.refs) if ref_matches(r, s))
     return sorted(set(idx))

@@ -3456,7 +3456,7 @@ def test_max_min_over_a_region_of_a_field_expression(tmp_path):
     assert abs(sc["Dmin"]) < 1e-6 * rise, sc  # the dirichlet face
 
 
-def test_a_failed_output_keeps_the_solve(tmp_path):
+def test_a_failed_output_keeps_the_solve(tmp_path, monkeypatch):
     """trial2 (t2-struct): one derived output that could not be evaluated ("cannot evaluate Max(0, ...)") made
     a finished 20 s FEA solve return nothing, and the study "recorded nothing". The fields and the outputs
     that evaluate are kept; the result is still an error naming each output not computed, and why."""
@@ -3475,9 +3475,149 @@ def test_a_failed_output_keeps_the_solve(tmp_path):
                         {"id": "c", "kind": "algebraic", "expr": "Twice = 2*Bad"}],
           "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "300 K"}],
           "solver": {"mesh_size": "5 mm"}}
+    # validate's dry check now refuses this output up front; the runtime path still matters for failures
+    # that depend on the data, so it is switched off here to exercise that path
+    monkeypatch.setattr(StudyRun, "_post_dry_ok", lambda self, *a: True)
     r = StudyRun(p, st).solve()
     assert r["status"] == "error" and "Tmax" in r["scalars"] and "T" in r["fields"], r.get("error")
     nc = {x["name"]: x["reason"] for x in r["not_computed"]}
     assert set(nc) == {"Bad", "Twice"} and nc["Twice"] == "needs Bad, which was not computed", nc
     m = r["error"]["message"]
     assert "Bad not computed: not supported" in m and "Twice not computed: needs Bad" in m, m
+
+
+def test_region_set_refuses_a_selector_that_matches_nothing(tmp_path):
+    """trial2: a region with an empty selector was created silently. region.set now refuses it (the
+    document is unchanged), and a selector that cannot be resolved names the region and the part."""
+    from helpers import box_project
+    p = box_project(tmp_path)
+    before = dict(p.doc["regions"])
+    with pytest.raises(Exception, match="has faces 0-5, not 999"):
+        p.region_set("bar.none", "bar", "face:999")
+    with pytest.raises(Exception, match="selector 'faces_of:nope.top' matches no faces of part 'bar'"):
+        p.region_set("bar.x", "bar", "faces_of:e1.top|faces_of:nope.top")
+    assert p.doc["regions"] == before
+    assert p.region_set("bar.ok", "bar", "faces_of:e1.top")["faces"]
+    # trial2: "face:5,face:6" crashed validate with an internal ValueError; a comma joins like '|'
+    assert p.region_set("bar.two", "bar", "face:0,face:1")["faces"] == [0, 1]
+    with pytest.raises(Exception, match="takes an integer"):
+        p.region_set("bar.bad", "bar", "face:one")
+
+
+def test_validate_catches_outputs_that_cannot_be_evaluated(tmp_path):
+    """manager-18 (trial2): an output post-processing cannot evaluate passed validate and failed after the
+    solve. validate now evaluates every integral once on fake quadrature data, before any meshing."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="20 mm")
+    st = {"id": "dv", "parameters": {"q": "1e5 W/m**3"},
+          "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"},
+                         {"name": "Bad", "kind": "scalar", "unit": "K/m**2"},
+                         {"name": "Good", "kind": "scalar", "unit": "K*m**2"}],
+          "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T)) + q"},
+                        {"id": "b", "kind": "algebraic",
+                         "expr": "Bad = integral(laplacian(T), bar.top)/integral(1, bar.top)"},
+                        {"id": "g", "kind": "algebraic", "expr": "Good = integral(max(T, 0), bar.top)"}],
+          "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "300 K"}],
+          "solver": {"mesh_size": "5 mm"}}
+    v = StudyRun(p, st).validate()
+    errs = [e["message"] for e in v["errors"] if e["where"] == "equations.b"]
+    assert any("could not be evaluated after the solve" in m and "laplacian" in m for m in errs), v["errors"]
+    assert not [e for e in v["errors"] if e["where"] == "equations.g"], v["errors"]
+
+
+def test_prices_are_validated(tmp_path):
+    """Contract r81 (CR-ba-prices): a price on a bought part or a stock item is {amount, currency, per,
+    source, as_of, pack_qty?, breaks?}, checked by the engine; the agent layer totals."""
+    from helpers import box_project
+    from anvil_engine import workshop as W
+    p = box_project(tmp_path)
+    ok = {"amount": 4.2, "currency": "EUR", "per": "pack", "pack_qty": 10,
+          "breaks": [{"min_qty": 5, "amount": 3.9}, {"min_qty": 50, "amount": 3.1}],
+          "source": "receipt, local shop", "as_of": "2026-11-20"}
+    assert p.purchased_set([{"name": "M4 screws", "qty": 20, "price": ok}])["purchased"][0]["price"] == ok
+    wire = {k: v for k, v in ok.items() if k != "pack_qty"} | {"per": "m"}
+    assert p.purchased_set([{"name": "wire", "qty": 3.5, "price": wire}])["purchased"][0]["qty"] == 3.5
+    bads = [({**ok, "currency": "eur"}, "ISO 4217"),
+            ({k: v for k, v in ok.items() if k != "pack_qty"}, "needs pack_qty"),
+            ({**ok, "per": "each"}, "pack_qty only goes with per"),
+            ({**ok, "breaks": [{"min_qty": 50, "amount": 3}, {"min_qty": 5, "amount": 2}]}, "must increase"),
+            ({**ok, "source": " "}, "source"),
+            ({**ok, "as_of": "2999-01-01"}, "in the future"),
+            ({**ok, "as_of": "26.11.2026"}, "YYYY-MM-DD"),
+            ({**ok, "per": "piece"}, "one of each, pack, kg, m"),
+            ({**ok, "tax": 1}, "unknown field")]
+    for bad, msg in bads:
+        with pytest.raises(Exception, match=msg):
+            p.purchased_set([{"name": "x", "qty": 1, "price": bad}])
+    st_ok = {"amount": 12, "currency": "EUR", "per": "kg", "source": "https://shop.example/al", "as_of": "2026-11-26"}
+    prof, _ = W.normalize({"currency": "EUR", "stock": [{"material_id": "al-6061", "form": "bar", "price": st_ok}]})
+    assert prof["stock"][0]["price"] == st_ok
+    with pytest.raises(Exception, match=r"stock\[0\].price.per: one of kg, m, piece"):
+        W.normalize({"stock": [{"material_id": "al-6061", "price": {**st_ok, "per": "each"}}]})
+
+
+# (case, element order, vector, plastic, meshed elements, measured peak MiB) from /mnt/anvil/f8-tools/memcal
+# (cgroup memory.peak over the run's start, 2026-11-26; greave = trial2's 3.5 mm tube at 8/6/5/4.5 mm)
+MEMCAL = [("heat_P1_h2.0", 1, False, False, 37254, 121), ("heat_P1_h1.2", 1, False, False, 178533, 331),
+          ("heat_P1_h0.9", 1, False, False, 410850, 725), ("heat_P2_h2.0", 2, False, False, 37254, 269),
+          ("heat_P2_h1.2", 2, False, False, 178533, 1173), ("el_P1_h2.0", 1, True, False, 6518, 94),
+          ("el_P1_h1.2", 1, True, False, 28956, 339), ("el_P1_h0.9", 1, True, False, 66172, 749),
+          ("el_P2_h3.0", 2, True, False, 2362, 152), ("el_P2_h2.0", 2, True, False, 6518, 354),
+          ("el_P2_h1.5", 2, True, False, 14654, 777), ("pl_P2_h3.0", 2, True, True, 2362, 246),
+          ("pl_P2_h2.0", 2, True, True, 6518, 596), ("pl_P2_h1.5", 2, True, True, 14654, 1271),
+          ("greave_h8", 2, True, True, 6565, 624), ("greave_h6", 2, True, True, 12116, 1108),
+          ("greave_h5", 2, True, True, 16456, 1497), ("greave_h4.5", 2, True, True, 20407, 1903)]
+
+
+def test_peak_estimate_never_below_a_measured_peak(monkeypatch):
+    """manager-18 (trial2): the memory estimate was 6x low (0.42 GB estimated, out of memory in 3 GB). The
+    peak model must stay at or above every measured calibration case, on the real element count."""
+    from anvil_engine import solver as LS
+    monkeypatch.setenv("ANVIL_MEM_BUDGET", "3G")
+    low = [(c, LS.peak_estimate(nel, o, v, pl)["bytes"] / 2**20, mib) for c, o, v, pl, nel, mib in MEMCAL
+           if LS.peak_estimate(nel, o, v, pl)["bytes"] < mib * 2**20]
+    assert not low, low
+    assert "rough" in LS.PEAK_NOTE
+
+
+def test_hello_reports_the_contract_and_workshop_items_refuse_unknown_keys(tmp_path):
+    """manager-18: engine.hello says which contract revision it implements; trial2: a workshop stock entry
+    stored a probe key "zz" silently."""
+    import asyncio
+
+    from helpers import box_project
+    from anvil_engine import workshop as W
+    from anvil_engine.server import CONTRACT_REV, Engine, dispatch
+    eng = Engine(box_project(tmp_path))
+    eng.notify = lambda *a, **k: None
+
+    class WS:
+        anvil_client = "ui"
+    r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": "engine.hello", "params": {}}, WS()))
+    assert r["result"]["contract"] == CONTRACT_REV and CONTRACT_REV.startswith("r"), r
+    for key, item in (("stock", {"material_id": "al", "zz": 1}), ("parts", {"name": "608", "zz": 1}),
+                      ("safety", {"rule": "x", "zz": 1})):
+        with pytest.raises(Exception, match=rf"{key}\[0\]: unknown field\(s\) zz"):
+            W.normalize({key: [item]})
+
+
+def test_a_dying_solve_child_says_why(tmp_path, monkeypatch):
+    """trial2: "the solve process exited with code 1 without a result", no reason: native code (OpenBLAS
+    calls exit(1) on some allocation failures) ended the child, and its stderr was captured in an anonymous
+    temp file that died with it. The parent now reports the code, the last output and the peak memory."""
+    from helpers import box_project
+    from anvil_engine.isolate import solve_in_child
+    from anvil_engine.expr import StudyError
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="20 mm")
+    st = {"id": "d", "parameters": {"q": "1e5 W/m**3"},
+          "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"}],
+          "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T)) + q"}],
+          "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "300 K"}],
+          "solver": {"mesh_size": "5 mm"}}
+    monkeypatch.setenv("ANVIL_TEST_FAKE_EXIT1", "1")
+    with pytest.raises(StudyError) as ei:
+        solve_in_child(p, st, lambda f, m: None)
+    m = str(ei.value)
+    assert "exited with code 1 without a result" in m and "peak memory was" in m, m
+    assert "too many memory regions" in m and "likely out of memory" in m and ei.value.kind == "budget", m

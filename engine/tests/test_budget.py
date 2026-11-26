@@ -27,7 +27,10 @@ def budget(monkeypatch):
 
 
 def test_switches_to_amg_under_a_small_budget(tmp_path, budget):
-    budget("300M")
+    # 400M, not 300M: the whole-solve peak model (calibrated never below a measured peak) puts this mesh at
+    # ~0.34 GiB, so a 300M budget refuses it before meshing although it peaks under 300 MB; direct still
+    # does not fit 400M, so the switch to AMG is what is tested
+    budget("400M")
     r, res = run(box_project(tmp_path), json.loads(json.dumps(SLAB)))
     rs = res["resources"]
     print("\n[budget_amg]", json.dumps({k: v for k, v in rs.items() if k != "per_equation"}), rs["per_equation"])

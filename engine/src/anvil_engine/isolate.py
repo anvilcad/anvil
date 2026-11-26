@@ -113,10 +113,16 @@ class _Stderr:
     allocation only by printing; the computation then continues in a broken state (anvil-ba's live run,
     2026-11-26: beginner-bracket died later with an unrelated TypeError). Seeing the line is the only signal."""
 
+    def __init__(self, path: str | None = None):
+        # a NAMED file the parent owns: if native code ends the process (OpenBLAS calls exit(1) on some
+        # allocation failures), the parent still reads what was printed (trial2: "exited with code 1 without
+        # a result", no reason, because an anonymous temp file died with the child)
+        self.path = path
+
     def __enter__(self):
         import tempfile as _tf
 
-        self.f = _tf.TemporaryFile()
+        self.f = open(self.path, "w+b") if self.path else _tf.TemporaryFile()
         self.saved = os.dup(2)
         os.dup2(self.f.fileno(), 2)
         return self
@@ -144,10 +150,10 @@ def _blas_oom(budget) -> dict:
                                          "after that can be trusted; raise the budget or use a coarser mesh_size"}
 
 
-def _child(conn, payload, study, budget, parent=None):
+def _child(conn, payload, study, budget, parent=None, errpath=None):
     if parent:
         _die_with_parent(parent)
-    cap = _Stderr()
+    cap = _Stderr(errpath)
     try:
         project = _rebuild(payload)
         _preload()
@@ -160,6 +166,10 @@ def _child(conn, payload, study, budget, parent=None):
             try:
                 if os.environ.get("ANVIL_TEST_FAKE_BLAS_OOM"):  # tests only: OpenBLAS's line, as it prints it
                     os.write(2, b"OpenBLAS error: Memory allocation still failed after 10 retries, giving up.\n")
+                if os.environ.get("ANVIL_TEST_FAKE_EXIT1"):  # tests only: native code ending the process
+                    os.write(2, b"OpenBLAS : Program is Terminated. Because you tried to allocate too many "
+                                b"memory regions.\n")
+                    os._exit(1)
                 res = run.solve(lambda f, m: conn.send(("progress", f, m)))
             except Exception:
                 if BLAS_OOM in cap.text():
@@ -234,8 +244,12 @@ def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | 
         # what-if (contract section 29): the child rebuilds geometry from this copy only
         payload["doc"].setdefault("parameters", {}).update(copy.deepcopy(overrides))
     # a sweep running N children in parallel passes budget/N: each child must not think it owns it all
-    proc = ctx.Process(target=_child, args=(tx, payload, study, int(budget) if budget else LS.budget(), os.getpid()),
-                       daemon=True)
+    import tempfile as _tf
+
+    bud = int(budget) if budget else LS.budget()
+    fd, errpath = _tf.mkstemp(prefix="anvil-solve-", suffix=".stderr")
+    os.close(fd)
+    proc = ctx.Process(target=_child, args=(tx, payload, study, bud, os.getpid(), errpath), daemon=True)
     # the spawned child reads these when its BLAS loads; the parent's BLAS is
     # already loaded, so the temporary change does not pin the parent
     n = str(solve_threads())
@@ -253,8 +267,10 @@ def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | 
     if handle is not None:
         handle["proc"] = proc  # study.cancel kills it
     tx.close()
+    peak = [0]
     try:
         while True:
+            peak[0] = max(peak[0], _hwm(proc.pid))
             if rx.poll(0.5):
                 try:
                     msg = rx.recv()
@@ -275,12 +291,62 @@ def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | 
                 break
     finally:
         rx.close()
+        tail = _tail(errpath)
+        try:
+            os.unlink(errpath)
+        except OSError:
+            pass
     proc.join(5)
     code = proc.exitcode
     if handle is not None and handle.get("cancelled"):
         raise StudyError("the solve was cancelled", "cancelled")
+    raise _death(code, tail, peak[0], bud)
+
+
+def _hwm(pid) -> int:
+    """The process's peak resident memory so far (VmHWM), 0 once it is gone."""
+    try:
+        with open(f"/proc/{pid}/status") as f:
+            for line in f:
+                if line.startswith("VmHWM:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def _tail(path, n: int = 6) -> list[str]:
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 8192))
+            lines = f.read().decode(errors="replace").splitlines()
+    except OSError:
+        return []
+    return [ln.strip()[:300] for ln in lines if ln.strip()][-n:]
+
+
+_OOM_WORDS = ("memory", "alloc", "Cannot allocate", "bad_alloc", "MemoryError")
+
+
+def _death(code, tail: list[str], peak: int, budget: int) -> StudyError:
+    """A solve child that ended without a result: say how, what it printed last, its peak against the budget,
+    and whether that looks like memory (manager-18: never just "without a result")."""
+    import signal as _sig
+
     if code is not None and code < 0:
-        # killed by a signal: under RLIMIT_AS that is the memory cap (or the OOM killer)
-        raise StudyError(f"the solve process was killed by signal {-code}, most likely at the memory cap "
-                         f"({LS.budget() / 2**30:.2f} GiB budget). Use a coarser mesh_size.", "budget")
-    raise StudyError(f"the solve process exited with code {code} without a result", "internal")
+        try:
+            how = f"was killed by signal {-code} ({_sig.Signals(-code).name})"
+        except ValueError:
+            how = f"was killed by signal {-code}"
+    else:
+        how = f"exited with code {code}"
+    oom = (peak >= 0.85 * budget) or any(w.lower() in ln.lower() for ln in tail for w in _OOM_WORDS) \
+        or (code is not None and code == -9)
+    msg = (f"the solve process {how} without a result; its peak memory was {peak / 2**30:.2f} GiB of the "
+           f"{budget / 2**30:.2f} GiB budget")
+    if oom:
+        msg += "; likely out of memory: use a coarser mesh_size or raise ANVIL_MEM_BUDGET"
+    if tail:
+        msg += "; its last output: " + " | ".join(tail[-3:])
+    return StudyError(msg, "budget" if oom else "internal")

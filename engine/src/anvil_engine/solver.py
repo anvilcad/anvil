@@ -151,6 +151,39 @@ def used() -> int:
     return max(0, rss() - _BASELINE[0])
 
 
+# Whole-solve peak memory (meshing, assembly, the linear solver, post-processing), as bytes per mesh element
+# by element type, over a fixed part. Calibrated 2026-11-26 on 20 measured solves (cgroup memory.peak and the
+# in-process sampler, whichever is higher; /mnt/anvil/f8-tools/memcal): measured bytes per element were
+#   P1 scalar 1.77-1.86 k | P1 vector 11.3-11.7 k | P2 scalar 6.9-7.6 k | P2 vector 46-53 k |
+#   P2 vector plasticity 80-100 k (trial2's 3.5 mm greave tube at 8/6/5/4.5 mm: 99.8/95.9/95.4/97.8 k;
+#   at 4.5 mm 20,407 elements, 122k unknowns, 1.86 GiB)
+# above ~100 MiB of fixed cost. The constants sit 10-15 % above the largest measured value per type.
+# The old estimate counted the linear solver only and was 1.4-12x LOW (trial2: 0.42 GB estimated, out of
+# memory in 3 GB). Rough: one machine, box and tube geometries, AMG and small direct solves.
+PEAK_FIXED = 100 * 2 ** 20
+PEAK_PER_ELEMENT = {(1, False): 2.0e3, (1, True): 12.5e3, (2, False): 8.5e3, (2, True): 60.0e3}
+PEAK_PLASTIC = {(2, True): 115.0e3}   # plasticity: tangent re-assembly and the history at quadrature points
+PLASTIC_FACTOR = 1.9                  # other element types with plasticity: the P2-vector ratio, unmeasured
+DOFS_PER_ELEMENT = {(1, False): 0.19, (1, True): 0.57, (2, False): 1.45, (2, True): 4.35}
+NNZ_PER_DOF = {(1, False): 15, (1, True): 45, (2, False): 30, (2, True): 210}
+PEAK_NOTE = "rough: calibrated on 20 measured solves, box and tube geometries"
+
+
+def peak_estimate(elements: int, order: int, vector: bool, plastic: bool = False,
+                  dofs: int | None = None) -> dict:
+    """Expected peak memory of one field solve with this many tets: {bytes, dofs, nnz, method}. The linear
+    solver is the one Factor would choose (direct when its estimate fits the budget and direct_max, which
+    adds its fill), never the cheaper of the two."""
+    key = (int(order), bool(vector))
+    per = PEAK_PLASTIC.get(key, PEAK_PER_ELEMENT[key] * PLASTIC_FACTOR) if plastic else PEAK_PER_ELEMENT[key]
+    n = int(dofs if dofs is not None else elements * DOFS_PER_ELEMENT[key])
+    nnz = n * NNZ_PER_DOF[key]
+    ed = est_direct(n, nnz)
+    direct = ed <= min(budget(), direct_max())
+    total = PEAK_FIXED + per * elements + (ed if direct else 0.0)
+    return {"bytes": int(total), "dofs": n, "nnz": int(nnz), "method": "direct" if direct else "amg"}
+
+
 def est_direct(n: int, nnz: int) -> float:
     return LU_BYTES_PER_NZ * LU_FILL_C * float(n) ** LU_FILL_P + A_BYTES_PER_NZ * nnz
 

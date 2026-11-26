@@ -843,17 +843,21 @@ class Project:
         return {"status": out, **extra}
 
     def purchased_set(self, items: list) -> dict:
-        """Bought parts (section 37): [{name, spec, qty, url?}], replaced as a whole."""
+        """Bought parts (section 37): [{name, spec, qty, url?, price?}], replaced as a whole."""
         if not isinstance(items, list):
-            raise StudyError("purchased is a list of {name, spec, qty, url?}")
+            raise StudyError("purchased is a list of {name, spec, qty, url?, price?}")
         for k, it in enumerate(items):
             if not isinstance(it, dict) or not it.get("name"):
                 raise StudyError(f"purchased[{k}] needs a name")
             if not isinstance(it.get("qty", 1), (int, float)) or it.get("qty", 1) <= 0:
                 raise StudyError(f"purchased[{k}].qty must be a positive number")
-            extra = set(it) - {"name", "spec", "qty", "url"}
+            extra = set(it) - {"name", "spec", "qty", "url", "price"}
             if extra:
                 raise StudyError(f"purchased[{k}]: unknown keys {sorted(extra)}")
+            if it.get("price") is not None:
+                from .workshop import PER_PURCHASED, price
+
+                price(it["price"], f"purchased[{k}].price", PER_PURCHASED)
         with self.lock:
             self.doc["purchased"] = items
             self._bump()
@@ -914,12 +918,28 @@ class Project:
         with self.lock:
             if select is None:
                 self.doc.get("regions", {}).pop(name, None)
+                faces = []
             else:
                 self.part_doc(part)
+                # trial2: a region whose selector matched nothing was created silently, and studies on it
+                # then failed far from the cause. Checked before it is stored; the document is unchanged.
+                built = self.built(part)
+                nf = len(built.faces)
+                for alt in [a_.strip() for a_ in select.split("|")]:
+                    try:
+                        got = G.select_faces(built, alt)
+                    except (G.GeometryError, ValueError) as err:
+                        raise G.GeometryError(f"region {name!r}: selector {alt!r} on part {part!r}: {err}") from None
+                    bad = [i for i in got if not 0 <= i < nf]
+                    if bad:
+                        raise G.GeometryError(f"region {name!r}: part {part!r} has faces 0-{nf - 1}, not {bad[0]}")
+                    if not got:
+                        raise G.GeometryError(f"region {name!r}: selector {alt!r} matches no faces of part {part!r}; "
+                                              "region.list and geometry.faces show what there is")
+                faces = G.select_faces(built, select)
                 self.doc.setdefault("regions", {})[name] = {"part": part, "select": select}
             self.stale |= set(self.results)
             self._bump()
-            faces = G.select_faces(self.built(part), select) if select else []
             return {"name": name, "faces": faces}
 
     def region_list(self) -> list[dict]:

@@ -58,6 +58,10 @@ From the trial: **nothing open on the engine side.**
    - The large-vector AMG-CG stall (bracket verification, 85k unknowns) now gets a direct-solve fallback
      under solver.method auto when it fits the budget (M27); not re-measured on that bracket.
 
+3. Later, not now (manager-18, 2026-11-26): move motion's time tables (`TABLE_INTERP`, `_table_jumps` in
+   anvil-motion's study.py: linear / minjerk / pchip / cubic, and the jump warning) into anvil-lang as the one
+   implementation, when an engine study first needs smooth time tables; anvil-motion repins then.
+
 ## Limitations found and not fixed
 
 - A mesh redone without curvature sizing has fewer elements on curved faces (hip_plate: about 6,900 tets

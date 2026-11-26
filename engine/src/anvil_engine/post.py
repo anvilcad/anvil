@@ -118,6 +118,31 @@ def numeval(e, w, env: dict, field, fdat, normal=None, t: float = 0.0):
 _BASES: dict = {}
 
 
+def dry_check(e, fields: dict, values: dict, surface: bool) -> None:
+    """Evaluate e once on a fake 2x2 block of quadrature points, with every field given a value and gradient
+    of its shape (fields: name -> shape, () for a scalar) and every other name its value (or 1.0). Raises what
+    the real post-processing would raise for the expression's STRUCTURE (an unsupported operator inside an
+    integral, a non-scalar where a scalar is needed), so validate reports it before a long solve instead of
+    after it (trial2: integral(max(...)) validated, then failed after a 20 s solve). Numbers are not judged."""
+    from types import SimpleNamespace
+
+    q = (2, 2)
+    w = SimpleNamespace(x=np.full((3,) + q, 0.01))
+    fmap = {}
+    for n, shape in fields.items():
+        shape = tuple(shape)
+        fmap[n] = SimpleNamespace(value=np.full(shape + q, 1.0), grad=np.full(shape + (3,) + q, 0.5),
+                                  curl=np.full((3,) + q, 0.5) if shape == (3,) else None)
+    env = dict(values)
+    for s_ in e.free_symbols:
+        if s_.name not in env and s_.name not in fields:
+            env[s_.name] = 1.0
+    nrm = np.stack([np.zeros(q), np.zeros(q), np.ones(q)]) if surface else None
+    r = numeval(e, w, env, fmap, None, nrm, 0.0)
+    if np.ndim(r) not in (0, len(q)):
+        raise StudyError(f"integral() of a non-scalar: {e}")
+
+
 def clear_bases():
     _BASES.clear()
 

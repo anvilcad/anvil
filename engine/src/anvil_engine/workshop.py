@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 
 from .expr import StudyError
@@ -91,7 +92,67 @@ def money(v, default_currency: str | None = None, where: str = "budget") -> dict
     return {"amount": amt, "currency": cur or default_currency}
 
 
+PRICE_KEYS = ("amount", "currency", "per", "pack_qty", "breaks", "source", "as_of")
+PER_PURCHASED = ("each", "pack", "kg", "m")
+PER_STOCK = ("kg", "m", "piece")
+
+
+def price(v, where: str, pers: tuple) -> dict:
+    """A price (contract 37, r81): {amount, currency, per, pack_qty?, breaks?, source, as_of}. Checked, never
+    converted or totalled (the agent layer totals). A price without a date and a source is a guess."""
+    import datetime as _dt
+
+    if not isinstance(v, dict):
+        raise StudyError(f"{where} is {{amount, currency, per, source, as_of, pack_qty?, breaks?}}, got {v!r}"[:200])
+    bad = sorted(set(v) - set(PRICE_KEYS))
+    if bad:
+        raise StudyError(f"{where}: unknown field(s) {', '.join(bad)}; a price takes {', '.join(PRICE_KEYS)}")
+    amt = v.get("amount")
+    if isinstance(amt, bool) or not isinstance(amt, (int, float)) or amt < 0:
+        raise StudyError(f"{where}.amount: a number >= 0, got {amt!r}")
+    cur = v.get("currency")
+    if not (isinstance(cur, str) and re.fullmatch(r"[A-Z]{3}", cur)):
+        raise StudyError(f"{where}.currency must be an ISO 4217 code like EUR, not {cur!r}")
+    per = v.get("per")
+    if per not in pers:
+        raise StudyError(f"{where}.per: one of {', '.join(pers)} here, not {per!r}")
+    if per == "pack":
+        pq = v.get("pack_qty")
+        if isinstance(pq, bool) or not isinstance(pq, int) or pq < 1:
+            raise StudyError(f"{where}: per \"pack\" needs pack_qty, an integer >= 1 (got {pq!r})")
+    elif "pack_qty" in v:
+        raise StudyError(f"{where}: pack_qty only goes with per \"pack\" (per is {per!r})")
+    last = 0
+    for k, br in enumerate(v.get("breaks") or []):
+        w = f"{where}.breaks[{k}]"
+        if not isinstance(br, dict) or set(br) - {"min_qty", "amount"}:
+            raise StudyError(f"{w} is {{min_qty, amount}} in the price's currency, got {br!r}"[:200])
+        mq, ba = br.get("min_qty"), br.get("amount")
+        if isinstance(mq, bool) or not isinstance(mq, int) or mq < 1:
+            raise StudyError(f"{w}.min_qty: an integer >= 1, got {mq!r}")
+        if mq <= last:
+            raise StudyError(f"{w}.min_qty must increase ({mq} after {last})")
+        if isinstance(ba, bool) or not isinstance(ba, (int, float)) or ba < 0:
+            raise StudyError(f"{w}.amount: a number >= 0, got {ba!r}")
+        last = mq
+    if v.get("breaks") is not None and not isinstance(v["breaks"], list):
+        raise StudyError(f"{where}.breaks is a list of {{min_qty, amount}}")
+    src = v.get("source")
+    if not (isinstance(src, str) and src.strip()):
+        raise StudyError(f"{where}.source: where the price is from, a URL or a text like \"receipt, local shop\"")
+    try:
+        d = _dt.date.fromisoformat(str(v.get("as_of")))
+    except ValueError:
+        raise StudyError(f"{where}.as_of: the date the price was checked, YYYY-MM-DD (got {v.get('as_of')!r})") from None
+    if d > _dt.date.today():
+        raise StudyError(f"{where}.as_of {d} is in the future")
+    return v
+
+
 PROFILE_KEYS = ("currency", "budget", "machines", "stock", "parts", "skills", "safety")
+ITEM_KEYS = {"stock": ("material_id", "form", "size", "qty", "unit", "price"),
+             "parts": ("name", "spec", "qty"),
+             "safety": ("rule", "text")}
 
 
 def _list_of_objects(profile: dict, key: str) -> list:
@@ -168,8 +229,15 @@ def normalize(profile) -> tuple[dict, list[str]]:
         for k, it in enumerate(_list_of_objects(prof, key)):
             if not isinstance(it, dict):
                 raise StudyError(f"{key}[{k}] must be an object, got {it!r}"[:200])
+            bad = sorted(set(it) - set(ITEM_KEYS[key]))
+            if bad:
+                # trial2: a probe key "zz" was stored silently (revision 4 -> 5); M17 refuses unknown keys
+                raise StudyError(f"{key}[{k}]: unknown field(s) {', '.join(bad)}; a {key} entry takes "
+                                 f"{', '.join(ITEM_KEYS[key])}")
             if "qty" in it and not isinstance(it["qty"], (int, float)):
                 raise StudyError(f"{key}[{k}].qty: a number")
+            if key == "stock" and it.get("price") is not None:
+                price(it["price"], f"stock[{k}].price", PER_STOCK)
     return prof, notes
 
 

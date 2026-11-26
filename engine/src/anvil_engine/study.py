@@ -208,7 +208,7 @@ class StudyRun:
 
             # trial2: a client states the mesh and memory before solving ("meshing at 2 mm, ~1.1 GB"); solve
             # refuses a field equation over the budget before meshing (_memory_gate), with the same numbers
-            out["memory"] = {"budget_bytes": int(LS.budget()), "equations": costs}
+            out["memory"] = {"budget_bytes": int(LS.budget()), "equations": costs, "note": LS.PEAK_NOTE}
         return out
 
     def _translate_issues(self, I):
@@ -434,6 +434,38 @@ class StudyRun:
             sole = [e for e in mention if {n for n in fields if re.search(rf"\b{re.escape(n)}\b", self._expr_text(e))} == {fld}]
             cand = sole or mention
         return cand[0] if len(cand) == 1 else None
+
+    def _post_dry_ok(self, p: Parsed, st: dict, where: str, I) -> bool:
+        """Every integral / region extreme of a scalar equation evaluated once on fake quadrature data, so an
+        expression post-processing cannot evaluate fails validate, not the end of a long solve."""
+        from .post import dry_check
+
+        nodes = [n_ for op in ("integral", "__xmax", "__xmin") for n_ in find_ops(p.residual, op)]
+        for node in nodes:
+            inner, rkey = node.args
+            rname = p.regions.get(getattr(rkey, "name", ""), "")
+            fields = {s_.name: (self.base[s_.name].shape or ()) for s_ in inner.free_symbols
+                      if s_.name in self.base and self.base[s_.name].role == "field"}
+            values = {}
+            for s_ in inner.free_symbols:
+                sy = st.get(s_.name)
+                v = getattr(sy, "value", None) if sy is not None else None
+                if v is not None and s_.name not in fields:
+                    try:
+                        values[s_.name] = np.asarray(v, dtype=float)
+                    except (TypeError, ValueError):
+                        pass
+            try:
+                dry_check(inner, fields, values, surface=bool(rname) and not self.project.is_part(rname))
+            except NameError:
+                raise
+            except (StudyError, NotSupported) as err:
+                I.err(where, f"this output could not be evaluated after the solve: {err}")
+                return False
+            except Exception as err:  # noqa: BLE001 - numpy/sympy raise many types; the solve would fail alike
+                I.err(where, f"this output could not be evaluated after the solve: {type(err).__name__}: {err}")
+                return False
+        return True
 
     def _fext_rewrite(self, p: Parsed):
         """Section 50: max(f, region) / min(f, region) with f a field quantity and region a part or face
@@ -838,6 +870,8 @@ class StudyRun:
                                  f"scalar from it: mean({bad[0]}, region), integral(...), or a requirement "
                                  f"max({bad[0]}, region) for its largest value")
                     continue
+            if kind in ("algebraic", "ode") and not self._post_dry_ok(p, first, where, I):
+                continue
             eq_ = Eq(eid, kind, p, region, part, first, doc=e, parts=parts, symtabs=symtabs)
             eq_.eigen = eigen if kind == "pde" else None
             eq_.plast = plast
@@ -2005,7 +2039,7 @@ class StudyRun:
             h = cost.get("mesh_size_m")
             where = f"{h * 1e3:.3g} mm, " if h else ""
             prog(0.0, f"{e.id}: meshing at {where}~{nel // 1000}k elements, ~{mem / 2**30:.2f} GiB estimated "
-                      f"(budget {budget / 2**30:.2f} GiB)")
+                      f"(budget {budget / 2**30:.2f} GiB; {LS.PEAK_NOTE})")
             note = LS.low_memory_note(mem)
             if note and mem <= avail:
                 self.issues.warn(f"equations.{e.id}", note)
@@ -2013,13 +2047,37 @@ class StudyRun:
             if mem > avail:
                 # the solver's own formula and wording (_budget_message): unknowns ~ h^-3, the denominator
                 # floored at 5 % of the budget so a nearly spent budget does not suggest an absurd size
-                room = max(avail, 0.05 * budget, 1.0)
-                fit = f"; a mesh_size of {h * (mem / room) ** (1 / 3) * 1.05 * 1e3:.3g} mm or coarser would fit" \
-                    if h else ""
+                room = max(avail - LS.PEAK_FIXED, 0.05 * budget, 1.0)
+                p_ = 0.5 if cost.get("thin") else 1 / 3
+                fit = (f"; a mesh_size of {h * (max(mem - LS.PEAK_FIXED, 1) / room) ** p_ * 1.05 * 1e3:.3g} mm "
+                       "or coarser would fit") if h else ""
                 raise StudyError(f"{e.id}: this mesh needs ~{mem / 2**30:.2f} GiB ({nel // 1000}k elements, "
-                                 f"{cost['unknowns'] // 1000}k unknowns), over the {budget / 2**30:.2f} GiB memory "
-                                 f"budget{fit} (or set ANVIL_MEM_BUDGET)",
+                                 f"{cost['unknowns'] // 1000}k unknowns; {LS.PEAK_NOTE}), over the "
+                                 f"{budget / 2**30:.2f} GiB memory budget{fit} (or set ANVIL_MEM_BUDGET)",
                                  "budget")
+
+    def _mesh_gate(self, e: Eq, vm, prog):
+        """After meshing, before assembly: the same peak model on the REAL element count (validate's count is
+        a volume estimate, 1.8x low on trial2's thin tube). Over the budget: refuse with the numbers."""
+        from . import solver as LS
+
+        cost = getattr(e, "cost", None) or {}
+        nel = int(sum(len(vm.part_tets[pt]) for pt in e.parts if pt in vm.part_tets)) or int(vm.mesh.nelements)
+        vec = self.base.get(e.unknown) is not None and self.base[e.unknown].shape == (3,)
+        order = int(cost.get("order") or (self.study.get("solver", {}) or {}).get("order", 2 if vec else 1))
+        pk = LS.peak_estimate(nel, order, vec, bool(getattr(e, "plast", None)))
+        budget = LS.budget()
+        prog(0.0, f"{e.id}: {nel // 1000}k elements meshed, ~{pk['bytes'] / 2**30:.2f} GiB expected "
+                  f"(budget {budget / 2**30:.2f} GiB; {LS.PEAK_NOTE})")
+        if pk["bytes"] > budget:
+            h = cost.get("mesh_size_m")
+            p_ = 0.5 if cost.get("thin") else 1 / 3  # thin walls: elements grow with h^-2, solids h^-3
+            room = max(budget - LS.PEAK_FIXED, 0.05 * budget)
+            fit = (f"; a mesh_size of {h * ((pk['bytes'] - LS.PEAK_FIXED) / room) ** p_ * 1.05 * 1e3:.3g} mm "
+                   "or coarser would fit") if h else ""
+            raise StudyError(f"{e.id}: the mesh has {nel // 1000}k elements and needs ~{pk['bytes'] / 2**30:.2f} "
+                             f"GiB ({LS.PEAK_NOTE}), over the {budget / 2**30:.2f} GiB memory budget{fit} "
+                             "(or set ANVIL_MEM_BUDGET)", "budget")
 
     def _cost_warnings(self):
         """Validate-time cost estimate per PDE (elements, unknowns, memory); warns when an explicit
@@ -2042,14 +2100,19 @@ class StudyRun:
                 continue
             h = si(explicit, expect="m") if explicit else d["h"]
             nel = d["volume"] / (self._TET_PER_H3 * h ** 3)
+            thin = d.get("thinnest")
+            if thin and thin < h:
+                # a wall thinner than the mesh size: the tets flatten to it, so the count grows with h/t
+                # (trial2's 3.5 mm greave at 8 mm: 3,702 estimated, 6,565 meshed; with h/t, 8,460)
+                nel *= h / thin
             vec = self.base.get(e.unknown) is not None and self.base[e.unknown].shape == (3,)
             order = int(sol_cfg.get("order", 2 if vec else 1))
-            dofs = nel * (6.0 if (vec and order == 2) else 1.6 if order == 2 else 0.2)
-            mem = min(LS.est_direct(int(dofs), int(dofs * (80 if vec else 15))),
-                      LS.est_amg(int(dofs), int(dofs * (80 if vec else 15))))
+            pk = LS.peak_estimate(int(nel), order, vec, bool(getattr(e, "plast", None)))
+            dofs, mem = pk["dofs"], pk["bytes"]
             mult = 4.1 if "mesh_convergence" in checks else 1.0
             e.cost = {"elements": int(nel), "unknowns": int(dofs), "memory_bytes": int(mem), "convergence_x": mult,
-                      "mesh_size_m": float(h)}
+                      "mesh_size_m": float(h), "thin": bool(thin and thin < h), "order": order, "vector": vec,
+                      "note": LS.PEAK_NOTE}
             tb = (getattr(e, "plast", None) or {}).get("block") if getattr(e, "plast", None) else None
             if tb is not None and getattr(e, "plast", {}).get("key") == "topology":
                 # calibrated on ONE measurement (10.5k unknowns: 0.47 s per iteration, 0.66 GiB peak, plus
@@ -2187,6 +2250,7 @@ class StudyRun:
         fields = fields or {}
         sol_cfg = self.study.get("solver", {})
         vm = self._mesh(getattr(e, "mesh_parts", e.parts), refine)
+        self._mesh_gate(e, vm, prog)
         its = [x for x in self.ifaces if x["eq"] is e]
         if its:
             from .mesh import split_interfaces
