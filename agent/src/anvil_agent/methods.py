@@ -311,6 +311,9 @@ METHODS: tuple[Method, ...] = (
     Method("history.undo", "Undo the last edit", mcp=False),
     Method("history.redo", "Redo the last undone edit", mcp=False),
     Method("engine.info", "Engine name, API version and served methods"),
+    # `anvil study status` (the engine's docstring names it); also what a stalled solve wait
+    # points to, so a running job is checked before anyone stops the engine (trial2).
+    Method("engine.busy", "The solves and sweeps running now (also: anvil study status)"),
 )
 
 BY_NAME: dict[str, Method] = {m.name: m for m in METHODS}

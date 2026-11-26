@@ -388,6 +388,12 @@ def _build_parser() -> argparse.ArgumentParser:
     fo.add_argument("op", nargs="?", help="one op, e.g. extrude")
     fo.set_defaults(feature_ops=True)
 
+    st_ = groups["study"].add_parser(
+        "status", parents=leaf, help="the solves and sweeps running on the engine now",
+        description="The solves and sweeps running on the engine now (engine.busy). A solve the "
+                    "client stopped waiting for is still listed here while it runs.")
+    st_.set_defaults(method="engine.busy")
+
     kp = groups["study"].add_parser(
         "kinds", parents=leaf, help="the study kinds, each with what it is for and an example",
         description="The study kinds the engine knows (engine.study_kinds), each with an example. "
@@ -1128,6 +1134,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         with EngineClient(args.url, on_notify=on_notify) as client:
             sent = client.sent_ids  # noqa: F841 - read by foreign() through the closure
             if method_name == "study.solve" and not getattr(args, "no_wait", False):
+                from .client import solve_stall_s
+
+                log(f"anvil: waiting while the solve progresses; it gives up only after "
+                    f"{solve_stall_s() / 60:.0f} min with no progress, and the solve keeps running "
+                    "(ANVIL_SOLVE_STALL_S changes it)")
                 result = client.solve(params["id"])
                 method_name = "study.result"
             else:

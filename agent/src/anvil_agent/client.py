@@ -33,6 +33,18 @@ def engine_url(explicit: str | None = None) -> str:
     return explicit or os.environ.get("ANVIL_ENGINE_URL") or DEFAULT_URL
 
 
+SOLVE_STALL_S = 600.0
+
+
+def solve_stall_s() -> float:
+    """How long a solve may go without any progress before the client stops waiting (not a
+    cap on the solve: the engine keeps running). ANVIL_SOLVE_STALL_S overrides."""
+    try:
+        return float(os.environ.get("ANVIL_SOLVE_STALL_S", SOLVE_STALL_S))
+    except ValueError:
+        return SOLVE_STALL_S
+
+
 class EngineClient:
     """One WebSocket connection. Notifications that arrive while waiting go to `on_notify`."""
 
@@ -139,16 +151,36 @@ class EngineClient:
             return msg.get("result")
 
     def wait_for(self, method: str, match: Callable[[dict[str, Any]], bool],
-                 timeout: float | None = None) -> dict[str, Any]:
-        """Block until a notification `method` whose params satisfy `match` arrives."""
+                 timeout: float | None = None,
+                 alive: Callable[[str, dict[str, Any]], bool] | None = None,
+                 stall: float | None = None) -> dict[str, Any]:
+        """Block until a notification `method` whose params satisfy `match` arrives.
+
+        With `stall`, the wait has no wall-clock cap: it gives up only after `stall` seconds
+        in which no notification satisfied `alive` (trial2, 2026-11-26: a fixed 10-minute wait
+        dropped a topology solve the engine itself estimated at 18 minutes, and the caller then
+        stopped the engine and lost the run). `timeout` still caps the whole wait if given.
+        """
         for m, p in self.backlog:
             if m == method and match(p):
                 return p
         self.connect()
-        deadline = time.monotonic() + (timeout or self.timeout)
+        t0 = time.monotonic()
+        if timeout:
+            cap = t0 + timeout
+        elif stall:
+            cap = float("inf")        # only the stall ends a progressing wait
+        else:
+            cap = t0 + self.timeout
+        last_alive = t0
         while True:
-            remaining = deadline - time.monotonic()
+            now = time.monotonic()
+            deadline = min(cap, last_alive + stall) if stall else cap
+            remaining = deadline - now
             if remaining <= 0:
+                if stall and now - last_alive >= stall:
+                    raise EngineError(f"no progress for {stall / 60:.0f} min while waiting for "
+                                      f"{method}", kind="stalled")
                 raise EngineError(f"no {method} notification in time", kind="transport")
             try:
                 msg = self._recv(remaining)
@@ -159,6 +191,8 @@ class EngineClient:
             self._dispatch(msg)
             if msg.get("method") == method and match(msg.get("params") or {}):
                 return msg.get("params") or {}
+            if alive and alive(str(msg.get("method")), msg.get("params") or {}):
+                last_alive = time.monotonic()
 
     def solve(self, study_id: str, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
         """study.solve, wait for study.done, return study.result (CONTRACT.md section 10).
@@ -176,7 +210,21 @@ class EngineClient:
         rid = reply.get("result_id", study_id) if isinstance(reply, dict) else study_id
         status = reply.get("status") if isinstance(reply, dict) else None
         if status in (None, "running", "queued", "started"):
-            done = self.wait_for("study.done", lambda p: p.get("id") == rid)
+            def alive(m: str, p: dict[str, Any]) -> bool:
+                return (m == "study.progress" and p.get("id") == rid) or m == "engine.progress"
+
+            try:
+                done = self.wait_for("study.done", lambda p: p.get("id") == rid, alive=alive,
+                                     stall=solve_stall_s())
+            except EngineError as exc:
+                if exc.kind != "stalled":
+                    raise
+                # Say plainly the job may be alive, so nobody stops a running engine (trial2).
+                raise EngineError(
+                    f"{exc}. The solve of {rid!r} may still be running on the engine: check with "
+                    f"`anvil study status`, and fetch the result with `anvil study result {rid}` "
+                    "when it is done. Do not stop the engine. (ANVIL_SOLVE_STALL_S sets this "
+                    "wait.)", kind="stalled") from exc
             if done.get("status") == "discarded":
                 raise EngineError("the what-if result was discarded: the project changed "
                                   "while it was solving", kind="solver")
