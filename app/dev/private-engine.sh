@@ -6,6 +6,8 @@
 # port is inside the systemd scope this script started.
 #   dev/private-engine.sh start PORT SRC_ROOT DATA_DIR ENV_FILE   (SRC_ROOT: a checkout whose engine/src to run)
 #   dev/private-engine.sh stop ENV_FILE
+# A19_ENGINE_MAX / A19_ENGINE_BUDGET raise the cgroup cap and the engine's budget (defaults 1200M / 900M) for a study
+# that needs more; such a run is a HEAVY job (announce START/DONE).
 set -euo pipefail
 # '|| true': nothing listening yet is a normal answer, not a failure (set -e and pipefail would end the script)
 listener() { ss -ltnpH "sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2 || true; }
@@ -26,8 +28,8 @@ case "${1:-}" in
     # (set -e on an empty lookup) left an engine running for 5 h 42 min with no env file to stop it by
     trap 'systemctl --user stop "$unit.scope" 2>/dev/null || true' EXIT
     mkdir -p "$data"
-    ( cd "$data" && ANVIL_DATA="$data" ANVIL_MEM_BUDGET=900M PYTHONPATH="$src/engine/src" setsid nohup \
-        systemd-run --user --scope -q --unit "$unit" -p MemoryMax=1200M -p MemorySwapMax=0 \
+    ( cd "$data" && ANVIL_DATA="$data" ANVIL_MEM_BUDGET="${A19_ENGINE_BUDGET:-900M}" PYTHONPATH="$src/engine/src" setsid nohup \
+        systemd-run --user --scope -q --unit "$unit" -p MemoryMax="${A19_ENGINE_MAX:-1200M}" -p MemorySwapMax=0 \
         "$venv" -m anvil_engine.server serve --port "$port" > "$data/engine.log" 2>&1 & )
     for i in $(seq 1 60); do
       pid=$(listener "$port")
