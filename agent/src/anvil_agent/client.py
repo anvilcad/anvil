@@ -77,7 +77,13 @@ class EngineClient:
         try:
             # Field blobs come back base64 in one message; the default 1 MiB cap is too small.
             # websockets >= 17 wants connect() entered as a context manager.
-            self._ws = connect(self.url, max_size=512 * 1024 * 1024, open_timeout=5).__enter__()
+            # max_queue=None: with the default 16, a connection left idle while the engine
+            # broadcasts (another client's solve progress) stops reading once 16 messages wait,
+            # so keepalive pongs go unread and websockets kills it ("keepalive ping timeout")
+            # about 40 s later; the next call then failed (reproduced 2026-11-26, 40 broadcasts,
+            # 50 s idle). Unread notifications are small; they wait in memory until read.
+            self._ws = connect(self.url, max_size=512 * 1024 * 1024, open_timeout=5,
+                               max_queue=None).__enter__()
         except (OSError, WebSocketException, TimeoutError) as exc:
             raise EngineError(
                 f"cannot reach the engine at {self.url}: {exc}", kind="transport"
@@ -124,9 +130,20 @@ class EngineClient:
         req_id = self._next_id
         self._next_id += 1
         self.sent_ids.add(req_id)
-        self._ws.send(json.dumps(
-            {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params or {}}
-        ))
+        frame = json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params or {}})
+        try:
+            self._ws.send(frame)
+        except WebSocketException:
+            # the connection died while idle: nothing of this request was sent, so reconnecting
+            # once and sending it is safe (a request already sent is never re-sent)
+            self._ws = None
+            self.connect()
+            assert self._ws is not None
+            try:
+                self._ws.send(frame)
+            except WebSocketException as exc:
+                self._ws = None
+                raise EngineError(f"engine connection lost: {exc}", kind="transport") from exc
         deadline = time.monotonic() + self.timeout
         while True:
             remaining = deadline - time.monotonic()
@@ -229,3 +246,51 @@ class EngineClient:
                 raise EngineError("the what-if result was discarded: the project changed "
                                   "while it was solving", kind="solver")
         return self.call("study.result", {"id": rid})
+
+
+def newer_run(client: EngineClient, study_id: str) -> dict[str, Any] | None:
+    """Is a newer run of this study solving or queued right now (engine.busy)? Then the stored
+    result the engine serves is the PREVIOUS run's (trial2, t2-struct 2026-11-26: a poll during a
+    re-run got the old failed result and logged it as the new one). The engine records no run id
+    or finish time on a result, so this is what can be said: the state, and when it started."""
+    try:
+        b = client.call("engine.busy")
+    except EngineError:
+        return None
+    if not isinstance(b, dict):
+        return None
+    run = b.get("running") if isinstance(b.get("running"), dict) else None
+    if run and run.get("id") == study_id:
+        sec = run.get("seconds")
+        started = (time.strftime("%H:%M:%S", time.localtime(time.time() - sec))
+                   if isinstance(sec, (int, float)) else None)
+        state = "solving"
+    elif study_id in (b.get("queued") or []):
+        state, started = "queued", None
+    elif study_id in (b.get("solving") or []):
+        state, started = "solving", None   # an engine without the r90 queue
+    else:
+        return None
+    note = (f"a newer run of {study_id!r} is {state}"
+            + (f" (started {started})" if started else "")
+            + "; this is the PREVIOUS run's result. Wait for it with `anvil study result "
+            + f"{study_id} --wait`.")
+    return {"state": state, "started": started, "note": note}
+
+
+def result_now(client: EngineClient, study_id: str, wait: bool = False) -> dict[str, Any]:
+    """study.result, marked when a newer run is solving or queued; with wait, waits for that run
+    (study.done reaches every client) and returns its result instead."""
+    nr = newer_run(client, study_id)
+    if nr and wait:
+        def alive(m: str, p: dict[str, Any]) -> bool:
+            return (m == "study.progress" and p.get("id") == study_id) or m == "engine.progress"
+
+        client.wait_for("study.done", lambda p: p.get("id") == study_id, alive=alive,
+                        stall=solve_stall_s())
+        nr = None
+    res = client.call("study.result", {"id": study_id})
+    if nr and isinstance(res, dict):
+        res = {"newer_run": nr, **res}
+    return res
+

@@ -515,11 +515,16 @@ class Server:
                 result = self.client.solve(args["id"])
                 out: Any = {"result": _with_solver(result), "progress": self.progress[-40:]}
             else:
-                result = self.client.call(m.name, args)
+                if m.name == "study.result":
+                    from .client import result_now
+
+                    # marked when a newer run is solving or queued (trial2); no wait here: a new
+                    # tool argument changes Ask's tools, which the v10 eval measures
+                    result = _with_solver(result_now(self.client, args["id"]))
+                else:
+                    result = self.client.call(m.name, args)
                 if m.name == "study.validate":
                     result = with_lint(result, self._study(args.get("id")))
-                if m.name == "study.result":
-                    result = _with_solver(result)
                 out = result if full else summarize(m.name, result)
         except EngineError as exc:
             if exc.kind == "transport":

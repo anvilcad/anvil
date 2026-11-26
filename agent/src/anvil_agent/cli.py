@@ -359,6 +359,11 @@ def _build_parser() -> argparse.ArgumentParser:
                             help="print one value: NAME, or FUNC(NAME) with FUNC one of initial, "
                                  "final, max, min, maxabs, mean, max_t, min_t (repeatable), "
                                  "e.g. --output 'max(F_shin)'")
+            if m.name == "study.result":
+                vp.add_argument("--wait", action="store_true",
+                                help="if a newer run of the study is solving or queued, wait for it "
+                                     "and show its result (without --wait the previous result is "
+                                     "shown, marked as such)")
             vp.add_argument("--series", action="store_true",
                             help="print every series point (default: a summary per series)")
 
@@ -1331,6 +1336,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "(ANVIL_SOLVE_STALL_S changes it)")
                 result = client.solve(params["id"])
                 method_name = "study.result"
+            elif method_name == "study.result":
+                from .client import result_now
+
+                result = result_now(client, params["id"], wait=getattr(args, "wait", False))
+                nr = result.get("newer_run") if isinstance(result, dict) else None
+                if nr:   # up front, before any of the result (trial2: an old result read as new)
+                    print(f"anvil: NOTE: {nr['note']}", file=sys.stderr)
             else:
                 result = client.call(method_name, params)
                 if method_name == "study.validate":
