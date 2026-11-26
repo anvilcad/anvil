@@ -24,6 +24,8 @@ describe('a partial fillet in the model panel', () => {
     await act(async () => { root.render(createElement(ModelPanel)); });
     expect(host.querySelector('.feat-warn')?.textContent).toBe(msg);
     expect(host.querySelector('.feat.is-partial')).not.toBeNull();
+    // a long material name is cut to one line in the narrow panel (live: it overflowed the panel by 3 px); the tooltip keeps it whole
+    expect(host.querySelector('.part-mat')?.getAttribute('title')).toBe('Material: al-6061-t6 (click to change)');
     await act(async () => root.unmount()); host.remove();
   });
 });

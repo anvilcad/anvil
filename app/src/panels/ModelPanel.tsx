@@ -204,7 +204,7 @@ function PartHistory({ part, features, material, active }: { part: string; featu
             onClick={(e) => setColoring(coloring ? null : (e.currentTarget as HTMLElement).getBoundingClientRect())} />
           {coloring && <ColorPop part={part} current={color} override={override} at={coloring} onClose={() => setColoring(null)} />}
         </span>
-        <button className={`part-mat ${material ? '' : 'is-missing'}`} title="Material: click to change" onClick={() => setPicking(!picking)}>{material ?? 'Set material'}</button>
+        <button className={`part-mat ${material ? '' : 'is-missing'}`} title={material ? `Material: ${material} (click to change)` : 'Material: click to change'} onClick={() => setPicking(!picking)}>{material ?? 'Set material'}</button>
       </div>
       {consumed && <p className="part-note">Used as a tool by {consumed.split('#')[0]} ({consumed.split('#')[1]}); shown as a ghost, still editable.</p>}
       {combining && <CombineMenu part={part} onClose={() => setCombining(false)} />}
