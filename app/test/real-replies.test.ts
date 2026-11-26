@@ -7,6 +7,7 @@ import { checkRows, passText } from '../src/panels/ResultsPanel';
 import { clearanceMark } from '../src/state/motion';
 import { powerRows, wattText } from '../src/lib/power';
 import { firmwareNames, type Wiring } from '../src/state/circuits';
+import { fromEngineSweep, sortedPoints } from '../src/lib/sweepModel';
 
 // The app's own readers, run on replies recorded from the real engine, motion service and circuitsd
 // (agent/dev/record_fixtures.py). Each test asserts real values came out, not merely that nothing crashed.
@@ -80,5 +81,22 @@ describe('Electronics on the real circuitsd replies', () => {
     for (const x of w.wires) for (const end of [x.from, x.to]) expect(ids.has(end.split(':')[0])).toBe(true);
     expect(w.parts.some((p) => p.attrs === undefined)).toBe(true); // the board: readers must guard attrs
     expect(w.parts.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
+  });
+});
+
+describe('engine sweep on the real study.sweep_done (section 56)', () => {
+  it.runIf(has('study.sweep_done'))('one axis from the overrides, the baseline first, outputs with units, convergence kept', () => {
+    const m = fromEngineSweep(recorded('study.sweep_done'));
+    expect(m.source).toBe('engine');
+    expect(m.axes.map((a) => a.name)).toEqual(['r_t']);
+    const pts = sortedPoints(m);
+    expect(pts.map((p) => sp(p.at[0].text))).toEqual(['study value', '20 mm']);
+    expect(sp(pts[1].metrics.F!.text)).toBe('3280 N');
+    expect(pts[1].metrics.Tc!.value).toBeCloseTo(3449.07, 1);
+    expect(pts.every((p) => p.trusted && p.convergence === 'checked')).toBe(true);
+    expect(m.boundaries).toEqual([]);
+    // a person's mixed units on one axis compare in metres
+    const mixed = fromEngineSweep({ points: [{ overrides: { r_t: '2 cm' }, outputs: {} }, { overrides: { r_t: '15 mm' }, outputs: {} }] });
+    expect(sortedPoints(mixed).map((p) => sp(p.at[0].text))).toEqual(['15 mm', '20 mm']);
   });
 });

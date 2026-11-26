@@ -70,11 +70,49 @@ export function fromMotionSweep(r: any): SweepModel {
   return { source: 'motion', id: r?.sweep_id ?? '', status: r?.status ?? 'ok', mode: r?.mode ?? 'grid', axes, points, boundaries };
 }
 
+/**
+ * The engine's study.sweep_done (CONTRACT 56), built on the recorded reply (agent/tests/fixtures/replies). Points
+ * carry their parameter overrides as text ({r_t: "2 cm"}; the baseline has none), outputs as {value, unit} or a
+ * series summary {unit, final, max, ...}, and convergence checked | inherited | unverified. The engine reports no
+ * boundaries (the agent writes the summary), so none are invented here.
+ */
+export function fromEngineSweep(done: any): SweepModel {
+  const pts: any[] = done?.points ?? [];
+  const names = [...new Set(pts.flatMap((p) => Object.keys(p.overrides ?? {})))];
+  const STUDY: Qty = { value: NaN, unit: '', text: 'study value' };
+  // overrides are typed by people ("2 cm", "15 mm"): lengths to metres so one axis compares and plots like with like
+  const LEN: Record<string, number> = { mm: 1e-3, cm: 1e-2, m: 1 };
+  const ov = (v: unknown): Qty => { const q = qty(v); return LEN[q.unit] !== undefined ? qty(q.value * LEN[q.unit], 'm') : q; };
+  const axes: SweepAxis[] = names.map((n) => ({ name: n, values: [...new Map(pts.filter((p) => p.overrides?.[n] != null).map((p) => [String(p.overrides[n]), ov(p.overrides[n])])).values()] }));
+  const points: SweepPoint[] = pts.map((p, i) => {
+    const metrics: Record<string, Qty | null> = {};
+    for (const [k, o] of Object.entries<any>(p.outputs ?? {})) {
+      if (o == null) { metrics[k] = null; continue; }
+      if ('value' in o) { metrics[k] = qty(o.value, o.unit ?? ''); continue; }
+      // a series output: its final and peak values are what a table can show
+      if (o.final != null) metrics[`${k} (final)`] = qty(o.final, o.unit ?? '');
+      if (o.max != null) metrics[`${k} (max)`] = qty(o.max, o.unit ?? '');
+    }
+    const failed = (p.checks ?? []).filter((c: any) => c.status === 'fail').map((c: any) => c.name);
+    return {
+      index: p.index ?? i,
+      at: names.map((n) => (p.overrides?.[n] != null ? ov(p.overrides[n]) : STUDY)),
+      status: p.status ?? 'ok', error: p.error ?? null,
+      trusted: p.status !== 'error' && failed.length === 0, checksFailed: failed,
+      convergence: p.convergence, inheritsFrom: p.inherits_from,
+      metrics, requirements: (p.requirements ?? []).map((r: any) => ({ name: r.name ?? r.id ?? 'requirement', status: r.status, detail: r.detail })),
+    };
+  });
+  return { source: 'engine', id: done?.sweep_id ?? '', status: done?.status ?? 'ok', mode: 'grid', axes, points, boundaries: [] };
+}
+
 /** Points in axis order (a boundary sweep adds bisection points between the grid ones). */
 export function sortedPoints(m: SweepModel): SweepPoint[] {
   return [...m.points].sort((a, b) => {
     for (let k = 0; k < Math.max(a.at.length, b.at.length); k++) {
-      const d = (a.at[k]?.value ?? 0) - (b.at[k]?.value ?? 0);
+      const av = a.at[k]?.value ?? 0, bv = b.at[k]?.value ?? 0;
+      // the baseline's 'study value' (NaN) sorts first; a NaN difference would leave the order undefined
+      const d = Number.isNaN(av) ? (Number.isNaN(bv) ? 0 : -1) : Number.isNaN(bv) ? 1 : av - bv;
       if (d) return d;
     }
     return a.index - b.index;
