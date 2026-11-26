@@ -102,7 +102,10 @@ def expected_text(exp: Any) -> str:
     wall = f"{w:.0f} s" if w < 120 else f"{w / 60:.0f} min"
     peak = f", peak {exp['peak_mib']:.0f} MiB" if isinstance(exp.get("peak_mib"), (int, float)) else ""
     at = f" (measured at {exp['measured_at']})" if exp.get("measured_at") else ""
-    return f"about {wall}{peak}{at}"
+    # a free-text note, e.g. how a figure was obtained ("peak derived: ..."; anvil-f8, agreed
+    # 2026-11-26), so a derived number never reads as a measured one
+    note = f"; {exp['note']}" if isinstance(exp.get("note"), str) and exp["note"].strip() else ""
+    return f"about {wall}{peak}{at}{note}"
 
 
 def copy_to(name: str, dest_root: Path) -> Path:

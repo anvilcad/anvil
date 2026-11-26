@@ -82,3 +82,7 @@ def test_expected_cost_text() -> None:
     assert expected_text({"wall_s": 12.4, "peak_mib": 480, "measured_at": "05d8d9a"}) == \
         "about 12 s, peak 480 MiB (measured at 05d8d9a)"
     assert expected_text({"wall_s": 1080}) == "about 18 min"
+    assert expected_text({"wall_s": 1778.9, "peak_mib": 2146, "measured_at": "73003cf",
+                          "note": "peak derived: 1645 MiB over the solve's start + 501 MiB"}) == \
+        ("about 30 min, peak 2146 MiB (measured at 73003cf); peak derived: 1645 MiB over the "
+         "solve's start + 501 MiB")
