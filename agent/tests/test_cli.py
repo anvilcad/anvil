@@ -363,3 +363,15 @@ def test_kinds_help_runs_verbatim(tmp_path) -> None:  # type: ignore[no-untyped-
     r = subprocess.run([sys.executable, str(script), "anvil_agent.cli:KINDS_HELP"], cwd=tmp_path,
                        env=env, capture_output=True, text=True, timeout=600, check=False)
     assert r.returncode == 0 and "ALL OK" in r.stdout, r.stdout[-2000:]
+
+
+def test_study_status_reads_the_queue() -> None:
+    """r87's one-solve-at-a-time queue (f8/topo-v2 isolate.solve_queue) and an older engine's reply."""
+    from anvil_agent.cli import busy_text
+
+    q = {"busy": True, "solving": ["a", "b", "c"], "sweeps": [], "project": "/p/x.anvil.json",
+         "running": {"id": "a", "seconds": 95.2}, "queued": ["b", "c"]}
+    assert busy_text(q) == "running: a for 1:35\nqueued: b, c\nproject: /p/x.anvil.json"
+    assert busy_text({"busy": True, "solving": ["s"], "sweeps": ["sw1"]}) == "solving: s\nsweeps: sw1"
+    assert busy_text({"busy": False, "solving": [], "sweeps": [], "running": None, "queued": []}) \
+        == "nothing running"

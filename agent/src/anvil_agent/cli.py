@@ -913,6 +913,30 @@ def _surface(result: Any) -> None:
                 print(f"anvil: {word}: {w}", file=sys.stderr)
 
 
+def busy_text(b: dict[str, Any]) -> str:
+    """`anvil study status` in words. From r87 (f8/topo-v2) solves run one at a time per engine:
+    "running" is the one solving and "queued" the rest; an older engine lists only "solving"."""
+    out = []
+    run = b.get("running")
+    if isinstance(run, dict) and run.get("id"):
+        sec = run.get("seconds")
+        since = f" for {int(sec) // 60}:{int(sec) % 60:02d}" if isinstance(sec, (int, float)) else ""
+        out.append(f"running: {run['id']}{since}")
+        if b.get("queued"):
+            queued = [q for q in b["queued"] if q != run["id"]]
+            if queued:
+                out.append("queued: " + ", ".join(map(str, queued)))
+    elif b.get("solving"):
+        out.append("solving: " + ", ".join(map(str, b["solving"])))
+    if b.get("sweeps"):
+        out.append("sweeps: " + ", ".join(map(str, b["sweeps"])))
+    if not out:
+        out.append("nothing running")
+    if b.get("project"):
+        out.append(f"project: {b['project']}")
+    return "\n".join(out)
+
+
 def _emit(result: Any, method: str, raw: bool) -> None:
     if raw:
         print(json.dumps(result, separators=(",", ":")))
@@ -1221,6 +1245,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(picked) if args.json else "\n".join(map(line, picked)))
         else:
             print(json.dumps(summarize_result(result), indent=2, ensure_ascii=False))
+    elif method_name == "engine.busy" and isinstance(result, dict) and not args.json:
+        print(busy_text(result))
     else:
         _emit(result, method_name, args.json)
     _surface(result)
