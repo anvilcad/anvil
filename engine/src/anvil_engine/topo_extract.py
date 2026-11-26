@@ -221,12 +221,40 @@ def deviation(P0, F0, P1, F1) -> float:
     return float(max(d01, d10))
 
 
+def coverage(P: np.ndarray, F: np.ndarray, protect, tol: float = 1e-6) -> float:
+    """Area of the triangles whose three vertices all lie within tol (m) of the protected faces (A, B, C: rows of
+    their triangles): what verification's region remap (coincidence within 1e-6 m) will find of those faces."""
+    from scipy.spatial import cKDTree
+
+    A, B, C = protect
+    if len(A) == 0 or len(F) == 0:
+        return 0.0
+    fc = (A + B + C) / 3.0
+    rad = float(max(np.linalg.norm(A - fc, axis=1).max(), np.linalg.norm(B - fc, axis=1).max(),
+                    np.linalg.norm(C - fc, axis=1).max()))
+    near = np.zeros(len(P), dtype=bool)
+    for i, cand in enumerate(cKDTree(fc).query_ball_point(P, tol + rad)):
+        if cand:
+            near[i] = _point_triangles_distance(P[i], A[cand], B[cand], C[cand]).min() <= tol
+    on = near[F].all(axis=1)
+    if not on.any():
+        return 0.0
+    t = P[F[on]]
+    return float(0.5 * np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum())
+
+
 def decimate(P: np.ndarray, F: np.ndarray, max_error: float,
-             reductions=(0.95, 0.9, 0.8, 0.7, 0.5, 0.3)):
+             reductions=(0.95, 0.9, 0.8, 0.7, 0.5, 0.3), protect=None):
     """Quadric decimation (fast-simplification), the strongest reduction whose result is still closed and
     within max_error (metres) of the input. Returns (P, F, report). Falls back to the input unchanged when
-    the library is absent or no reduction meets the bound: decimation is a nicety, never a requirement."""
+    the library is absent or no reduction meets the bound: decimation is a nicety, never a requirement.
+    protect (A, B, C rows of the keep and load/support faces' triangles): a reduction may not cut the area
+    verification's remap finds on them by more than 1 % (r89 v2: trial2's pad on a 0.5 mm boss, under an error
+    bound of 1.25 mm, mapped at area ratio 0.64 and 0.38 after decimation flattened the boss)."""
     rep = {"triangles_in": int(len(F)), "max_error_bound_m": float(max_error)}
+    cov0 = coverage(P, F, protect) if protect is not None else None
+    if cov0 is not None:
+        rep["protected_coverage_m2"] = {"undecimated": cov0}
     try:
         import fast_simplification as fs
     except ImportError:
@@ -246,9 +274,16 @@ def decimate(P: np.ndarray, F: np.ndarray, max_error: float,
             continue
         err = deviation(P, F, Pd, Fd)
         if err <= max_error and abs(volume_of(Pd, Fd) - volume_of(P, F)) <= 0.05 * abs(volume_of(P, F)):
+            if cov0:
+                cov = coverage(Pd, Fd, protect)
+                if cov < 0.99 * cov0:
+                    rep.setdefault("rejected", []).append({"reduction": r, "protected_coverage_m2": cov})
+                    continue
+                rep["protected_coverage_m2"]["decimated"] = cov
             return Pd, Fd, {**rep, "triangles_out": int(len(Fd)), "reduction": r, "error_m": err}
     return P, F, {**rep, "triangles_out": int(len(F)), "error_m": 0.0,
-                  "note": "no reduction met the error bound; not decimated"}
+                  "note": "no reduction met the error bound" + (" and kept the protected faces" if cov0 else "")
+                          + "; not decimated"}
 
 
 def components(F: np.ndarray) -> int:
@@ -382,3 +417,28 @@ def drop_islands(mesh, tets: np.ndarray, density: np.ndarray, anchors: np.ndarra
                    dropped_volume_m3=float(vol.sum()))
         density[solid[drop]] = 0.0
     return density, rep
+
+
+def _point_triangles_distance(p, A, B, C) -> np.ndarray:
+    """Distance from point p (3,) to each triangle (A, B, C rows): Ericson's closest-point regions, vectorised."""
+    ab, ac, ap = B - A, C - A, p - A
+    d1, d2 = (ab * ap).sum(1), (ac * ap).sum(1)
+    bp = p - B
+    d3, d4 = (ab * bp).sum(1), (ac * bp).sum(1)
+    cp = p - C
+    d5, d6 = (ab * cp).sum(1), (ac * cp).sum(1)
+    va, vb, vc = d3 * d6 - d5 * d4, d5 * d2 - d1 * d6, d1 * d4 - d3 * d2
+    den = np.where(np.abs(va + vb + vc) > 0, va + vb + vc, 1.0)
+    v, w = vb / den, vc / den
+    q = A + ab * v[:, None] + ac * w[:, None]                  # interior projection
+    # edge and vertex regions
+    with np.errstate(divide="ignore", invalid="ignore"):
+        tab = np.clip(d1 / np.where(d1 - d3 != 0, d1 - d3, 1), 0, 1)
+        tac = np.clip(d2 / np.where(d2 - d6 != 0, d2 - d6, 1), 0, 1)
+        tbc = np.clip((d4 - d3) / np.where((d4 - d3) + (d5 - d6) != 0, (d4 - d3) + (d5 - d6), 1), 0, 1)
+    qab, qac, qbc = A + ab * tab[:, None], A + ac * tac[:, None], B + (C - B) * tbc[:, None]
+    inside = (va >= 0) & (vb >= 0) & (vc >= 0)
+    cands = np.stack([np.linalg.norm(p - qab, axis=1), np.linalg.norm(p - qac, axis=1),
+                      np.linalg.norm(p - qbc, axis=1)])
+    return np.where(inside, np.linalg.norm(p - q, axis=1), cands.min(axis=0))
+

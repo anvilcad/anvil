@@ -85,9 +85,12 @@ class Engine:
     # ---------------------------------------------------------------- methods
     def _busy(self) -> dict:
         """What is running now: solves (by study id) and sweeps (by sweep id)."""
+        from .isolate import solve_queue
+
         solves = sorted(sid for sid, t in self.solving.items() if t.is_alive())
         sweeps = sorted(k for k, sw in self.__dict__.get("sweeps", {}).items() if sw.status == "running")
-        return {"busy": bool(solves or sweeps), "solving": solves, "sweeps": sweeps,
+        # r87: solves run one at a time; "solving" lists every accepted solve, running or queued
+        return {"busy": bool(solves or sweeps), "solving": solves, "sweeps": sweeps, **solve_queue(),
                 "project": str(self.p.path) if self.p.path else None, "epoch": self.epoch}
 
     def m_engine_busy(self):
@@ -502,9 +505,14 @@ class Engine:
                 self.notify("study.done", {**origin, "id": id, "status": "error", "error": err})
 
         t = threading.Thread(target=work, name=f"solve-{id}", daemon=True)
+        from .isolate import solve_queue
+
+        q = solve_queue()
+        ahead = (q["running"] or {}).get("id") or (q["queued"][-1] if q["queued"] else None)
         self.solving[id] = t
         t.start()
-        return {"id": id, "started": True}
+        # r87: accepted at once; it may wait behind another solve (study.progress says so while it waits)
+        return {"id": id, "started": True, "queued_behind": ahead}
 
     def _what_if(self, id: str, overrides: dict):
         """Contract section 29: solve as if project parameters had other values; nothing is committed."""
@@ -616,9 +624,11 @@ class Engine:
         h = self.handles.get(id) or {}
         proc = h.get("proc")
         t = self.solving.get(id)
-        if proc is None or t is None or not t.is_alive():
+        if t is None or not t.is_alive():
             raise RpcError(f"study {id!r} is not solving", "validation")
         h["cancelled"] = True
+        if proc is None:  # still queued behind another solve: it stops when it next checks (within 1 s)
+            return {"id": id, "cancelled": True, "queued": True}
         try:
             proc.kill()
         except Exception:

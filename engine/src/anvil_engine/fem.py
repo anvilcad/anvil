@@ -2026,6 +2026,7 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
     hist, times_it = [], []
     import resource
     peak0 = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    topo_t0 = time.time()  # the ETA counts optimiser iterations only (not the set-up before them)
     for it in range(spec.iterations):
         t0 = time.time()
         c, dc, U = comp_and_sens(xPhys)
@@ -2061,7 +2062,9 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
                      "change": change, "seconds": round(dt_, 3), "beta": state["beta"], "grey": grey(xPhys)})
         if history_cb:
             history_cb(hist[-1])
-        prog(0.1 + 0.8 * (it + 1) / spec.iterations, f"topology iteration {it + 1}: compliance {c:.4g}, change {change:.3g}")
+        prog(0.1 + 0.8 * (it + 1) / spec.iterations,
+             f"topology iteration {it + 1}/{spec.iterations}: compliance {c:.4g}, change {change:.3g}"
+             + _eta(topo_t0, it + 1, spec.iterations))
         if change < spec.tol and it >= 2:
             break
     c_final, _, U = comp_and_sens(xPhys)
