@@ -3000,6 +3000,11 @@ class StudyRun:
             # floating pieces (touching no keep, load or support region) are dropped before extraction
             dens_x, isl = TX.drop_islands(vm.mesh, q["tets"], q["density"], anchors, 0.5)
             rep["islands"] = isl
+            if isl.get("pinched_joins"):
+                rep.setdefault("warnings", []).append(
+                    f"{isl['pinched_joins']} join(s) are only edge- or vertex-connected (repaired with "
+                    "elements the optimiser did not design); the design is not reliable there: raise filter_radius "
+                    "or iterations")
             Pp, Fp, keep = TX.threshold_surface(vm.mesh, q["tets"], dens_x, 0.5)
             vol_thr = TX.volume_of(Pp, Fp)
             P0, F0 = Pp, Fp
@@ -4196,6 +4201,10 @@ class StudyRun:
         tps = [{"equation": i["eq"].id, **i["topology"]} for i in run["pde"] if i.get("topology")]
         if tps:
             res["topology"] = tps
+            for t_ in tps:  # a topology run's own warnings (pinched joins) reach the result's warnings too
+                for w_ in t_.get("warnings") or []:
+                    res.setdefault("warnings", []).append({"where": f"equations.{t_['equation']}.topology",
+                                                           "message": w_})
             for i in run["pde"]:
                 if i.get("topology_stl"):
                     self._topology_stl = i["topology_stl"]

@@ -260,7 +260,11 @@ def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | 
         _QUEUE.append(sid)
     t0, last = time.time(), None
     try:
-        while not _SOLVE_LOCK.acquire(timeout=1.0):
+        got = _SOLVE_LOCK.acquire(blocking=False)
+        if not got:  # say so at once, then every QUEUE_NOTICE_EVERY seconds
+            progress(0.0, f"queued behind {_RUNNING.get('id', 'another solve')}, 0:00")
+            last = time.time()
+        while not got and not _SOLVE_LOCK.acquire(timeout=1.0):
             if handle is not None and handle.get("cancelled"):
                 raise StudyError("the solve was cancelled while queued", "cancelled")
             now = time.time()
