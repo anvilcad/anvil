@@ -47,7 +47,11 @@ def lines(result: dict[str, Any]) -> list[str]:
     if isinstance(p, dict):
         res = [r for r in p.get("newton_final_residual") or [] if isinstance(r, (int, float))]
         cg = p.get("inner_cg") or {}
-        out.append(f"plasticity: {p.get('increments', '?')} increments, Newton residual at most "
-                   f"{_g(max(res) if res else None)} (tol {_g(p.get('newton_tol'))}), inner CG worst "
-                   f"{_g(cg.get('worst_residual'))} (accepted below {_g(cg.get('accepted_below'))})")
+        its = [n for n in p.get("newton_iterations") or [] if isinstance(n, (int, float))]
+        newton = (f", Newton {min(its)}-{max(its)} iterations per increment" if its and min(its) != max(its)
+                  else f", Newton {its[0]} iterations per increment" if its else "")
+        out.append(f"plasticity: {p.get('increments', '?')} increments{newton}, Newton residual at "
+                   f"most {_g(max(res) if res else None)} (tol {_g(p.get('newton_tol'))}), inner CG "
+                   f"worst {_g(cg.get('worst_residual'))} (accepted below "
+                   f"{_g(cg.get('accepted_below'))})")
     return out
