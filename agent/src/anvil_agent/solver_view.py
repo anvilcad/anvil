@@ -26,9 +26,16 @@ def lines(result: dict[str, Any]) -> list[str]:
         if eq.get("tol") is None:
             out.append(f"{name}: {method}")
             continue
-        line = (f"{name}: {method}, {eq.get('max_iterations', '?')} iterations, final residual "
-                f"{_g(eq.get('final_residual_max'))} (accepted below {_g(eq.get('tol'))}, target "
-                f"{_g(eq.get('tol_target'))})")
+        # max_iterations is absent where a path does not count them (engine 73003cf: never a false 0)
+        its = f", {eq['max_iterations']} iterations" if eq.get("max_iterations") is not None else ""
+        line = (f"{name}: {method}{its}, final residual {_g(eq.get('final_residual_max'))} "
+                f"(accepted below {_g(eq.get('tol'))}, target {_g(eq.get('tol_target'))})")
+        ratio = eq.get("worst_residual_over_tol")
+        if eq.get("inexact_newton") and isinstance(ratio, (int, float)):
+            # inexact Newton: every inner solve had its own tolerance (73003cf)
+            line += (f"; inexact Newton: each inner solve met its own tolerance (worst at {ratio:.2f} "
+                     "of it)" if ratio <= 1 else
+                     f"; inexact Newton: AN INNER SOLVE MISSED ITS TOLERANCE ({ratio:.2f} times it)")
         for c in eq.get("direct_checks") or []:
             if c.get("max_rel_difference") is None:
                 line += f"; NOT VERIFIED after {c.get('iterations')} iterations ({c.get('note', 'no direct check')})"

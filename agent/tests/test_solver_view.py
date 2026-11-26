@@ -34,3 +34,15 @@ def test_direct_checks_and_plasticity_shapes() -> None:
     assert got[2] == ("plasticity: 8 increments, Newton residual at most 3.0e-09 (tol 1.0e-08), "
                       "inner CG worst 4.0e-11 (accepted below 1.0e-08)")
     assert lines({}) == [] and lines({"status": "ok"}) == []
+
+
+def test_inexact_newton_and_uncounted_iterations() -> None:
+    """engine 73003cf: per-solve tolerances for plasticity's inner CG; no false 0 iterations."""
+    eq = {"equation": "stress", "method": "pyamg smoothed aggregation + CG", "tol": 1e-6,
+          "tol_target": 1e-7, "final_residual_max": 4.2e-7, "inexact_newton": True,
+          "worst_residual_over_tol": 0.42}
+    got = lines({"resources": {"per_equation": [eq]}})[0]
+    assert "iterations" not in got.split(";")[0]                      # not counted: not shown
+    assert got.endswith("inexact Newton: each inner solve met its own tolerance (worst at 0.42 of it)")
+    bad = lines({"resources": {"per_equation": [{**eq, "worst_residual_over_tol": 1.3}]}})[0]
+    assert "AN INNER SOLVE MISSED ITS TOLERANCE (1.30 times it)" in bad
