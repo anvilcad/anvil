@@ -301,8 +301,9 @@ METHODS: tuple[Method, ...] = (
     # CLI only for now (trial2: engine info listed it, nothing exposed it). Offering it to
     # Ask changes the agent's tools, which the eval measures: that is a v10 decision.
     Method("assembly.bond_set", "Bond two instances' faces so they move as one (glue, a "
-           "weld). Faces are refs like \"e1.top\" or \"face:3\"; leave out --kind to remove "
-           "the bond",
+           "weld). Faces are named refs like \"e1.top\" (stable across rebuilds); \"face:3\" is "
+           "positional, valid for the current build only (a boolean or a drafted extrude can reorder "
+           "faces), so prefer the named form. Leave out --kind to remove the bond",
            (Arg("instance_a"), Arg("faces_a", "json", "face refs on instance_a, a JSON list"),
             Arg("instance_b"), Arg("faces_b", "json", "face refs on instance_b, a JSON list"),
             Arg("kind", help="bonded | welded (omit to remove the bond)", required=False)),

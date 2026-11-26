@@ -6,7 +6,7 @@
    "status": "warn",
    "value": 0.4021784666945957,
    "where": "equations.stress.plasticity.yield",
-   "x_max": 498.3408831833333,
+   "x_max": 498.34088318333323,
    "x_min": 280.8976370802912
   },
   {
@@ -15,7 +15,7 @@
    "status": "warn",
    "value": 1.0,
    "where": "equations.stress.plasticity.yield",
-   "x_max": 498.3408831833333,
+   "x_max": 498.34088318333323,
    "x_min": 280.8976370802912
   },
   {
@@ -40,7 +40,7 @@
    "name": "req:no_melt",
    "status": "pass",
    "value": "225.191 \u00b0C",
-   "value_si": 498.3408831833333
+   "value_si": 498.34088318333323
   }
  ],
  "checks_version": 2,
@@ -60,7 +60,7 @@
    "gri30.yaml"
   ]
  },
- "engine_rev": "9061b8c",
+ "engine_rev": "695b044",
  "fields": {
   "T": {
    "axis": "times",
@@ -70,7 +70,7 @@
    "mesh": "study.field:rocket-wall-plastic/T",
    "range": [
     7.747637080291213,
-    225.1908831833333
+    225.19088318333326
    ],
    "region": "nozzle",
    "times": [
@@ -91,7 +91,7 @@
    "mesh": "study.field:rocket-wall-plastic/ep",
    "range": [
     0.0,
-    0.001539240200961955
+    0.0015392402009617486
    ],
    "region": "nozzle",
    "times": [
@@ -111,8 +111,8 @@
    "elements": 6972,
    "mesh": "study.field:rocket-wall-plastic/svm",
    "range": [
-    2.361235244757331e-19,
-    52.388156028403344
+    2.361235191223091e-19,
+    52.38815602840335
    ],
    "region": "nozzle",
    "times": [
@@ -133,7 +133,7 @@
    "mesh": "study.field:rocket-wall-plastic/u",
    "range": [
     0.0,
-    9.151236297215925e-05
+    9.151236297216743e-05
    ],
    "region": "nozzle",
    "times": [
@@ -172,15 +172,15 @@
     "accepted_below": 0.01,
     "relative": true,
     "tol": 0.001,
-    "worst_residual": 0.0009956358789208575,
-    "worst_residual_over_tol": 0.09956358789208575
+    "worst_residual": 0.0009958579358902262,
+    "worst_residual_over_tol": 0.09958579358902261
    },
    "newton_final_residual": [
-    2.6651161404947873e-11,
-    3.954051302791724e-10,
-    9.632227197724576e-13,
-    4.24801597838557e-10,
-    2.8314230265093414e-11
+    2.6625879652912953e-11,
+    3.954631736100919e-10,
+    9.615216072810211e-13,
+    4.2479439373937465e-10,
+    2.8325371765366088e-11
    ],
    "newton_iterations": [
     4,
@@ -202,18 +202,23 @@
   }
  ],
  "resources": {
-  "budget": 1854808064,
+  "budget": 1845518336,
   "dofs": 41367,
   "elements": 6972,
   "method": "direct (SuperLU); pyamg SA on the elastic operator, preconditioning CG on the plastic tangent",
-  "peak_rss": 1258266624,
-  "peak_rss_over_start": 711770112,
+  "peak_rss": 1180778496,
+  "peak_rss_over_start": 632250368,
   "per_equation": [
    {
     "dofs": 2387,
     "elements": 6972,
     "equation": "heat",
     "estimate_bytes": 18361575,
+    "memory_gate": {
+     "budget_bytes": 1845501952,
+     "decision": "run",
+     "estimate_bytes": 126071124
+    },
     "method": "direct (SuperLU)"
    },
    {
@@ -221,16 +226,21 @@
     "elements": 6972,
     "equation": "stress",
     "estimate_bytes": 13386240,
-    "final_residual_max": 0.0009956358789208575,
+    "final_residual_max": 0.0009958579358902262,
     "inexact_newton": true,
+    "memory_gate": {
+     "budget_bytes": 1845501952,
+     "decision": "run",
+     "estimate_bytes": 906637600
+    },
     "method": "pyamg SA on the elastic operator, preconditioning CG on the plastic tangent",
     "tol": 0.01,
     "tol_target": 0.001,
-    "worst_residual_over_tol": 0.09956358789208575
+    "worst_residual_over_tol": 0.09958579358902261
    }
   ],
   "solve_threads": 2,
-  "wall_s": 27.852
+  "wall_s": 26.291
  },
  "scalars": {
   "M": {
@@ -255,11 +265,11 @@
      317.3356354303719,
      334.86996260937315,
      347.58296289202366,
-     357.94287674786415
+     357.9428767478642
     ]
    },
    "unit": "K",
-   "value": 357.94287674786415
+   "value": 357.9428767478642
   },
   "T_mean": {
    "series": {
@@ -273,7 +283,7 @@
     "values": [
      293.1499999999999,
      302.6937049890572,
-     312.1918126498839,
+     312.19181264988396,
      321.6417603673309,
      331.0488685819507
     ]
@@ -304,14 +314,14 @@
     ],
     "values": [
      0.0,
-     1.63445206687644e-05,
-     6.194371356823072e-05,
-     9.651986911933592e-05,
-     0.00011727917667374498
+     1.6344520668763778e-05,
+     6.194371356822939e-05,
+     9.651986911933744e-05,
+     0.0001172791766737386
     ]
    },
    "unit": "1",
-   "value": 0.00011727917667374498
+   "value": 0.0001172791766737386
   },
   "g": {
    "unit": "1",
@@ -335,18 +345,18 @@
      0.08
     ],
     "values": [
-     1.1741983677899106e-14,
-     21.331930160298707,
-     30.329547065097703,
-     33.276910437934795,
-     34.04063448692286
+     1.1741983677898268e-14,
+     21.331930160298604,
+     30.329547065097643,
+     33.27691043793496,
+     34.04063448692265
     ]
    },
    "unit": "MPa",
-   "value": 34.04063448692286
+   "value": 34.04063448692265
   }
  },
- "solve_seconds": 27.852,
+ "solve_seconds": 26.291,
  "stale": false,
  "status": "ok",
  "study": "rocket-wall-plastic",

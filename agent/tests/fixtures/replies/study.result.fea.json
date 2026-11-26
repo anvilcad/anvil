@@ -4,7 +4,7 @@
    "detail": "T: no volume source, so its values must stay within 293.15..3449.07 (SI) set by its initial and boundary values; computed 283.488..1298.21 (undershoot 9.66 SI): linear elements at a steep front; refine the mesh (or the time step) there",
    "name": "field_bounds",
    "status": "warn",
-   "value": 9.661990195828082,
+   "value": 9.661990195828139,
    "where": "equations.heat"
   },
   {
@@ -19,18 +19,18 @@
    "status": "pass"
   },
   {
-   "detail": "heat: residual 4.6e-13% of the largest term (flux@boundary_conditions[0] [-120151.4327], storage [120151.4327]); stress: residual 2.69e-05% of the largest term (dirichlet@boundary_conditions[1] [-2.9910e-06  8.6565e-07 -1.0346e-06]); gradient-recovered dirichlet flux differs by dirichlet@boundary_conditions[1] 8.3e+05%; balanced, but boundary flux is under-resolved where the gap is large: refine the mesh there before trusting a flux read from the gradient",
-   "flux_gap": 8345.88194918221,
+   "detail": "heat: residual 4.36e-13% of the largest term (flux@boundary_conditions[0] [-120151.4327], storage [120151.4327]); stress: residual 2.65e-05% of the largest term (dirichlet@boundary_conditions[1] [-2.9471e-06  8.0828e-07 -1.0282e-06]); gradient-recovered dirichlet flux differs by dirichlet@boundary_conditions[1] 8.3e+05%; balanced, but boundary flux is under-resolved where the gap is large: refine the mesh there before trusting a flux read from the gradient",
+   "flux_gap": 8345.881949182745,
    "name": "energy_balance",
    "status": "warn",
-   "value": 2.687956350864786e-07
+   "value": 2.648576099540704e-07
   },
   {
    "detail": "max(T, nozzle) = 1298.21 (SI) <= 1065 degC = 1338.15 (SI); margin +2.98%; max(T, nozzle) at t = 1.2 s",
    "name": "req:no_melt",
    "status": "pass",
    "value": "1025.06 \u00b0C",
-   "value_si": 1298.2144870183217
+   "value_si": 1298.2144870183226
   }
  ],
  "checks_version": 2,
@@ -50,7 +50,7 @@
    "gri30.yaml"
   ]
  },
- "engine_rev": "9061b8c",
+ "engine_rev": "695b044",
  "fields": {
   "T": {
    "axis": "times",
@@ -59,8 +59,8 @@
    "elements": 26429,
    "mesh": "study.field:rocket-wall/T",
    "range": [
-    10.338009804171918,
-    1025.0644870183219
+    10.338009804171861,
+    1025.0644870183228
    ],
    "region": "nozzle",
    "times": [
@@ -116,7 +116,7 @@
    "mesh": "study.field:rocket-wall/u",
    "range": [
     0.0,
-    0.0011246440730393174
+    0.0011246440730389975
    ],
    "region": "nozzle",
    "times": [
@@ -141,34 +141,44 @@
   "vmh"
  ],
  "resources": {
-  "budget": 1869746176,
+  "budget": 1862045696,
   "dofs": 139302,
   "elements": 26429,
   "method": "direct (SuperLU); pyamg smoothed aggregation + CG",
-  "peak_rss": 2129801216,
-  "peak_rss_over_start": 1583013888,
+  "peak_rss": 1570603008,
+  "peak_rss_over_start": 1022267392,
   "per_equation": [
    {
     "dofs": 7399,
     "elements": 26429,
     "equation": "heat",
     "estimate_bytes": 118086550,
+    "memory_gate": {
+     "budget_bytes": 1861840896,
+     "decision": "run",
+     "estimate_bytes": 220709359
+    },
     "method": "direct (SuperLU)"
    },
    {
     "dofs": 139302,
     "elements": 26429,
     "equation": "stress",
-    "estimate_bytes": 617882268,
-    "final_residual_max": 9.985843397014538e-11,
+    "estimate_bytes": 617870988,
+    "final_residual_max": 9.940570638536913e-11,
     "max_iterations": 117,
+    "memory_gate": {
+     "budget_bytes": 1861840896,
+     "decision": "run",
+     "estimate_bytes": 1690597600
+    },
     "method": "pyamg smoothed aggregation + CG",
     "tol": 1e-07,
     "tol_target": 1e-10
    }
   ],
   "solve_threads": 2,
-  "wall_s": 36.652
+  "wall_s": 36.945
  },
  "scalars": {
   "M": {
@@ -226,44 +236,44 @@
     "values": [
      293.15,
      322.32712331418304,
-     340.9263889588918,
+     340.9263889588917,
      353.5611667223587,
      363.77715470200326,
      373.17371812633843,
-     382.3525163009795,
+     382.35251630097963,
      391.49875485416743,
      400.64482030873444,
      409.7803785619256,
      418.89161520808295,
      427.97040656568316,
-     437.01356507415653,
-     446.02047674291896,
-     454.99148721618695,
-     463.9271544027562,
+     437.0135650741566,
+     446.020476742919,
+     454.9914872161869,
+     463.92715440275623,
      472.82799975291863,
      481.69446543445383,
      490.52693081961,
-     499.3257344570924,
-     508.0911888167294,
+     499.32573445709244,
+     508.09118881672947,
      516.8235883535692,
-     525.5232136944521,
+     525.5232136944522,
      534.190333980882,
-     542.8252084072778,
+     542.825208407278,
      551.4280873870813,
      559.9992135034188,
      568.5388223012229,
-     577.0471429492922,
+     577.0471429492923,
      585.5243987942882,
      593.970807826334,
      602.3865830733038,
-     610.7719329379017,
+     610.7719329379019,
      619.1270614887559,
-     627.452168714306,
-     635.7474507463328,
-     644.0131000584789,
-     652.2493056439889,
-     660.4562531760181,
-     668.6341251531974
+     627.4521687143061,
+     635.747450746333,
+     644.0131000584792,
+     652.2493056439891,
+     660.4562531760183,
+     668.6341251531976
     ]
    },
    "unit": "K",
@@ -300,15 +310,15 @@
      1.2
     ],
     "values": [
-     132.4434089893527,
-     192.82936201950537
+     132.44340898938884,
+     192.82936201956426
     ]
    },
    "unit": "MPa",
-   "value": 192.82936201950537
+   "value": 192.82936201956426
   }
  },
- "solve_seconds": 36.652,
+ "solve_seconds": 36.945,
  "stale": false,
  "status": "ok",
  "study": "rocket-wall",

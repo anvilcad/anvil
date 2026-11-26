@@ -3,7 +3,7 @@
   "id",
   "op"
  ],
- "kinds": "length       a length: \"12 mm\", a parameter name (\"wall\"), or an expression of parameters (\"2*wall\")\n  angle        an angle: \"30 deg\" (or a parameter/expression); a bare number is degrees\n  number, int, bool, string\n  point2       [x, y], two lengths, in the sketch plane\n  vector3      [x, y, z], three plain numbers (a direction)\n  lengths3     [x, y, z], three lengths\n  face_ref     a stable face reference (\"e1.top\", \"e1.side.0\", \"face:3\", \"<sketch>.profile[k]\")\n  face_refs    a list of face refs\n  edge_refs    \"all\", or a list of edge refs (\"edge:e1.side.0&e1.top\")\n  feature_ids  a list of earlier feature ids\n  part_id      another part's id\n  enum         one of `values`\n  object       a structured value; its shape is given in `doc` and the example",
+ "kinds": "length       a length: \"12 mm\", a parameter name (\"wall\"), or an expression of parameters (\"2*wall\")\n  angle        an angle: \"30 deg\" (or a parameter/expression); a bare number is degrees\n  number, int, bool, string\n  point2       [x, y], two lengths, in the sketch plane\n  vector3      [x, y, z], three plain numbers (a direction)\n  lengths3     [x, y, z], three lengths\n  face_ref     a face reference. Named refs (\"e1.top\", \"e1.side.0\", \"<sketch>.profile[k]\") are stable across\n               rebuilds; \"face:3\" is POSITIONAL, valid for the current build only (a boolean or a drafted extrude\n               can reorder faces), so prefer the named form\n  face_refs    a list of face refs\n  edge_refs    \"all\", or a list of edge refs (\"edge:e1.side.0&e1.top\", the two face refs in either order);\n               \"edge:12\" is positional, like \"face:3\"\n  feature_ids  a list of earlier feature ids\n  part_id      another part's id\n  enum         one of `values`\n  object       a structured value; its shape is given in `doc` and the example",
  "ops": {
   "boolean": {
    "doc": "Combine this part with another part (the tool part is consumed).",
@@ -169,6 +169,12 @@
      "doc": "radius",
      "kind": "length",
      "required": true
+    },
+    "skip_failing": {
+     "default": false,
+     "doc": "fillet the edges that take r, skip the rest and list them as a warning on the part (a casting fillet set rarely fits every edge)",
+     "kind": "bool",
+     "required": false
     }
    }
   },

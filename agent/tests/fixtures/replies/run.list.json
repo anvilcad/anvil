@@ -56,9 +56,17 @@
   "study": null
  },
  {
+  "bytes": 227210,
+  "duration_s": 1.4999999999999456,
+  "run_id": "r20261126-123646-c8f9",
+  "started": "20261126-123646",
+  "status": "ok",
+  "study": null
+ },
+ {
   "duration_s": 1.4999999999999456,
   "frames": 1500,
-  "run_id": "r20261126-123646-c8f9",
+  "run_id": "r20261126-205420-cc24",
   "status": "ok",
   "study": "swing"
  }
