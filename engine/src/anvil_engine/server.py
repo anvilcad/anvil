@@ -973,7 +973,9 @@ def _study_stale_links(project, study: dict) -> list:
     from . import links
 
     text = json.dumps(study)
-    names = set(_re.findall(r"[A-Za-z_][A-Za-z_0-9]*", text))
+    from anvil_lang.expr import identifiers
+
+    names = identifiers(text)  # never a number's exponent letter (trial2 #3)
     parts = set()
     for e in study.get("equations", []):
         r = e.get("region")

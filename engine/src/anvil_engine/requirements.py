@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 
+from anvil_lang.expr import identifiers
+
 import numpy as np
 import sympy as sp
 
@@ -34,7 +36,7 @@ def _literal(text: str, params, symtab=None):
     never a literal: pint would read a quantity named `qa` as quecto-annum (3.16e-23 s), and a requirement
     `qa < 0.5 s` passed on that (found with exo-trial F3)."""
     if symtab:
-        own = set(re.findall(r"[A-Za-z_]\w*", text)) & (set(symtab) - set(params or {}))
+        own = identifiers(text) & (set(symtab) - set(params or {}))
         if own:
             return None
     try:
@@ -265,7 +267,7 @@ class SolveCtx(GeometryCtx):
         return float(vals[i]), D.d
 
     def uses(self, req) -> bool:
-        names = set(re.findall(r"[A-Za-z_]\w*", req.get("expr") or ""))
+        names = identifiers(req.get("expr") or "")
         return bool(names & (set(self.base["scalars"]) | set(self.base["fields"])))
 
     def reduce(self, fn, a, b):

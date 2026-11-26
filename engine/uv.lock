@@ -27,7 +27,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anvil-lang", git = "ssh://git@github.com/BogdanStamenovic/anvil-lang.git?rev=20a05fa7f77d52d00f76b7d6011604c0c8300988" },
+    { name = "anvil-lang", git = "ssh://git@github.com/BogdanStamenovic/anvil-lang.git?rev=c037a2e12a2384f245d9c13ef223829d4f557bfc" },
     { name = "build123d", specifier = ">=0.13.0" },
     { name = "cantera", specifier = ">=3.2.0" },
     { name = "fast-simplification", specifier = ">=0.2.0" },
@@ -46,7 +46,7 @@ dev = [{ name = "pytest", specifier = ">=9.2.0" }]
 [[package]]
 name = "anvil-lang"
 version = "0.1.0"
-source = { git = "ssh://git@github.com/BogdanStamenovic/anvil-lang.git?rev=20a05fa7f77d52d00f76b7d6011604c0c8300988#20a05fa7f77d52d00f76b7d6011604c0c8300988" }
+source = { git = "ssh://git@github.com/BogdanStamenovic/anvil-lang.git?rev=c037a2e12a2384f245d9c13ef223829d4f557bfc#c037a2e12a2384f245d9c13ef223829d4f557bfc" }
 dependencies = [
     { name = "cantera" },
     { name = "numpy" },

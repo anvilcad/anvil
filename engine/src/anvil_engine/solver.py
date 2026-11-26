@@ -90,11 +90,33 @@ def cgroup_limit() -> int | None:
         return None
 
 
+DEFAULT_BUDGET_MAX = 3 * 2 ** 30
+DEFAULT_BUDGET_MIN = 2 ** 29  # 0.5 GiB: below that no FEM solve is useful; the pre-mesh check then refuses
+
+
+def mem_available() -> int | None:
+    try:
+        with open("/proc/meminfo") as fh:
+            for line in fh:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except OSError:
+        pass
+    return None
+
+
 def budget() -> int:
-    """ANVIL_MEM_BUDGET (e.g. 300M, 6G), default 40% of physical RAM, and never above 80 % of this
-    process's cgroup memory.max."""
+    """ANVIL_MEM_BUDGET (e.g. 300M, 6G); without it min(3 GiB, MemAvailable - 1 GiB, floored at 0.5 GiB),
+    measured now; never above 80 % of this process's cgroup memory.max.
+    The default was 40 % of physical RAM (6.4 GB on a 16 GB box): a trial2 Ask solve grew to 3.0 GB on a
+    machine already short of memory, inside its budget (2026-11-26). A shared box needs a default that
+    follows what is free, with headroom for everything else."""
     s = os.environ.get("ANVIL_MEM_BUDGET")
-    b = _parse_bytes(s) if s else int(0.4 * total_ram())
+    if s:
+        b = _parse_bytes(s)
+    else:
+        avail = mem_available()
+        b = DEFAULT_BUDGET_MAX if avail is None else min(DEFAULT_BUDGET_MAX, max(DEFAULT_BUDGET_MIN, avail - 2 ** 30))
     lim = cgroup_limit()
     return min(b, int(0.8 * lim)) if lim else b
 

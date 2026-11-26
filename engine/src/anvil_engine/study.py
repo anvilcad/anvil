@@ -199,6 +199,16 @@ class StudyRun:
         est = [{"equation": e.id, **e.topo_cost} for e in getattr(self, "eqs", []) if getattr(e, "topo_cost", None)]
         if est:
             out["estimates"] = est  # contract section 39: time and memory before a topology run
+        costs = [{"equation": e.id, "mesh_size_mm": round(e.cost["mesh_size_m"] * 1e3, 4),
+                  "elements": e.cost["elements"], "unknowns": e.cost["unknowns"],
+                  "memory_bytes": e.cost["memory_bytes"]}
+                 for e in getattr(self, "eqs", []) if getattr(e, "cost", None) and "mesh_size_m" in e.cost]
+        if costs:
+            from . import solver as LS
+
+            # trial2: a client states the mesh and memory before solving ("meshing at 2 mm, ~1.1 GB"); solve
+            # refuses a field equation over the budget before meshing (_memory_gate), with the same numbers
+            out["memory"] = {"budget_bytes": int(LS.budget()), "equations": costs}
         return out
 
     def _translate_issues(self, I):
@@ -1738,6 +1748,7 @@ class StudyRun:
             raise StudyError(f"study is invalid ({len(errs)} error{'s' if len(errs) != 1 else ''}): {every}{more}",
                              "validation")
         prog = progress or (lambda f, m: None)
+        self._memory_gate(prog)
         checks_req = list(self.study.get("checks", []))
         t0 = _time.time()
         from . import solver as LS
@@ -1919,6 +1930,33 @@ class StudyRun:
                                    "part floating above another), or set \"disconnected_ok\": true if "
                                    "intended")
 
+    def _memory_gate(self, prog):
+        """Before any meshing: each field equation's estimated memory (validate's cost model: elements from
+        the volume and mesh size, unknowns, the cheaper of the direct and AMG solve) against the budget. Over
+        it, refuse with the numbers and a mesh_size that fits, instead of growing until the cap or the OOM
+        killer stops it (trial2, 2026-11-26: an Ask shell FEA grew to 3.0 GB). The estimate is reported as
+        progress either way."""
+        from . import solver as LS
+
+        budget = LS.budget()
+        avail = budget - LS.used()
+        for e in self.eqs:
+            cost = getattr(e, "cost", None)
+            if not cost:
+                continue
+            mem, nel = cost["memory_bytes"], cost["elements"]
+            h = cost.get("mesh_size_m")
+            where = f"{h * 1e3:.3g} mm, " if h else ""
+            prog(0.0, f"{e.id}: meshing at {where}~{nel // 1000}k elements, ~{mem / 2**30:.2f} GiB estimated "
+                      f"(budget {budget / 2**30:.2f} GiB)")
+            if mem > avail:
+                fit = f"; mesh_size {h * (mem / max(avail, 1)) ** (1 / 3) * 1.05 * 1e3:.3g} mm or coarser would fit" \
+                    if h else ""
+                raise StudyError(f"{e.id}: this mesh needs ~{mem / 2**30:.2f} GiB ({nel // 1000}k elements, "
+                                 f"{cost['unknowns'] // 1000}k unknowns), over the {max(avail, 0) / 2**30:.2f} GiB "
+                                 f"left in the {budget / 2**30:.2f} GiB budget{fit} (or set ANVIL_MEM_BUDGET)",
+                                 "budget")
+
     def _cost_warnings(self):
         """Validate-time cost estimate per PDE (elements, unknowns, memory); warns when an explicit
         mesh_size implies a heavy model, with the thinnest member and a suggested size."""
@@ -1946,7 +1984,8 @@ class StudyRun:
             mem = min(LS.est_direct(int(dofs), int(dofs * (80 if vec else 15))),
                       LS.est_amg(int(dofs), int(dofs * (80 if vec else 15))))
             mult = 4.1 if "mesh_convergence" in checks else 1.0
-            e.cost = {"elements": int(nel), "unknowns": int(dofs), "memory_bytes": int(mem), "convergence_x": mult}
+            e.cost = {"elements": int(nel), "unknowns": int(dofs), "memory_bytes": int(mem), "convergence_x": mult,
+                      "mesh_size_m": float(h)}
             tb = (getattr(e, "plast", None) or {}).get("block") if getattr(e, "plast", None) else None
             if tb is not None and getattr(e, "plast", {}).get("key") == "topology":
                 # calibrated on ONE measurement (10.5k unknowns: 0.47 s per iteration, 0.66 GiB peak, plus

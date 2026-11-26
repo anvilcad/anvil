@@ -3151,3 +3151,51 @@ def test_materials_set_class(tmp_path):
     assert "put its properties first" in call("materials.set_class", id="nope", source="x",
                                               **{"class": "metal"})["message"]
     assert "takes: id, class, source" in call("materials.set_class", id="my-pacf", source="x", colour="red")["message"]
+
+
+def test_memory_gate_before_meshing(tmp_path, monkeypatch):
+    """trial2 (2026-11-26): an Ask shell FEA's solve grew to 3.0 GB, inside a default budget of 40 % of RAM.
+    The default now follows free memory (min(3 GiB, MemAvailable - 1 GiB)), and before meshing each field
+    equation's estimated memory is checked against it: over it, a budget error with the numbers and a
+    mesh_size that fits; the estimate is reported as progress either way. Tested with a small budget."""
+    from helpers import box_project
+    from anvil_engine import solver as LS
+    from anvil_engine.expr import StudyError
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="20 mm")
+    st = {"id": "g", "parameters": {"q": "1e5 W/m**3"},
+          "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"}],
+          "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T)) + q"}],
+          "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "300 K"}],
+          "solver": {"mesh_size": "0.3 mm"}}
+    monkeypatch.setenv("ANVIL_MEM_BUDGET", "50M")
+    v = StudyRun(p, st).validate()  # the estimate a client states before solving
+    m = v["memory"]
+    assert m["budget_bytes"] == 50 * 2 ** 20 and m["equations"][0]["equation"] == "heat", m
+    assert m["equations"][0]["mesh_size_mm"] == 0.3 and m["equations"][0]["memory_bytes"] > m["budget_bytes"]
+    msgs = []
+    with pytest.raises(StudyError) as ei:
+        StudyRun(p, st).solve(lambda f, m: msgs.append(m))
+    e = ei.value
+    assert e.kind == "budget" and "this mesh needs ~" in str(e) and "mm or coarser would fit" in str(e), e
+    assert any("heat: meshing at 0.3 mm" in m and "GiB estimated" in m for m in msgs), msgs
+    monkeypatch.delenv("ANVIL_MEM_BUDGET")
+    b = LS.budget()
+    assert LS.DEFAULT_BUDGET_MIN <= b <= LS.DEFAULT_BUDGET_MAX
+    st["solver"] = {"mesh_size": "5 mm"}
+    r = StudyRun(p, st).solve()
+    assert r["status"] in ("ok", "warn")
+
+
+def test_scientific_notation_in_a_study(tmp_path):
+    """trial2 #3 through the engine: `1e-9*tl` failed "symbol 'e' resolves nowhere" (anvil-lang c037a2e)."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path)
+    st = {"id": "sn", "constants": [{"name": "tl", "value": "2 s", "source": "t"}],
+          "quantities": [{"name": "yq", "kind": "scalar", "unit": "s"}],
+          "equations": [{"id": "a", "kind": "algebraic", "expr": "yq = 1e-9*tl + 2.5E-10*tl"}],
+          "requirements": [{"id": "r", "expr": "yq < 1e-8 s"}]}
+    r = StudyRun(p, st).solve()
+    assert abs(r["scalars"]["yq"]["value"] - 2.5e-9) < 1e-20
+    assert next(c for c in r["checks"] if c["name"] == "req:r")["status"] == "pass"
