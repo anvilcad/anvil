@@ -120,6 +120,33 @@ def probe(info: dict, points: np.ndarray, step: int = -1) -> np.ndarray:
     return S.asm.basis.probes(np.asarray(points, dtype=float)) @ S.U[step]
 
 
+def _region_warnings(partial: dict, bcs: list, eq_id: str, support_min: float = 0.5) -> tuple:
+    """(warning or None, support_note or None) for the load/support regions a verified topology part covers only
+    partly ({region: area ratio < 0.99}). Loads and supports differ (r86; manager-18, with trial2's rock pad at
+    0.64): a per-area load on a partly removed face totals less force, so it disqualifies the probe; a support
+    that lost area still carries the full reaction and the verification models the smaller pad, so it counts,
+    unless it has mostly vanished (below support_min the verification is near-singular there and says little
+    about the fixture). A region with both a load and a support counts as a load."""
+    mine = [b_ for b_ in bcs if b_.get("equation") == eq_id]
+    loads = {b_.get("on") for b_ in mine if b_.get("type") != "dirichlet"}
+    supports = {b_.get("on") for b_ in mine if b_.get("type") == "dirichlet"} - loads
+    warn = []
+    lp = {k: v for k, v in partial.items() if k not in supports}
+    if lp:
+        warn.append("load regions only partly covered by the design (area ratio "
+                    + ", ".join(f"{k} {v:.2f}" for k, v in lp.items())
+                    + "): per-area loads total less on the part than in the optimiser; put these regions in keep")
+    gone = {k: v for k, v in partial.items() if k in supports and v < support_min}
+    if gone:
+        warn.append("; ".join(f"support region {k} mostly removed (area ratio {v:.2f})" for k, v in gone.items())
+                    + ": the verification is near-singular there; put it in keep")
+    sp = {k: v for k, v in partial.items() if k in supports and v >= support_min}
+    note = ("support regions partly removed (area ratio " + ", ".join(f"{k} {v:.2f}" for k, v in sp.items())
+            + "): the full reaction is carried on the remaining area, which the verification models; counted") \
+        if sp else None
+    return ("; ".join(warn) if warn else None), note
+
+
 def _probe_verdict(ver: dict) -> tuple[str, str]:
     """A mass-search probe as the search counts it: (pass | fail, why). A probe whose limits pass but whose
     verification warned (a load or support face partly removed) is not counted (contract 39.1)."""
@@ -133,6 +160,8 @@ def _probe_verdict(ver: dict) -> tuple[str, str]:
         return "fail", (f"limits fail ({', '.join(bad)})" if bad else f"limits {lim.get('overall', 'not_run')}")
     if ver.get("warning"):
         return "fail", f"limits pass, but not counted: {ver['warning']}"
+    if ver.get("support_note"):
+        return "pass", f"limits pass ({ver['support_note']})"
     return "pass", "limits pass"
 
 
@@ -2811,7 +2840,8 @@ class StudyRun:
             probes.append({"volume_fraction": vf, "counted": counted, "reason": reason, "verified": ver.get("limits"),
                            "max_von_mises_Pa": ver.get("max_von_mises_Pa"),
                            "max_displacement_m": ver.get("max_displacement_m"),
-                           "error": ver.get("error"), "warning": ver.get("warning")})
+                           "error": ver.get("error"), "warning": ver.get("warning"),
+                           "support_note": ver.get("support_note")})
             # the search moves on the COUNTED verdict, the one printed (trial2, 2026-11-26: probes printed
             # "pass" from the limits alone while area-ratio warnings made the search count them as failures)
             if counted == "pass":
@@ -2995,6 +3025,8 @@ class StudyRun:
                                         "limits": {"overall": "not_run"}})
         return info
 
+    SUPPORT_MIN = 0.5  # a support region below this area ratio on the verified part disqualifies a probe (r86)
+
     def _verify_topology(self, e: Eq, pt: str, tb: dict, stl_path: str, E: float, nu: float) -> dict:
         """Contract section 39: a normal linear elasticity solve on the extracted design. A shadow project
         swaps the design part for the mesh solid (same id); every region on that part is remapped onto the
@@ -3100,12 +3132,11 @@ class StudyRun:
         verdict["overall"] = ("fail" if "fail" in verdict.values() else "pass") if verdict else "no_limits"
         partial = {rn: m["area_ratio"] for rn, m in mapped.items()
                    if rn in used and m["area_ratio"] is not None and m["area_ratio"] < 0.99}
-        if partial:
-            # a per-area load (traction, flux) on a partly removed face carries less total force on the part
-            out["warning"] = ("load/support regions only partly covered by the design (area ratio "
-                              + ", ".join(f"{k} {v:.2f}" for k, v in partial.items())
-                              + "): per-area loads total less on the part than in the optimiser; put these "
-                                "regions in keep")
+        w_, note_ = _region_warnings(partial, self.study.get("boundary_conditions", []), e.id, self.SUPPORT_MIN)
+        if w_:
+            out["warning"] = w_
+        if note_:
+            out["support_note"] = note_
         out["limits"] = verdict
         return out
 
