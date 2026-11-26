@@ -1,5 +1,6 @@
 {
   "id": "canister-burst",
+  "expected": {"wall_s": 0.1, "peak_mib": 451, "measured_at": "b025c6c", "machine": "archserver (Ryzen 5 5600, 15 GiB)"},
   "question": "Gas expansion risk: canister pressure vs temperature, and the temperature at which the canister reaches the DOT 2Q minimum burst pressure. The 30% butane / 70% propane liquid fill is this scenario's assumption (from the brief's '30% butane'), not a typical product: real torch cartridges are mostly butane-rich. The governing EU product standard is EN 417 (13.2 bar at 50 C), gauge or absolute unconfirmed; the aerosol directive 75/324/EEC does not apply to LPG cartridges.",
   "parameters": {
     "x_butane": {

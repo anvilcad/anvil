@@ -1,5 +1,6 @@
 {
   "id": "rocket-perf",
+  "expected": {"wall_s": 0.5, "peak_mib": 483, "measured_at": "b025c6c", "machine": "archserver (Ryzen 5 5600, 15 GiB)"},
   "question": "Chamber temperature, exit Mach, thrust and specific impulse of a 20 bar CH4/O2 thruster (O/F 3.4) with an area ratio 8 nozzle, frozen flow from the chamber equilibrium, sea level",
   "parameters": {"Pc": "20 bar", "pa": "1.01325 bar", "n_ox": "1.7046"},
   "constants": [

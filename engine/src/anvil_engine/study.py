@@ -142,6 +142,28 @@ class StudyRun:
         self.order: list[list[Eq]] = []
         self.quantities: dict[str, dict] = {}
 
+    def _at_in_time(self):
+        """An equation's "at" time outside the simulated time validated and then failed the solve
+        (found shortening the shipped examples for the oracle, 2026-11-26); the same check, at validate."""
+        try:
+            grid = _time_grid(self.study.get("time"))
+        except Exception:
+            return  # the time block's own errors are reported where it is parsed
+        if grid is None:
+            return
+        for e in self.eqs:
+            at = e.doc.get("at") if isinstance(getattr(e, "doc", None), dict) else None
+            if at is None or at == "all":
+                continue
+            for a in (at if isinstance(at, list) else [at]):
+                try:
+                    t = si(a, expect="s")
+                except Exception:
+                    continue
+                if t < -1e-12 or t > grid[-1] + 1e-12:
+                    self.issues.err(f"equations.{e.id}", f"{e.id}: 'at' {t:g} s is outside the simulated time "
+                                                         f"0..{grid[-1]:g} s")
+
     # ================================================================ validate
     def validate(self) -> dict:
         self.issues, self.base, self.eqs, self.bcs, self.order, self.quantities = Issues(), {}, [], [], [], {}
@@ -176,6 +198,7 @@ class StudyRun:
             self._boundaries()
             self._interfaces()
             self._plan()
+            self._at_in_time()
             self._scope()
         except StudyError as e:
             I.add(e, "study")

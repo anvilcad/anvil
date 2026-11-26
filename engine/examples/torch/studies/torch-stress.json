@@ -1,5 +1,6 @@
 {
   "id": "torch-stress",
+  "expected": {"wall_s": 21.0, "peak_mib": 2244, "measured_at": "b025c6c", "machine": "archserver (Ryzen 5 5600, 15 GiB)"},
   "question": "Thermal stress and growth of the brass nozzle while the flame heats it for 60 s, base clamped in the body",
   "parameters": {
     "T_gas": "293.15 K",

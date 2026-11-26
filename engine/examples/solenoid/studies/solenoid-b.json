@@ -1,5 +1,6 @@
 {
   "id": "solenoid-b",
+  "expected": {"wall_s": 15.0, "peak_mib": 1430, "measured_at": "b025c6c", "machine": "archserver (Ryzen 5 5600, 15 GiB)"},
   "question": "Magnetic flux density inside a finite solenoid (1000 ampere-turns over 100 mm), magnetostatic A-formulation",
   "parameters": {
     "NI": "1000 A"

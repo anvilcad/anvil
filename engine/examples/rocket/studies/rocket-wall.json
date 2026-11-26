@@ -1,5 +1,6 @@
 {
   "id": "rocket-wall",
+  "expected": {"wall_s": 39.9, "peak_mib": 2059, "measured_at": "b025c6c", "machine": "archserver (Ryzen 5 5600, 15 GiB)"},
   "question": "How long can the uncooled copper nozzle (heat-sink wall, 5 mm) run at 20 bar before the gas-side wall starts to melt, and what thermal stress does the heating cause with the flange clamped? Burn 1.2 s.",
   "parameters": {
     "Pc": "20 bar",

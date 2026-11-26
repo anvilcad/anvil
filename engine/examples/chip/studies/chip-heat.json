@@ -1,5 +1,6 @@
 {
   "id": "chip-heat",
+  "expected": {"wall_s": 4.9, "peak_mib": 601, "measured_at": "b025c6c", "machine": "archserver (Ryzen 5 5600, 15 GiB)"},
   "question": "A die dissipating Joule heat through a thermal pad into a finned aluminium heatsink: power, temperatures, heat path",
   "parameters": {
     "V0": "1 V",

@@ -1,0 +1,42 @@
+"""example_run.py EXAMPLE STUDY [CHANGE_JSON]: validate and solve one shipped example study from a copy in
+a temporary directory, and print one JSON line {valid, errors, status, scalars, checks, wall_s}.
+
+test_examples.py runs it as a child process so the study's peak memory is its own (os.wait4 rusage), not
+the pytest process's high-water mark. CHANGE_JSON overrides study keys; "solver" merges, anything else
+(time) is replaced whole."""
+import json
+import pathlib
+import shutil
+import sys
+import tempfile
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1] / "examples"
+
+
+def main(example, sid, change):
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    from anvil_engine.study import StudyRun
+    with tempfile.TemporaryDirectory() as td:
+        tmp = pathlib.Path(td)
+        shutil.copytree(ROOT / example, tmp / example)
+        t0 = time.time()
+        p = Project(MaterialsDB(tmp / "m.db"))
+        p.open(str(tmp / example / f"{example}.anvil.json"))
+        sd = json.loads(json.dumps(p.studies[sid]))
+        for k, val in change.items():
+            sd[k] = {**sd[k], **val} if k == "solver" and isinstance(sd.get(k), dict) else val
+        v = StudyRun(p, sd).validate()
+        out = {"valid": v["valid"], "errors": v["errors"]}
+        if v["valid"]:
+            r = StudyRun(p, sd).solve()
+            out |= {"status": r["status"], "error": r.get("error"),
+                    "scalars": {k: x.get("value") for k, x in (r.get("scalars") or {}).items()},
+                    "checks": {c["name"]: c["status"] for c in r.get("checks", [])}}
+        out["wall_s"] = time.time() - t0
+    print(json.dumps(out, default=str))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2], json.loads(sys.argv[3]) if len(sys.argv) > 3 else {})
