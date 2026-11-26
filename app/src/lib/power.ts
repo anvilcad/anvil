@@ -25,6 +25,9 @@ export function wattText(w: number): string {
 
 /** Rows largest first, with the total. */
 export function powerRows(t: PowerTable): { rows: [string, PowerRow][]; total: number } {
-  const rows = Object.entries(t.components ?? {}).sort((a, b) => b[1].P_W - a[1].P_W);
+  // a component with no estimate (P_W null, basis "not estimated": real circuitsd, 2026-11-26) goes last; a NaN
+  // comparison used to leave the order undefined
+  const val = (r: PowerRow) => (Number.isFinite(r.P_W) ? r.P_W : -Infinity);
+  const rows = Object.entries(t.components ?? {}).sort((a, b) => val(b[1]) - val(a[1]));
   return { rows, total: rows.reduce((s, [, r]) => s + (Number.isFinite(r.P_W) ? r.P_W : 0), 0) };
 }

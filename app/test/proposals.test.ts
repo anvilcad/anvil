@@ -30,7 +30,7 @@ describe('proposals', () => {
     askAppend(id, { state: 'done', proposals: [{ state: 'open', p: { id: 'p2', title: 'Longer run', kind: 'study_patch', study: 'mock-heat', patch: [{ op: 'replace', path: '/time/end', value: '120 s' }] } }] });
     await applyProposal(id, 'p2', () => {});
     expect(card(id, 'p2').state).toBe('applied');
-    const st = await rpc<any>('study.get', { id: 'mock-heat' });
+    const st = (await rpc<any>('study.get', { id: 'mock-heat' })).study;
     expect((st.study ?? st).time.end).toBe('120 s');
   });
   it('a failing patch changes nothing and says why', async () => {

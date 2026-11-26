@@ -40,14 +40,14 @@ wss.on('connection', (ws) => {
     for (const m of a.instances) {
       if (m.grounded) continue;
       const o = a.instances.find((x) => x.id !== m.id && Math.hypot(x.pose.pos[0] - m.pose.pos[0], x.pose.pos[1] - m.pose.pos[1]) < 0.001);
-      if (o) out.push({ id: `${m.id}/${o.id}`, a: o.id, b: m.id, kind: 'hinge', frame: { origin: o.pose.pos, axis: [0, 0, 1] },
+      if (o) out.push({ id: `${m.id}/${o.id}`, a: o.id, b: m.id, kind: 'hinge', frame: { pos: o.pose.pos, quat: [1, 0, 0, 0] },
         freedoms: [{ kind: 'rot', axis: [0, 0, 1], origin: o.pose.pos }], clearance: 0.00005, faces: [], fit: 'clearance' });
     }
     return out;
   };
   const methods = {
     'motion.hello': () => ({ version: 'mock-0', mujoco: 'none (mock)', anvil_lang: 'none (mock)' }),
-    'assembly.load': async () => { sess.asm = await engineCall('assembly.get', {}); return { revision: sess.asm.revision, seats: seatsOf(sess.asm), warnings: ['MOCK motion service: seats and motion are fixtures, not physics'] }; },
+    'assembly.load': async () => { const got = await engineCall('assembly.get', {}); sess.asm = got.assembly ?? got; return { revision: sess.asm.revision, seats: seatsOf(sess.asm), warnings: ['MOCK motion service: seats and motion are fixtures, not physics'] }; },
     'seats.list': () => seatsOf(need()),
     'surfaces.list': () => SURFACES,
     'place.preview': ({ instance, pose, revision }) => {

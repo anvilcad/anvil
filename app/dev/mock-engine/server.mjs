@@ -133,7 +133,9 @@ export function createEngine({ log = () => {} } = {}) {
   let uiState = null, projectPath = null;
   const clients = new Set();
   const notify = (method, params) => { const msg = JSON.stringify({ jsonrpc: '2.0', method, params }); for (const c of clients) c.send(msg); };
-  const changed = (parts, reason) => { for (const k of Object.keys(results)) if (k.includes('~whatif-')) delete results[k]; notify('project.changed', { parts, reason }); };
+  // the project revision as the real engine keeps it: +1 per change, saved_revision set by a save (the app's unsaved dot reads both)
+  let revision = 0, savedRevision = null;
+  const changed = (parts, reason) => { revision++; for (const k of Object.keys(results)) if (k.includes('~whatif-')) delete results[k]; notify('project.changed', { parts, reason, revision }); };
   const part = (id) => { const p = project.parts.find((q) => q.id === id); if (!p) throw new RpcError(`no part "${id}"`); return p; };
   const built = (p, upto) => rebuild(p, project.parameters, upto);
   let nextId = 1;
@@ -239,10 +241,10 @@ export function createEngine({ log = () => {} } = {}) {
   const reqs = () => (project.requirements ??= []);
   const locks = () => (project.locks ??= []);
   const methods = {
-    'project.new': ({ name } = {}) => { project = { contract_version: 0, name: name || 'untitled', parameters: {}, parts: [], regions: {}, studies: [] }; studies = {}; changed([], 'part'); return project; },
-    'project.open': ({ path }) => { project = JSON.parse(fs.readFileSync(path, 'utf8')); projectPath = path; changed(project.parts.map((p) => p.id), 'part'); return project; },
-    'project.save': ({ path } = {}) => { const p = path || projectPath; if (!p) throw new RpcError('project.save: no path yet; pass {path}'); fs.writeFileSync(p, JSON.stringify(project, null, 2)); projectPath = p; return { path: p }; },
-    'project.get': () => ({ document: project, path: projectPath, mock: true }),
+    'project.new': ({ name } = {}) => { savedRevision = null; project = { contract_version: 0, name: name || 'untitled', parameters: {}, parts: [], regions: {}, studies: [] }; studies = {}; changed([], 'part'); return project; },
+    'project.open': ({ path }) => { project = JSON.parse(fs.readFileSync(path, 'utf8')); projectPath = path; changed(project.parts.map((p) => p.id), 'part'); savedRevision = revision; return project; },
+    'project.save': ({ path } = {}) => { const p = path || projectPath; if (!p) throw new RpcError('project.save: no path yet; pass {path}'); fs.writeFileSync(p, JSON.stringify(project, null, 2)); savedRevision = revision; projectPath = p; return { path: p }; },
+    'project.get': () => ({ document: project, path: projectPath, revision, saved_revision: savedRevision, stale_studies: Object.values(results).filter((r) => r?.stale).map((r) => r.study ?? r.id).filter(Boolean) }),
     'param.set': ({ name, value }) => {
       const old = project.parameters[name];
       project.parameters[name] = value;
@@ -285,7 +287,7 @@ export function createEngine({ log = () => {} } = {}) {
       return { items: annotations, snapshot: { mime: 'image/png', data_b64: annotationSnapshot, width: png ? b.readUInt32BE(16) : null, height: png ? b.readUInt32BE(20) : null } };
     },
     'annotations.clear': () => { annotations = []; annotationSnapshot = null; return { ok: true }; },
-    'engine.hello': ({ client } = {}, conn) => { if (conn) conn.client = client ?? 'ui'; return { engine: 'mock', contract_version: 0 }; },
+    'engine.hello': ({ client } = {}, conn) => { if (conn) conn.client = client ?? 'ui'; return { ok: true, client: client ?? 'ui', contract_version: 0, checks_version: 2, engine_rev: 'mock', lang_rev: 'mock' }; },
     'requirements.list': () => ({ requirements: reqs() }),
     'requirements.put': ({ requirement: r }) => {
       if (!r?.id || !r.text) throw new RpcError('requirement needs id and text');
@@ -343,11 +345,13 @@ export function createEngine({ log = () => {} } = {}) {
     'geometry.measure': ({ part: pid }) => {
       const b = built(part(pid)); const t = tessellate(pid, b, {});
       const size = t.bbox[1].map((x, i) => x - t.bbox[0][i]);
-      return { part: pid, bbox_size: size.map((x) => `${(x * 1000).toFixed(3)} mm`), volume: `${(volume(b) * 1e9).toPrecision(5)} mm**3`, note: 'mock: overlapping prisms are summed' };
+      // the real reply's keys and unit forms (agent/tests/fixtures/replies/geometry.measure.json); MOCK: overlapping prisms are summed
+      const m = part(pid).material ? volume(b) * 2700 : null;
+      return { part: pid, volume: `${volume(b).toPrecision(6)} m**3`, area: null, mass: m === null ? null : `${m.toPrecision(6)} kg`, size: size.map((x) => `${x.toPrecision(6)} m`), bbox: t.bbox, frame: `part ${pid} (its own frame)` };
     },
     'study.put': ({ study }) => { studies[study.id] = study; if (!project.studies.includes(study.id)) project.studies.push(study.id); changed([], 'study'); return { id: study.id }; },
-    'study.list': () => ({ studies: Object.values(studies).map((s) => ({ id: s.id, question: s.question, kind: s.kind, has_result: !!results[s.id], stale: !!results[s.id]?.stale })) }),
-    'study.get': ({ id }) => { const s = studies[id]; if (!s) throw new RpcError(`no study "${id}"`); return s; },
+    'study.list': () => ({ studies: Object.values(studies).map((s) => ({ id: s.id, question: s.question, has_result: !!results[s.id], stale: !!results[s.id]?.stale, status: results[s.id] ? 'ok' : null })) }),
+    'study.get': ({ id }) => { const s = studies[id]; if (!s) throw new RpcError(`no study "${id}"`); return { study: s }; },
     'study.validate': ({ id }) => { if (!studies[id]) throw new RpcError(`no study "${id}"`); return { id, valid: true, errors: [], warnings: ['mock engine: nothing was validated'] }; },
     // contract section 10: reply at start, finish with study.done
     'study.solve': ({ id, overrides }) => {
@@ -453,7 +457,7 @@ export function createEngine({ log = () => {} } = {}) {
     }),
     purchased: project.purchased ?? [],
   });
-  methods['purchased.get'] = () => ({ items: project.purchased ?? [] });
+  methods['purchased.get'] = () => ({ purchased: project.purchased ?? [] });
   methods['purchased.set'] = ({ items }) => {
     if (!Array.isArray(items)) throw new RpcError('items must be a list', 'invalid');
     for (const [i, x] of items.entries()) {
@@ -470,7 +474,7 @@ export function createEngine({ log = () => {} } = {}) {
   const asm = () => (project.assembly ??= { revision: 0, instances: [], surfaces: [] });
   const asmChanged = () => { asm().revision++; notify('assembly.changed', { revision: asm().revision }); };
   const inst = (id) => { const i = asm().instances.find((x) => x.id === id); if (!i) throw new RpcError(`no instance ${id}`, 'invalid'); return i; };
-  methods['assembly.get'] = () => asm();
+  methods['assembly.get'] = () => ({ assembly: asm() });
   methods['assembly.instance_add'] = ({ part: pid, pose, grounded }) => {
     part(pid);
     const n = asm().instances.filter((x) => x.part === pid).length;
