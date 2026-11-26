@@ -173,6 +173,8 @@ function ColorModeToggle() {
 function PartHistory({ part, features, material, active }: { part: string; features: Feature[]; material?: string; active: boolean }) {
   const scrub = useStore((s) => s.scrub[part] ?? null);
   const errors = useStore((s) => s.meshes[part]?.errors) ?? NO_ERRORS;
+  // a step that built but not entirely (a fillet that skipped edges): never silent (contract r94)
+  const partial = useStore((s) => s.meshes[part]?.warnings) ?? NO_ERRORS;
   const scrubIndex = scrub ? features.findIndex((f) => f.id === scrub) : features.length - 1;
   const [open, setOpen] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
@@ -210,8 +212,9 @@ function PartHistory({ part, features, material, active }: { part: string; featu
         {features.map((f, i) => {
           const rolledBack = i > scrubIndex;
           const err = errors[f.id];
+          const warn = !err ? partial[f.id] : undefined;
           return (
-            <li key={f.id} className={`feat ${rolledBack ? 'is-rolled' : ''} ${err ? 'is-error' : ''} ${open === f.id ? 'is-open' : ''}`}>
+            <li key={f.id} className={`feat ${rolledBack ? 'is-rolled' : ''} ${err ? 'is-error' : warn ? 'is-partial' : ''} ${open === f.id ? 'is-open' : ''}`}>
               <div className="feat-row">
                 <button className="feat-scrub" title={i === scrubIndex ? 'History is shown up to here' : 'Show the model as of this step'} aria-label={`Roll back to ${f.id}`}
                   onClick={() => void setScrub(part, i === features.length - 1 ? null : f.id)}>
@@ -226,6 +229,7 @@ function PartHistory({ part, features, material, active }: { part: string; featu
                 <LockToggle target={`feature:${part}#${f.id}`} />
               </div>
               {err && <p className="feat-err">{err.message}</p>}
+              {warn && <p className="feat-warn" title={(warn as any).skipped_edges?.join(', ')}>{warn.message}</p>}
               {open === f.id && <FeatureEditor part={part} f={f} />}
             </li>
           );
