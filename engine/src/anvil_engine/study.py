@@ -147,6 +147,15 @@ def _region_warnings(partial: dict, bcs: list, eq_id: str, support_min: float = 
     return ("; ".join(warn) if warn else None), note
 
 
+def _is_plastic(e) -> bool:
+    """Costed as plasticity (tangent re-assembly, quadrature history): only a plasticity block. A topology block
+    lives in the same slot (e.plast) and is elastic per solve; costing it as plastic (115 against 60 kB per
+    element) made the post-mesh gate refuse trial2's 4 mm half-sole at 3.97 GiB (2026-11-26), after r86 had
+    fixed the same mistake in validate's estimate only."""
+    pl = getattr(e, "plast", None)
+    return bool(pl) and (pl or {}).get("key") != "topology"
+
+
 def _probe_verdict(ver: dict) -> tuple[str, str]:
     """A mass-search probe as the search counts it: (pass | fail, why). A probe whose limits pass but whose
     verification warned (a load or support face partly removed) is not counted (contract 39.1)."""
@@ -2275,7 +2284,7 @@ class StudyRun:
         vec = self.base.get(e.unknown) is not None and self.base[e.unknown].shape == (3,)
         order = int(cost.get("order") or (self.study.get("solver", {}) or {}).get("order", 2 if vec else 1))
         hc = getattr(self.base.get(e.unknown), "space", "h1") == "hcurl"
-        pk = LS.peak_estimate(nel, order, vec, bool(getattr(e, "plast", None)), hcurl=hc)
+        pk = LS.peak_estimate(nel, order, vec, _is_plastic(e), hcurl=hc)
         budget = LS.budget()
         prog(0.0, f"{e.id}: {nel // 1000}k elements meshed, ~{pk['bytes'] / 2**30:.2f} GiB expected "
                   f"({LS.budget_text()}; {LS.PEAK_NOTE})")
@@ -2322,7 +2331,7 @@ class StudyRun:
             # plasticity's per-element cost (tangent re-assembly, quadrature history) only for plasticity: a
             # topology block lives in the same slot (e.plast) and was costed as plastic, 115 kB/el against
             # elastic's 60 (trial2's 4 mm half-sole: 5.4-5.7 GiB estimated)
-            plastic = bool(getattr(e, "plast", None)) and (getattr(e, "plast", None) or {}).get("key") != "topology"
+            plastic = _is_plastic(e)
             pk = LS.peak_estimate(int(nel), order, vec, plastic, hcurl=hc)
             dofs, mem = pk["dofs"], pk["bytes"]
             # the pre-mesh gate refuses on the solid count only: the thin-wall factor uses the "thinnest

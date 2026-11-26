@@ -4398,3 +4398,23 @@ def test_topology_pinched_material_is_attached_and_reported():
     assert rep["pieces"] == 1 and rep["dropped_pieces"] == 0 and (d2 == d).all(), rep    # attached: kept
     assert rep["pinched_joins"] >= 1 and rep["pinched_at_m"], rep
     assert all(abs(x - 0.5) < 1e-9 and abs(y - 0.5) < 1e-9 for x, y, _z in rep["pinched_at_m"]), rep["pinched_at_m"]
+
+
+def test_topology_is_costed_as_elastic_by_every_memory_gate(tmp_path, monkeypatch):
+    """trial2's 4 mm half-sole (2026-11-26): the post-mesh gate refused 36k elements at ~3.97 GiB, costing the
+    topology block as plasticity (115 kB/element; elastic is 60), after r86 had fixed only validate's estimate.
+    Every peak_estimate call for a topology equation, at validate and after meshing, is elastic."""
+    from anvil_engine import solver as LS
+    from anvil_engine.study import StudyRun
+    p, st = _bracket(tmp_path)
+    st["equations"][0]["topology"]["iterations"] = 2
+    calls = []
+    orig = LS.peak_estimate
+
+    def spy(nel, order, vec, plastic=False, *a, **k):
+        calls.append(bool(plastic))
+        return orig(nel, order, vec, plastic, *a, **k)
+    monkeypatch.setattr(LS, "peak_estimate", spy)
+    StudyRun(p, json.loads(json.dumps(st))).validate()
+    StudyRun(p, json.loads(json.dumps(st))).solve()
+    assert calls and not any(calls), calls
