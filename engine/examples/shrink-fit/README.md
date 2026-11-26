@@ -33,9 +33,35 @@ Lame, plane strain, same material (E 193 GPa, nu 0.29): contact pressure p = 24.
 rim u_r = +5.625 um. The study at 2.5 mm (4,969 tets): bore -3.1157 um (-0.30 %), rim +5.6296 um (+0.08 %),
 contact normal stress -25.8 to -23.7 MPa (compression everywhere).
 
+## One-sided contact: studies/shrink-fit-spin.json
+
+The same fit with 2 um interference, spun up. Real parts separate, so the interface uses the one-sided form:
+
+    "expr": "kn*min(dot(u_other - u, n) - delta, 0)*n"
+
+The spring acts only where the faces press. The engine solves this by an active set: every facet starts
+closed, and each pass re-solves and re-reads each interface facet's gap until no facet changes state. The
+result's `resources.per_equation[].contact` lists the passes. As the speed rises the rim grows more than the
+hub, the pressure falls, and near 1,966 rad/s the fit lifts off.
+
+**Support.** Once contact opens, a part held only by that contact moves freely: these rings are held only in
+z. The engine refuses that case in words ("after contact opened, part 'hub' is held only in z (free
+rigid-body motion); add a support ... or a weak foundation") and never adds a foundation by itself. This
+study holds them with a weak foundation `- k0*u`, k0 = 1e10 Pa/m^2, about 5e-6 of E/L^2. Weaker (1e6) was
+not enough: tiny numerical forces then moved a free ring by micrometres, and the contact set never settled.
+
+Checked against the exact plane-strain solution (Lame with the centrifugal load, p = 0 once separated):
+
+| speed | bore u_r (FE / exact) | rim u_r (FE / exact) | contact stress |
+|---|---|---|---|
+| 0 | -0.6231 / -0.625 um | 1.1259 / 1.125 um | -5.16..-4.75 MPa (p = 4.94) |
+| 983 rad/s (0.5x lift-off) | -0.3379 / -0.3383 um | 1.3652 / 1.3652 um | -3.91..-3.51 MPa (p = 3.70) |
+| 2,948 rad/s (1.5x, separated) | 1.1664 / 1.1738 um | 4.6833 / 4.6929 um | -0.02..+0.13 MPa (p = 0) |
+
 ## Limitations
 
-- No separation: wherever sn_max > 0 the result is not physical (one-sided contact is being added).
+- The bilateral study cannot separate: wherever its sn_max > 0 use the one-sided form (shrink-fit-spin).
 - The faces must touch (coincident surfaces, zero clearance): there is no gap between separately meshed
-  faces and no friction.
+  faces, and no friction.
+- Contact with plasticity is not combined yet (an elastic equation only).
 - The penalty leaves a small interpenetration, delta_spurious = p/kn (here 2.5 nm).

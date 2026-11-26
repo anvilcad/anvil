@@ -2341,6 +2341,9 @@ class StudyRun:
 
         nn = vm.mesh.p.shape[1]
         closed = [np.ones(len(c.facets_a), dtype=bool) for c, _it in uni]
+        held = self._held_components(e, P, bcs)
+        free = [pt for pt, h in held.items() if h == set()]
+        partial = {pt: h for pt, h in held.items() if h and h != {"all"} and len(h) < 3}
         log = []
         vs, gs = field_symbols("__chi", 1)
         for k in range(self.MAX_CONTACT_ITERS):
@@ -2352,12 +2355,25 @@ class StudyRun:
             Pk = replace(P, known=list(known_fields) + [kf])
             try:
                 S = fem.solve(Pk)
-            except StudyError:
+            except StudyError as err:
+                hint = self._support_hint(free, partial)
+                if hint and err.kind == "solver":
+                    raise StudyError(f"{err}; {hint}", "solver") from err
                 raise
             except MemoryError as err:
                 raise StudyError(f"the solve of {e.id!r} ran out of memory ({err}); use a coarser mesh_size",
                                  "budget") from err
             new = [self._contact_state(e, it, c, vm, S, known) for c, it in uni]
+            for pt in list(free) + list(partial):
+                mine = [x for (c, _it), x in zip(uni, new) if pt in (c.part_a, c.part_b)]
+                if mine and not any(x.any() for x in mine):
+                    # manager-18: a part whose every contact opened and that has no other support floats
+                    # (singular, or the set never settles); say so, never add a foundation silently
+                    what = ("has no support" if pt in free else
+                            f"is held only in {', '.join(sorted(partial[pt]))}")
+                    raise StudyError(f"{e.id}: after contact opened, part {pt!r} {what} (free rigid-body "
+                                     "motion); add a support (a dirichlet condition on it) or a weak foundation "
+                                     "(a term - k0*u in the equation, k0 about 1e-5 x E/L^2, L the part size)", "validation")
             changed = int(sum(int((a_ != b_).sum()) for a_, b_ in zip(new, closed)))
             log.append({"iteration": k + 1, "closed": int(sum(int(x.sum()) for x in new)),
                         "facets": int(sum(len(x) for x in new)), "changed": changed})
@@ -2367,12 +2383,51 @@ class StudyRun:
                 break
             closed = new
         else:
+            hint = self._support_hint(free, partial)
             raise StudyError(f"{e.id}: the contact set did not settle in {self.MAX_CONTACT_ITERS} passes "
-                             f"(last: {log[-1]['changed']} facets changing); a smaller kn or a finer mesh near "
-                             "the contact edge usually helps", "solver")
+                             f"(last: {log[-1]['changed']} facets changing); "
+                             + (hint if hint else "a smaller kn or a finer mesh near the contact edge usually helps"),
+                             "solver")
         S.asm.contact_log = log
         return {"eq": e, "comp": comp, "vm": vm, "sol": S, "bcs": bcs, "ndofs": S.asm.basis.N,
                 "nelem": vm.mesh.nelements, "newton": None, "contact": log}
+
+    def _held_components(self, e, P, bcs) -> dict:
+        """Per part of e: the directions a dirichlet condition holds ({"all"} for every component, {"x", ...}
+        for some), or {"all"} when the equation has a zero-order term in the unknown (a foundation)."""
+        out = {sub.part: set() for sub in P.subs}
+        tet_part = np.full(P.mesh.nelements, -1)
+        for i, sub in enumerate(P.subs):
+            tet_part[np.asarray(sub.elements)] = i
+            if any(k[0] == "u" and any(bool(v_ != 0) for v_ in np.asarray(C, dtype=object).flat)
+                   for k, C in sub.comp.vol.coef.items()):
+                out[sub.part] = {"all"}
+        f2t = P.mesh.f2t
+        for b in bcs:
+            if b.kind != "dirichlet" or b.facets is None or len(b.facets) == 0:
+                continue
+            # the part a dirichlet condition holds: from its facets' tets (BC.sub is the flux's part, not this)
+            tets = f2t[0, np.asarray(b.facets)]
+            for i in set(int(x) for x in tet_part[tets] if x >= 0):
+                pt = P.subs[i].part
+                if out[pt] == {"all"}:
+                    continue
+                if not b.components:
+                    out[pt] = {"all"}
+                else:
+                    out[pt] |= {"xyz"[c] if isinstance(c, int) else str(c) for c in b.components}
+                    if {"x", "y", "z"} <= out[pt]:
+                        out[pt] = {"all"}
+        return out
+
+    @staticmethod
+    def _support_hint(free: list, partial: dict) -> str:
+        bits = [f"part {pt!r} has no support" for pt in free] + \
+               [f"part {pt!r} is held only in {', '.join(sorted(h))}" for pt, h in partial.items()]
+        if not bits:
+            return ""
+        return ("; ".join(bits) + ": once contact opens such a part can move freely (rigid-body motion); add a "
+                "support or a weak foundation (- k0*u in the equation)")
 
     def _symtab_with(self, st: dict, known: dict) -> dict:
         out = {}
@@ -4287,7 +4342,11 @@ INTERFACES_DOC = {
                    "sn_max > 0: the spring is holding faces together where real parts would open; use the "
                    "one-sided form."),
     "sign": "\"- delta\" is the right sign: \"+ delta\" mirrors the answer (a shrunk hub grows).",
-    "examples": ["examples/shrink-fit (bilateral, checked against Lame)"],
+    "support": ("When one-sided contact opens fully, a part held only by it moves freely: the solve stops naming the "
+                "part (\"after contact opened, part 'hub' is held only in z\"). Give it a support (a dirichlet "
+                "condition) or a weak foundation, a term - k0*u in the equation with k0 about 1e-5 x E/L^2."),
+    "examples": ["examples/shrink-fit: studies/shrink-fit.json (bilateral, against Lame) and "
+                 "studies/shrink-fit-spin.json (one-sided, lift-off under spin, against the exact solution)"],
 }
 
 STUDY_KINDS_NOTE = ("kind is optional: without it the engine runs whatever the equations say (fields, "
