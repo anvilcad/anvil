@@ -253,8 +253,24 @@ def peak_estimate(elements: int, order: int, vector: bool, plastic: bool = False
     return {"bytes": int(total), "dofs": n, "nnz": int(nnz), "method": "direct" if direct else "amg"}
 
 
+# SuperLU fill, measured exactly (L.nnz + U.nnz) on 9 factorisations, 2026-11-26 (/mnt/anvil/f8-tools/memcal,
+# lufill.py): LU_nnz = C n^1.67 with C 1.47-1.50 for P1 scalar solids, 1.75 for the H(curl) solenoid (both
+# < 25 nonzeros per row), 0.70-0.81 for P1 vector and 1.18 for P2 vector solids, and 0.59-0.67 for P2 vector
+# THIN shells (trial2's greave). The old single C = 1.8 overestimated thin shells 3x: trial2's lock was
+# estimated at 4.58 GB for a direct solve that peaked at 1.14 GiB, and was sent to an iterative path that
+# stalled. Every measured case stays at or above its fill (1.03-1.78x).
+LU_FILL_C_SCALAR, LU_FILL_C_VECTOR, LU_FILL_THIN = 1.8, 1.25, 0.65
+# set per field solve by the study (like METHOD): the geometry is thinner than the mesh size
+THIN_HINT = False
+
+
+def lu_fill_c(n: int, nnz: int) -> float:
+    c = LU_FILL_C_SCALAR if nnz < 25 * max(n, 1) else LU_FILL_C_VECTOR
+    return c * (LU_FILL_THIN if THIN_HINT else 1.0)
+
+
 def est_direct(n: int, nnz: int) -> float:
-    return LU_BYTES_PER_NZ * LU_FILL_C * float(n) ** LU_FILL_P + A_BYTES_PER_NZ * nnz
+    return LU_BYTES_PER_NZ * lu_fill_c(n, nnz) * float(n) ** LU_FILL_P + A_BYTES_PER_NZ * nnz
 
 
 def est_amg(n: int, nnz: int) -> float:
