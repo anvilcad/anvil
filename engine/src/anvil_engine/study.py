@@ -2020,6 +2020,8 @@ class StudyRun:
                                    "part floating above another), or set \"disconnected_ok\": true if "
                                    "intended")
 
+    PREMESH_SLACK = 1.5  # the pre-mesh gate refuses only above this x the budget (its count runs 1.3-1.4x high)
+
     def _memory_gate(self, prog):
         """Before any meshing: each field equation's estimated memory (validate's cost model: elements from
         the volume and mesh size, unknowns, the cheaper of the direct and AMG solve) against the FIXED budget.
@@ -2044,8 +2046,13 @@ class StudyRun:
             if note and mem <= avail:
                 self.issues.warn(f"equations.{e.id}", note)
                 prog(0.0, f"{e.id}: {note}")
-            if mem > avail and cost.get("solid_memory_bytes", mem) <= avail:
-                prog(0.0, f"{e.id}: the thin-wall estimate is over the budget; meshing to count the elements")
+            # the pre-mesh count is a volume formula: 1.3-1.4x high on solids and non-thin shells (trial2's
+            # shell at 3.2 mm: 17,377 estimated, 12,380 meshed), so refusing on it turned away a mesh that fit.
+            # Meshing takes about a second: only a clearly hopeless estimate (> PREMESH_SLACK x the budget) is
+            # refused here; otherwise mesh, and the post-mesh gate decides on the real element count
+            if mem > avail and min(mem, cost.get("solid_memory_bytes", mem)) <= self.PREMESH_SLACK * avail:
+                prog(0.0, f"{e.id}: the estimate (~{mem / 2**30:.2f} GiB) is near the budget; meshing to count "
+                          "the elements")
                 continue
             if mem > avail:
                 # the solver's own formula and wording (_budget_message): unknowns ~ h^-3, the denominator

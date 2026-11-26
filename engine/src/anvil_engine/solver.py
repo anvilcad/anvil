@@ -308,7 +308,8 @@ class SolveLog:
                 d["tol_target"] = float(max(t_ for t_, _a in self.per_solve))
                 d["worst_residual_over_tol"] = float(max(r_ / a_ for r_, (_t, a_) in zip(self.residuals, self.per_solve)))
                 d["inexact_newton"] = True
-            d["max_iterations"] = max(self.iterations) if self.iterations else 0
+            if self.iterations:  # absent where a path does not count them (plasticity's CG): never a false 0
+                d["max_iterations"] = max(self.iterations)
             if self.checks:
                 d["direct_checks"] = self.checks
             if self.residuals:
