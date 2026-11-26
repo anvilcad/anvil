@@ -1283,9 +1283,7 @@ bounding box (`geometry.measure`). The project document gains
 stock size covering its bounding box plus an allowance, matched against the
 profile's stock and parts: `have`, `short by …`, or `buy`.
 
-Status (r81): agreed, partly shipped. BOM totals: shipped in agent 8b7cc19. Price
-validation in `purchased.set` and `workshop.put/patch`: NOT shipped (anvil-f8); until it
-ships, the engine refuses `price` on a bought part.
+Status (r81): shipped. BOM totals: in agent 8b7cc19. Price validation: in engine 2612b4a.
 
 **Prices and totals (r81, CR-ba-prices, 2026-11-26).** A bought part
 (`purchased` item) and a workshop stock item may carry a `price`:
@@ -2597,5 +2595,5 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r78 (2026-11-25): section 51, stable seat ids `a~b` (sorted) and one sign convention (the second part relative to the first; + toward its COM); old `moving/other` ids are exact aliases with a warning and a `migrated` study from validate. CR from anvil-motion-dd (motion c9e1b3e); the `~` separator, changed from the approved `/` to rule out a silent sign flip, accepted by manager-18. Status: shipped in motion c9e1b3e, app bf32194.
 - v0 r79 (2026-11-25): section 51, `assembly.bond_set` (bonded | welded, stored in motion's shape) and a hole's `thread` tag on its wall faces in `geometry.faces`; no fastener op. CR from anvil-motion-dd (M20, motion 3bf4b53), accepted by manager-18. Engine half: f8-dev 372a970 (lands with the next engine batch). Status: shipped in engine a014ade, motion 3bf4b53, 9b4a110.
 - v0 r80 (2026-11-26): section 5, an error result may carry the fields and the outputs that evaluated, plus `not_computed [{name, reason}]` (trial2: one failed output discarded a finished FEA solve). Section 50: max/min over a region also take a scalar field EXPRESSION (`max(kw*max(-dot(u, n), 0), shell.inner)`), its extreme over the integral's quadrature points (a bare field keeps the vertex extreme), and a dotted face region parses there; max/min/clamp apply pointwise inside integral()/mean() (anvil-lang pin 56d3155). Status: shipped in engine 469e5c0.
-- v0 r81 (2026-11-26): section 37: prices on bought parts and stock, validated by the engine; BOM totals per currency against the budget, material-only for made parts, machine time not costed, rates only with a date (CR-ba-prices, agreed with anvil-f8). Status: agreed, partly shipped: BOM totals in agent 8b7cc19; engine price validation not shipped (anvil-f8).
+- v0 r81 (2026-11-26): section 37: prices on bought parts and stock, validated by the engine; BOM totals per currency against the budget, material-only for made parts, machine time not costed, rates only with a date (CR-ba-prices, agreed with anvil-f8). Status: shipped in agent 8b7cc19 (BOM totals) and engine 2612b4a (price validation).
 - v0 r82 (2026-11-26): section 51.11, motion features shipped without a section: seat.clearance, run.render, prescribed motion, tables, context bodies, stops per freedom, motion.status.starting, shapes.bin, the anvil-motion CLI, motion.hello's contract and features (anvil-motion-dd's list, accepted by manager-18). Status: shipped in anvil-motion (each item's rev in 51.11).
