@@ -19,11 +19,11 @@
    "status": "pass"
   },
   {
-   "detail": "heat: residual 4.6e-13% of the largest term (flux@boundary_conditions[0] [-120151.4327], storage [120151.4327]); stress: residual 2.69e-05% of the largest term (dirichlet@boundary_conditions[1] [-2.9883e-06  9.4721e-07 -9.8378e-07]); gradient-recovered dirichlet flux differs by dirichlet@boundary_conditions[1] 8.3e+05%; balanced, but boundary flux is under-resolved where the gap is large: refine the mesh there before trusting a flux read from the gradient",
-   "flux_gap": 8345.881949182121,
+   "detail": "heat: residual 4.6e-13% of the largest term (flux@boundary_conditions[0] [-120151.4327], storage [120151.4327]); stress: residual 2.63e-05% of the largest term (dirichlet@boundary_conditions[1] [-2.9229e-06  9.5339e-07 -1.0327e-06]); gradient-recovered dirichlet flux differs by dirichlet@boundary_conditions[1] 8.3e+05%; balanced, but boundary flux is under-resolved where the gap is large: refine the mesh there before trusting a flux read from the gradient",
+   "flux_gap": 8345.881949183391,
    "name": "energy_balance",
    "status": "warn",
-   "value": 2.685565582182222e-07
+   "value": 2.626832364882771e-07
   },
   {
    "detail": "max(T, nozzle) = 1298.21 (SI) <= 1065 degC = 1338.15 (SI); margin +2.98%; max(T, nozzle) at t = 1.2 s",
@@ -50,7 +50,7 @@
    "gri30.yaml"
   ]
  },
- "engine_rev": "469e5c0",
+ "engine_rev": "d64c9c1",
  "fields": {
   "T": {
    "axis": "times",
@@ -116,7 +116,7 @@
    "mesh": "study.field:rocket-wall/u",
    "range": [
     0.0,
-    0.0011246440730392738
+    0.0011246440730381065
    ],
    "region": "nozzle",
    "times": [
@@ -145,8 +145,8 @@
   "dofs": 139302,
   "elements": 26429,
   "method": "direct (SuperLU); pyamg smoothed aggregation + CG",
-  "peak_rss": 2095529984,
-  "peak_rss_over_start": 1540833280,
+  "peak_rss": 2114285568,
+  "peak_rss_over_start": 1562468352,
   "per_equation": [
    {
     "dofs": 7399,
@@ -160,13 +160,13 @@
     "elements": 26429,
     "equation": "stress",
     "estimate_bytes": 617882268,
-    "max_iterations": 118,
+    "max_iterations": 117,
     "method": "pyamg smoothed aggregation + CG",
     "tol": 1e-10
    }
   ],
   "solve_threads": 2,
-  "wall_s": 39.999
+  "wall_s": 34.304
  },
  "scalars": {
   "M": {
@@ -298,21 +298,25 @@
      1.2
     ],
     "values": [
-     132.4434089900231,
-     192.82936201950673
+     132.4434089894352,
+     192.82936201968914
     ]
    },
    "unit": "MPa",
-   "value": 192.82936201950673
+   "value": 192.82936201968914
   }
  },
- "solve_seconds": 39.999,
+ "solve_seconds": 34.304,
  "stale": false,
  "status": "ok",
  "study": "rocket-wall",
  "warnings": [
   {
    "message": "copper-c110#nu = 0.34  is an unverified value",
+   "where": "equations.stress"
+  },
+  {
+   "message": "heavy model: mesh_size 2.5 mm gives about 29k elements, 127k unknowns and ~1.7 GiB per solve; the thinnest member is about 4.5 mm, so mesh_size 4.5 mm (one P2 element through it) would give about 4k elements; these estimates are rough (about +-50 %)",
    "where": "equations.stress"
   }
  ]

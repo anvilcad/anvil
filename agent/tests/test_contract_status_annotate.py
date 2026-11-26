@@ -50,5 +50,7 @@ def test_annotated_contract_with_nothing_reachable(monkeypatch) -> None:  # type
 
     monkeypatch.setattr(motion, "available", lambda timeout=0.3: False)
     monkeypatch.setattr(circuits, "available", lambda timeout=0.3: False)
+    monkeypatch.setattr(ask, "contract_text", lambda: DOC)   # not the live contract's state
     text = ask.annotated_contract("ws://127.0.0.1:1")   # no engine there
-    assert "ONLY PARTLY AVAILABLE (r81)" in text          # the status words still count
+    assert "NOT AVAILABLE (r90 is agreed" in text          # the status words still count
+    assert "CONNECTED ENGINE" not in text                  # nothing reported, nothing compared

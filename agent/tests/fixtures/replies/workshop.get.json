@@ -22,9 +22,16 @@
   "stock": [
    {
     "form": "bar",
-    "material_id": "steel-304",
+    "material_id": "copper-c110",
+    "price": {
+     "amount": 14.0,
+     "as_of": "2026-11-20",
+     "currency": "EUR",
+     "per": "kg",
+     "source": "receipt, local shop"
+    },
     "qty": 1,
-    "size": "60 mm x 60 mm x 1 m",
+    "size": "110 mm x 70 mm x 1 m",
     "unit": "pcs"
    }
   ]

@@ -136,11 +136,22 @@ def record_engine(rec: Recorder, url: str) -> None:
             "currency": "EUR", "budget": "300 EUR",
             "machines": [{"id": "mk4", "kind": "printer_fdm", "envelope": ["250 mm", "210 mm",
                                                                          "220 mm"]}],
-            "stock": [{"material_id": "steel-304", "form": "bar", "size": "60 mm x 60 mm x 1 m",
-                       "qty": 1, "unit": "pcs"}],
+            "stock": [{"material_id": "copper-c110", "form": "bar", "size": "110 mm x 70 mm x 1 m",
+                       "qty": 1, "unit": "pcs",
+                       "price": {"amount": 14.0, "currency": "EUR", "per": "kg",
+                                 "source": "receipt, local shop", "as_of": "2026-11-20"}}],
             "skills": [{"skill": "soldering", "level": "competent"}]}})
         rec.save("workshop.get", c.call("workshop.get"))
+        c.call("purchased.set", {"items": [
+            {"name": "608 bearing", "spec": "8x22x7 mm", "qty": 4,
+             "price": {"amount": 1.5, "currency": "EUR", "per": "each",
+                       "breaks": [{"min_qty": 4, "amount": 1.2}],
+                       "source": "receipt, local shop", "as_of": "2026-11-20"}},
+            {"name": "servo", "spec": "SG90", "qty": 1,
+             "price": {"amount": 3.2, "currency": "USD", "per": "each",
+                       "source": "https://shop.example/sg90", "as_of": "2026-11-25"}}]})
         rec.save("purchased.get", c.call("purchased.get"))
+        rec.save("geometry.bom.priced", c.call("geometry.bom"))
 
 
 def record_motion(rec: Recorder, url: str, murl: str) -> None:

@@ -57,7 +57,7 @@
    ]
   },
   {
-   "detail": "computed at 9.01x real time (111 us per step); a batch run",
+   "detail": "computed at 11.58x real time (86 us per step); a batch run",
    "name": "realtime",
    "status": "info"
   }
@@ -66,7 +66,7 @@
  "conditions": [],
  "disk": {
   "bytes": 227210,
-  "path": "/home/bodas/.local/share/anvil-motion/runs/a8b20195c8a01e8b/r20261126-035926-25cc"
+  "path": "/home/bodas/.local/share/anvil-motion/runs/a8b20195c8a01e8b/r20261126-045409-9e63"
  },
  "drives": [],
  "dt": 0.001,
@@ -89,7 +89,7 @@
    "value": 0.000827359
   }
  ],
- "run_id": "r20261126-035926-25cc",
+ "run_id": "r20261126-045409-9e63",
  "series": {
   "angle(arm~block)": {
    "t": [
@@ -615,5 +615,5 @@
   }
  },
  "status": "ok",
- "wall_s": 0.17161059099998965
+ "wall_s": 0.13313134700001683
 }

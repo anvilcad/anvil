@@ -1,5 +1,33 @@
 {
  "anvil_lang": "0.1.0",
+ "commit": "3b85c6e",
+ "contract": "r82",
+ "features": [
+  "bonds",
+  "child_process_runs",
+  "context",
+  "end_play",
+  "fasteners",
+  "motion.status.starting",
+  "overlap_screen",
+  "prescribe",
+  "render.captions",
+  "render.floor",
+  "requirement_literals",
+  "run.record_shapes",
+  "run.render",
+  "runs.list",
+  "runs.prune",
+  "seat.clearance",
+  "seat.suggest",
+  "seat_limits.stops",
+  "seats.stable_ids",
+  "tables",
+  "tables.cubic",
+  "tables.minjerk",
+  "tables.pchip",
+  "threads"
+ ],
  "mujoco": "4.0.1",
  "version": "0.1.0"
 }

@@ -8,9 +8,17 @@
   "study": null
  },
  {
+  "bytes": 227210,
+  "duration_s": 1.4999999999999456,
+  "run_id": "r20261126-035926-25cc",
+  "started": "20261126-035926",
+  "status": "ok",
+  "study": null
+ },
+ {
   "duration_s": 1.4999999999999456,
   "frames": 1500,
-  "run_id": "r20261126-035926-25cc",
+  "run_id": "r20261126-045409-9e63",
   "status": "ok",
   "study": "swing"
  }

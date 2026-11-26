@@ -35,7 +35,8 @@ def test_bom_reads_mass_size_class_and_wall() -> None:
     assert len(r["stock_needed_mm"]) == 3 and min(r["stock_needed_mm"]) > 2
     assert r["min_wall_estimate"] and r["min_wall_estimate"] > 0
     c = totals(rep, reply("workshop.get")["profile"])
-    assert c["budget"]["compared"] is False and c["unpriced"]   # nothing priced in the fixture
+    # the recorded workshop prices copper bar at 14 EUR/kg: the nozzle's material, by mass
+    assert r["cost"]["amount"] == round(r["mass_kg"] * 14.0, 2) and c["by_currency"]["EUR"]
 
 
 def test_project_summary_names_parts_params_regions_studies() -> None:
@@ -194,3 +195,26 @@ def test_circuits_sim_and_power_shapes() -> None:
     assert any(c.get("P_W") is None for c in comps.values()), "the heater has a null P_W"
     assert sum(c["P_W"] for c in comps.values() if c.get("P_W") is not None) >= 0
     assert {"parts", "wires", "exists"} <= set(reply("circuits.wiring.get"))
+
+
+def test_hellos_report_contract_revisions_ask_compares() -> None:
+    from anvil_agent.contract_status import reported_revisions
+
+    rep = reported_revisions(reply("engine.hello"), reply("motion.hello"), reply("circuits.hello"))
+    assert rep["engine"] and rep["engine"] >= 82 and rep["motion"] and rep["motion"] >= 82
+    assert rep["circuits"] and rep["circuits"] >= 53
+
+
+def test_costs_on_a_real_priced_bom() -> None:
+    from anvil_agent.bom import match
+    from anvil_agent.costs import totals
+
+    profile = reply("workshop.get")["profile"]
+    rep = match(reply("geometry.bom.priced"), profile)
+    c = totals(rep, profile)
+    bearing = next(p for p in rep["purchased"] if p["name"] == "608 bearing")
+    assert bearing["cost"]["amount"] == 4.8                    # 4 x the 4+ break price, 1.20
+    nozzle = rep["parts"][0]
+    assert nozzle["cost"]["how"].endswith("kg in the part")    # material only, by mass
+    assert set(c["by_currency"]) == {"EUR", "USD"}
+    assert c["budget"]["compared"] is False                    # USD and no dated rate

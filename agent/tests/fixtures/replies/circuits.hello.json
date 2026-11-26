@@ -1,5 +1,8 @@
 {
- "contract": 0,
+ "contract": "r53",
+ "sections": [
+  40
+ ],
  "service": "anvil-circuits",
  "version": "0.1.0"
 }

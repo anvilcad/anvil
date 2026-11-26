@@ -1,7 +1,7 @@
 {
- "anvil": "33b652f",
- "anvil_motion": "f0952f9",
- "anvil_circuits": "2581dd4",
+ "anvil": "d64c9c1",
+ "anvil_motion": "3b85c6e",
+ "anvil_circuits": "1e586f4",
  "replies": [
   "annotations.list",
   "assembly.get",
@@ -22,6 +22,7 @@
   "engine.study_functions",
   "engine.study_kinds",
   "geometry.bom",
+  "geometry.bom.priced",
   "geometry.measure",
   "geometry.tessellate",
   "locks.list",

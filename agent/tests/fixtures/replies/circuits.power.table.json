@@ -89,6 +89,6 @@
   "+5V": 5
  },
  "warnings": [
-  "1 part(s) not estimated: J1. The total excludes them. Give a part a SPICE model (KiCad Simulation Model dialog) to include it."
+  "excluded from simulation, not estimated: J1. The total leaves them out."
  ]
 }

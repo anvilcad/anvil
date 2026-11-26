@@ -7,23 +7,28 @@
    {
     "elements": 29301,
     "equation": "heat",
-    "memory_bytes": 5649340,
+    "memory_bytes": 238065839,
     "mesh_size_mm": 2.5,
-    "unknowns": 5860
+    "unknowns": 5567
    },
    {
     "elements": 29301,
     "equation": "stress",
-    "memory_bytes": 855143740,
+    "memory_bytes": 1862917600,
     "mesh_size_mm": 2.5,
-    "unknowns": 175810
+    "unknowns": 127459
    }
-  ]
+  ],
+  "note": "rough: calibrated on 22 measured solves, box, tube and coil geometries"
  },
  "valid": true,
  "warnings": [
   {
    "message": "copper-c110#nu = 0.34  is an unverified value",
+   "where": "equations.stress"
+  },
+  {
+   "message": "heavy model: mesh_size 2.5 mm gives about 29k elements, 127k unknowns and ~1.7 GiB per solve; the thinnest member is about 4.5 mm, so mesh_size 4.5 mm (one P2 element through it) would give about 4k elements; these estimates are rough (about +-50 %)",
    "where": "equations.stress"
   }
  ]
