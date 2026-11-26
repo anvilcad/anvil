@@ -289,6 +289,8 @@ class SolveLog:
     residuals: list = field(default_factory=list)  # final relative residual of each iterative solve
     accept: float | None = None                      # the relative residual accepted as converged
     checks: list = field(default_factory=list)       # badly conditioned solves re-solved directly
+    # per solve (target, accepted): plasticity's inexact Newton gives every inner solve its own tolerance
+    per_solve: list = field(default_factory=list)
 
     def as_dict(self) -> dict:
         d = {"method": self.method, "dofs": self.dofs, "estimate_bytes": int(self.estimate)}
@@ -297,6 +299,15 @@ class SolveLog:
             # for a solve accepted at 5e-8)
             d["tol"] = self.accept if self.accept is not None else self.tol
             d["tol_target"] = self.tol
+            if self.per_solve and self.residuals and len(self.per_solve) == len(self.residuals):
+                # inexact Newton: each inner solve had its own tolerance. tol is the loosest ACCEPTED one and
+                # tol_target the loosest asked, so final_residual_max <= tol holds as on the elastic path;
+                # worst_residual_over_tol (<= 1) says each solve met its own (t2-struct, 2026-11-26: the old
+                # fields mixed the first solve's target, the last one's acceptance and the worst residual)
+                d["tol"] = float(max(a_ for _t, a_ in self.per_solve))
+                d["tol_target"] = float(max(t_ for t_, _a in self.per_solve))
+                d["worst_residual_over_tol"] = float(max(r_ / a_ for r_, (_t, a_) in zip(self.residuals, self.per_solve)))
+                d["inexact_newton"] = True
             d["max_iterations"] = max(self.iterations) if self.iterations else 0
             if self.checks:
                 d["direct_checks"] = self.checks

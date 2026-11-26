@@ -1681,6 +1681,7 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
         asm.slog.residuals.append(rel)
         asm.slog.tol = asm.slog.tol if asm.slog.tol is not None else rtol
         asm.slog.accept = max(1e-8, 10 * rtol)  # what this path accepts, stated in the result
+        asm.slog.per_solve.append((float(rtol), float(max(1e-8, 10 * rtol))))
         if _os.environ.get("ANVIL_RESIDUAL_AUDIT") and rel > LS_.ITER_TOL:
             from types import SimpleNamespace
 
