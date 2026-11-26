@@ -586,11 +586,20 @@ A complete worked example (it starts a new project; your workshop is not touched
   anvil feature add plate '{"op":"sketch","id":"s1","plane":"XY",
       "shapes":[{"type":"rect","w":"100 mm","h":"50 mm"}]}'
   anvil feature add plate '{"op":"extrude","id":"e1","sketch":"s1","distance":"6 mm"}'
+  # the project's own budget, groups with budgets, and two design options
+  anvil call project.set_bom '{"bom": {"budget": "30 EUR",
+      "groups": {"print": {"budget": "10 EUR", "label": "Printed parts"},
+                 "wiring": {"label": "Wiring"}},
+      "options": {"pla": {"label": "PLA"}, "petg": {"label": "PETG"}}}}'
+  # lines with no options are common to every option
   anvil call purchased.set '{"items": [
-      {"name": "PETG filament", "spec": "1.75 mm", "qty": 0.35,
-       "price": {"amount": 22, "currency": "EUR", "per": "kg",
+      {"name": "PETG filament", "spec": "1.75 mm", "qty": 0.35, "group": "print",
+       "options": ["petg"], "price": {"amount": 22, "currency": "EUR", "per": "kg",
                  "source": "https://shop.example/petg", "as_of": "2026-11-26"}},
-      {"name": "silicone wire", "spec": "22 AWG", "qty": 2.5,
+      {"name": "PLA filament", "spec": "1.75 mm", "qty": 0.35, "group": "print",
+       "options": ["pla"], "price": {"amount": 20, "currency": "EUR", "per": "kg",
+                 "source": "https://shop.example/pla", "as_of": "2026-11-26"}},
+      {"name": "silicone wire", "spec": "22 AWG", "qty": 2.5, "group": "wiring",
        "price": {"amount": 0.8, "currency": "EUR", "per": "m",
                  "source": "receipt, local shop", "as_of": "2026-11-26"}},
       {"name": "M3x10 screw", "qty": 12,
@@ -600,9 +609,17 @@ A complete worked example (it starts a new project; your workshop is not touched
   #   7.70 EUR (0.35 kg x 22;
   #   2.00 EUR (2.5 m x 0.8;
   #   3.50 EUR (1 pack(s) of 50;
-  #   EUR: total 13.20, still to spend 13.20
+  #   common to every option: 5.50 EUR
+  #   option pla (PLA): 12.50 EUR
+  #   option petg (PETG): 13.20 EUR
+  #   budget from the project
+  #  (each option against the project's 30 EUR; the sum of both options' lines is no
+  #   design, so it is shown but never held against a budget)
+  anvil bom --option petg
+  #   group print (Printed parts): 7.70 EUR
+  #   budget 10.00 EUR: 2.30 left
   #  (with no priced aluminium stock in the workshop, the plate's material is listed
-  #   unpriced and the total is "at least"; priced stock would add it)
+  #   unpriced and the totals are "at least"; priced stock would add it)
 
 Totals are per currency; a budget is compared only when every line is in its currency
 or converted with a dated rate: anvil bom --rate USD:EUR=0.92@2026-11-26. A made
