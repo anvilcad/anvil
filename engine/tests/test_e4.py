@@ -4418,3 +4418,34 @@ def test_topology_is_costed_as_elastic_by_every_memory_gate(tmp_path, monkeypatc
     StudyRun(p, json.loads(json.dumps(st))).validate()
     StudyRun(p, json.loads(json.dumps(st))).solve()
     assert calls and not any(calls), calls
+
+
+def test_chunked_volume_assembly_equals_whole(tmp_path, monkeypatch):
+    """The volume stiffness is assembled in element chunks above ASSEMBLY_CHUNK (profiled 2026-11-26: skfem's COO
+    assembly was a ~42 kB/element transient, the largest set-up peak). Chunked and whole give the same operator,
+    to roundoff, here on the bracket with the chunk size forced small."""
+    import scipy.sparse.linalg as spla
+    from anvil_engine import fem
+    from anvil_engine.study import StudyRun
+    p, st = _bracket(tmp_path)
+    st["equations"][0]["topology"]["iterations"] = 1
+    got = {}
+    orig = fem.Assembler.stiffness
+
+    def spy(self, t):
+        K = orig(self, t)
+        got.setdefault("K", []).append(K)
+        return K
+    monkeypatch.setattr(fem.Assembler, "stiffness", spy)
+    r = StudyRun(p, json.loads(json.dumps(st)))
+    r._no_verify = True
+    r.solve()
+    K1 = got["K"][0]
+    got.clear()
+    monkeypatch.setattr(fem, "ASSEMBLY_CHUNK", 97)   # forces ~14 chunks on the bracket's ~1.3k elements
+    r = StudyRun(p, json.loads(json.dumps(st)))
+    r._no_verify = True
+    r.solve()
+    K2 = got["K"][0]
+    assert K1.shape == K2.shape
+    assert spla.norm(K1 - K2) <= 1e-12 * spla.norm(K1), spla.norm(K1 - K2) / spla.norm(K1)

@@ -110,9 +110,9 @@ class Ctx:
             return complex(e) if e.has(sp.I) else float(e)
         return sp.lambdify(self.syms, e, "numpy")
 
-    def extra(self, w, basis) -> list:
+    def extra(self, w, basis, cache: bool = True) -> list:
         st = self._state_vals(basis) if self.state_ncomp else []
-        return self._known_vals(basis) + st
+        return self._known_vals(basis, cache) + st
 
     def forget(self, tindex: int):
         """Drop cached known-field values of one step: a coupled partner's
@@ -120,13 +120,14 @@ class Ctx:
         for k in [k for k in self._cache if k[1] == tindex]:
             del self._cache[k]
 
-    def _known_vals(self, basis) -> list:
+    def _known_vals(self, basis, cache: bool = True) -> list:
         if not self.known:
             return []
         # keep the basis alive in the cache: a freed temporary basis could
-        # otherwise hand its id() to a new one and get stale values
+        # otherwise hand its id() to a new one and get stale values. A chunk basis (assembly in element chunks)
+        # is not cached at all: caching would keep every chunk alive, the memory chunking exists to save
         key = (id(basis), self.tindex)
-        if key in self._cache and self._cache[key][0] is basis:
+        if cache and key in self._cache and self._cache[key][0] is basis:
             return self._cache[key][1]
         if True:
             vals = []
@@ -147,7 +148,8 @@ class Ctx:
                     m = kf.active[tets][:, None].astype(float)
                     vv = [a * m for a in vv]
                 vals += vv
-            self._cache[key] = (basis, vals)
+            if cache:
+                self._cache[key] = (basis, vals)
         return vals
 
 
@@ -337,6 +339,9 @@ class SubForms:
                                {k: lam(v) for k, v in F.coef.items()}))
 
 
+ASSEMBLY_CHUNK = 4000  # elements per chunk for the volume stiffness of a large sub-domain (memory)
+
+
 class Assembler:
     def __init__(self, P: Problem):
         self.P = P
@@ -422,42 +427,56 @@ class Assembler:
         sc, idx, ctx = self.scalar, self.idx, self.ctx
         K = None
         for sf in self.subs:
-            memo = _Memo()
-            ex_box: list = []
+            # assembled in element chunks above ASSEMBLY_CHUNK elements (profiled 2026-11-26: skfem's COO assembly
+            # of a P2-vector operator was a ~42 kB/element transient, the largest set-up peak of a topology solve
+            # and of every large solve); each chunk basis is freed after use. Small sub-domains assemble whole,
+            # exactly as before.
+            nel_sf = int(sf.basis.nelems)
+            if self.hcurl or nel_sf <= ASSEMBLY_CHUNK:
+                parts = [(sf.basis, True)]
+            else:
+                tind = sf.basis.tind
+                tind = np.arange(self.P.mesh.nelements) if np.ndim(tind) == 0 else np.asarray(tind)  # whole mesh: a slice
+                parts = ((Basis(self.P.mesh, self.elem, elements=tind[c0:c0 + ASSEMBLY_CHUNK],
+                                quadrature=sf.basis.quadrature), False) for c0 in range(0, nel_sf, ASSEMBLY_CHUNK))
+            for basis_, whole in parts:
+                memo = _Memo()
+                ex_box: list = []
 
-            @BilinearForm(dtype=self.dtype)
-            def a(u, v, w, sf=sf, memo=memo, ex_box=ex_box):
-                if not ex_box:
-                    ex_box.append(ctx.extra(w, sf.basis))
-                ex = ex_box[0]
-                E = memo.ev
-                tot = 0.0
-                for i in idx:
-                    vi = _val(v, i[0] if i else 0, sc)
-                    for k, C in sf.cK.items():
-                        if _nz(C[i]):
-                            tot = tot + E(C[i], w, t, None, ex) * _atom(u, k, sc) * vi
-                for s, F0, FC in sf.divs:
-                    sv = s if isinstance(s, float) else E(s, w, t, None, ex)
+                @BilinearForm(dtype=self.dtype)
+                def a(u, v, w, sf=sf, memo=memo, ex_box=ex_box, basis_=basis_, whole=whole):
+                    if not ex_box:
+                        ex_box.append(ctx.extra(w, basis_, cache=whole))
+                    ex = ex_box[0]
+                    E = memo.ev
+                    tot = 0.0
                     for i in idx:
-                        for j in range(3):
-                            dv = _grad(v, i[0] if i else 0, j, sc)
-                            for k, C in FC.items():
-                                cij = C[i + (j,)]
-                                if _nz(cij):
-                                    tot = tot - sv * E(cij, w, t, None, ex) * _atom(u, k, sc) * dv
-                # s*curl(F): int v.curl F = int F.curl v (+ n x F on the boundary, natural = 0)
-                for s, F0, FC in sf.curls:
-                    sv = s if isinstance(s, (float, complex)) else E(s, w, t, None, ex)
-                    for i in range(3):
-                        cv = v.curl[i]
-                        for k, C in FC.items():
+                        vi = _val(v, i[0] if i else 0, sc)
+                        for k, C in sf.cK.items():
                             if _nz(C[i]):
-                                tot = tot + sv * E(C[i], w, t, None, ex) * _atom(u, k, sc) * cv
-                return tot
+                                tot = tot + E(C[i], w, t, None, ex) * _atom(u, k, sc) * vi
+                    for s, F0, FC in sf.divs:
+                        sv = s if isinstance(s, float) else E(s, w, t, None, ex)
+                        for i in idx:
+                            for j in range(3):
+                                dv = _grad(v, i[0] if i else 0, j, sc)
+                                for k, C in FC.items():
+                                    cij = C[i + (j,)]
+                                    if _nz(cij):
+                                        tot = tot - sv * E(cij, w, t, None, ex) * _atom(u, k, sc) * dv
+                    # s*curl(F): int v.curl F = int F.curl v (+ n x F on the boundary, natural = 0)
+                    for s, F0, FC in sf.curls:
+                        sv = s if isinstance(s, (float, complex)) else E(s, w, t, None, ex)
+                        for i in range(3):
+                            cv = v.curl[i]
+                            for k, C in FC.items():
+                                if _nz(C[i]):
+                                    tot = tot + sv * E(C[i], w, t, None, ex) * _atom(u, k, sc) * cv
+                    return tot
 
-            Ks = a.assemble(sf.basis)
-            K = Ks if K is None else K + Ks
+                Ks = a.assemble(basis_)
+                K = Ks if K is None else K + Ks
+                del basis_
         if self.hcurl:
             K = K + self._gauge(K)
         for b, fb, g0, gC, s in self.flux:
@@ -1833,7 +1852,32 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
 
 # ---------------------------------------------------------------- topology optimisation (contract section 39)
 
-def p2_unit_stiffness(pb, lam, mu):
+TOPO_CHUNK = 2000  # elements per chunk when forming the element blocks (memory, not speed: see below)
+
+
+def p2_unit_stiffness_chunked(mesh, elem, tets, intorder, lam, mu, chunk: int | None = None):
+    """p2_unit_stiffness over element chunks: a Basis per chunk, freed after use. The same integrals on the same
+    quadrature, so Ke is identical. Profiled 2026-11-26 (bracket, 15,243 P2 tets): the all-elements basis kept
+    336 MiB of per-function gradients for the whole run, and forming Ke made 3-4 more all-elements quadrature
+    arrays at once, so set-up peaked at ~1.2 GB traced (85 kB per element) against ~105 MiB of Ke itself."""
+    from skfem import Basis
+
+    chunk = int(chunk or TOPO_CHUNK)
+    Kes, eds = [], []
+    for a in range(0, len(tets), chunk):
+        b = Basis(mesh, elem, elements=tets[a:a + chunk], intorder=intorder)
+        Ke_, ed_, _r, _c = p2_unit_stiffness(b, lam[a:a + chunk], mu[a:a + chunk], index=False)
+        Kes.append(Ke_)
+        eds.append(ed_)
+        del b
+    Ke = np.concatenate(Kes)
+    ed = np.concatenate(eds)
+    rows = np.repeat(ed, ed.shape[1], axis=1).ravel()
+    cols = np.tile(ed, (1, ed.shape[1])).ravel()
+    return Ke, ed, rows, cols
+
+
+def p2_unit_stiffness(pb, lam, mu, index: bool = True):
     """Element stiffness blocks (nel, 30, 30) of P2-vector elasticity on basis pb, and the global
     row/col index arrays: batched products of the symmetric basis gradients (the same integrals the
     generic assembler computes, on the same quadrature)."""
@@ -1848,6 +1892,8 @@ def p2_unit_stiffness(pb, lam, mu):
     w2f = np.repeat(mu2[:, None, :], 9, axis=1).reshape(nel, 1, 9 * nq)
     Ke = np.matmul(Gf * w2f, Gf.transpose(0, 2, 1)) + np.matmul(tr * lam_[:, None, :], tr.transpose(0, 2, 1))
     ed = pb.element_dofs.T
+    if not index:
+        return Ke, ed, None, None
     rows = np.repeat(ed, ed.shape[1], axis=1).ravel()
     cols = np.tile(ed, (1, ed.shape[1])).ravel()
     return Ke, ed, rows, cols
@@ -1891,7 +1937,12 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
         raise NotSupported("topology optimisation with dt(), rigid boundaries or contact")
     mesh, N = P.mesh, asm.basis.N
     tets = np.unique(np.concatenate([np.asarray(s_.elements) for s_ in P.subs]))
-    pb = Basis(mesh, asm.elem, elements=tets, intorder=asm.intorder)
+    # quadrature points, weights and element volumes from a P1 basis on the SAME quadrature (4 functions, not
+    # 30: the full P2-vector basis held 336 MiB of gradients for 15k elements); the P2 basis is built only if
+    # E or nu depend on a known field (its interpolation needs that basis), and freed after
+    from skfem import ElementTetP1
+
+    pb = Basis(mesh, ElementTetP1(), elements=tets, intorder=asm.intorder)
     nel, nq = len(tets), pb.X.shape[-1]
     W = _QP(pb.global_coordinates().value)
 
@@ -1899,7 +1950,12 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
         e = sp.sympify(expr)
         if not e.free_symbols:
             return np.full((nel, nq), float(e))
-        return np.broadcast_to(_ev(asm.ctx.lam(e), W, 0.0, None, asm.ctx._known_vals(pb)), (nel, nq)).astype(float)
+        full = Basis(mesh, asm.elem, elements=tets, intorder=asm.intorder)
+        try:
+            return np.broadcast_to(_ev(asm.ctx.lam(e), W, 0.0, None, asm.ctx._known_vals(full)),
+                                   (nel, nq)).astype(float)
+        finally:
+            del full
 
     E_, nu_ = qp(spec.E), qp(spec.nu)
     lam_ = E_ * nu_ / ((1 + nu_) * (1 - 2 * nu_))
@@ -1909,7 +1965,7 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
     if mem > avail:
         raise StudyError(f"topology optimisation needs about {mem / 2**30:.2f} GiB for {nel} element stiffness blocks, "
                          f"over the {avail / 2**30:.2f} GiB left; use a coarser mesh_size", "budget")
-    Ke, ed, rows, cols = p2_unit_stiffness(pb, lam_, mu_)
+    Ke, ed, rows, cols = p2_unit_stiffness_chunked(mesh, asm.elem, tets, asm.intorder, lam_, mu_)
     Kg = asm.stiffness(0.0)
     L = asm.load(0.0)
     D, xD = asm.dirichlet(0.0)
