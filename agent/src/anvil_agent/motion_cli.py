@@ -69,7 +69,7 @@ A complete worked example (run end to end before it was written here):
 
   # 5. The hinge's limit, from the geometry: sweep the seat and find the first contact
   anvil motion clearance arm~block --from "0 deg" --to "180 deg"
-  #   arm touches stop at 59.61 deg (swept 0.0 to 180.0 deg)
+  #   arm touches stop at 59.61 deg
 
   # 6. A motion study: a PD torque drives the angle toward 90 deg along a 1 s ramp;
   #    the post stops it at about 60 deg
