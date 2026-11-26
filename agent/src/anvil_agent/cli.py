@@ -740,7 +740,8 @@ Ask can read the examples too ("compare my study with the eddy-disc example").
 
 
 def _examples(args: argparse.Namespace) -> int:
-    from .examples import ExampleError, copy_to, example_study, list_examples, unsaved_changes
+    from .examples import (ExampleError, copy_to, example_study, expected_text, list_examples,
+                           unsaved_changes)
 
     try:
         if args.action == "list":
@@ -752,8 +753,10 @@ def _examples(args: argparse.Namespace) -> int:
                 for e in items:
                     print(f"{e['name']:<{w}}  {e['summary']}")
                     for st in e["studies"]:
+                        cost = expected_text(st.get("expected"))
                         print(f"{'':<{w}}    study {st['id']}"
-                              + (f": {st['question']}" if st.get("question") else ""))
+                              + (f": {st['question']}" if st.get("question") else "")
+                              + (f" [{cost}]" if cost else ""))
             return 0
         if not args.name:
             print(f"anvil: examples {args.action}: name an example (anvil examples lists them)",

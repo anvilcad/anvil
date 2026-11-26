@@ -39,7 +39,10 @@ def _studies(d: Path) -> list[dict[str, Any]]:
             continue
         st = doc.get("study", doc) if isinstance(doc, dict) else {}
         out.append({"id": st.get("id") or f.stem, "kind": st.get("kind"),
-                    "question": st.get("question"), "file": f"studies/{f.name}"})
+                    "question": st.get("question"), "file": f"studies/{f.name}",
+                    # measured cost of a real run (anvil-f8, agreed 2026-11-26):
+                    # {wall_s, peak_mib, measured_at, machine}; absent until measured
+                    "expected": st.get("expected")})
     return out
 
 
@@ -89,6 +92,17 @@ def example_study(name: str, study: str | None = None) -> dict[str, Any]:
     if (d / "README.md").is_file():
         out["readme"] = (d / "README.md").read_text()
     return out
+
+
+def expected_text(exp: Any) -> str:
+    """'about 12 s, peak 480 MiB (measured at 05d8d9a)', or '' when not measured yet."""
+    if not isinstance(exp, dict) or exp.get("wall_s") is None:
+        return ""
+    w = float(exp["wall_s"])
+    wall = f"{w:.0f} s" if w < 120 else f"{w / 60:.0f} min"
+    peak = f", peak {exp['peak_mib']:.0f} MiB" if isinstance(exp.get("peak_mib"), (int, float)) else ""
+    at = f" (measured at {exp['measured_at']})" if exp.get("measured_at") else ""
+    return f"about {wall}{peak}{at}"
 
 
 def copy_to(name: str, dest_root: Path) -> Path:

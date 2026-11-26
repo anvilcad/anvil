@@ -106,7 +106,13 @@ class Recorder:
 
 def record_engine(rec: Recorder, url: str) -> None:
     rocket = ROOT / "engine" / "examples" / "rocket" / "rocket.anvil.json"
-    with EngineClient(url, client_name="cli", timeout=900) as c:
+    # Progress notifications to stderr: a slow solve is then visible, not a silent wait
+    # (2026-11-26: rocket-wall-plastic ran 15 min with nothing shown).
+    def show(method: str, params: dict) -> None:
+        if method.endswith("progress"):
+            print(f"  [{method}] {str(params.get('message') or params)[:150]}", file=sys.stderr)
+
+    with EngineClient(url, client_name="cli", timeout=900, on_notify=show) as c:
         rec.save("engine.hello", c.call("engine.hello", {"client": "cli"}))
         info = c.call("engine.info")
         rec.save("engine.info", {**info, "methods": sorted(info.get("methods") or [])[:CUT]})

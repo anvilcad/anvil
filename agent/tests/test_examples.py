@@ -73,3 +73,12 @@ def test_examples_help_runs_verbatim(tmp_path: Path) -> None:
                        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=600,
                        check=False)
     assert r.returncode == 0 and "ALL OK" in r.stdout, r.stdout[-2000:]
+
+
+def test_expected_cost_text() -> None:
+    from anvil_agent.examples import expected_text
+
+    assert expected_text(None) == "" and expected_text({"peak_mib": 400}) == ""
+    assert expected_text({"wall_s": 12.4, "peak_mib": 480, "measured_at": "05d8d9a"}) == \
+        "about 12 s, peak 480 MiB (measured at 05d8d9a)"
+    assert expected_text({"wall_s": 1080}) == "about 18 min"
