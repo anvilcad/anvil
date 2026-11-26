@@ -2,7 +2,8 @@
 2026-11-26): it validates, carries its measured cost, and solves.
 
 `expected` = {wall_s, peak_mib, measured_at, machine} comes from a real run of the whole study in its own
-process (peak_mib is that process's ru_maxrss). `anvil examples` and Ask show it to users before a solve,
+process started by a small parent (zsh -> timeout -> python), peak_mib that process's ru_maxrss; re-read
+as VmHWM after the fe0d510 oracle, every study agreed within 0.5%. `anvil examples` and Ask show it to users before a solve,
 so a stale number misleads them. Each solve here runs in a child process (example_run.py) whose peak is
 its own:
 - a cheap study (expected wall at most CHEAP_WALL_S) solves in full and must finish inside 2x its
@@ -12,6 +13,7 @@ its own:
 import json
 import os
 import pathlib
+import subprocess
 import sys
 
 import pytest
@@ -49,20 +51,13 @@ def _studies():
 STUDIES = _studies()
 
 
-def _run_measured(example, sid, change):
+def _run(example, sid, change):
+    """The child's result; its "peak_mib" is the child's own VmHWM (see example_run.py)."""
     env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(HERE.parent / "src"), os.environ.get("PYTHONPATH", "")]))
-    r, w = os.pipe()
-    pid = os.fork()
-    if pid == 0:  # child: exec the runner with stdout on the pipe
-        os.close(r)
-        os.dup2(w, 1)
-        os.execve(sys.executable, [sys.executable, str(HERE / "example_run.py"), example, sid, json.dumps(change)], env)
-    os.close(w)
-    with os.fdopen(r) as f:
-        out = f.read()
-    _, status, ru = os.wait4(pid, 0)
-    assert os.waitstatus_to_exitcode(status) == 0, (sid, out[-2000:])
-    return json.loads(out.strip().splitlines()[-1]), ru.ru_maxrss / 1024
+    p = subprocess.run([sys.executable, str(HERE / "example_run.py"), example, sid, json.dumps(change)],
+                       capture_output=True, text=True, env=env, timeout=1800)
+    assert p.returncode == 0, (sid, p.stderr[-2000:])
+    return json.loads(p.stdout.strip().splitlines()[-1])
 
 
 def test_every_example_study_is_covered():
@@ -79,7 +74,7 @@ def test_every_example_study_is_covered():
 def test_example_study_validates_and_solves(example, sid, st):
     cheap = st["expected"]["wall_s"] <= CHEAP_WALL_S
     change, pinned, cost = ({}, {}, st["expected"]) if cheap else SHORT[sid]
-    r, peak = _run_measured(example, sid, change)
+    r = _run(example, sid, change)
     assert r["valid"], (sid, r["errors"])
     assert r["status"] == "ok", (sid, r.get("status"), r.get("error"))
     failed = [c for c, s in r["checks"].items() if s == "fail"]
@@ -90,7 +85,7 @@ def test_example_study_validates_and_solves(example, sid, st):
     what = "" if cheap else " (short variant)"
     assert r["wall_s"] <= max(2 * cost["wall_s"], cost["wall_s"] + 5), \
         f"{sid}{what}: {r['wall_s']:.1f} s against measured {cost['wall_s']} s"
-    assert peak <= 1.5 * cost["peak_mib"], f"{sid}{what}: peak {peak:.0f} MiB against measured {cost['peak_mib']}"
+    assert r["peak_mib"] <= 1.5 * cost["peak_mib"], f"{sid}{what}: peak {r['peak_mib']:.0f} MiB against measured {cost['peak_mib']}"
 
 
 def test_an_at_time_outside_the_simulated_time_is_a_validate_error(tmp_path):

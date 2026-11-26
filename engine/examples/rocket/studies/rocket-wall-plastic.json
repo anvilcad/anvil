@@ -1,6 +1,6 @@
 {
   "id": "rocket-wall-plastic",
-  "expected": {"wall_s": 1778.9, "peak_mib": 2146, "measured_at": "73003cf", "machine": "archserver (Ryzen 5 5600, 15 GiB)"},
+  "expected": {"wall_s": 1778.9, "peak_mib": 2146, "measured_at": "73003cf", "machine": "archserver (Ryzen 5 5600, 15 GiB)", "note": "peak derived, not measured in one run: 1645 MiB over the solve's start (full run, 73003cf) + 501 MiB RSS at solve start (short run)"},
   "question": "Uncooled copper nozzle: 1.2 s burn at 20 bar, then 3 h of natural cool-down. Where does the wall yield, and what residual stress and plastic strain remain once it is cold again? Copper yield(T) is cited to 800 K (NASA CR-134806, OFHC); above 800 K it is a labelled ASSUMPTION (linear fall to f_melt x the 800 K value at the 1358 K melting point; baseline f_melt = 0). Above ~680 K (0.5 Tm) creep, which the model lacks, dominates real behaviour, so the plastic damage here is a LOWER bound.",
   "parameters": {
     "Pc": "20 bar",
