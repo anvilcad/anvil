@@ -1,0 +1,377 @@
+{
+ "_truncated_from": {
+  "samples": 121
+ },
+ "current": -0.0,
+ "first_contact": {
+  "at_mm": [
+   -3.8,
+   -16.4,
+   23.3
+  ],
+  "pair": [
+   "arm",
+   "stop"
+  ],
+  "value": 1.0404197558898367
+ },
+ "first_contact_down": null,
+ "first_contact_up": {
+  "at_mm": [
+   -3.8,
+   -16.4,
+   23.3
+  ],
+  "pair": [
+   "arm",
+   "stop"
+  ],
+  "value": 1.0404197558898367
+ },
+ "from": 0.0,
+ "min": {
+  "at_mm": [
+   -1.4,
+   -21.0,
+   25.0
+  ],
+  "mm": -5.0,
+  "pair": [
+   "arm",
+   "stop"
+  ],
+  "value": 1.4922565104551517
+ },
+ "moving_parts": [
+  "arm"
+ ],
+ "ms": 29.9,
+ "notes": [],
+ "pairs_checked": 2,
+ "samples": [
+  {
+   "min_mm": 9.962,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.0
+  },
+  {
+   "min_mm": 9.921,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.02617993877991494
+  },
+  {
+   "min_mm": 9.87,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.05235987755982988
+  },
+  {
+   "min_mm": 9.808,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.07853981633974483
+  },
+  {
+   "min_mm": 9.736,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.10471975511965977
+  },
+  {
+   "min_mm": 9.649,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.1308996938995747
+  },
+  {
+   "min_mm": 9.545,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.15707963267948966
+  },
+  {
+   "min_mm": 9.43,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.18325957145940458
+  },
+  {
+   "min_mm": 9.306,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.20943951023931953
+  },
+  {
+   "min_mm": 9.171,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.23561944901923448
+  },
+  {
+   "min_mm": 9.027,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.2617993877991494
+  },
+  {
+   "min_mm": 8.871,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.28797932657906433
+  },
+  {
+   "min_mm": 8.695,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.3141592653589793
+  },
+  {
+   "min_mm": 8.51,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.34033920413889424
+  },
+  {
+   "min_mm": 8.316,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.36651914291880916
+  },
+  {
+   "min_mm": 8.112,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.39269908169872414
+  },
+  {
+   "min_mm": 7.9,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.41887902047863906
+  },
+  {
+   "min_mm": 7.677,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.445058959258554
+  },
+  {
+   "min_mm": 7.435,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.47123889803846897
+  },
+  {
+   "min_mm": 7.183,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.4974188368183839
+  },
+  {
+   "min_mm": 6.924,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.5235987755982988
+  },
+  {
+   "min_mm": 6.656,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.5497787143782138
+  },
+  {
+   "min_mm": 6.38,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.5759586531581287
+  },
+  {
+   "min_mm": 6.097,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.6021385919380436
+  },
+  {
+   "min_mm": 5.794,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.6283185307179586
+  },
+  {
+   "min_mm": 5.483,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.6544984694978735
+  },
+  {
+   "min_mm": 5.165,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.6806784082777885
+  },
+  {
+   "min_mm": 4.839,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.7068583470577035
+  },
+  {
+   "min_mm": 4.507,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.7330382858376183
+  },
+  {
+   "min_mm": 4.169,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.7592182246175333
+  },
+  {
+   "min_mm": 3.814,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.7853981633974483
+  },
+  {
+   "min_mm": 3.451,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.8115781021773631
+  },
+  {
+   "min_mm": 3.081,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.8377580409572781
+  },
+  {
+   "min_mm": 2.706,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.8639379797371931
+  },
+  {
+   "min_mm": 2.326,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.890117918517108
+  },
+  {
+   "min_mm": 1.941,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.916297857297023
+  },
+  {
+   "min_mm": 1.543,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.9424777960769379
+  },
+  {
+   "min_mm": 1.136,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.9686577348568528
+  },
+  {
+   "min_mm": 0.725,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 0.9948376736367678
+  },
+  {
+   "min_mm": 0.31,
+   "pair": [
+    "arm",
+    "stop"
+   ],
+   "value": 1.0210176124166828
+  }
+ ],
+ "seat": "arm~block",
+ "steps": 121,
+ "summary": "from -0.00 deg (where it is now): going up: arm touches stop at 59.61 deg; going down: clear to 0.0 deg",
+ "to": 3.141592653589793
+}

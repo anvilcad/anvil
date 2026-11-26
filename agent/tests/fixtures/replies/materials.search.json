@@ -1,0 +1,94 @@
+{
+ "results": [
+  {
+   "id": "abs-on-steel-dry",
+   "kind": "surface",
+   "name": "ABS (FDM, unfilled) on EN 24 steel, dry",
+   "properties": 1
+  },
+  {
+   "id": "aluminium-on-mild-steel-dry",
+   "kind": "surface",
+   "name": "Aluminium on mild steel, clean and dry",
+   "properties": 2
+  },
+  {
+   "id": "brass-on-steel-castor-oil",
+   "kind": "surface",
+   "name": "Brass on steel, castor oil",
+   "properties": 1
+  },
+  {
+   "id": "brass-on-steel-dry",
+   "kind": "surface",
+   "name": "Brass on steel, clean and dry",
+   "properties": 2
+  },
+  {
+   "id": "brass-on-steel-greased",
+   "kind": "surface",
+   "name": "Brass on steel, greased",
+   "properties": 1
+  },
+  {
+   "id": "bronze-on-steel-greased",
+   "kind": "surface",
+   "name": "Bronze on steel, greased",
+   "properties": 1
+  },
+  {
+   "id": "nylon-on-steel-dry",
+   "kind": "surface",
+   "name": "Nylon on steel, clean and dry",
+   "properties": 1
+  },
+  {
+   "id": "pla-on-steel-dry",
+   "kind": "surface",
+   "name": "PLA (FDM, 100 % infill) on 100Cr6 steel, dry",
+   "properties": 1
+  },
+  {
+   "id": "ptfe-on-steel-dry",
+   "kind": "surface",
+   "name": "PTFE on steel, clean and dry",
+   "properties": 3
+  },
+  {
+   "id": "steel-304",
+   "kind": "solid",
+   "name": "Stainless steel AISI 304",
+   "properties": 6
+  },
+  {
+   "id": "steel-on-steel-castor-oil",
+   "kind": "surface",
+   "name": "Steel on steel, castor oil",
+   "properties": 2
+  },
+  {
+   "id": "steel-on-steel-dry",
+   "kind": "surface",
+   "name": "Steel on steel, clean and dry",
+   "properties": 4
+  },
+  {
+   "id": "steel-on-steel-greased",
+   "kind": "surface",
+   "name": "Steel on steel, greased (grease type not stated)",
+   "properties": 1
+  },
+  {
+   "id": "steel-on-steel-oil-unspecified",
+   "kind": "surface",
+   "name": "Steel on steel, oil (type not stated)",
+   "properties": 2
+  },
+  {
+   "id": "steel-on-steel-oiled",
+   "kind": "surface",
+   "name": "Steel on steel, light mineral oil",
+   "properties": 1
+  }
+ ]
+}

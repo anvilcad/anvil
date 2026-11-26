@@ -1,0 +1,326 @@
+{
+ "checks": [
+  {
+   "detail": "T: no volume source, so its values must stay within 293.15..3449.07 (SI) set by its initial and boundary values; computed 283.488..1298.21 (undershoot 9.66 SI): linear elements at a steep front; refine the mesh (or the time step) there",
+   "name": "field_bounds",
+   "status": "warn",
+   "value": 9.661990195828082,
+   "where": "equations.heat"
+  },
+  {
+   "detail": "u: not run: a vector field has no maximum principle",
+   "name": "field_bounds",
+   "status": "not_run",
+   "where": "equations.stress"
+  },
+  {
+   "detail": "12 equations and 2 boundary conditions dimensionally consistent",
+   "name": "units",
+   "status": "pass"
+  },
+  {
+   "detail": "heat: residual 4.6e-13% of the largest term (flux@boundary_conditions[0] [-120151.4327], storage [120151.4327]); stress: residual 2.67e-05% of the largest term (dirichlet@boundary_conditions[1] [-2.9688e-06  9.1667e-07 -1.0706e-06]); gradient-recovered dirichlet flux differs by dirichlet@boundary_conditions[1] 8.3e+05%; balanced, but boundary flux is under-resolved where the gap is large: refine the mesh there before trusting a flux read from the gradient",
+   "flux_gap": 8345.881949182813,
+   "name": "energy_balance",
+   "status": "warn",
+   "value": 2.668062294677348e-07
+  },
+  {
+   "detail": "max(T, nozzle) = 1298.21 (SI) <= 1065 degC = 1338.15 (SI); margin +2.98%; max(T, nozzle) at t = 1.2 s",
+   "name": "req:no_melt",
+   "status": "pass",
+   "value": "1025.06 \u00b0C",
+   "value_si": 1298.2144870183217
+  }
+ ],
+ "checks_version": 2,
+ "chemistry": {
+  "cantera": "3.2.0",
+  "mechanism_files": [
+   {
+    "bundled": true,
+    "file": "gri30.yaml",
+    "licence": "distributed with Cantera (BSD-3-Clause)",
+    "name": "gri30.yaml",
+    "sha256": null,
+    "source": "bundled with Cantera 3.2.0"
+   }
+  ],
+  "mechanisms": [
+   "gri30.yaml"
+  ]
+ },
+ "engine_rev": "469e5c0",
+ "fields": {
+  "T": {
+   "_truncated_from": {
+    "times": 61
+   },
+   "axis": "times",
+   "components": 1,
+   "dofs": 7399,
+   "elements": 26429,
+   "mesh": "study.field:rocket-wall/T",
+   "range": [
+    10.338009804171918,
+    1025.0644870183219
+   ],
+   "region": "nozzle",
+   "times": [
+    0.0,
+    0.02,
+    0.04,
+    0.06,
+    0.08,
+    0.1,
+    0.12,
+    0.14,
+    0.16,
+    0.18,
+    0.2,
+    0.22,
+    0.24,
+    0.26,
+    0.28,
+    0.3,
+    0.32,
+    0.34,
+    0.36,
+    0.38,
+    0.4,
+    0.42,
+    0.44,
+    0.46,
+    0.48,
+    0.5,
+    0.52,
+    0.54,
+    0.56,
+    0.58,
+    0.6,
+    0.62,
+    0.64,
+    0.66,
+    0.68,
+    0.7000000000000001,
+    0.72,
+    0.74,
+    0.76,
+    0.78
+   ],
+   "unit": "degC",
+   "viz": "heatmap"
+  },
+  "u": {
+   "axis": "times",
+   "components": 3,
+   "dofs": 141552,
+   "elements": 26429,
+   "mesh": "study.field:rocket-wall/u",
+   "range": [
+    0.0,
+    0.0011246440730390721
+   ],
+   "region": "nozzle",
+   "times": [
+    0.5,
+    1.2
+   ],
+   "unit": "m"
+  }
+ },
+ "order": [
+  "tc",
+  "gam",
+  "mm",
+  "cpg",
+  "mug",
+  "prg",
+  "cs",
+  "ht",
+  "heat",
+  "stress",
+  "th",
+  "vmh"
+ ],
+ "resources": {
+  "budget": 3221225472,
+  "dofs": 139302,
+  "elements": 26429,
+  "method": "direct (SuperLU); pyamg smoothed aggregation + CG",
+  "peak_rss": 2122379264,
+  "peak_rss_over_start": 1572536320,
+  "per_equation": [
+   {
+    "dofs": 7399,
+    "elements": 26429,
+    "equation": "heat",
+    "estimate_bytes": 118086550,
+    "method": "direct (SuperLU)"
+   },
+   {
+    "dofs": 139302,
+    "elements": 26429,
+    "equation": "stress",
+    "estimate_bytes": 617882268,
+    "max_iterations": 118,
+    "method": "pyamg smoothed aggregation + CG",
+    "tol": 1e-10
+   }
+  ],
+  "solve_threads": 2,
+  "wall_s": 87.238
+ },
+ "scalars": {
+  "M": {
+   "unit": "g/mol",
+   "value": 21.00647189905691
+  },
+  "Pr_g": {
+   "unit": "1",
+   "value": 0.6016633906231735
+  },
+  "T_hot": {
+   "series": {
+    "_truncated_from": {
+     "times": 61,
+     "values": 61
+    },
+    "times": [
+     0.0,
+     0.02,
+     0.04,
+     0.06,
+     0.08,
+     0.1,
+     0.12,
+     0.14,
+     0.16,
+     0.18,
+     0.2,
+     0.22,
+     0.24,
+     0.26,
+     0.28,
+     0.3,
+     0.32,
+     0.34,
+     0.36,
+     0.38,
+     0.4,
+     0.42,
+     0.44,
+     0.46,
+     0.48,
+     0.5,
+     0.52,
+     0.54,
+     0.56,
+     0.58,
+     0.6,
+     0.62,
+     0.64,
+     0.66,
+     0.68,
+     0.7000000000000001,
+     0.72,
+     0.74,
+     0.76,
+     0.78
+    ],
+    "values": [
+     293.15,
+     322.32712331418304,
+     340.9263889588918,
+     353.5611667223587,
+     363.77715470200326,
+     373.17371812633843,
+     382.3525163009795,
+     391.49875485416743,
+     400.64482030873444,
+     409.7803785619256,
+     418.89161520808295,
+     427.97040656568316,
+     437.01356507415653,
+     446.02047674291896,
+     454.99148721618695,
+     463.9271544027562,
+     472.82799975291863,
+     481.69446543445383,
+     490.52693081961,
+     499.3257344570924,
+     508.0911888167294,
+     516.8235883535692,
+     525.5232136944521,
+     534.190333980882,
+     542.8252084072778,
+     551.4280873870813,
+     559.9992135034188,
+     568.5388223012229,
+     577.0471429492922,
+     585.5243987942882,
+     593.970807826334,
+     602.3865830733038,
+     610.7719329379017,
+     619.1270614887559,
+     627.452168714306,
+     635.7474507463328,
+     644.0131000584789,
+     652.2493056439889,
+     660.4562531760181,
+     668.6341251531974
+    ]
+   },
+   "unit": "K",
+   "value": 833.9481016079012
+  },
+  "Tc": {
+   "unit": "K",
+   "value": 3449.069635392948
+  },
+  "cp_g": {
+   "unit": "J/(kg*K)",
+   "value": 2320.279595325303
+  },
+  "cstar": {
+   "unit": "m/s",
+   "value": 1798.5629574414268
+  },
+  "g": {
+   "unit": "1",
+   "value": 1.2056690027753831
+  },
+  "h_throat": {
+   "unit": "kW/(m**2*K)",
+   "value": 7.999141910753278
+  },
+  "mu_g": {
+   "unit": "Pa*s",
+   "value": 0.00010112362915297653
+  },
+  "vm_hot": {
+   "series": {
+    "times": [
+     0.5,
+     1.2
+    ],
+    "values": [
+     132.4434089900249,
+     192.82936201951176
+    ]
+   },
+   "unit": "MPa",
+   "value": 192.82936201951176
+  }
+ },
+ "solve_seconds": 87.238,
+ "stale": false,
+ "status": "ok",
+ "study": "rocket-wall",
+ "warnings": [
+  {
+   "message": "copper-c110#nu = 0.34  is an unverified value",
+   "where": "equations.stress"
+  }
+ ]
+}

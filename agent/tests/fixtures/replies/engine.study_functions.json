@@ -1,0 +1,21 @@
+{
+ "functions": {
+  "abs(x)": "|x|, keeps x's unit",
+  "area(region), volume(part), length(region)": "geometry of the model",
+  "clamp(x, lo, hi)": "min(max(x, lo), hi); lo and hi carry x's unit",
+  "dt(x), grad(f), div(F), laplacian(f), curl(F), dot(a, b), cross(a, b), tr(T), sym_grad(u), vec(...)": "operators",
+  "exp(x), log(x) = ln(x), sqrt(x)": "dimensionless argument (sqrt keeps units: sqrt(m**2) = m)",
+  "final(x), max_t(x), min_t(x)": "requirements: the final value, the max/min over time",
+  "flux(field, region)": "the field's flux through a boundary region",
+  "inside(part)": "1 inside the part, 0 outside (a field)",
+  "integral(expr, region)": "integral of a field expression over a region",
+  "interp(x, xs, ys)": "a table: piecewise-linear in x",
+  "max(field, region), min(field, region), mean(field, region)": "a field reduced over a region",
+  "min(a, b, ...), max(a, b, ...)": "same unit for every argument (a literal 0 takes any)",
+  "sign(x)": "-1, 0 or 1; dimensionless",
+  "sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, erf, erfc": "dimensionless argument",
+  "step(x), heaviside(x)": "0 below 0, 1 above, 1/2 at 0; dimensionless (contact: k*pen*step(pen))"
+ },
+ "reserved": "coordinates x, y, z, t; n (normal), I (identity), j (imaginary unit); function and operator names (abs, acos, asin, atan, clamp, cos, cosh, cross, curl, div, dot, dt, erf, erfc, exp, grad, heaviside, integral, interp, laplacian, ln, log, max, min, pi, sign, sin, sinh, sqrt, step, sym_grad, tan, tanh, tr, vec, inside, volume, area, length, mean, flux, equilibrium_*)",
+ "units_in_equations": "never: a literal 0 takes any unit; any other value with a unit goes in a constant"
+}

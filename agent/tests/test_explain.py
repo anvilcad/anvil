@@ -1,8 +1,10 @@
 from anvil_agent.explain import build_prompt, unmatched, values
 
+# The engine's study.result shape: a series lives inside its scalar.
 RES = {"status": "solved",
-       "scalars": {"T_flange": {"value": 703.15, "unit": "K"}, "m": {"value": 0.02991, "unit": "kg"}},
-       "series": {"T_bore": {"values": [293.15, 900.0, 1100.0], "unit": "K"}},
+       "scalars": {"T_flange": {"value": 703.15, "unit": "K"}, "m": {"value": 0.02991, "unit": "kg"},
+                   "T_bore": {"value": 1100.0, "unit": "K", "series": {
+                       "times": [0.0, 1.0, 2.0], "values": [293.15, 900.0, 1100.0]}}},
        "checks": [{"name": "energy_balance", "status": "pass"}]}
 
 

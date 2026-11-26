@@ -1,0 +1,40 @@
+{
+ "regions": [
+  {
+   "faces": [
+    0,
+    1,
+    2
+   ],
+   "name": "nozzle.hot",
+   "part": "nozzle",
+   "select": "faces_of:r1.side.0|faces_of:r1.side.1|faces_of:r1.side.2"
+  },
+  {
+   "faces": [
+    4,
+    5,
+    6
+   ],
+   "name": "nozzle.outer",
+   "part": "nozzle",
+   "select": "faces_of:r1.side.4|faces_of:r1.side.5|faces_of:r1.side.6"
+  },
+  {
+   "faces": [
+    7
+   ],
+   "name": "nozzle.flange",
+   "part": "nozzle",
+   "select": "faces_of:r1.side.7"
+  },
+  {
+   "faces": [
+    3
+   ],
+   "name": "nozzle.lip",
+   "part": "nozzle",
+   "select": "faces_of:r1.side.3"
+  }
+ ]
+}

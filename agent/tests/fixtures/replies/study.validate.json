@@ -1,0 +1,30 @@
+{
+ "errors": [],
+ "id": "rocket-wall",
+ "memory": {
+  "budget_bytes": 3221225472,
+  "equations": [
+   {
+    "elements": 29301,
+    "equation": "heat",
+    "memory_bytes": 5649340,
+    "mesh_size_mm": 2.5,
+    "unknowns": 5860
+   },
+   {
+    "elements": 29301,
+    "equation": "stress",
+    "memory_bytes": 855143740,
+    "mesh_size_mm": 2.5,
+    "unknowns": 175810
+   }
+  ]
+ },
+ "valid": true,
+ "warnings": [
+  {
+   "message": "copper-c110#nu = 0.34  is an unverified value",
+   "where": "equations.stress"
+  }
+ ]
+}

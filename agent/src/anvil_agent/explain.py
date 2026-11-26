@@ -28,17 +28,21 @@ def values(result: dict[str, Any]) -> list[tuple[str, float, str]]:
         u, f = _EVERYDAY.get(unit, (unit, lambda x: x))
         out.append((name, float(f(v)), u))
 
+    # A series lives inside its scalar: scalars[name] = {value, unit, series: {times,
+    # values}} (study.result). This read a top-level "series" until 2026-11-26, which the
+    # engine never sends, so a maximum over time was never offered nor screened (its test
+    # faked that shape; tests/test_real_replies.py now uses a recorded reply).
     for name, s in (result.get("scalars") or {}).items():
-        if isinstance(s, dict):
-            add(name, s.get("value"), str(s.get("unit", "")))
-    for name, s in (result.get("series") or {}).items():
-        if isinstance(s, dict) and isinstance(s.get("values"), list) and s["values"]:
-            vs = [v for v in s["values"] if isinstance(v, (int, float))]
-            if vs:
-                unit = str(s.get("unit", ""))
-                add(f"{name} (end)", vs[-1], unit)
-                add(f"{name} (max)", max(vs), unit)
-                add(f"{name} (min)", min(vs), unit)
+        if not isinstance(s, dict):
+            continue
+        unit = str(s.get("unit", ""))
+        add(name, s.get("value"), unit)
+        ser = s.get("series") if isinstance(s.get("series"), dict) else {}
+        vs = [v for v in ser.get("values") or [] if isinstance(v, (int, float))]
+        if vs:
+            add(f"{name} (end)", vs[-1], unit)
+            add(f"{name} (max)", max(vs), unit)
+            add(f"{name} (min)", min(vs), unit)
     for c in result.get("checks") or []:
         if isinstance(c, dict):
             out.append((f"check {c.get('name')}: {c.get('status')}", float("nan"), ""))

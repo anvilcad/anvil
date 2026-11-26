@@ -1,0 +1,111 @@
+{
+ "document": {
+  "contract_version": 0,
+  "name": "rocket",
+  "parameters": {
+   "eps_area": "8",
+   "f_melt": "0",
+   "l_c": "20 mm",
+   "r_c": "20 mm",
+   "r_t": "10 mm",
+   "sy_scale": "1",
+   "wall": "5 mm",
+   "z_e": "105 mm",
+   "z_t": "45 mm"
+  },
+  "parts": [
+   {
+    "features": [
+     {
+      "id": "s1",
+      "op": "sketch",
+      "plane": "XZ",
+      "shapes": [
+       {
+        "points": [
+         [
+          "r_c",
+          "0 mm"
+         ],
+         [
+          "r_c",
+          "l_c"
+         ],
+         [
+          "r_t",
+          "z_t"
+         ],
+         [
+          "r_t*sqrt(eps_area)",
+          "z_e"
+         ],
+         [
+          "r_t*sqrt(eps_area) + wall",
+          "z_e"
+         ],
+         [
+          "r_t + wall",
+          "z_t"
+         ],
+         [
+          "r_c + wall",
+          "l_c"
+         ],
+         [
+          "r_c + wall",
+          "0 mm"
+         ]
+        ],
+        "type": "polygon"
+       }
+      ]
+     },
+     {
+      "axis": "Z",
+      "id": "r1",
+      "op": "revolve",
+      "sketch": "s1"
+     }
+    ],
+    "id": "nozzle",
+    "material": "copper-c110"
+   }
+  ],
+  "regions": {
+   "nozzle.flange": {
+    "part": "nozzle",
+    "select": "faces_of:r1.side.7"
+   },
+   "nozzle.hot": {
+    "part": "nozzle",
+    "select": "faces_of:r1.side.0|faces_of:r1.side.1|faces_of:r1.side.2"
+   },
+   "nozzle.lip": {
+    "part": "nozzle",
+    "select": "faces_of:r1.side.3"
+   },
+   "nozzle.outer": {
+    "part": "nozzle",
+    "select": "faces_of:r1.side.4|faces_of:r1.side.5|faces_of:r1.side.6"
+   }
+  },
+  "requirements": [
+   {
+    "expr": "max(T, nozzle) <= 1065 degC",
+    "hard": true,
+    "id": "no_melt",
+    "kind": "performance",
+    "text": "The copper wall stays below the C11000 solidus, 1065 degC (Copper Development Association, C11000 melting range 1065-1083 degC)"
+   }
+  ],
+  "studies": [
+   "rocket-perf",
+   "rocket-wall",
+   "rocket-wall-plastic"
+  ]
+ },
+ "path": "/mnt/anvil/ba-fx/engine/examples/rocket/rocket.anvil.json",
+ "revision": 1,
+ "saved_revision": 1,
+ "stale_studies": []
+}

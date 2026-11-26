@@ -91,22 +91,14 @@ def covers(stock: list[float], need: list[float], allowance: float = ALLOWANCE_M
 
 
 def _obb_mm(part: dict[str, Any]) -> list[float]:
-    # The engine's geometry.bom sends oriented_bbox_mm / bbox_mm (lists, mm). This read
-    # only obb/oriented_bbox/bbox until 2026-11-26, so on a real engine every part had no
-    # size and no stock ever matched; the unit tests' fake facts used the same wrong keys.
+    # The engine's geometry.bom sends oriented_bbox_mm (and bbox_mm), lists in mm. Until
+    # 2026-11-26 this read obb/oriented_bbox/bbox, which the engine never sent: every part had
+    # no size and no stock matched, and the tests' hand-written facts used the same wrong keys.
+    # tests/test_real_replies.py now runs this on a recorded reply.
     for key in ("oriented_bbox_mm", "bbox_mm"):
         v = part.get(key)
         if isinstance(v, list) and len(v) == 3:
             return [float(d) for d in v]
-    box = part.get("obb") or part.get("oriented_bbox") or part.get("bbox") or {}
-    if isinstance(box, dict):
-        dims = box.get("size") or box.get("dims") or box.get("extent_mm")
-        if isinstance(dims, list):
-            return [float(d) for d in dims]
-    if isinstance(box, list) and len(box) == 3 and all(isinstance(d, (int, float)) for d in box):
-        return [float(d) for d in box]
-    if isinstance(box, list) and len(box) == 2:  # [[min], [max]] in mm
-        return [abs(float(b) - float(a)) for a, b in zip(box[0], box[1])]
     return []
 
 
@@ -140,14 +132,13 @@ def match(facts: dict[str, Any], profile: dict[str, Any] | None) -> dict[str, An
                 gaps.append({"need": f"{cap} for {part.get('id')}/{f.get('id')}",
                              "why": why, "severity": "high"})
         rows.append({"part": part.get("id"), "material": mat, "material_class": cls,
-                     "mass_kg": part.get("mass_kg", part.get("mass")),
+                     "mass_kg": part.get("mass_kg"),
                      "stock_needed_mm": [round(d + ALLOWANCE_MM, 1) for d in sorted(need,
                                                                                    reverse=True)],
                      "stock": status,
                      "stock_match": fits[0] if fits else None,
                      "make": route(cls, kinds),
-                     "min_wall_estimate": part.get("min_wall_estimate_mm",
-                                                   part.get("min_wall_estimate")),
+                     "min_wall_estimate": part.get("min_wall_estimate_mm"),
                      "capabilities": caps})
     have_parts = {str(p.get("name", "")).strip().lower(): p for p in profile.get("parts") or []}
     bought = []

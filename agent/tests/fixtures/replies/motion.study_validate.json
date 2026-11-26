@@ -1,0 +1,31 @@
+{
+ "condition_parameters": [],
+ "controls": [],
+ "issues": [],
+ "series": [
+  {
+   "name": "theta_t",
+   "unit": "rad"
+  },
+  {
+   "name": "theta",
+   "unit": "rad"
+  },
+  {
+   "name": "tau",
+   "unit": "N*m"
+  },
+  {
+   "name": "angle(arm~block)",
+   "unit": "rad"
+  },
+  {
+   "name": "omega(arm~block)",
+   "unit": "rad/s"
+  },
+  {
+   "name": "torque: tau",
+   "unit": "N*m"
+  }
+ ]
+}

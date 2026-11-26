@@ -1,0 +1,163 @@
+[
+ {
+  "a": "arm",
+  "aliases": [
+   {
+    "a": "block",
+    "alias_of": "arm~block",
+    "alias_sign": 1.0,
+    "b": "arm",
+    "clearance": 4.99999999999997e-05,
+    "description": "arm turns and slides in block's 10 mm bore, 0.05 mm play, sliding 25 mm along it",
+    "end_play": 0.0,
+    "faces": [
+     {
+      "face": "e2.side.0",
+      "instance": "arm"
+     },
+     {
+      "face": "h1.wall",
+      "instance": "block"
+     }
+    ],
+    "fastened": null,
+    "fit": "clearance",
+    "frame": {
+     "pos": [
+      0.0,
+      6.979551485375435e-19,
+      0.01
+     ],
+     "quat": [
+      0.7071067811865476,
+      0.0,
+      0.0,
+      0.7071067811865475
+     ]
+    },
+    "freedoms": [
+     {
+      "axis": [
+       0.0,
+       0.0,
+       1.0
+      ],
+      "kind": "rot",
+      "origin": [
+       0.0,
+       6.979551485375435e-19,
+       0.01
+      ]
+     },
+     {
+      "axis": [
+       0.0,
+       0.0,
+       1.0
+      ],
+      "kind": "trans",
+      "origin": [
+       0.0,
+       6.979551485375435e-19,
+       0.01
+      ],
+      "range": [
+       0.0,
+       0.025
+      ]
+     }
+    ],
+    "id": "arm/block",
+    "joint": "arm~block",
+    "kind": "cylindrical",
+    "limits": {
+     "max": 0.025,
+     "min": 0.0
+    },
+    "moving": "arm",
+    "notes": [
+     "no axial stop on one side; it slides along the axis and disengages at the end of the overlap",
+     "radial clearance 0.050 mm (not simulated as play)"
+    ],
+    "old_id": "arm/block",
+    "other": "block",
+    "radius": 0.00495
+   }
+  ],
+  "b": "block",
+  "clearance": 4.99999999999997e-05,
+  "description": "arm turns and slides in block's 10 mm bore, 0.05 mm play, sliding 25 mm along it",
+  "end_play": 0.0,
+  "faces": [
+   {
+    "face": "e2.side.0",
+    "instance": "arm"
+   },
+   {
+    "face": "h1.wall",
+    "instance": "block"
+   }
+  ],
+  "fastened": null,
+  "fit": "clearance",
+  "frame": {
+   "pos": [
+    0.0,
+    6.979551485375435e-19,
+    0.01
+   ],
+   "quat": [
+    0.0,
+    0.7071067811865476,
+    0.7071067811865475,
+    0.0
+   ]
+  },
+  "freedoms": [
+   {
+    "axis": [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    "kind": "rot",
+    "origin": [
+     0.0,
+     6.979551485375435e-19,
+     0.01
+    ]
+   },
+   {
+    "axis": [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    "kind": "trans",
+    "origin": [
+     0.0,
+     6.979551485375435e-19,
+     0.01
+    ],
+    "range": [
+     0.0,
+     0.025
+    ]
+   }
+  ],
+  "id": "arm~block",
+  "kind": "cylindrical",
+  "limits": {
+   "max": 0.025,
+   "min": 0.0
+  },
+  "moving": "arm",
+  "notes": [
+   "no axial stop on one side; it slides along the axis and disengages at the end of the overlap",
+   "radial clearance 0.050 mm (not simulated as play)"
+  ],
+  "old_id": "arm/block",
+  "other": "block",
+  "radius": 0.00495
+ }
+]

@@ -1,0 +1,25 @@
+{
+ "studies": [
+  {
+   "has_result": false,
+   "id": "rocket-perf",
+   "question": "Chamber temperature, exit Mach, thrust and specific impulse of a 20 bar CH4/O2 thruster (O/F 3.4) with an area ratio 8 nozzle, frozen flow from the chamber equilibrium, sea level",
+   "stale": false,
+   "status": null
+  },
+  {
+   "has_result": false,
+   "id": "rocket-wall",
+   "question": "How long can the uncooled copper nozzle (heat-sink wall, 5 mm) run at 20 bar before the gas-side wall starts to melt, and what thermal stress does the heating cause with the flange clamped? Burn 1.2 s.",
+   "stale": false,
+   "status": null
+  },
+  {
+   "has_result": false,
+   "id": "rocket-wall-plastic",
+   "question": "Uncooled copper nozzle: 1.2 s burn at 20 bar, then 3 h of natural cool-down. Where does the wall yield, and what residual stress and plastic strain remain once it is cold again? Copper yield(T) is cited to 800 K (NASA CR-134806, OFHC); above 800 K it is a labelled ASSUMPTION (linear fall to f_melt x the 800 K value at the 1358 K melting point; baseline f_melt = 0). Above ~680 K (0.5 Tm) creep, which the model lacks, dominates real behaviour, so the plastic damage here is a LOWER bound.",
+   "stale": false,
+   "status": null
+  }
+ ]
+}

@@ -1,0 +1,33 @@
+{
+ "profile": {
+  "budget": "300 EUR",
+  "currency": "EUR",
+  "machines": [
+   {
+    "envelope": [
+     "250 mm",
+     "210 mm",
+     "220 mm"
+    ],
+    "id": "mk4",
+    "kind": "printer_fdm"
+   }
+  ],
+  "skills": [
+   {
+    "level": "competent",
+    "skill": "soldering"
+   }
+  ],
+  "stock": [
+   {
+    "form": "bar",
+    "material_id": "steel-304",
+    "qty": 1,
+    "size": "60 mm x 60 mm x 1 m",
+    "unit": "pcs"
+   }
+  ]
+ },
+ "revision": 1
+}

@@ -1,0 +1,181 @@
+{
+ "study": {
+  "checks": [
+   "units"
+  ],
+  "constants": [
+   {
+    "name": "Ru",
+    "source": "CODATA 2018",
+    "value": "8.314462618 J/(mol*K)"
+   },
+   {
+    "name": "g0",
+    "source": "standard gravity (CGPM 1901)",
+    "value": "9.80665 m/s**2"
+   }
+  ],
+  "definitions": [
+   {
+    "expr": "Ru/M",
+    "name": "Rg"
+   },
+   {
+    "expr": "pi*r_t**2",
+    "name": "At"
+   },
+   {
+    "expr": "At*eps_area",
+    "name": "Ae"
+   },
+   {
+    "expr": "1 + (g - 1)/2*Me**2",
+    "name": "fM"
+   }
+  ],
+  "equations": [
+   {
+    "expr": "Tc = equilibrium_T(gas, HP)",
+    "id": "tc",
+    "kind": "algebraic"
+   },
+   {
+    "expr": "g = equilibrium_gamma(gas, HP)",
+    "id": "gam",
+    "kind": "algebraic"
+   },
+   {
+    "expr": "M = equilibrium_M(gas, HP)",
+    "id": "mm",
+    "kind": "algebraic"
+   },
+   {
+    "expr": "cstar = sqrt(Rg*Tc/g)*((g + 1)/2)**((g + 1)/(2*(g - 1)))",
+    "id": "cs",
+    "kind": "algebraic"
+   },
+   {
+    "expr": "mdot = Pc*At/cstar",
+    "id": "md",
+    "kind": "algebraic"
+   },
+   {
+    "expr": "eps_area = 1/Me*(2/(g + 1)*fM)**((g + 1)/(2*(g - 1)))",
+    "id": "am",
+    "kind": "algebraic"
+   },
+   {
+    "expr": "pe = Pc*fM**(-g/(g - 1))",
+    "id": "pe",
+    "kind": "algebraic"
+   },
+   {
+    "expr": "Te = Tc/fM",
+    "id": "te",
+    "kind": "algebraic"
+   },
+   {
+    "expr": "ve = Me*sqrt(g*Rg*Te)",
+    "id": "ve",
+    "kind": "algebraic"
+   },
+   {
+    "expr": "F = mdot*ve + (pe - pa)*Ae",
+    "id": "f",
+    "kind": "algebraic"
+   },
+   {
+    "expr": "Isp = F/(mdot*g0)",
+    "id": "isp",
+    "kind": "algebraic"
+   }
+  ],
+  "id": "rocket-perf",
+  "outputs": [
+   {
+    "quantity": "F",
+    "viz": "value"
+   },
+   {
+    "quantity": "Isp",
+    "viz": "value"
+   },
+   {
+    "quantity": "Tc",
+    "viz": "value"
+   }
+  ],
+  "parameters": {
+   "Pc": "20 bar",
+   "n_ox": "1.7046",
+   "pa": "1.01325 bar"
+  },
+  "quantities": [
+   {
+    "T": "298.15 K",
+    "composition": "CH4:1, O2:n_ox",
+    "kind": "mixture",
+    "mechanism": "gri30.yaml",
+    "name": "gas",
+    "p": "Pc"
+   },
+   {
+    "kind": "scalar",
+    "name": "Tc",
+    "unit": "K"
+   },
+   {
+    "kind": "scalar",
+    "name": "g",
+    "unit": "1"
+   },
+   {
+    "kind": "scalar",
+    "name": "M",
+    "unit": "g/mol"
+   },
+   {
+    "kind": "scalar",
+    "name": "cstar",
+    "unit": "m/s"
+   },
+   {
+    "kind": "scalar",
+    "name": "mdot",
+    "unit": "kg/s"
+   },
+   {
+    "guess": "3",
+    "kind": "scalar",
+    "name": "Me",
+    "unit": "1"
+   },
+   {
+    "kind": "scalar",
+    "name": "pe",
+    "unit": "bar"
+   },
+   {
+    "kind": "scalar",
+    "name": "Te",
+    "unit": "K"
+   },
+   {
+    "kind": "scalar",
+    "name": "ve",
+    "unit": "m/s"
+   },
+   {
+    "kind": "scalar",
+    "name": "F",
+    "unit": "N"
+   },
+   {
+    "kind": "scalar",
+    "name": "Isp",
+    "unit": "s"
+   }
+  ],
+  "question": "Chamber temperature, exit Mach, thrust and specific impulse of a 20 bar CH4/O2 thruster (O/F 3.4) with an area ratio 8 nozzle, frozen flow from the chamber equilibrium, sea level"
+ }
+}

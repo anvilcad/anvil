@@ -1,0 +1,51 @@
+{
+ "kinds": {
+  "lumped": {
+   "doc": "Scalar quantities only (algebraic equations and ODEs in time); no field (pde/eigen) equations. Leaving kind out runs the same study: lumped only adds that check.",
+   "example": {
+    "constants": [
+     {
+      "name": "R",
+      "source": "datasheet",
+      "value": "1 kohm"
+     },
+     {
+      "name": "C",
+      "source": "datasheet",
+      "value": "1 uF"
+     },
+     {
+      "name": "V0",
+      "source": "supply",
+      "value": "5 V"
+     }
+    ],
+    "equations": [
+     {
+      "expr": "dt(v) = (V0 - v)/(R*C)",
+      "id": "charge",
+      "kind": "ode"
+     }
+    ],
+    "id": "rc",
+    "kind": "lumped",
+    "quantities": [
+     {
+      "initial": "0 V",
+      "kind": "scalar",
+      "name": "v",
+      "unit": "V"
+     }
+    ],
+    "time": {
+     "dt": "10 us",
+     "end": "5 ms"
+    }
+   }
+  },
+  "motion": {
+   "doc": "Assemblies that move (joints, fits, friction, servos driven by firmware). Stored by the engine, validated and run by the motion service, not by study.validate/solve."
+  }
+ },
+ "note": "kind is optional: without it the engine runs whatever the equations say (fields, lumped scalars, eigen, reactors)."
+}

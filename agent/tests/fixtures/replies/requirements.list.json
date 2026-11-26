@@ -1,0 +1,11 @@
+{
+ "requirements": [
+  {
+   "expr": "max(T, nozzle) <= 1065 degC",
+   "hard": true,
+   "id": "no_melt",
+   "kind": "performance",
+   "text": "The copper wall stays below the C11000 solidus, 1065 degC (Copper Development Association, C11000 melting range 1065-1083 degC)"
+  }
+ ]
+}

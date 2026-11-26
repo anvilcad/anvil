@@ -1,0 +1,7 @@
+{
+ "revision": 3,
+ "seats": [],
+ "warnings": [
+  "contact friction: no surface data for block, stop, arm; their contacts are frictionless (set a surface condition on their faces for friction)"
+ ]
+}

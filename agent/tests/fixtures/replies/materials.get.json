@@ -1,0 +1,70 @@
+{
+ "class": "metal",
+ "class_added_by": "seed",
+ "class_source": "seed: by composition",
+ "id": "steel-304",
+ "kind": "solid",
+ "name": "Stainless steel AISI 304",
+ "properties": {
+  "E": {
+   "added_by": "seed",
+   "conditions": {
+    "T": "293 K"
+   },
+   "row_id": 9,
+   "source": "Smith Metal 304/304L datasheet, https://www.smithmetal.com/pdf/stainless/304-304l-stainless.pdf",
+   "unit": "Pa",
+   "value": 193000000000.0
+  },
+  "alpha": {
+   "added_by": "seed",
+   "conditions": {
+    "T": "293 K"
+   },
+   "row_id": 10,
+   "source": "Smith Metal 304/304L datasheet, https://www.smithmetal.com/pdf/stainless/304-304l-stainless.pdf",
+   "unit": "1/K",
+   "value": 1.72e-05
+  },
+  "cp": {
+   "added_by": "seed",
+   "conditions": {
+    "T": "300 K"
+   },
+   "row_id": 11,
+   "source": "Incropera et al., Fundamentals of Heat and Mass Transfer, Table A.1, AISI 304 at 300 K (from memory of the table; not checked against a page)",
+   "unit": "J/(kg*K)",
+   "value": 477.0
+  },
+  "k": {
+   "added_by": "seed",
+   "conditions": {
+    "T": "293 K"
+   },
+   "row_id": 8,
+   "source": "Smith Metal 304/304L datasheet, https://www.smithmetal.com/pdf/stainless/304-304l-stainless.pdf",
+   "unit": "W/(m*K)",
+   "value": 16.2
+  },
+  "nu": {
+   "added_by": "seed",
+   "conditions": {
+    "T": "293 K"
+   },
+   "row_id": 12,
+   "source": "UNVERIFIED typical handbook value; no fetched source confirmed it. Replace via research agent.",
+   "unit": "",
+   "value": 0.29
+  },
+  "rho": {
+   "added_by": "seed",
+   "conditions": {
+    "T": "293 K"
+   },
+   "row_id": 7,
+   "source": "Smith Metal 304/304L datasheet, https://www.smithmetal.com/pdf/stainless/304-304l-stainless.pdf (printed as '8.00 kg/m3', a unit typo for g/cm3)",
+   "unit": "kg/m**3",
+   "value": 8000.0
+  }
+ }
+}

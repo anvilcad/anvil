@@ -1,0 +1,532 @@
+{
+ "generic_fields": [
+  "id",
+  "op"
+ ],
+ "kinds": "length       a length: \"12 mm\", a parameter name (\"wall\"), or an expression of parameters (\"2*wall\")\n  angle        an angle: \"30 deg\" (or a parameter/expression); a bare number is degrees\n  number, int, bool, string\n  point2       [x, y], two lengths, in the sketch plane\n  vector3      [x, y, z], three plain numbers (a direction)\n  lengths3     [x, y, z], three lengths\n  face_ref     a stable face reference (\"e1.top\", \"e1.side.0\", \"face:3\", \"<sketch>.profile[k]\")\n  face_refs    a list of face refs\n  edge_refs    \"all\", or a list of edge refs (\"edge:e1.side.0&e1.top\")\n  feature_ids  a list of earlier feature ids\n  part_id      another part's id\n  enum         one of `values`\n  object       a structured value; its shape is given in `doc` and the example",
+ "ops": {
+  "boolean": {
+   "doc": "Combine this part with another part (the tool part is consumed).",
+   "example": {
+    "id": "b1",
+    "mode": "cut",
+    "op": "boolean",
+    "tool": "pin"
+   },
+   "fields": {
+    "mode": {
+     "default": "union",
+     "kind": "enum",
+     "required": false,
+     "values": [
+      "add",
+      "cut",
+      "intersect",
+      "union"
+     ]
+    },
+    "tool": {
+     "kind": "part_id",
+     "required": true
+    }
+   }
+  },
+  "chamfer": {
+   "doc": "Bevel edges.",
+   "example": {
+    "d": "0.5 mm",
+    "edges": "all",
+    "id": "c1",
+    "op": "chamfer"
+   },
+   "fields": {
+    "d": {
+     "doc": "distance",
+     "kind": "length",
+     "required": true
+    },
+    "edges": {
+     "default": "all",
+     "kind": "edge_refs",
+     "required": false
+    }
+   }
+  },
+  "extrude": {
+   "doc": "Push a sketch's profiles, or existing faces, along their normal.",
+   "example": {
+    "distance": "5 mm",
+    "id": "e1",
+    "op": "extrude",
+    "sketch": "s1"
+   },
+   "example_new_part": {
+    "distance": "5 mm",
+    "mode": "new_part",
+    "op": "extrude",
+    "profile": 1,
+    "sketch": "s1"
+   },
+   "fields": {
+    "both": {
+     "doc": "legacy for direction both",
+     "kind": "bool",
+     "required": false
+    },
+    "direction": {
+     "default": "one",
+     "kind": "enum",
+     "required": false,
+     "values": [
+      "one",
+      "both",
+      "symmetric"
+     ]
+    },
+    "distance": {
+     "doc": "how far; negative cuts (legacy). Not with through_all or until",
+     "kind": "length",
+     "required": false
+    },
+    "distance2": {
+     "doc": "the second side for direction both",
+     "kind": "length",
+     "required": false
+    },
+    "draft": {
+     "default": "0 deg",
+     "kind": "angle",
+     "required": false
+    },
+    "mode": {
+     "doc": "default: add for a positive distance, cut for a negative one",
+     "kind": "enum",
+     "required": false,
+     "values": [
+      "add",
+      "cut",
+      "intersect",
+      "union",
+      "new",
+      "new_part"
+     ]
+    },
+    "new_part_id": {
+     "doc": "with mode new_part: the new part's id (default <part>-<sketch>, made unique)",
+     "kind": "string",
+     "required": false
+    },
+    "on": {
+     "doc": "a face ref or a list of face refs to push/pull instead of a sketch; each face moves along its own normal",
+     "kind": "object",
+     "required": false
+    },
+    "profile": {
+     "default": "all",
+     "doc": "with sketch: which profile(s), an index or a list of indices (<sketch>.profile[k] numbering)",
+     "kind": "object",
+     "required": false
+    },
+    "sketch": {
+     "doc": "the sketch to extrude (or give `on`)",
+     "kind": "string",
+     "required": false
+    },
+    "through_all": {
+     "kind": "bool",
+     "required": false
+    },
+    "until": {
+     "doc": "a planar face ref of this part, or {part, ref} of another part",
+     "kind": "object",
+     "required": false
+    }
+   },
+   "one_of": [
+    [
+     "sketch",
+     "on"
+    ]
+   ]
+  },
+  "fillet": {
+   "doc": "Round edges.",
+   "example": {
+    "edges": [
+     "edge:e1.side.0&e1.top"
+    ],
+    "id": "f1",
+    "op": "fillet",
+    "r": "1 mm"
+   },
+   "fields": {
+    "edges": {
+     "default": "all",
+     "kind": "edge_refs",
+     "required": false
+    },
+    "r": {
+     "doc": "radius",
+     "kind": "length",
+     "required": true
+    }
+   }
+  },
+  "hole": {
+   "doc": "A round hole into a planar face.",
+   "example": {
+    "at": {
+     "from": [
+      {
+       "distance": "8 mm",
+       "edge": "edge:e1.side.0&e1.top"
+      },
+      {
+       "distance": "5 mm",
+       "edge": "edge:e1.side.1&e1.top"
+      }
+     ]
+    },
+    "d": "3 mm",
+    "id": "h1",
+    "on": "e1.top",
+    "op": "hole",
+    "through": true
+   },
+   "fields": {
+    "at": {
+     "doc": "{from: [{edge, distance}, {edge, distance}]}: the centre is the given distances inward from two straight edges of the face, so it follows them",
+     "kind": "object",
+     "required": false
+    },
+    "c": {
+     "doc": "centre from the face's centre; moves when the face grows (prefer `at`)",
+     "kind": "point2",
+     "required": false
+    },
+    "d": {
+     "doc": "diameter",
+     "kind": "length",
+     "required": true
+    },
+    "depth": {
+     "doc": "omit (or through: true) for through",
+     "kind": "length",
+     "required": false
+    },
+    "on": {
+     "kind": "face_ref",
+     "required": true
+    },
+    "thread": {
+     "doc": "a metric thread, e.g. \"M4x0.7\": the hole is tapped (motion screws a shaft in it)",
+     "kind": "string",
+     "required": false
+    },
+    "through": {
+     "kind": "bool",
+     "required": false
+    }
+   }
+  },
+  "loft": {
+   "doc": "Loft through two or more profiles.",
+   "example": {
+    "id": "l1",
+    "op": "loft",
+    "profiles": [
+     "s1.profile[0]",
+     "s2.profile[0]"
+    ]
+   },
+   "fields": {
+    "mode": {
+     "default": "add",
+     "kind": "enum",
+     "required": false,
+     "values": [
+      "add",
+      "cut",
+      "intersect",
+      "union",
+      "new"
+     ]
+    },
+    "profiles": {
+     "kind": "face_refs",
+     "required": true
+    },
+    "ruled": {
+     "default": false,
+     "kind": "bool",
+     "required": false
+    }
+   }
+  },
+  "mesh_solid": {
+   "doc": "A solid from a closed triangle mesh file (binary STL, mm); topology results become parts.",
+   "example": {
+    "file": "exports/bracket-topo.stl",
+    "id": "m1",
+    "op": "mesh_solid"
+   },
+   "fields": {
+    "file": {
+     "doc": "absolute, or relative to the saved project file",
+     "kind": "string",
+     "required": true
+    },
+    "mode": {
+     "default": "add",
+     "kind": "enum",
+     "required": false,
+     "values": [
+      "add",
+      "cut",
+      "intersect",
+      "union",
+      "new"
+     ]
+    }
+   }
+  },
+  "mirror": {
+   "doc": "Mirror earlier features across a plane.",
+   "example": {
+    "id": "m1",
+    "of": [
+     "h1"
+    ],
+    "op": "mirror",
+    "plane": "XZ"
+   },
+   "fields": {
+    "of": {
+     "kind": "feature_ids",
+     "required": true
+    },
+    "plane": {
+     "doc": "\"XY\", \"YZ\", \"XZ\" or a planar face ref",
+     "kind": "object",
+     "required": true
+    }
+   }
+  },
+  "pattern": {
+   "doc": "Repeat earlier features in a row or around an axis.",
+   "example": {
+    "count": 4,
+    "direction": [
+     1,
+     0,
+     0
+    ],
+    "id": "p1",
+    "kind": "linear",
+    "of": [
+     "h1"
+    ],
+    "op": "pattern",
+    "spacing": "10 mm"
+   },
+   "fields": {
+    "angle": {
+     "default": "360 deg",
+     "doc": "circular: the total sweep (360 deg spaces copies evenly)",
+     "kind": "angle",
+     "required": false
+    },
+    "axis": {
+     "doc": "circular: {origin: lengths3 or numbers, direction: vector3}",
+     "kind": "object",
+     "required": false
+    },
+    "count": {
+     "doc": "copies including the seed (>= 2)",
+     "kind": "int",
+     "required": true
+    },
+    "direction": {
+     "default": [
+      1,
+      0,
+      0
+     ],
+     "kind": "vector3",
+     "required": false
+    },
+    "kind": {
+     "default": "linear",
+     "kind": "enum",
+     "required": false,
+     "values": [
+      "linear",
+      "circular"
+     ]
+    },
+    "of": {
+     "kind": "feature_ids",
+     "required": true
+    },
+    "spacing": {
+     "doc": "linear: the step",
+     "kind": "length",
+     "required": false
+    }
+   }
+  },
+  "revolve": {
+   "doc": "Revolve a sketch's profiles about an axis.",
+   "example": {
+    "angle": "360 deg",
+    "axis": "Z",
+    "id": "r1",
+    "op": "revolve",
+    "sketch": "s1"
+   },
+   "fields": {
+    "angle": {
+     "default": "360 deg",
+     "kind": "angle",
+     "required": false
+    },
+    "axis": {
+     "default": "Z",
+     "doc": "\"X\", \"Y\", \"Z\", a sketch line \"<sketch>.line[k]\", or an edge ref",
+     "kind": "object",
+     "required": false
+    },
+    "mode": {
+     "default": "add",
+     "kind": "enum",
+     "required": false,
+     "values": [
+      "add",
+      "cut",
+      "intersect",
+      "union",
+      "new"
+     ]
+    },
+    "sketch": {
+     "kind": "string",
+     "required": true
+    }
+   }
+  },
+  "shell": {
+   "doc": "Hollow the body to a wall thickness, optionally opening faces.",
+   "example": {
+    "id": "sh1",
+    "op": "shell",
+    "open": [
+     "e1.top"
+    ],
+    "thickness": "1.5 mm"
+   },
+   "fields": {
+    "open": {
+     "default": [],
+     "kind": "face_refs",
+     "required": false
+    },
+    "thickness": {
+     "kind": "length",
+     "required": true
+    }
+   }
+  },
+  "sketch": {
+   "doc": "2D shapes on a plane; closed shapes become profiles that extrude/revolve/sweep/loft consume.",
+   "example": {
+    "id": "s1",
+    "op": "sketch",
+    "plane": "XY",
+    "shapes": [
+     {
+      "h": "20 mm",
+      "type": "rect",
+      "w": "40 mm"
+     },
+     {
+      "c": [
+       "10 mm",
+       "0 mm"
+      ],
+      "r": "3 mm",
+      "type": "circle"
+     }
+    ]
+   },
+   "fields": {
+    "plane": {
+     "default": "XY",
+     "doc": "\"XY\", \"YZ\", \"XZ\", a planar face ref, or {origin, x_dir, normal} (vectors)",
+     "kind": "object",
+     "required": false
+    },
+    "shapes": {
+     "doc": "list of shapes. circle {r, c?}; rect {w, h, c?}; polygon {points: [point2, ...]}; line {a, b} (open); arc {r, start?, end?, c?} (open). Any shape may set subtract: true. c is the centre, a point2, default [0, 0]. Nested closed shapes alternate solid/hole (even-odd).",
+     "kind": "object",
+     "required": true
+    }
+   }
+  },
+  "sweep": {
+   "doc": "Sweep one profile along a path.",
+   "example": {
+    "id": "w1",
+    "op": "sweep",
+    "path": "s2",
+    "profile": "s1.profile[0]"
+   },
+   "fields": {
+    "mode": {
+     "default": "add",
+     "kind": "enum",
+     "required": false,
+     "values": [
+      "add",
+      "cut",
+      "intersect",
+      "union",
+      "new"
+     ]
+    },
+    "path": {
+     "doc": "an open sketch's id (its lines/arcs), or an edge ref or list of edge refs",
+     "kind": "object",
+     "required": true
+    },
+    "profile": {
+     "doc": "a sketch profile, e.g. \"s1.profile[0]\"",
+     "kind": "face_ref",
+     "required": true
+    }
+   }
+  },
+  "transform": {
+   "doc": "Move the body.",
+   "example": {
+    "id": "t1",
+    "op": "transform",
+    "translate": [
+     "0 mm",
+     "0 mm",
+     "10 mm"
+    ]
+   },
+   "fields": {
+    "rotate": {
+     "doc": "{angle, axis: vector3 (default [0, 0, 1]), origin?: lengths3}",
+     "kind": "object",
+     "required": false
+    },
+    "translate": {
+     "kind": "lengths3",
+     "required": false
+    }
+   }
+  }
+ }
+}

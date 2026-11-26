@@ -1,0 +1,44 @@
+{
+ "gaps": [
+  "threads are not modelled"
+ ],
+ "parts": [
+  {
+   "bbox_mm": [
+    66.5685,
+    66.5685,
+    105.0
+   ],
+   "color": null,
+   "features": [
+    {
+     "capability": "turning",
+     "id": "r1",
+     "op": "revolve",
+     "params": {
+      "axis": "Z"
+     }
+    }
+   ],
+   "id": "nozzle",
+   "mass_kg": 0.6119040453930591,
+   "mass_note": null,
+   "material": {
+    "class": "metal",
+    "id": "copper-c110",
+    "name": "Copper C11000 (ETP)"
+   },
+   "min_wall_estimate_mm": 4.5231,
+   "min_wall_sampling_mm": 3.1728,
+   "name": "nozzle",
+   "oriented_bbox_mm": [
+    66.3152,
+    66.3152,
+    105.0
+   ],
+   "surface_area_m2": 0.03030878401706406,
+   "volume_m3": 6.86760993707137e-05
+  }
+ ],
+ "purchased": []
+}

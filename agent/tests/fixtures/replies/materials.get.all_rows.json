@@ -1,0 +1,85 @@
+{
+ "class": "elastomer",
+ "class_added_by": "seed",
+ "class_source": "seed: by composition",
+ "id": "tpu-95a-fdm",
+ "kind": "solid",
+ "name": "TPU 95A, FDM (Polymaker PolyFlex TPU95)",
+ "properties": {
+  "E": [
+   {
+    "added_by": "seed",
+    "conditions": {
+     "grade": "Polymaker PolyFlex TPU95 (TDS V5.4)",
+     "infill": "100%",
+     "orientation": "XY (flat)",
+     "scatter": "+/- 0.9 MPa",
+     "specimen": "FDM printed, 230 degC nozzle, 50 degC bed, 2 shells, 3 top/bottom layers, fan on",
+     "test": "ISO 37 / GB/T 528"
+    },
+    "row_id": 130,
+    "source": "https://wiki.polymaker.com/polymaker-products/more-about-our-products/documents/technical-data-sheets/tpu/polyflex-tm-tpu95 (Mechanical Properties: Young's modulus (X-Y) 33.6 \u00b1 0.9 MPa) (typical values, the sheet says not for design; found by anvil research 2026-11-26)",
+    "unit": "MPa",
+    "value": 33.6
+   }
+  ],
+  "elongation_break": [
+   {
+    "added_by": "seed",
+    "conditions": {
+     "description": "tensile elongation at break",
+     "grade": "Polymaker PolyFlex TPU95 (TDS V5.4)",
+     "infill": "100%",
+     "orientation": "XY (flat)",
+     "scatter": "+/- 23.5 %",
+     "specimen": "FDM printed, 230 degC nozzle, 50 degC bed, 2 shells, 3 top/bottom layers, fan on",
+     "test": "ISO 37 / GB/T 528"
+    },
+    "row_id": 131,
+    "source": "https://wiki.polymaker.com/polymaker-products/more-about-our-products/documents/technical-data-sheets/tpu/polyflex-tm-tpu95 (Mechanical Properties: Elongation at break (X-Y) 551.2 \u00b1 23.5%) (typical values, the sheet says not for design; found by anvil research 2026-11-26)",
+    "unit": "percent",
+    "value": 551.2
+   }
+  ],
+  "rho": [
+   {
+    "added_by": "seed",
+    "conditions": {
+     "T": "23 degC",
+     "basis": "midpoint of the stated 1.20-1.24 range (derived)",
+     "grade": "Polymaker PolyFlex TPU95 (TDS V5.4)"
+    },
+    "row_id": 136,
+    "source": "https://wiki.polymaker.com/polymaker-products/more-about-our-products/documents/technical-data-sheets/tpu/polyflex-tm-tpu95 (Physical Properties: Density 1.20-1.24 g/cm3 at 23 \u00b0C) (typical values, the sheet says not for design; found by anvil research 2026-11-26)",
+    "unit": "g/cm**3",
+    "value": 1.22
+   }
+  ],
+  "rho_high": [
+   {
+    "added_by": "seed",
+    "conditions": {
+     "T": "23 degC",
+     "grade": "Polymaker PolyFlex TPU95 (TDS V5.4)"
+    },
+    "row_id": 134,
+    "source": "https://wiki.polymaker.com/polymaker-products/more-about-our-products/documents/technical-data-sheets/tpu/polyflex-tm-tpu95 (Physical Properties: Density 1.20-1.24 g/cm3 at 23 \u00b0C) (typical values, the sheet says not for design; found by anvil research 2026-11-26)",
+    "unit": "g/cm**3",
+    "value": 1.24
+   }
+  ],
+  "rho_low": [
+   {
+    "added_by": "seed",
+    "conditions": {
+     "T": "23 degC",
+     "grade": "Polymaker PolyFlex TPU95 (TDS V5.4)"
+    },
+    "row_id": 133,
+    "source": "https://wiki.polymaker.com/polymaker-products/more-about-our-products/documents/technical-data-sheets/tpu/polyflex-tm-tpu95 (Physical Properties: Density 1.20-1.24 g/cm3 at 23 \u00b0C) (typical values, the sheet says not for design; found by anvil research 2026-11-26)",
+    "unit": "g/cm**3",
+    "value": 1.2
+   }
+  ]
+ }
+}

@@ -16,11 +16,11 @@ def test_size_and_cover() -> None:
 
 def test_match_stock_capabilities_and_purchased() -> None:
     facts = {"parts": [
-        {"id": "bracket", "material": {"id": "al-6061-t6"}, "mass": 0.05,
-         "obb": {"size": [100, 20, 10]},
+        {"id": "bracket", "material": {"id": "al-6061-t6"}, "mass_kg": 0.05,
+         "oriented_bbox_mm": [100, 20, 10],
          "features": [{"id": "e1", "capability": "milling_2_5d"},
                       {"id": "r1", "capability": "turning"}]},
-        {"id": "plate", "material": {"id": "steel-304"}, "mass": 1.2, "obb": {"size": [200, 200, 5]},
+        {"id": "plate", "material": {"id": "steel-304"}, "mass_kg": 1.2, "oriented_bbox_mm": [200, 200, 5],
          "features": []}],
         "purchased": [{"name": "608 Bearing", "qty": 4}, {"name": "M3 screw", "qty": 8}]}
     rep = match(facts, PROFILE)
@@ -36,10 +36,10 @@ def test_match_stock_capabilities_and_purchased() -> None:
 def test_material_class_routes_and_filters_machines() -> None:
     facts = {"parts": [
         {"id": "steel-plate", "material": {"id": "steel-304", "class": "metal"},
-         "obb": {"size": [50, 50, 5]}, "features": [{"id": "p1", "capability": "pocket"}]},
+         "oriented_bbox_mm": [50, 50, 5], "features": [{"id": "p1", "capability": "pocket"}]},
         {"id": "clip", "material": {"id": "petg-fdm", "class": "polymer"},
-         "obb": {"size": [30, 10, 5]}, "features": [{"id": "p1", "capability": "pocket"}]},
-        {"id": "own", "material": {"id": "my-alloy"}, "obb": {"size": [10, 10, 10]},
+         "oriented_bbox_mm": [30, 10, 5], "features": [{"id": "p1", "capability": "pocket"}]},
+        {"id": "own", "material": {"id": "my-alloy"}, "oriented_bbox_mm": [10, 10, 10],
          "features": [{"id": "p1", "capability": "pocket"}]}]}
     printer_only = {"machines": [{"id": "mk4", "kind": "printer_fdm"}]}
     rep = match(facts, printer_only)
@@ -63,9 +63,9 @@ def test_material_class_routes_and_filters_machines() -> None:
 
 def test_plain_extrusion_prints_in_plastic_only() -> None:
     facts = {"parts": [
-        {"id": "clip", "material": {"id": "petg-fdm", "class": "polymer"}, "obb": {"size": [9, 9, 9]},
+        {"id": "clip", "material": {"id": "petg-fdm", "class": "polymer"}, "oriented_bbox_mm": [9, 9, 9],
          "features": [{"id": "e1", "capability": "cut_from_bar_stock"}]},
-        {"id": "plate", "material": {"id": "steel-304", "class": "metal"}, "obb": {"size": [9, 9, 9]},
+        {"id": "plate", "material": {"id": "steel-304", "class": "metal"}, "oriented_bbox_mm": [9, 9, 9],
          "features": [{"id": "e1", "capability": "cut_from_bar_stock"}]}]}
     rep = match(facts, {"machines": [{"id": "mk4", "kind": "printer_fdm"}]})
     assert [g["need"] for g in rep["gaps"]] == ["cut_from_bar_stock for plate/e1"]

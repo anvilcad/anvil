@@ -1,0 +1,103 @@
+{
+ "checks": [
+  {
+   "detail": "11 equations and 0 boundary conditions dimensionally consistent",
+   "name": "units",
+   "status": "pass"
+  }
+ ],
+ "checks_version": 2,
+ "chemistry": {
+  "cantera": "3.2.0",
+  "mechanism_files": [
+   {
+    "bundled": true,
+    "file": "gri30.yaml",
+    "licence": "distributed with Cantera (BSD-3-Clause)",
+    "name": "gri30.yaml",
+    "sha256": null,
+    "source": "bundled with Cantera 3.2.0"
+   }
+  ],
+  "mechanisms": [
+   "gri30.yaml"
+  ]
+ },
+ "engine_rev": "469e5c0",
+ "fields": {},
+ "order": [
+  "tc",
+  "gam",
+  "mm",
+  "cs",
+  "md",
+  "am",
+  "pe",
+  "te",
+  "ve",
+  "f",
+  "isp"
+ ],
+ "resources": {
+  "budget": 3221225472,
+  "dofs": 0,
+  "elements": 0,
+  "method": "none (no PDE)",
+  "peak_rss": 522584064,
+  "peak_rss_over_start": 1581056,
+  "per_equation": [],
+  "solve_threads": 2,
+  "wall_s": 0.098
+ },
+ "scalars": {
+  "F": {
+   "unit": "N",
+   "value": 819.98946034856
+  },
+  "Isp": {
+   "unit": "s",
+   "value": 239.34996643769745
+  },
+  "M": {
+   "unit": "g/mol",
+   "value": 21.00647189905691
+  },
+  "Me": {
+   "unit": "1",
+   "value": 3.136142633101586
+  },
+  "Tc": {
+   "unit": "K",
+   "value": 3449.069635392948
+  },
+  "Te": {
+   "unit": "K",
+   "value": 1714.7457714649095
+  },
+  "cstar": {
+   "unit": "m/s",
+   "value": 1798.5629574414268
+  },
+  "g": {
+   "unit": "1",
+   "value": 1.2056690027753831
+  },
+  "mdot": {
+   "unit": "kg/s",
+   "value": 0.3493447522191733
+  },
+  "pe": {
+   "unit": "bar",
+   "value": 0.3325407822325019
+  },
+  "ve": {
+   "unit": "m/s",
+   "value": 2836.940701912466
+  }
+ },
+ "solve_seconds": 0.098,
+ "stale": false,
+ "status": "ok",
+ "study": "rocket-perf",
+ "warnings": []
+}
