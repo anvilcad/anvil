@@ -174,6 +174,11 @@ def _verify_failure(err) -> str:
     return f"error: {type(err).__name__}: {msg}"
 
 
+def _is_topology(e) -> bool:
+    pl = getattr(e, "plast", None)
+    return bool(pl) and (pl or {}).get("key") == "topology"
+
+
 def _probe_verdict(ver: dict) -> tuple[str, str]:
     """A mass-search probe as the search counts it: (pass | fail, why). A probe whose limits pass but whose
     verification warned (a load or support face partly removed) is not counted (contract 39.1)."""
@@ -2302,7 +2307,7 @@ class StudyRun:
         vec = self.base.get(e.unknown) is not None and self.base[e.unknown].shape == (3,)
         order = int(cost.get("order") or (self.study.get("solver", {}) or {}).get("order", 2 if vec else 1))
         hc = getattr(self.base.get(e.unknown), "space", "h1") == "hcurl"
-        pk = LS.peak_estimate(nel, order, vec, _is_plastic(e), hcurl=hc)
+        pk = LS.peak_estimate(nel, order, vec, _is_plastic(e), hcurl=hc, topology=_is_topology(e))
         budget = LS.budget()
         prog(0.0, f"{e.id}: {nel // 1000}k elements meshed, ~{pk['bytes'] / 2**30:.2f} GiB expected "
                   f"({LS.budget_text()}; {LS.PEAK_NOTE})")
@@ -2350,12 +2355,13 @@ class StudyRun:
             # topology block lives in the same slot (e.plast) and was costed as plastic, 115 kB/el against
             # elastic's 60 (trial2's 4 mm half-sole: 5.4-5.7 GiB estimated)
             plastic = _is_plastic(e)
-            pk = LS.peak_estimate(int(nel), order, vec, plastic, hcurl=hc)
+            pk = LS.peak_estimate(int(nel), order, vec, plastic, hcurl=hc, topology=_is_topology(e))
             dofs, mem = pk["dofs"], pk["bytes"]
             # the pre-mesh gate refuses on the solid count only: the thin-wall factor uses the "thinnest
             # member", which is tiny on organic topology parts (9.85 GiB estimated for a verification solve
             # that peaks under 2 GiB); the post-mesh gate then decides on the real element count
-            solid = LS.peak_estimate(int(nel / thin_f), order, vec, plastic, hcurl=hc)["bytes"]
+            solid = LS.peak_estimate(int(nel / thin_f), order, vec, plastic, hcurl=hc,
+                                     topology=_is_topology(e))["bytes"]
             mult = 4.1 if "mesh_convergence" in checks else 1.0
             e.cost = {"elements": int(nel), "unknowns": int(dofs), "memory_bytes": int(mem), "convergence_x": mult,
                       "mesh_size_m": float(h), "thin": bool(thin and thin < h), "order": order, "vector": vec,
@@ -2381,7 +2387,7 @@ class StudyRun:
                     # (trial2's sole, filter 5 mm on a 6 mm mesh: 4 pieces, 1,831 manifold repairs, unmeshable)
                     h_need = rmin / 1.5
                     n_need = d["volume"] / (self._TET_PER_H3 * h_need ** 3) * (h_need / thin if thin and thin < h_need else 1.0)
-                    m_need = LS.peak_estimate(int(n_need), order, vec, False, hcurl=hc)["bytes"]
+                    m_need = LS.peak_estimate(int(n_need), order, vec, False, hcurl=hc, topology=True)["bytes"]
                     self.issues.warn(f"equations.{e.id}.topology",
                                      f"the filter cannot enforce a {rmin * 1e3:.3g} mm member on a {h * 1e3:.3g} mm mesh "
                                      f"(filter_radius should be at least 1.5 x mesh_size): refine to mesh_size "

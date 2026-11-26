@@ -119,6 +119,17 @@ def mem_available() -> int | None:
     return None
 
 
+TRY_DIRECT_RATIO = 2.0  # a stalled solve tries direct when est_direct is at most this x the memory left
+
+
+def _rlimited() -> bool:
+    """True inside a solve child: an address-space limit is set, so an overrun fails here as a MemoryError."""
+    import resource
+
+    soft, _hard = resource.getrlimit(resource.RLIMIT_AS)
+    return soft != resource.RLIM_INFINITY
+
+
 def budget() -> int:
     """ANVIL_MEM_BUDGET (e.g. 300M, 6G); without it min(3 GiB, 40 % of physical RAM); inside a capped cgroup,
     never above what the cap leaves (budget_parts). FIXED per machine, so a study passes or fails the same way whatever else is
@@ -238,6 +249,10 @@ PEAK_FIXED = 100 * 2 ** 20
 PEAK_PER_ELEMENT = {(1, False): 2.0e3, (1, True): 12.5e3, (2, False): 8.5e3, (2, True): 60.0e3}
 PEAK_PLASTIC = {(2, True): 115.0e3}   # plasticity: tangent re-assembly and the history at quadrature points
 PLASTIC_FACTOR = 1.9                  # other element types with plasticity: the P2-vector ratio, unmeasured
+# topology (SIMP) on P2 vector, scaled-AMG CG path, measured on the fixed code (2026-11-26, bracket at 1.2 mm,
+# 15,243 elements: 1,092 MiB above the solve's start = 72 kB/element; it was 80.5-89.5 before the chunked
+# assembly and the fixed-pattern iterations). ~10 % above, like the other constants. Re-measured on trial2's half-sole.
+PEAK_TOPOLOGY = {(2, True): 80.0e3}
 DOFS_PER_ELEMENT = {(1, False): 0.19, (1, True): 0.57, (2, False): 1.45, (2, True): 4.35}
 NNZ_PER_DOF = {(1, False): 15, (1, True): 45, (2, False): 30, (2, True): 210}
 PEAK_NOTE = "rough: calibrated on 22 measured solves, box, tube and coil geometries"
@@ -253,7 +268,7 @@ HCURL_LU_FACTOR = 0.6
 
 
 def peak_estimate(elements: int, order: int, vector: bool, plastic: bool = False,
-                  dofs: int | None = None, hcurl: bool = False) -> dict:
+                  dofs: int | None = None, hcurl: bool = False, topology: bool = False) -> dict:
     """Expected peak memory of one field solve with this many tets: {bytes, dofs, nnz, method}. The linear
     solver is the one Factor would choose (direct when its estimate fits the budget and direct_max, which
     adds its fill), never the cheaper of the two. H(curl) fields are lowest-order Nedelec and always solved
@@ -266,6 +281,8 @@ def peak_estimate(elements: int, order: int, vector: bool, plastic: bool = False
                 "method": "direct"}
     key = (int(order), bool(vector))
     per = PEAK_PLASTIC.get(key, PEAK_PER_ELEMENT[key] * PLASTIC_FACTOR) if plastic else PEAK_PER_ELEMENT[key]
+    if topology:  # the measured SIMP rate (an AMG-path figure; on the direct path the fill is added on top)
+        per = PEAK_TOPOLOGY.get(key, PEAK_PER_ELEMENT[key] * 1.35)
     n = int(dofs if dofs is not None else elements * DOFS_PER_ELEMENT[key])
     nnz = n * NNZ_PER_DOF[key]
     ed = est_direct(n, nnz)
@@ -312,6 +329,7 @@ class SolveLog:
     checks: list = field(default_factory=list)       # badly conditioned solves re-solved directly
     # per solve (target, accepted): plasticity's inexact Newton gives every inner solve its own tolerance
     per_solve: list = field(default_factory=list)
+    direct_fill: dict | None = None                  # a stalled solve's direct fallback: measured L+U fill
 
     def as_dict(self) -> dict:
         d = {"method": self.method, "dofs": self.dofs, "estimate_bytes": int(self.estimate)}
@@ -333,6 +351,8 @@ class SolveLog:
                 d["max_iterations"] = max(self.iterations)
             if self.checks:
                 d["direct_checks"] = self.checks
+            if self.direct_fill:
+                d["direct_fill"] = self.direct_fill
             if self.residuals:
                 # what was reached, not only what was asked (trial2: "tol 1e-10" was reported for a solve that
                 # stopped at the 500-iteration cap, its residual unrecorded)
@@ -434,10 +454,29 @@ class Factor:
                 import gc
                 gc.collect()
                 freed = max(0, held - rss())
-                if self.ed <= budget() - used():
+                left = budget() - used()
+                # beyond the estimate, but within TRY_DIRECT_RATIO of what is left and under the child's
+                # RLIMIT_AS: try it. est_direct ran 3.8x high on a topology verification (2.60 GiB estimated,
+                # 0.69 GiB real fill) and refused work that fitted. An overrun fails inside the child as a
+                # MemoryError (SuperLU raises it cleanly; RLIMIT_AS = start VSZ + budget, budget <= the cgroup's
+                # room), never as a cgroup OOM kill. Never in-process, where there is no RLIMIT_AS.
+                trial = self.ed > left and self.ed <= TRY_DIRECT_RATIO * left and _rlimited()
+                if self.ed <= left or trial:
+                    try:
+                        self.lu = sla.splu(self.A.tocsc())
+                    except MemoryError:
+                        g = 2 ** 30
+                        raise StudyError(f"iterative solve did not converge ({stalled}); a direct solve was tried "
+                                         f"beyond its estimate (~{self.ed / g:.2f} GiB, {max(left, 0) / g:.2f} GiB "
+                                         "left) and hit the memory cap: coarsen mesh_size", "budget") from None
                     self.kind = "direct"
-                    self.lu = sla.splu(self.A.tocsc())
-                    self.log.method = f"direct (SuperLU) after the iterative solve stalled ({stalled})"
+                    fill = int(self.lu.L.nnz + self.lu.U.nnz)
+                    self.log.direct_fill = {"lu_nnz": fill, "lu_bytes": fill * 12, "estimate_bytes": int(self.ed),
+                                            "tried_beyond_estimate": bool(trial)}
+                    self.log.method = (f"direct (SuperLU) after the iterative solve stalled ({stalled})"
+                                       + (f"; tried beyond its estimate ({self.ed / 2 ** 30:.2f} GiB with "
+                                          f"{left / 2 ** 30:.2f} left), measured fill {fill * 12 / 2 ** 30:.2f} GiB"
+                                          if trial else ""))
                     return self.lu.solve(b)
             g = 2 ** 30
             raise StudyError(f"iterative solve did not converge ({stalled})"

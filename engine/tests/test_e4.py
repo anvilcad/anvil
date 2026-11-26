@@ -4178,9 +4178,9 @@ def test_topology_validate_warns_when_the_filter_is_below_one_and_a_half_element
     assert w and "a 4.5 mm member on a 4 mm mesh" in w[0] and "mesh_size <= 3 mm" in w[0] and ">= 6 mm" in w[0], w
     st["solver"]["mesh_size"] = "1 mm"
     est = StudyRun(p, json.loads(json.dumps(st))).validate()["estimates"][0]
-    elastic = LS.peak_estimate(est["elements"], 2, True, False)["bytes"]
-    assert est["peak_memory_bytes"] == elastic, (est, elastic)
-    assert elastic < 0.6 * LS.peak_estimate(est["elements"], 2, True, True)["bytes"]
+    topo = LS.peak_estimate(est["elements"], 2, True, False, topology=True)["bytes"]
+    assert est["peak_memory_bytes"] == topo, (est, topo)           # the measured SIMP rate (80 kB/el), not
+    assert topo < 0.8 * LS.peak_estimate(est["elements"], 2, True, True)["bytes"]   # plasticity's 115
 
 
 def test_a_long_silent_phase_still_sends_progress(monkeypatch):
@@ -4487,3 +4487,59 @@ def test_in_process_budget_counts_the_solve_once(monkeypatch):
     assert p1["server"] == s0, (p1["server"] - s0) >> 20
     assert LS.used() >= 150 * 2 ** 20                     # ...counted once, as used()
     del big
+
+
+_TRY_DIRECT = r"""
+import json, resource, sys
+import numpy as np, scipy.sparse as sp
+sys.path.insert(0, sys.argv[1])
+from anvil_engine import solver as LS
+mode = sys.argv[2]
+n = 30
+T = sp.diags([-1.0, 2.0, -1.0], [-1, 0, 1], shape=(n, n))
+A = sp.csr_matrix(sp.kron(sp.kron(sp.eye(n), sp.eye(n)), T) + sp.kron(sp.kron(sp.eye(n), T), sp.eye(n))
+                  + sp.kron(sp.kron(T, sp.eye(n)), sp.eye(n)))       # 3D Laplacian, 27k unknowns (60^3 overflowed SuperLU int32 indices)
+b = np.ones(A.shape[0])
+LS.ITER_ACCEPT = 1e-300                     # every iterative solve "stalls"
+LS.budget = lambda: 400 * 2 ** 20
+LS.used = lambda: 0
+LS.est_direct = lambda n_, nnz_: 700 * 2 ** 20   # over the 400 MiB left, within 2x of it
+import os
+os.environ["ANVIL_SOLVER"] = "amg"
+v = int(next(l for l in open("/proc/self/status") if l.startswith("VmSize")).split()[1]) << 10
+head = {"fits": 3 * 2 ** 30, "overrun": 120 * 2 ** 20, "inproc": 0}[mode]
+if mode != "inproc":
+    resource.setrlimit(resource.RLIMIT_AS, (v + head, v + head))
+log = LS.SolveLog()
+f = LS.Factor(A, log)
+try:
+    x = f.solve(b)
+    print("OUT", json.dumps({"ok": True, "kind": f.kind, "fill": log.direct_fill, "method": log.method[:200]}))
+except Exception as e:
+    print("OUT", json.dumps({"ok": False, "type": type(e).__name__, "kind": getattr(e, "kind", None), "msg": str(e)[:400]}))
+"""
+
+
+def test_stalled_solve_tries_direct_beyond_its_estimate_only_inside_a_limit(tmp_path):
+    """est_direct ran 3.8x high on a topology verification (2.60 GiB estimated, 0.69 GiB real fill) and refused work
+    that fitted. A stalled auto solve now TRIES the direct solve when the estimate is at most 2x the memory left, but
+    only where RLIMIT_AS is set (a solve child): there an overrun is a MemoryError inside the process (SuperLU raises
+    it cleanly), never a cgroup OOM kill (manager-18). Without a limit (in-process) it is refused as before."""
+    import subprocess
+    import sys
+    src = str(pathlib.Path(__file__).resolve().parents[1] / "src")
+    script = tmp_path / "try_direct.py"
+    script.write_text(_TRY_DIRECT)
+
+    def run(mode):
+        p = subprocess.run([sys.executable, str(script), src, mode], capture_output=True, text=True, timeout=600)
+        assert p.returncode == 0, p.stderr[-1500:]          # the process survived, whatever happened inside
+        return json.loads(p.stdout.split("OUT ", 1)[1])
+    ok = run("fits")
+    assert ok["ok"] and ok["kind"] == "direct" and ok["fill"]["tried_beyond_estimate"], ok
+    assert ok["fill"]["lu_nnz"] > 0 and "tried beyond its estimate" in ok["method"], ok
+    bad = run("overrun")
+    assert not bad["ok"] and bad["kind"] == "budget" and "tried beyond its estimate" in bad["msg"] \
+        and "hit the memory cap" in bad["msg"], bad
+    inproc = run("inproc")
+    assert not inproc["ok"] and "tried" not in inproc["msg"] and "a direct solve needs" in inproc["msg"], inproc
