@@ -143,6 +143,11 @@ forbids that, because numbers come from the engine.
 
 ## Limitations
 
+- **BOM costs are material-only.** A made part costs its material at the stock's
+  price (mass x per-kg, or one piece), not the stock it is cut from and not
+  machine time, which nothing estimates. `anvil bom` says so under the totals.
+  Currencies are never converted without a dated `--rate`.
+
 - The mock does no geometry, fields, ODEs or PDEs. Until the real engine
   serves, `ask` is tested only on algebraic studies. Nothing has run against the
   real engine yet.

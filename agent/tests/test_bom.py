@@ -69,3 +69,17 @@ def test_plain_extrusion_prints_in_plastic_only() -> None:
          "features": [{"id": "e1", "capability": "cut_from_bar_stock"}]}]}
     rep = match(facts, {"machines": [{"id": "mk4", "kind": "printer_fdm"}]})
     assert [g["need"] for g in rep["gaps"]] == ["cut_from_bar_stock for plate/e1"]
+
+
+def test_reads_the_engines_own_bom_keys() -> None:
+    """The engine's real geometry.bom part (captured 2026-11-26 from 5e7b0df): before the fix,
+    mass and size came back empty and the 1 m bar below never matched."""
+    part = {"id": "bracket", "material": {"id": "al-6061-t6", "class": "metal"},
+            "mass_kg": 0.0675, "bbox_mm": [100.0, 25.0, 10.0],
+            "oriented_bbox_mm": [10.0, 25.0, 100.0], "min_wall_estimate_mm": 10.0,
+            "features": [{"id": "e1", "capability": "cut_from_bar_stock"}]}
+    shop = {"machines": [{"id": "saw", "kind": "hand"}],
+            "stock": [{"material_id": "al-6061-t6", "size": "30 mm x 15 mm x 1 m", "qty": 1}]}
+    r = match({"parts": [part]}, shop)["parts"][0]
+    assert r["mass_kg"] == 0.0675 and r["min_wall_estimate"] == 10.0
+    assert r["stock_needed_mm"] == [102.0, 27.0, 12.0] and r["stock"] == "have"

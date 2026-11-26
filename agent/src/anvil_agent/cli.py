@@ -434,8 +434,12 @@ def _build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--transcript")
     rp.add_argument("--study", help="study id to propose substitutes/model changes for")
 
-    sub.add_parser("bom", parents=leaf,
-                   help="bill of materials matched against the workshop profile (have/short/buy)")
+    bp = sub.add_parser("bom", parents=leaf,
+                        help="bill of materials matched against the workshop profile "
+                             "(have/short/buy), with costs where prices are given")
+    bp.add_argument("--rate", action="append", metavar="FROM:TO=RATE@DATE",
+                    help="an exchange rate with its date, e.g. USD:EUR=0.92@2026-11-26; "
+                         "without one, totals stay per currency (repeatable)")
 
     swp = sub.add_parser("sweep", parents=leaf,
                          help="sensitivity sweep of a study: one input at a time, or a grid of "
@@ -560,6 +564,31 @@ def _study_functions(args: argparse.Namespace) -> int:
     if got.get("units_in_equations"):
         print(f"\nUnits inside equations: {got['units_in_equations']}")
     return 0
+
+
+def _print_costs(rep: dict[str, Any]) -> None:
+    c = rep.get("costs") or {}
+    for p in rep.get("purchased") or []:
+        cost = p.get("cost")
+        tail = (f"{cost['amount']:.2f} {cost['currency']} ({cost['how']}; {cost['source']}, "
+                f"{cost['as_of']})" if cost else "no price")
+        print(f"bought {p.get('name')!s:<24} need {p.get('qty', 1)!s:>4}  have "
+              f"{p.get('on_hand', 0)!s:>4}  {p.get('status'):<5}  {tail}")
+    print("\ncosts: " + c.get("scope", ""))
+    for cur, t in (c.get("by_currency") or {}).items():
+        print(f"  {cur}: total {t['total']:.2f}, still to spend {t['to_spend']:.2f}"
+              f"{' (at least)' if c.get('at_least') else ''}")
+    if c.get("unpriced"):
+        print("  unpriced: " + "; ".join(c["unpriced"]))
+    b = c.get("budget")
+    if b and b.get("compared"):
+        side = "left" if b["left"] >= 0 else "over budget"
+        print(f"  budget {b['amount']:.2f} {b['currency']}: {abs(b['left']):.2f} {side}"
+              f"{' (at most: some lines are unpriced)' if c.get('at_least') else ''}")
+        for r in b.get("rates") or []:
+            print(f"    rate {r['from']}->{r['to']} {r['rate']} as of {r['as_of']}")
+    elif b:
+        print(f"  budget {b['amount']:.2f} {b['currency']}: not compared, {b['why']}")
 
 
 def _print_error(method: str, exc: EngineError, args: argparse.Namespace) -> None:
@@ -706,11 +735,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                             study=args.study, json_out=args.json, log=log)
     if args.group == "bom":
         from .bom import match
+        from .costs import CostError, parse_rate, totals
 
         try:
+            rates = [parse_rate(r) for r in args.rate or []]
             with EngineClient(args.url) as client:
-                rep = match(client.call("geometry.bom") or {},
-                            (client.call("workshop.get") or {}).get("profile"))
+                profile = (client.call("workshop.get") or {}).get("profile")
+                rep = match(client.call("geometry.bom") or {}, profile)
+            rep["costs"] = totals(rep, profile, rates)
+        except CostError as exc:
+            print(f"anvil: bom: {exc}", file=sys.stderr)
+            return 2
         except EngineError as exc:
             print(f"anvil: bom: {exc}", file=sys.stderr)
             return 1
@@ -723,6 +758,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"{r['part']:<16} {r['material'] or '?':<14} {r['mass_kg']!s:>10} kg  "
                       f"stock {r['stock']:<5} need {'x'.join(str(d) for d in r['stock_needed_mm'])} "
                       f"mm  {caps}")
+            _print_costs(rep)
             for b in rep["purchased"]:
                 print(f"bought: {b.get('name')} x{b.get('qty', 1)}: {b['status']} "
                       f"(on hand {b['on_hand']})")

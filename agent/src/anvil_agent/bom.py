@@ -91,6 +91,13 @@ def covers(stock: list[float], need: list[float], allowance: float = ALLOWANCE_M
 
 
 def _obb_mm(part: dict[str, Any]) -> list[float]:
+    # The engine's geometry.bom sends oriented_bbox_mm / bbox_mm (lists, mm). This read
+    # only obb/oriented_bbox/bbox until 2026-11-26, so on a real engine every part had no
+    # size and no stock ever matched; the unit tests' fake facts used the same wrong keys.
+    for key in ("oriented_bbox_mm", "bbox_mm"):
+        v = part.get(key)
+        if isinstance(v, list) and len(v) == 3:
+            return [float(d) for d in v]
     box = part.get("obb") or part.get("oriented_bbox") or part.get("bbox") or {}
     if isinstance(box, dict):
         dims = box.get("size") or box.get("dims") or box.get("extent_mm")
@@ -133,13 +140,14 @@ def match(facts: dict[str, Any], profile: dict[str, Any] | None) -> dict[str, An
                 gaps.append({"need": f"{cap} for {part.get('id')}/{f.get('id')}",
                              "why": why, "severity": "high"})
         rows.append({"part": part.get("id"), "material": mat, "material_class": cls,
-                     "mass_kg": part.get("mass"),
+                     "mass_kg": part.get("mass_kg", part.get("mass")),
                      "stock_needed_mm": [round(d + ALLOWANCE_MM, 1) for d in sorted(need,
                                                                                    reverse=True)],
                      "stock": status,
                      "stock_match": fits[0] if fits else None,
                      "make": route(cls, kinds),
-                     "min_wall_estimate": part.get("min_wall_estimate"),
+                     "min_wall_estimate": part.get("min_wall_estimate_mm",
+                                                   part.get("min_wall_estimate")),
                      "capabilities": caps})
     have_parts = {str(p.get("name", "")).strip().lower(): p for p in profile.get("parts") or []}
     bought = []

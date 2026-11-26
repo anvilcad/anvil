@@ -1272,6 +1272,32 @@ bounding box (`geometry.measure`). The project document gains
 stock size covering its bounding box plus an allowance, matched against the
 profile's stock and parts: `have`, `short by …`, or `buy`.
 
+**Prices and totals (r81, CR-ba-prices, 2026-11-26).** A bought part
+(`purchased` item) and a workshop stock item may carry a `price`:
+
+```json
+{"amount": 4.20, "currency": "EUR", "per": "each | pack | kg | m | piece",
+ "pack_qty": 10, "breaks": [{"min_qty": 50, "amount": 3.10}],
+ "source": "https://... | receipt, local shop", "as_of": "2026-11-26"}
+```
+
+- Validated by the engine in `purchased.set` and `workshop.put/patch`: `currency` ISO 4217 (as
+  for `budget`); `as_of` an ISO date, not in the future; `source` a non-empty string (a URL, or
+  text for a quote with no page); `per: "pack"` requires `pack_qty`, an integer >= 1, and
+  `pack_qty` with any other `per` is refused; `breaks[].min_qty` integers >= 1, strictly
+  increasing, in the price's currency (no per-break currency).
+- On a bought part, `per` each, pack, kg or m; for kg and m (filament, wire) `qty` is in that
+  unit. On stock, `per` kg, m, or piece (one piece of the listed size).
+- **Totals (agent layer, `anvil bom`):** a bought line is qty times the largest applicable break
+  (packs rounded up to whole packs). A manufactured part costs its **material only**: its mass
+  at the stock's per-kg price, its longest stock dimension at a per-m price, or one piece. That
+  is not the stock used (offcuts), and **machine time is not costed**, since nothing estimates it;
+  every report says so. Two sums per currency: the whole bill, and what is still to spend
+  (bought parts not on hand; material not in stock). Unpriced lines are listed and make the
+  total "at least". Currencies are never converted unless a rate is given with its date
+  (`--rate USD:EUR=0.92@2026-11-26`). The budget is compared only when every line is in its
+  currency or converted that way, and only if something is priced.
+
 ## 38. Export and bill-of-materials facts (CR-25, accepted 2026-11-24)
 
 **Export.**
@@ -2513,3 +2539,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r78 (2026-11-25): section 51, stable seat ids `a~b` (sorted) and one sign convention (the second part relative to the first; + toward its COM); old `moving/other` ids are exact aliases with a warning and a `migrated` study from validate. CR from anvil-motion-dd (motion c9e1b3e); the `~` separator, changed from the approved `/` to rule out a silent sign flip, accepted by manager-18.
 - v0 r79 (2026-11-25): section 51, `assembly.bond_set` (bonded | welded, stored in motion's shape) and a hole's `thread` tag on its wall faces in `geometry.faces`; no fastener op. CR from anvil-motion-dd (M20, motion 3bf4b53), accepted by manager-18. Engine half: f8-dev 372a970 (lands with the next engine batch).
 - v0 r80 (2026-11-26): section 5, an error result may carry the fields and the outputs that evaluated, plus `not_computed [{name, reason}]` (trial2: one failed output discarded a finished FEA solve). Section 50: max/min over a region also take a scalar field EXPRESSION (`max(kw*max(-dot(u, n), 0), shell.inner)`), its extreme over the integral's quadrature points (a bare field keeps the vertex extreme), and a dotted face region parses there; max/min/clamp apply pointwise inside integral()/mean() (anvil-lang pin 56d3155).
+- v0 r81 (2026-11-26): section 37: prices on bought parts and stock, validated by the engine; BOM totals per currency against the budget, material-only for made parts, machine time not costed, rates only with a date (CR-ba-prices, agreed with anvil-f8).
