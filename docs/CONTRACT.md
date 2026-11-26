@@ -675,6 +675,21 @@ surface finish, k by temperature).
   indexes into the part's edge list in the order the segments are emitted.
 - `geometry.pick_edge {part, edge_index}` →
   `{part, edge_index, ref, curve: "line|circle|other", length, faces: [faceRefA, faceRefB], line?: {origin, dir}, circle?: {center, normal, radius}}`.
+- **Finding edges on any part (r96).** Status (r96): agreed, not shipped. trial2 could not find an edge on a lofted
+  part (curve "other", no position, no edge list).
+  - `pick_edge` adds, for every curve: `start, end, midpoint, bbox [x0,y0,z0,x1,y1,z1], length_m` (m, part
+    frame); `curve` names `ellipse`, `bspline` and `bezier` too.
+  - `geometry.edges {part}` → `{part, edges: [{index, ref, faces, curve, length_m, midpoint}]}`, every edge in
+    pick_edge's index order (the same as `tessellate.edge_ids`), in one call.
+  - `geometry.edge_near {part, point: [x,y,z] m, n: 5, face?: ref}` → `{part, edges: [...]}`: the n nearest
+    edges, nearest first, each with `distance_m` and pick_edge's core fields; with `face`, only edges bordering it.
+  - `geometry.faces`: a B-spline, Bezier or unclassified face reports `type: bspline|bezier|other` with
+    `centroid, normal` (outward, at the centroid) and `bbox`, beside its area.
+- **Skipped fillet edges on the built part (r96).** Status (r96): agreed, not shipped. A `fillet_skipped` warning
+  carries `skipped_edge_indices`: each skipped edge's index on the BUILT body (pick_edge / tessellate.edge_ids),
+  matched by identity, else as the longest built edge lying on it (a neighbouring fillet trims it); `null` when
+  none matches, never a guess, with `unmatched_edges` counting them and the message saying so. The names in
+  `skipped_edges` are taken before the fillet and may not exist on the built part.
 - **Stable edge ref**: `edge:<faceRefA>&<faceRefB>`, with the two refs sorted.
   - If the two faces share more than one edge, append `[k]` in a
     deterministic order: by edge midpoint, x then y then z.
@@ -1648,9 +1663,10 @@ the whole argument of `div()`):
   Fillets and booleans on such a part may fail; editing the shape means re-running the design.
 - **Import checks and extraction clean-up (r95).** Status (r95): agreed, not shipped.
   - `mesh_solid` checks the surface before sewing. Errors, by name: holes (edges of one triangle), non-manifold
-    edges, flipped triangles, self-intersection, overlapping shells, a shell inside another facing the same way.
-    T-junctions (a seam split on one side only: closed, but the edges do not pair) are repaired first. Several
-    separate bodies are a part warning with each body's volume: mass and volume include all of them.
+    edges, flipped triangles, overlapping shells, a shell inside another facing the same way. T-junctions (a seam
+    split on one side only: closed, but the edges do not pair) are repaired first. Part warnings: several separate
+    bodies, with each body's volume (mass and volume include all of them); self-intersecting triangles (meshing
+    may fail there; a topology extraction's decimated surface can have a few).
   - Topology extraction drops surface pieces that touch no keep, load or support face (a piece joined to the
     design only at an edge or a vertex), with a warning carrying the dropped volume; they never reach verification.
   - Verification maps a region onto the extracted part when the extracted triangles' vertices lie on the region's
@@ -2820,3 +2836,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r93 (2026-11-26): section 23.1, the iterative path within 1.5x runs under the memory cap (solver_memory_gate); its refusal names the real budget; the pre-mesh gate refuses only above 2.0x. Status: shipped in engine 71640ef and ea02c2d.
 - v0 r94 (2026-11-26): section 18, fillets on cast parts: edge refs in either face order; failing edges named; skip_failing with part and study warnings; drafted straight-edged extrusions get planar sides (named refs unchanged, positional refs may move; validate warns); positional refs are current-build only. Status: shipped in engine 695b044.
 - v0 r95 (2026-11-26): section 39 mesh_solid import checks (T-junctions repaired, separate bodies warned), extraction drops unanchored surface pieces, curved-face verification remap; section 18 sliver-face warning and mesh-quality warning; section 51.2 exact plane extents and axial ranges; section 23.1 exact rigid-body correction in elastic/topology AMG-CG and the topology divergence stop with direct retry. Status: agreed, not shipped.
+- v0 r96 (2026-11-27): section 18, finding edges on any part (pick_edge core fields for every curve, geometry.edges, geometry.edge_near, B-spline face centroid/normal/bbox) and skipped fillet edges as built-body indices. Status: agreed, not shipped.

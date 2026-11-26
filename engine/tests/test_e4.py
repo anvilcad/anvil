@@ -4902,8 +4902,9 @@ def test_mesh_solid_import_checks_name_what_is_wrong():
     assert any("inconsistent orientation" in m for m in e), e
     e, w = TX.check_closed_mesh(*two(box(s=0.01), box((0.03, 0, 0), 0.005)))
     assert e == [] and w and "2 separate bodies in one file (1 cm3, 0.125 cm3)" in w[0], (e, w)
-    e, _ = TX.check_closed_mesh(*two(box(), box((0.5, 0.5, 0.5))))
-    assert any("self-intersecting" in m or "overlap" in m for m in e), e
+    e, w = TX.check_closed_mesh(*two(box(), box((0.5, 0.3, 0.4))))  # off the faces' diagonals (edges never count)
+    assert any("overlap" in m for m in e) and any("self-intersecting" in m for m in w), (e, w)
+    # self-intersection alone is a warning (topology's decimated surface had 2 crossing triangles on trial2's cuff)
     # a T-junction: the x = 1 face's edge from (1,0,0) to (1,1,0) split at (1,0.5,0) on the bottom face only
     P2 = np.vstack([P, [[1, 0.5, 0]]])
     F2 = F.copy()
@@ -4991,3 +4992,76 @@ def test_soft_support_converges_iteratively_on_elastic_and_topology(tmp_path, mo
                                                "filter_radius": "3 mm", "iterations": 5}}]}
     ls = StudyRun(p, json.loads(json.dumps(tp))).solve()["topology"][0]["linear_solver"]
     assert ls["path"] == "scaled-amg-cg" and max(ls["cg_iterations"]) < 400 and not ls.get("cg_failures"), ls
+
+
+def test_skipped_fillet_edges_are_indexed_on_the_built_body(tmp_path):
+    """r96 (anvil-19): the app could not find 6 of 70 skipped edges by name on trial2's heel. The names are taken
+    before the fillet, which rebuilds the neighbouring faces. The warning now carries skipped_edge_indices on the
+    BUILT body (tessellate.edge_ids / pick_edge index space). Here the rib's two long top edges take R3 alone but not
+    together on a 5 mm rib, so one is skipped, and it lies on the face the kept fillet rebuilds."""
+    import numpy as np
+    import anvil_engine.geometry as G
+    from anvil_engine.geometry import edge_table
+    p0 = _plate_rib(tmp_path)
+    b0 = p0.built("p")
+    long_top = [r for e, r, _a in edge_table(b0.shape, b0.faces, b0.refs)
+                if "e4.top" in r and e.length > 0.05]
+    assert len(long_top) == 2, long_top
+    p = _plate_rib(tmp_path, extra=[{"op": "fillet", "id": "fx", "r": "3 mm", "edges": long_top, "skip_failing": True}])
+    b = p.built("p")
+    w = b.warnings["fx"]
+    assert w["skipped"] == 1 and w["applied"] == 1, w
+    idx = w["skipped_edge_indices"]
+    assert len(idx) == 1 and idx[0] is not None and w["unmatched_edges"] == 0, w
+    old = next(e for e, r, _a in edge_table(b0.shape, b0.faces, b0.refs) if r == w["skipped_edges"][0])
+    new = edge_table(b.shape, b.faces, b.refs)[idx[0]][0]
+    assert all(old.distance_to(new.position_at(t)) < 1e-6 for t in (0, 0.5, 1)) and new.length > 0.05
+    assert G.pick_edge(b, idx[0])["edge_index"] == idx[0]
+
+
+def test_lofted_part_edges_and_faces_can_be_found(tmp_path):
+    """trial2 (2026-11-27, blocking an R8 fillet on a lofted cuff bar): pick_edge gave curve "other" and no position
+    for loft edges, loft faces had no position, and there was no edge list, so t2-mech brute-forced 56 refs.
+    Now: pick_edge has start/end/midpoint/bbox/length for every curve; geometry.edges lists every edge in one call;
+    geometry.edge_near finds the nearest edges to a point (optionally on one face); B-spline faces have a centroid,
+    bbox and normal."""
+    import asyncio
+    import numpy as np
+    import anvil_engine.geometry as G
+    from anvil_engine.materials import MaterialsDB
+    from anvil_engine.project import Project
+    from anvil_engine.server import Engine, dispatch
+    p = Project(MaterialsDB(tmp_path / "m.db"))
+    p.doc = {"contract_version": 0, "name": "l", "parameters": {}, "regions": {}, "studies": [], "parts": [{
+        "id": "bar", "material": "steel-304", "features": [
+            {"op": "sketch", "id": "s1", "plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "normal": [0, 0, 1]},
+             "shapes": [{"type": "rect", "w": "20 mm", "h": "10 mm"}]},
+            {"op": "sketch", "id": "s2", "plane": {"origin": [0.005, 0, 0.04], "x_dir": [1, 0, 0], "normal": [0, 0, 1]},
+             "shapes": [{"type": "circle", "r": "4 mm"}]},
+            {"op": "loft", "id": "l1", "profiles": ["s1.profile[0]", "s2.profile[0]"]}]}]}
+    p._invalidate()
+    b = p.built("bar")
+    assert not b.errors, b.errors
+    eng = Engine(p)
+
+    def call(method, **params):
+        r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, None))
+        assert "error" not in r, r
+        return r["result"]
+    edges = call("geometry.edges", part="bar")["edges"]
+    assert len(edges) == len(G.edge_table(b.shape, b.faces, b.refs)) and [e["index"] for e in edges] == list(range(len(edges)))
+    assert all({"ref", "faces", "curve", "length_m", "midpoint"} <= set(e) for e in edges)
+    bent = [e for e in edges if e["curve"] not in ("line", "circle")]
+    assert bent, sorted({e["curve"] for e in edges})
+    pk = call("geometry.pick_edge", part="bar", edge_index=bent[0]["index"])
+    assert {"start", "end", "midpoint", "bbox", "length_m"} <= set(pk) and pk["midpoint"] == bent[0]["midpoint"], pk
+    # the nearest edge to a point just off an edge's midpoint is that edge
+    tgt = np.asarray(bent[0]["midpoint"]) + 1e-4
+    near = call("geometry.edge_near", part="bar", point=tgt.tolist(), n=3)["edges"]
+    assert near[0]["index"] == bent[0]["index"] and near[0]["distance_m"] < 2e-4 and len(near) == 3
+    assert near[0]["distance_m"] <= near[1]["distance_m"] <= near[2]["distance_m"]
+    face = bent[0]["faces"][0]
+    on = call("geometry.edge_near", part="bar", point=tgt.tolist(), n=50, face=face)["edges"]
+    assert on and all(face in e["faces"] for e in on)
+    fi = [f for f in G.face_info(b) if f["type"] in ("bspline", "other", "bezier")]
+    assert fi and all({"centroid", "normal", "bbox", "area"} <= set(f) for f in fi), [f["type"] for f in G.face_info(b)]

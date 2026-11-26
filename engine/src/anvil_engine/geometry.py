@@ -280,6 +280,7 @@ class PartBuilder:
         self.sketch_edges: dict[str, list[Edge]] = {}
         self.candidates: list[Candidate] = []
         self.warnings: dict[str, dict] = {}  # feature id -> built, but not entirely (fillet skip_failing)
+        self.skipped_edges: dict[str, list] = {}  # fillet id -> the edges it skipped (on the body before it)
         self.feature_ids: list[str] = []
         self.feature_names: set[str] = set()
         self.open_wires: dict[str, list[Edge]] = {}
@@ -1052,6 +1053,7 @@ class PartBuilder:
                                 f"{len(edges)})") from first
         skipped_refs = [ref_of(e) for e in skipped]
         self.body = self.body.fillet(r, keep)
+        self.skipped_edges[fid] = skipped  # mapped to the BUILT body's edge indices at the end (build_part)
         self.warnings[fid] = {"kind": "fillet_skipped", "applied": len(keep), "skipped": len(skipped),
                               "skipped_edges": skipped_refs,
                               "message": f"{fid}: fillet r {r * 1e3:.3g} mm applied to {len(keep)} of {len(edges)} "
@@ -1304,6 +1306,49 @@ def ref_matches(face_ref: str, selector: str) -> bool:
 
 # ---------------------------------------------------------------- project level
 
+def _skipped_edge_indices(b, faces, refs, tol: float = 1e-6) -> None:
+    """r96 (anvil-19): a fillet_skipped warning's edges as indices on the BUILT body, the index space of
+    tessellate.edge_ids and geometry.pick_edge. The skipped edges' names are taken on the body before the fillet, and
+    the fillet rebuilds their neighbours, so on trial2's heel 6 of 70 names (the rib/skin junctions) were not on the
+    built part. Matched by identity, else by geometry: the longest built edge whose ends and midpoint lie on the
+    skipped edge within tol (a neighbour's fillet trims it to a piece of itself). Never a guess: unmatched is null."""
+    from scipy.spatial import cKDTree
+
+    tab = edge_table(b.body, faces, refs)
+    if not tab:
+        return
+    mids = np.array([[*e.position_at(0.5)] for e, _r, _a in tab])
+    tree = cKDTree(mids)
+    for fid, skipped in b.skipped_edges.items():
+        w = b.warnings.get(fid)
+        if not w:
+            continue
+        out = []
+        for se in skipped:
+            hit = next((i for i, (e, _r, _a) in enumerate(tab) if e.is_same(se)), None)
+            if hit is None:
+                bb = se.bounding_box()
+                c = np.array([(bb.min.X + bb.max.X) / 2, (bb.min.Y + bb.max.Y) / 2, (bb.min.Z + bb.max.Z) / 2])
+                rad = 0.5 * float((bb.max - bb.min).length) + tol
+                best, blen = None, -1.0
+                for i in tree.query_ball_point(c, rad):
+                    e = tab[i][0]
+                    try:
+                        if all(se.distance_to(e.position_at(t)) <= tol for t in (0.0, 0.5, 1.0)) and e.length > blen:
+                            best, blen = i, float(e.length)
+                    except NameError:
+                        raise
+                    except Exception:
+                        continue
+                hit = best
+            out.append(hit)
+        w["skipped_edge_indices"] = out
+        miss = sum(1 for x in out if x is None)
+        w["unmatched_edges"] = miss
+        if miss:
+            w["message"] += f" ({miss} of {len(out)} skipped edges have no counterpart on the built part)"
+
+
 SLIVER_AREA = 1e-9  # m2 (0.001 mm2): far below any mesh size the engine picks; such a face is a near-tangency
 
 
@@ -1354,6 +1399,8 @@ def build_part(part: dict, params: dict, other: dict[str, Any], upto: str | None
         _progress(b.__dict__["_progress_op"], "done", f"built part {part['id']!r}",
                   elapsed_s=round(_time.time() - b.__dict__["_progress_t0"], 1))
     _sliver_warnings(b.warnings, faces, refs)
+    if b.skipped_edges and b.body is not None:
+        _skipped_edge_indices(b, faces, refs)
     return Built(part["id"], b.body, faces, refs, errors=errors, warnings=dict(b.warnings), sketches=b.sketches,
                  feature_ids=b.feature_ids,
                  profiles=b.profiles(), open_wires=[e for w in b.open_wires.values() for e in w], hole_positions=getattr(b, "hole_pos", {}),
@@ -1790,7 +1837,7 @@ def pick_edge(built: Built, edge_index: int) -> dict:
         raise GeometryError(f"part {built.part!r} has no edge {edge_index}")
     e, ref, adj = tab[edge_index]
     out = {"part": built.part, "edge_index": edge_index, "ref": ref, "length": f"{e.length:.6g} m",
-           "faces": [built.refs[i] for i in adj]}
+           "faces": [built.refs[i] for i in adj], **_edge_core(e)}
     c = BRepAdaptor_Curve(e.wrapped)
     t = c.GetType()
     if t == GeomAbs_Line:
@@ -1804,8 +1851,69 @@ def pick_edge(built: Built, edge_index: int) -> dict:
         out["curve"] = "circle"
         out["circle"] = {"center": [o.X(), o.Y(), o.Z()], "normal": [n.X(), n.Y(), n.Z()], "radius": ci.Radius()}
     else:
-        out["curve"] = "other"
+        out["curve"] = _curve_kind(c)
     return out
+
+
+def _curve_kind(c) -> str:
+    """line | circle | ellipse | bspline | bezier | other, from an OCC curve adaptor."""
+    from OCP.GeomAbs import GeomAbs_BezierCurve, GeomAbs_BSplineCurve, GeomAbs_Circle, GeomAbs_Ellipse, GeomAbs_Line
+
+    return {GeomAbs_Line: "line", GeomAbs_Circle: "circle", GeomAbs_Ellipse: "ellipse",
+            GeomAbs_BSplineCurve: "bspline", GeomAbs_BezierCurve: "bezier"}.get(c.GetType(), "other")
+
+
+def _edge_core(e) -> dict:
+    """Every edge, whatever its curve (trial2, 2026-11-27: a lofted part's edges came back as curve "other" with no
+    position, and t2-mech brute-forced 56 refs to find one): start, end, midpoint, bounding box, length (m)."""
+    a, m, b = e.position_at(0), e.position_at(0.5), e.position_at(1)
+    bb = e.bounding_box()
+    return {"start": [a.X, a.Y, a.Z], "end": [b.X, b.Y, b.Z], "midpoint": [m.X, m.Y, m.Z],
+            "bbox": [bb.min.X, bb.min.Y, bb.min.Z, bb.max.X, bb.max.Y, bb.max.Z], "length_m": float(e.length)}
+
+
+def edges_info(built: Built) -> list[dict]:
+    """geometry.edges: every edge of the solid in one call, in pick_edge's index order (= tessellate.edge_ids):
+    index, ref, its face refs, curve kind, length and midpoint."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+
+    out = []
+    for i, (e, ref, adj) in enumerate(edge_table(built.shape, built.faces, built.refs)):
+        m = e.position_at(0.5)
+        out.append({"index": i, "ref": ref, "faces": [built.refs[j] for j in adj],
+                    "curve": _curve_kind(BRepAdaptor_Curve(e.wrapped)), "length_m": float(e.length),
+                    "midpoint": [m.X, m.Y, m.Z]})
+    return out
+
+
+def edge_near(built: Built, point, n: int = 5, face: str | None = None) -> list[dict]:
+    """geometry.edge_near: the n edges nearest a point (m, part frame), nearest first, with their distance; with
+    `face`, only edges bordering that face ref. Candidates are ranked by bounding-box distance first, then measured
+    exactly, so a 1,042-edge part stays fast."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+
+    p = Vector(*map(float, point))
+    tab = edge_table(built.shape, built.faces, built.refs)
+    rows = []
+    for i, (e, ref, adj) in enumerate(tab):
+        fr = [built.refs[j] for j in adj]
+        if face is not None and face not in fr:
+            continue
+        bb = e.bounding_box()
+        lo, hi = np.array([bb.min.X, bb.min.Y, bb.min.Z]), np.array([bb.max.X, bb.max.Y, bb.max.Z])
+        q = np.array([p.X, p.Y, p.Z])
+        rows.append((float(np.linalg.norm(np.maximum(0, np.maximum(lo - q, q - hi)))), i, e, ref, fr))
+    if face is not None and not rows:
+        raise GeometryError(f"part {built.part!r}: no edge borders face {face!r}")
+    rows.sort(key=lambda r: r[0])
+    exact = []
+    for lb, i, e, ref, fr in rows:
+        if len(exact) >= n and lb > exact[n - 1][0]:
+            break  # no remaining edge can be closer than the n-th found
+        exact.append((float(e.distance_to(p)), i, e, ref, fr))
+        exact.sort(key=lambda r: r[0])
+    return [{"index": i, "ref": ref, "faces": fr, "distance_m": d, "curve": _curve_kind(BRepAdaptor_Curve(e.wrapped)),
+             "length_m": float(e.length), **_edge_core(e)} for d, i, e, ref, fr in exact[:n]]
 
 
 
@@ -2039,9 +2147,19 @@ def face_info(built: Built) -> list[dict]:
                 rec.update(type="torus", origin=_vec(ax.Location()), axis=_vec(ax.Direction()),
                            major_radius=float(g.MajorRadius()), minor_radius=float(g.MinorRadius()))
             else:
-                rec["type"] = "other"
+                rec["type"] = {GeomType.BSPLINE: "bspline", GeomType.BEZIER: "bezier"}.get(gt, "other")
+        except (NameError, TypeError, AttributeError):
+            raise  # a bug, never a fallback (silent-except audit, F14)
         except Exception as e:  # a surface OCC cannot classify: still listed, with the reason
             rec.update(type="other", note=f"{type(e).__name__}: {e}")
+        if rec.get("type") in ("other", "bspline", "bezier"):
+            # trial2 (2026-11-27): loft faces came back as "other" with no position at all. The core fields every
+            # face can have: centroid, bbox and the outward normal there
+            c = f.center()
+            bb = f.bounding_box()
+            nc = f.normal_at(c).normalized()
+            rec.update(centroid=[c.X, c.Y, c.Z], normal=[nc.X, nc.Y, nc.Z],
+                       bbox=[bb.min.X, bb.min.Y, bb.min.Z, bb.max.X, bb.max.Y, bb.max.Z])
         out.append(rec)
     return out
 

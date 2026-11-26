@@ -327,6 +327,14 @@ class Engine:
     def m_geometry_pick_edge(self, part: str, edge_index: int):
         return G.pick_edge(self.p.built(part), int(edge_index))
 
+    def m_geometry_edges(self, part: str):
+        return {"part": part, "edges": G.edges_info(self.p.built(part))}
+
+    def m_geometry_edge_near(self, part: str, point: list, n: int = 5, face: str | None = None):
+        if not (isinstance(point, (list, tuple)) and len(point) == 3):
+            raise RpcError("point must be [x, y, z] in metres", "validation")
+        return {"part": part, "edges": G.edge_near(self.p.built(part), point, int(n), face)}
+
     def _measured(self, part: str | None, instance: str | None, where: str):
         """(Built, frame): a part in its own frame, or an assembly instance moved by its pose (exo-trial M19:
         measure ignored poses, so a part posed at +110 deg measured the same as unposed)."""
