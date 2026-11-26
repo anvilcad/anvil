@@ -42,6 +42,14 @@ class DiskSpaceError(OSError):
 DISK_MARGIN = 64 * 2 ** 20
 
 
+def _size(n: int) -> str:
+    """Bytes in the largest unit that keeps a nonzero leading digit: 0 bytes, 812 bytes, 3.4 KiB, 1.2 MiB."""
+    for unit, k in (("GiB", 2 ** 30), ("MiB", 2 ** 20), ("KiB", 2 ** 10)):
+        if n >= k:
+            return f"{n / k:.1f} {unit}"
+    return f"{n} bytes"
+
+
 def atomic_write(path: Path, data: bytes) -> None:
     """Write `path` whole or not at all. Free space is checked first (the data plus a margin); the bytes go to
     a .tmp that replaces the file only when complete, and any failure removes the .tmp. trial2 (2026-11-26):
@@ -53,8 +61,9 @@ def atomic_write(path: Path, data: bytes) -> None:
     free = shutil.disk_usage(path.parent).free
     old = path.stat().st_size if path.exists() else 0
     if free + 0 < len(data) + DISK_MARGIN:  # the .tmp exists next to the old file until the swap
-        raise DiskSpaceError(28, f"not enough free space to write {path.name}: {len(data) / 2**20:.1f} MiB "
-                                 f"needed, {free / 2**20:.1f} MiB free (old file {old / 2**20:.1f} MiB kept)")
+        # adaptive units (manager-18: "0.0 MiB needed, 0.0 MiB free" could not tell a real 0 from a small file)
+        raise DiskSpaceError(28, f"not enough free space to write {path.name}: {_size(len(data))} plus a "
+                                 f"{_size(DISK_MARGIN)} margin needed, {_size(free)} free (old file {_size(old)} kept)")
     tmp = path.with_name(path.name + ".tmp")
     try:
         with open(tmp, "wb") as fh:
