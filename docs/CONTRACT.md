@@ -1525,7 +1525,12 @@ the whole argument of `div()`):
     `counted` (pass | fail) is the verdict the search moved on; `reason` says why ("limits pass",
     "limits fail (displacement)", "limits pass, but not counted: <warning>", "verification failed:
     <error>", including "not run: surface extraction failed: <error>"; a verification that could
-    not run is never silent). A probe with a `warning` does not count as a pass. When no probe passes, the solve fails
+    not run is never silent). A probe with a `warning` does not count as a pass. Loads and supports
+    differ (r86): a load region (any non-dirichlet condition) below area ratio 0.99 disqualifies, since a
+    per-area load on a partly removed face totals less force. A support region (dirichlet) counts at 0.5
+    or above: it still carries the full reaction, and the verification models the smaller pad. It is
+    reported in `verified.support_note` and the probe's reason. Below 0.5 it disqualifies ("support region
+    X mostly removed"). A region carrying both counts as a load. When no probe passes, the solve fails
     with every probe listed by its counted verdict, reason, verified von Mises and displacement; when
     area ratio was the only cause it adds "set keep_bc_regions true, or put the load and support faces
     in keep". The error result keeps `topology` (the last probe's history and `mass_search` with every
@@ -1538,6 +1543,12 @@ the whole argument of `div()`):
   validate warns when `filter_radius` is below 1.5 x `mesh_size`: the filter then no longer sets the
   member size. The warning names the mesh size that would work, with its element count and estimated
   memory, or the filter the mesh supports (r86).
+- **Limitation: kept layers cost mass at coarse meshes (r86).** A `keep` region, and a load or support
+  region kept by `keep_bc_regions`, fixes the whole element layer under the face, so its thickness is
+  the mesh size (trial2's sole: 6 mm layers against a 4 mm skin, most of a vf 0.3 design). Planned
+  first: `keep_depth` (elements whose centroid lies within that distance of the face; validate warns
+  when it is below the element size), because it costs no extra elements inside a memory cap. Local
+  mesh refinement near kept faces comes after.
 - **RPC `topology.make_part {study, id?}`** -> `{part, file, volume_m3, faces}`. MUTATING, one history
   entry.
   - Writes the extracted surface to `exports/<part>.stl` beside the project (in the data directory
@@ -2704,5 +2715,5 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r83 (2026-11-26): section 37, budgets per project and group and design options on BOM lines: project.set_bom, part.set_bom, tags on purchased items, no dangling tags, totals per group and per option (CR-ba-budgets, agreed with anvil-f8). Status: shipped in engine 881333c, agent ecd7fa0.
 - v0 r84 (2026-11-26): section 16, elastic contact on interfaces: the bilateral and one-sided forms, kn, the sign, the sign check, support after lift-off, limitations (written from the engine's INTERFACES_DOC at f8/contact 43fc7a9; manager-18: an engine feature with no contract entry). Status: shipped in engine 2480edd (bilateral solving since 9b5a8c1), agent: anvil study kinds.
 - v0 r85 (2026-11-26): section 39 gains its Status line (shipped in engine 76c6516 and 2172021; not shipped: several load cases, keep-outs from other parts or STL, stress-constrained minimum mass) and the worked example examples/bracket. 39.1: mass_search probes carry `counted` and `reason`; a failed search lists them and keeps `topology` in its error result (section 5). engine.study_kinds gains `blocks` {plasticity, topology}; validate refuses a P1 topology block. Status: shipped in engine 063c755 and f0bc3e2.
-- v0 r86 (2026-11-26): section 39.1: floating pieces dropped before extraction (`topology.islands`); verification retried on the undecimated surface (`decimation.verified_on`, `decimated_failed`; "extracted surface not meshable" when both fail); validate warns on filter_radius < 1.5 x mesh_size; the memory estimate is elastic (trial2's sole). Status: agreed, not shipped.
+- v0 r86 (2026-11-26): section 39.1: floating pieces dropped before extraction (`topology.islands`); verification retried on the undecimated surface (`decimation.verified_on`, `decimated_failed`; "extracted surface not meshable" when both fail); validate warns on filter_radius < 1.5 x mesh_size; the memory estimate is elastic; a partly removed support region counts at area ratio >= 0.5 (`verified.support_note`), loads still disqualify below 0.99; the kept-layer limitation stated, keep_depth planned before local refinement (trial2's sole). Status: agreed, not shipped.
 - v0 r87 (2026-11-26): section 6, study.progress never goes silent: the last message repeats every 45 s with ", m:ss elapsed" (anvil-ba's client waits on progress, 18b22f0). Status: agreed, not shipped.

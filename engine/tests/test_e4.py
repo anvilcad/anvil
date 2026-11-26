@@ -4204,3 +4204,30 @@ def test_a_long_silent_phase_still_sends_progress(monkeypatch):
     n = len(got)
     time.sleep(0.8)
     assert len(got) == n, "the heartbeat must stop with the solve"
+
+
+def test_topology_support_regions_count_unless_mostly_removed():
+    """r86 (manager-18, with trial2's rock pad at area ratio 0.64): a partly removed LOAD region disqualifies a
+    probe (per-area loads total less force); a partly removed SUPPORT still carries the full reaction, so it
+    counts with a note, unless its area ratio is below 0.5 (the verification is near-singular there)."""
+    from anvil_engine.study import _probe_verdict, _region_warnings
+    bcs = [{"equation": "el", "on": "pad", "type": "dirichlet", "expr": "[0, 0, 0]"},
+           {"equation": "el", "on": "top", "type": "traction", "expr": "[0, 0, -p]"},
+           {"equation": "el", "on": "both", "type": "dirichlet", "expr": "0", "components": ["z"]},
+           {"equation": "el", "on": "both", "type": "traction", "expr": "[t, 0, 0]"},
+           {"equation": "other", "on": "elsewhere", "type": "traction", "expr": "[0, 0, 1]"}]
+    w, note = _region_warnings({"pad": 0.64}, bcs, "el")
+    assert w is None and "support regions partly removed (area ratio pad 0.64)" in note and note.endswith("counted")
+    ok = {"limits": {"overall": "pass"}, "support_note": note}
+    assert _probe_verdict(ok) == ("pass", f"limits pass ({note})")
+    w, note = _region_warnings({"pad": 0.5}, bcs, "el")                      # the guard itself: 0.5 counts
+    assert w is None and note
+    w, note = _region_warnings({"pad": 0.49}, bcs, "el")
+    assert note is None and "support region pad mostly removed (area ratio 0.49)" in w
+    assert _probe_verdict({"limits": {"overall": "pass"}, "warning": w})[0] == "fail"
+    w, note = _region_warnings({"top": 0.98}, bcs, "el")
+    assert note is None and w.startswith("load regions only partly covered by the design (area ratio top 0.98)")
+    w, _ = _region_warnings({"both": 0.9}, bcs, "el")                        # a load and a support: a load
+    assert w and "both 0.90" in w
+    w, note = _region_warnings({"pad": 0.7, "top": 0.8}, bcs, "el")
+    assert "top 0.80" in w and "pad 0.70" in note
