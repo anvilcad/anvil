@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -375,3 +376,39 @@ def test_study_status_reads_the_queue() -> None:
     assert busy_text({"busy": True, "solving": ["s"], "sweeps": ["sw1"]}) == "solving: s\nsweeps: sw1"
     assert busy_text({"busy": False, "solving": [], "sweeps": [], "running": None, "queued": []}) \
         == "nothing running"
+
+
+def test_part_list_from_real_replies() -> None:
+    """trial2 (t2-struct): no `anvil part list`. Rows composed from the recorded project.get and
+    geometry.bom (rocket example) and a face count."""
+    from anvil_agent.cli import part_rows, part_source, part_table
+
+    fx = Path(__file__).parent / "fixtures" / "replies"
+    doc = json.loads((fx / "project.get.json").read_text())["document"]
+    bom = json.loads((fx / "geometry.bom.json").read_text())
+    rows = part_rows(doc, bom, {"nozzle": 8})
+    assert rows == [{"id": "nozzle", "name": "nozzle", "material": "copper-c110",
+                     "mass_kg": bom["parts"][0]["mass_kg"], "volume_m3": bom["parts"][0]["volume_m3"],
+                     "faces": 8, "source": "native"}]
+    table = part_table(rows).splitlines()
+    assert table[0].split() == ["id", "name", "material", "mass", "volume", "faces", "source"]
+    assert table[1].split() == ["nozzle", "nozzle", "copper-c110", "611.9", "g", "68.68", "cm^3", "8", "native"]
+    # without a BOM (a part that does not build), the list still shows ids and materials
+    assert part_rows(doc, None, {})[0]["mass_kg"] is None
+    mesh = {"id": "m", "features": [{"op": "mesh_solid", "id": "m1", "file": "x.stl"}]}
+    assert part_source(mesh) == "mesh_solid"
+    assert part_source({**mesh, "origin": {"topology": "bracket-topology"}}) == "topology"
+
+
+@pytest.mark.skipif(not os.environ.get("ANVIL_LIVE_URL"), reason="needs ANVIL_LIVE_URL (a private engine)")
+def test_part_list_on_a_real_project(capsys) -> None:  # type: ignore[no-untyped-def]
+    from anvil_agent.cli import main
+
+    torch = Path(__file__).resolve().parents[2] / "engine" / "examples" / "torch" / "torch.anvil.json"
+    assert main(["--url", os.environ["ANVIL_LIVE_URL"], "part", "list", "--project", str(torch), "--json"]) == 0
+    rows = {r["id"]: r for r in json.loads(capsys.readouterr().out)}
+    assert set(rows) == {"body", "nozzle"}
+    assert rows["body"]["material"] == "al-6061-t6" and rows["body"]["source"] == "native"
+    assert abs(rows["body"]["mass_kg"] - 0.06749) < 0.001 and rows["body"]["faces"] == 6
+    assert main(["--url", os.environ["ANVIL_LIVE_URL"], "materials", "list", "--json"]) == 0
+    assert any(m["id"] == "al-6061-t6" for m in json.loads(capsys.readouterr().out))

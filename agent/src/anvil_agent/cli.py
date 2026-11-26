@@ -394,6 +394,20 @@ def _build_parser() -> argparse.ArgumentParser:
                     "client stopped waiting for is still listed here while it runs.")
     st_.set_defaults(method="engine.busy")
 
+    lp_ = groups["part"].add_parser(
+        "list", parents=leaf, help="the project's parts: id, material, mass, volume, faces, source",
+        description="Every part in the open project (or in --project, opened first): id, name, "
+                    "material, mass and volume (from geometry.bom), B-rep face count (from "
+                    "geometry.tessellate) and source: native (built from features), mesh_solid "
+                    "(from an STL file), or topology (extracted from a topology study).")
+    lp_.add_argument("--project", help="project file to open first (replaces what the engine has open)")
+    lp_.set_defaults(part_list=True)
+    ml_ = groups["materials"].add_parser(
+        "list", parents=leaf, help="every material in the database: id, name, kind, rows",
+        description="Every material in the engine's database (materials.search with no query): "
+                    "id, name, kind (solid, fluid, ...) and how many property rows it has.")
+    ml_.set_defaults(materials_list=True)
+
     kp = groups["study"].add_parser(
         "kinds", parents=leaf, help="the study kinds, each with what it is for and an example",
         description="The study kinds the engine knows (engine.study_kinds), each with an example, "
@@ -532,6 +546,97 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--host", default="127.0.0.1")
     sp.add_argument("--port", type=int, default=7879)
     return parser
+
+
+def part_source(part: dict[str, Any]) -> str:
+    """native | mesh_solid | topology: a part made only of a mesh_solid feature is a mesh; one
+    with origin.topology came out of a topology study (server.py topology.make_part)."""
+    ops = [f.get("op") for f in part.get("features") or [] if isinstance(f, dict)]
+    if ops and all(o == "mesh_solid" for o in ops):
+        return "topology" if (part.get("origin") or {}).get("topology") else "mesh_solid"
+    return "native"
+
+
+def part_rows(doc: dict[str, Any], bom: dict[str, Any] | None,
+              faces: dict[str, int | None]) -> list[dict[str, Any]]:
+    by_id = {b.get("id"): b for b in (bom or {}).get("parts") or [] if isinstance(b, dict)}
+    rows = []
+    for p in doc.get("parts") or []:
+        b = by_id.get(p.get("id")) or {}
+        mat = b.get("material")
+        rows.append({
+            "id": p.get("id"), "name": b.get("name") or p.get("name") or p.get("id"),
+            "material": (mat.get("id") if isinstance(mat, dict) else mat) or p.get("material"),
+            "mass_kg": b.get("mass_kg"), "volume_m3": b.get("volume_m3"),
+            "faces": faces.get(p.get("id")), "source": part_source(p)})
+    return rows
+
+
+def part_table(rows: list[dict[str, Any]]) -> str:
+    if not rows:
+        return "no parts"
+    def num(v: Any, scale: float, unit: str) -> str:
+        return f"{v * scale:.4g} {unit}" if isinstance(v, (int, float)) else "-"
+    cols = [("id", "id"), ("name", "name"), ("material", "material"), ("mass", "mass"),
+            ("volume", "volume"), ("faces", "faces"), ("source", "source")]
+    text = [{"id": str(r["id"]), "name": str(r["name"]), "material": str(r["material"] or "-"),
+             "mass": num(r["mass_kg"], 1e3, "g"), "volume": num(r["volume_m3"], 1e6, "cm^3"),
+             "faces": "-" if r["faces"] is None else str(r["faces"]), "source": r["source"]} for r in rows]
+    w = {k: max(len(h), *(len(t[k]) for t in text)) for k, h in cols}
+    lines = ["  ".join(h.ljust(w[k]) for k, h in cols)]
+    lines += ["  ".join(t[k].ljust(w[k]) for k, _ in cols) for t in text]
+    return "\n".join(ln.rstrip() for ln in lines)
+
+
+def _part_list(args: argparse.Namespace) -> int:
+    """trial2 (t2-struct, 2026-11-26): there was no way to list parts; ids were read from the
+    project JSON. Composed client-side: the engine has no part.list."""
+    try:
+        with EngineClient(args.url, client_name="cli") as c:
+            if args.project:
+                c.call("project.open", {"path": str(Path(args.project).resolve())})
+                print(f"anvil: opened {args.project} in the engine", file=sys.stderr)
+            doc = (c.call("project.get") or {}).get("document") or {}
+            try:
+                bom = c.call("geometry.bom")
+            except EngineError as exc:   # a part that does not build must not hide the list
+                bom = None
+                print(f"anvil: no masses or volumes: geometry.bom failed: {exc}", file=sys.stderr)
+            faces: dict[str, int | None] = {}
+            for p in doc.get("parts") or []:
+                try:
+                    t = c.call("geometry.tessellate", {"part": p["id"]})
+                    faces[p["id"]] = len(set(t.get("face_ids") or []))
+                except EngineError:
+                    faces[p["id"]] = None
+    except EngineError as exc:
+        _print_error("part.list", exc, args)
+        return 1
+    rows = part_rows(doc, bom, faces)
+    print(json.dumps(rows, indent=1) if args.json else part_table(rows))
+    return 0
+
+
+def _materials_list(args: argparse.Namespace) -> int:
+    try:
+        with EngineClient(args.url, client_name="cli") as c:
+            got = c.call("materials.search", {"q": ""})
+    except EngineError as exc:
+        _print_error("materials.list", exc, args)
+        return 1
+    rows = (got or {}).get("results") or []
+    if args.json:
+        print(json.dumps(rows, indent=1))
+        return 0
+    if not rows:
+        print("no materials")
+        return 0
+    w = max(len(str(r.get("id"))) for r in rows)
+    wn = max(len(str(r.get("name"))) for r in rows)
+    for r in rows:
+        print(f"{str(r.get('id')).ljust(w)}  {str(r.get('name')).ljust(wn)}  {r.get('kind', '-')}  "
+              f"{r.get('properties', '?')} rows")
+    return 0
 
 
 def _study_kinds(args: argparse.Namespace) -> int:
@@ -1161,6 +1266,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                         json_out=args.json, log=log, engine_rev=args.engine_rev or None,
                         engine_cap_mb=args.engine_cap_mb or None, repeat=args.repeat,
                         contract=args.contract)
+    if args.group == "part" and getattr(args, "part_list", False):
+        return _part_list(args)
+    if args.group == "materials" and getattr(args, "materials_list", False):
+        return _materials_list(args)
     if args.group == "study" and getattr(args, "study_kinds", False):
         return _study_kinds(args)
     if args.group == "study" and getattr(args, "study_functions", False):
