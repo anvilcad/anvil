@@ -27,6 +27,12 @@ dry=0
 [ "${1:-}" = "--dry-run" ] && dry=1
 top=$(git rev-parse --show-toplevel)
 cd "$top"
+# Only from a linked worktree: in the main checkout (shared by every builder) the rebase
+# below would move the HEAD everyone works from (anvil-19, 2026-11-26).
+if [ "$(git rev-parse --absolute-git-dir)" = "$(cd "$(git rev-parse --git-common-dir)" && pwd)" ]; then
+    echo "push.sh: this is the repository's main checkout, shared by every builder; run it from your own worktree (git worktree add)" >&2
+    exit 1
+fi
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     echo "push.sh: uncommitted changes to tracked files; commit or drop them first" >&2
     git status --short --untracked-files=no >&2
