@@ -289,6 +289,15 @@ METHODS: tuple[Method, ...] = (
            (Arg("id"), Arg("grounded", "bool"))),
     Method("assembly.surface_set", "Surface condition of faces (friction): {instance, faces, "
            "condition? | record?, source?}", open_params=True),
+    # CLI only for now (trial2: engine info listed it, nothing exposed it). Offering it to
+    # Ask changes the agent's tools, which the eval measures: that is a v10 decision.
+    Method("assembly.bond_set", "Bond two instances' faces so they move as one (glue, a "
+           "weld). Faces are refs like \"e1.top\" or \"face:3\"; leave out --kind to remove "
+           "the bond",
+           (Arg("instance_a"), Arg("faces_a", "json", "face refs on instance_a, a JSON list"),
+            Arg("instance_b"), Arg("faces_b", "json", "face refs on instance_b, a JSON list"),
+            Arg("kind", help="bonded | welded (omit to remove the bond)", required=False)),
+           mcp=False),
     Method("history.list", "Edit history: entries {revision, label, source} and cursor"),
     Method("history.undo", "Undo the last edit", mcp=False),
     Method("history.redo", "Redo the last undone edit", mcp=False),

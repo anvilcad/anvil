@@ -37,3 +37,10 @@ def test_output_expressions() -> None:
 def test_output_errors_say_what_to_write(expr: str, msg: str) -> None:
     with pytest.raises(OutputError, match=msg.replace("(", r"\(").replace(")", r"\)")):
         evaluate(expr, RES)
+
+
+def test_motion_series_names_with_parentheses() -> None:
+    res = {"scalars": {"omega(arm~block)": {"value": 0.0, "unit": "rad/s", "series": {
+        "times": [0.0, 0.5, 1.0], "values": [0.0, 1.58, 0.0]}}}}
+    assert evaluate("max(omega(arm~block))", res)["value"] == 1.58
+    assert evaluate("omega(arm~block)", res)["value"] == 0.0

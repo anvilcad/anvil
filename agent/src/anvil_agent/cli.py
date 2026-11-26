@@ -388,6 +388,12 @@ def _build_parser() -> argparse.ArgumentParser:
     fo.add_argument("op", nargs="?", help="one op, e.g. extrude")
     fo.set_defaults(feature_ops=True)
 
+    kp = groups["study"].add_parser(
+        "kinds", parents=leaf, help="the study kinds, each with what it is for and an example",
+        description="The study kinds the engine knows (engine.study_kinds), each with an example. "
+                    "A motion study's example is the one `anvil motion --help` runs end to end.")
+    kp.set_defaults(study_kinds=True)
+
     pp = groups["study"].add_parser(
         "patch", parents=leaf,
         help="apply an RFC 6902 patch (e.g. a research proposal) to a study and put it back")
@@ -481,10 +487,64 @@ def _build_parser() -> argparse.ArgumentParser:
     adp.add_argument("--max-turns", type=int, default=80)
     adp.add_argument("--transcript")
 
+    from .motion_cli import add_parser as add_motion
+
+    add_motion(sub, leaf)
+
     sp = sub.add_parser("serve", help="run the agent service for the UI (agent.ask over WebSocket)", parents=leaf)
     sp.add_argument("--host", default="127.0.0.1")
     sp.add_argument("--port", type=int, default=7879)
     return parser
+
+
+def _study_kinds(args: argparse.Namespace) -> int:
+    """trial2: `study_kinds` gave lumped a full example and motion none."""
+    from .motion_cli import example_study
+
+    try:
+        with EngineClient(args.url) as client:
+            got = client.call("engine.study_kinds")
+    except EngineError as exc:
+        _print_error("engine.study_kinds", exc, args)
+        return 1
+    kinds = got.get("kinds") if isinstance(got, dict) else None
+    if isinstance(kinds, dict) and isinstance(kinds.get("motion"), dict) \
+            and not kinds["motion"].get("example"):
+        kinds["motion"] = {**kinds["motion"], "example": example_study(),
+                           "how": "joints come from geometry; `anvil motion --help` walks "
+                                  "the whole flow, and `anvil motion run` runs it"}
+    if args.json:
+        print(json.dumps(got))
+        return 0
+    for name, k in (kinds or {}).items():
+        print(f"== {name}\n{k.get('doc', '')}")
+        if k.get("how"):
+            print(k["how"])
+        if k.get("example"):
+            print("example:\n" + json.dumps(k["example"], indent=1))
+        print()
+    if isinstance(got, dict) and got.get("note"):
+        print(got["note"])
+    return 0
+
+
+def _print_error(method: str, exc: EngineError, args: argparse.Namespace) -> None:
+    """The message always; details only when they say more than the kind.
+
+    trial2 (t2-mech, 2026-11-26) drove the CLI from Python reading stdout and saw only
+    {"kind": "geometry"}: the message went to stderr and stdout stayed empty. With --json
+    the error is now JSON on stdout too, so a script gets the message with the kind.
+    """
+    print(f"anvil: {method}: {exc.kind} error: {exc}", file=sys.stderr)
+    data = exc.data
+    extra = data if not (isinstance(data, dict) and set(data) <= {"kind"}) else None
+    if extra is not None:
+        print(json.dumps(extra, indent=2), file=sys.stderr)
+    if getattr(args, "json", False):
+        err: dict[str, Any] = {"method": method, "kind": exc.kind, "message": str(exc)}
+        if extra is not None:
+            err["data"] = extra
+        print(json.dumps({"error": err}))
 
 
 def _emit(result: Any, method: str, raw: bool) -> None:
@@ -572,6 +632,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.verbose:
             log(f"<- {method} {json.dumps(params)}")
 
+    if args.group == "motion":
+        from .motion_cli import main as motion_main
+
+        return motion_main(args)
     if args.group == "mcp":
         from .mcp_server import serve_stdio
 
@@ -679,6 +743,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         json_out=args.json, log=log, engine_rev=args.engine_rev or None,
                         engine_cap_mb=args.engine_cap_mb or None, repeat=args.repeat,
                         contract=args.contract)
+    if args.group == "study" and getattr(args, "study_kinds", False):
+        return _study_kinds(args)
     if args.group == "feature" and getattr(args, "feature_ops", False):
         return _feature_ops(args)
     if args.group == "engine" and getattr(args, "lifecycle", None):
@@ -739,9 +805,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     got = client.call("study.get", {"id": params["id"]})
                     result = with_lint(result, got.get("study", got))
     except EngineError as exc:
-        print(f"anvil: {method_name}: {exc.kind} error: {exc}", file=sys.stderr)
-        if exc.data is not None:
-            print(json.dumps(exc.data, indent=2), file=sys.stderr)
+        _print_error(method_name, exc, args)
         return 1
     if method_name == "study.result" and isinstance(result, dict) and \
             (getattr(args, "output", None) or not (args.json or getattr(args, "series", False))):

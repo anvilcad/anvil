@@ -17,7 +17,9 @@ import re
 from typing import Any
 
 FUNCS = ("initial", "final", "max", "min", "maxabs", "mean", "max_t", "min_t")
-_EXPR = re.compile(r"^\s*(?:(\w+)\s*\(\s*([\w.]+)\s*\)|([\w.]+))\s*$")
+# FUNC(NAME) takes everything up to the LAST parenthesis: motion series are named
+# like "omega(arm~block)", so max(omega(arm~block)) must work.
+_EXPR = re.compile(r"^\s*(?:(\w+)\s*\((.+)\)|([\w.~]+))\s*$")
 
 
 class OutputError(ValueError):
@@ -68,14 +70,17 @@ def summarize_result(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def evaluate(expr: str, result: dict[str, Any]) -> dict[str, Any]:
+    scalars = result.get("scalars") or {}
+    if expr.strip() in scalars:  # a whole name, e.g. omega(arm~block): its final value
+        expr_name = expr.strip()
+        return evaluate(f"final({expr_name})", result) | {"expr": expr}
     m = _EXPR.match(expr)
     if not m:
         raise OutputError(f"--output {expr!r}: write NAME or FUNC(NAME), FUNC one of "
                           f"{', '.join(FUNCS)}")
-    func, name = (m.group(1), m.group(2)) if m.group(1) else ("final", m.group(3))
+    func, name = (m.group(1), m.group(2).strip()) if m.group(1) else ("final", m.group(3))
     if func not in FUNCS:
         raise OutputError(f"--output {expr!r}: no function {func!r}; use one of {', '.join(FUNCS)}")
-    scalars = result.get("scalars") or {}
     if name not in scalars:
         raise OutputError(f"--output {expr!r}: no output {name!r}; this result has "
                           f"{', '.join(sorted(scalars)) or 'no scalar outputs'}")
