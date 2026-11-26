@@ -98,4 +98,29 @@ describe('showing a partial fillet\'s skipped edges', () => {
     await act(async () => root.unmount()); host.remove();
     useStore.setState({ client: null } as any);
   });
+  it('uses the engine\'s built-body indices when the warning has them (r96), and asks the engine nothing', async () => {
+    // the first name is a junction the neighbouring fillet rebuilt: not on the built body by name, but the engine found it as edge 4
+    const calls: string[] = [];
+    const client = { call: async (m: string) => { calls.push(m); return {}; } };
+    const mesh = { part: 'heel', unit: 'm', positions: [], normals: [], indices: [], face_ids: [], edges: new Array(42).fill(0), edge_ids: [0, 0, 1, 2, 3, 3, 4, -1], bbox: null, errors: {},
+      warnings: { fr5: { kind: 'fillet_skipped', message: 'fr5: ... 3 skipped; 1 not found on the built part', unmatched_edges: 1,
+        skipped_edges: ['edge:e2.top&e4.side.0', 'edge:e2.side.0&e2.top[1]', 'edge:gone&x'], skipped_edge_indices: [4, 1, null] } } };
+    useStore.setState({
+      client, activePart: 'heel', skippedMarks: null, meshes: { heel: mesh },
+      project: { contract_version: 0, name: 'h', parameters: {}, regions: {}, studies: [], parts: [{ id: 'heel', material: 'al-6061-t6', features: [{ id: 'fr5', op: 'fillet', edges: 'all', r: '5 mm', skip_failing: true }] }] },
+    } as any);
+    const host = document.createElement('div'); document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => { root.render(createElement(ModelPanel)); });
+    const btn = host.querySelector('.feat-skipped button') as HTMLButtonElement;
+    await act(async () => { btn.click(); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(calls).toEqual([]);
+    const marks = useStore.getState().skippedMarks!;
+    expect(marks.edges).toEqual([1, 4]);
+    expect(marks.unmatched).toEqual(['edge:gone&x']);
+    expect(host.querySelector('.feat-skipped .results-hint')?.textContent).toBe('2 of 3 shown in amber; 1 not found on the built part: edge:gone&x');
+    await act(async () => root.unmount()); host.remove();
+    useStore.setState({ client: null, skippedMarks: null } as any);
+  });
 });

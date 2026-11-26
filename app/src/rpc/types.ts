@@ -39,7 +39,7 @@ export interface Tessellation {
   consumed_by?: string | null;
   errors?: Record<string, FeatureError>;
   /** built, but not entirely: a fillet with skip_failing that skipped edges (engine 05292b0, contract r94) */
-  warnings?: Record<string, FeatureError & { applied?: number; skipped?: number; skipped_edges?: string[] }>;
+  warnings?: Record<string, FeatureError & { applied?: number; skipped?: number; skipped_edges?: string[]; skipped_edge_indices?: (number | null)[]; unmatched_edges?: number }>;
 }
 export interface Frame { origin: Vec3; x_dir: Vec3; normal: Vec3 }
 export interface Pick {

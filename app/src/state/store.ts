@@ -1004,7 +1004,18 @@ export async function toggleSkippedEdges(part: string, feature: string) {
   const cur = get().skippedMarks;
   if (cur && cur.part === part && cur.feature === feature) { set({ skippedMarks: null }); return; }
   const t = get().meshes[part];
-  const want = new Set(t?.warnings?.[feature]?.skipped_edges ?? []);
+  const w = t?.warnings?.[feature];
+  const names = w?.skipped_edges ?? [];
+  // contract r96: indices on the BUILT body, parallel to the names; null = not found there, never guessed
+  const idx = w?.skipped_edge_indices;
+  if (t && Array.isArray(idx) && idx.length === names.length && names.length) {
+    const edges = [...new Set(idx.filter((i): i is number => typeof i === 'number' && i >= 0))].sort((a, b) => a - b);
+    const unmatched = names.filter((_, k) => typeof idx[k] !== 'number');
+    set({ skippedMarks: { part, feature, edges, unmatched, mesh: t }, activePart: part });
+    return;
+  }
+  // engines before r96: match the pre-fillet names against the built body's edges
+  const want = new Set(names);
   if (!t || !want.size) return;
   const solid = [...new Set((t.edge_ids ?? []).filter((i) => i >= 0))];
   const found = new Map<string, number>();
