@@ -2259,6 +2259,10 @@ class StudyRun:
                    build_only: bool = False):
         fields = fields or {}
         sol_cfg = self.study.get("solver", {})
+        from . import solver as _LSt
+        # the LU fill of thin shells is ~0.6x a solid's at the same size (measured): the solver's direct
+        # estimate uses this, so a shell that fits a direct solve is not sent to a stalling iterative path
+        _LSt.THIN_HINT = bool((getattr(e, "cost", None) or {}).get("thin"))
         vm = self._mesh(getattr(e, "mesh_parts", e.parts), refine)
         self._mesh_gate(e, vm, prog)
         its = [x for x in self.ifaces if x["eq"] is e]
