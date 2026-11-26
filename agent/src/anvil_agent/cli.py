@@ -581,6 +581,25 @@ def _print_error(method: str, exc: EngineError, args: argparse.Namespace) -> Non
         print(json.dumps({"error": err}))
 
 
+def _surface(result: Any) -> None:
+    """Every warning and note an engine reply carries, as a line on stderr.
+
+    trial2 (t2-act, 2026-11-26): project.open's "study sidecar ... is missing" warning
+    was in the reply but at the end of a JSON dump led by the whole document, so the
+    open looked silent. The JSON keeps them; stderr says them in words.
+    """
+    if not isinstance(result, dict):
+        return
+    for key, word in (("warnings", "warning"), ("notes", "note")):
+        for w in result.get(key) or []:
+            if isinstance(w, dict):
+                where = w.get("where")
+                text = w.get("message") or w.get("text") or json.dumps(w)
+                print(f"anvil: {word}: {where + ': ' if where else ''}{text}", file=sys.stderr)
+            else:
+                print(f"anvil: {word}: {w}", file=sys.stderr)
+
+
 def _emit(result: Any, method: str, raw: bool) -> None:
     if raw:
         print(json.dumps(result, separators=(",", ":")))
@@ -858,6 +877,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(summarize_result(result), indent=2, ensure_ascii=False))
     else:
         _emit(result, method_name, args.json)
+    _surface(result)
     if method_name == "study.result" and isinstance(result, dict):
         if result.get("status") not in (None, "ok"):
             log(f"anvil: study status is {result.get('status')!r}; see checks")

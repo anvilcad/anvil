@@ -282,3 +282,15 @@ def test_study_functions_prints_the_catalogue(monkeypatch, capsys) -> None:  # t
     out = capsys.readouterr().out
     assert "abs(x)" in out and "Reserved names (not for quantities): x, y, z, t" in out
     assert "Units inside equations: never" in out
+
+
+def test_engine_warnings_and_notes_reach_stderr(capsys) -> None:  # type: ignore[no-untyped-def]
+    """trial2 t2-act: a missing study sidecar's warning sat at the end of a JSON dump."""
+    from anvil_agent.cli import _surface
+
+    _surface({"document": {}, "warnings": [
+        {"where": "studies.rc", "message": "study sidecar x.json is missing"}, "plain text"],
+        "notes": [{"message": "stored as competent"}]})
+    err = capsys.readouterr().err.splitlines()
+    assert err == ["anvil: warning: studies.rc: study sidecar x.json is missing",
+                   "anvil: warning: plain text", "anvil: note: stored as competent"]
