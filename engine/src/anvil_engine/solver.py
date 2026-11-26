@@ -372,6 +372,62 @@ METHOD = "auto"
 METHODS = ("auto", "direct", "iterative")
 
 
+SOFT_MODE_RQ = 1e-4  # Rayleigh quotient b'Ab / b'Db of a near-null mode below which it gets the exact correction.
+# Measured 2026-11-26: a slab's rigid modes on a soft (Robin) support 1.1e-6..7.4e-6 (elastic and topology); with a
+# fixed support 8.7e-4..1.9e-2; shrink-fit's two coupled parts 5.5e-4..0.69. More than an order on either side.
+
+
+def amg_cg(A, ml, B, b, x0, tol: float, maxiter: int, residuals: list, callback=None):
+    """CG preconditioned by the AMG V-cycle with an exact correction on the near-null space B (the rigid-body
+    modes), in the symmetric balancing form z = Q r + (I - Q A) M (I - A Q) r, Q = B (B'AB)^-1 B'.
+    Why: a body held only by soft (Robin) supports has six rigid-body modes about 1e-9 of the material stiffness
+    (|A b| / (|A| |b|) 4e-9 on a slab). SA with those modes in B is a positive preconditioner, but the V-cycle does
+    not resolve them exactly and CG lost them: elastic slab 1501 iterations stuck at 3.7e-1, topology 5.4e7x its
+    start (trial2's cuff: 8.6e11). With the correction: 198 and 184 iterations. A fixed support is unchanged
+    (186 -> 185). A B = A B is kept, so the correction costs no extra sparse product."""
+    import scipy.sparse.linalg as sla
+
+    if B is None or B.shape[1] == 0:
+        return ml.solve(b, x0=x0, tol=tol, accel="cg", maxiter=maxiter, residuals=residuals, callback=callback)
+    # only the SOFT modes get the exact correction: Rayleigh quotient b'Ab / b'Db (D = diag A, scale-free) under
+    # SOFT_MODE_RQ. Correcting every given mode broke a case that worked: shrink-fit's two coupled parts (per-part
+    # modes, not soft) went from 7.8e-11 to a 1.1e-3 stall. Without soft modes this is main's path exactly
+    AB = np.asarray(A @ B)
+    dg = np.asarray(A.diagonal()).ravel()
+    rq = np.einsum("ij,ij->j", B, AB) / np.maximum(np.einsum("ij,i,ij->j", B, dg, B), 1e-300)
+    soft = rq < SOFT_MODE_RQ
+    if not soft.any():
+        return ml.solve(b, x0=x0, tol=tol, accel="cg", maxiter=maxiter, residuals=residuals, callback=callback)
+    B, AB = np.ascontiguousarray(B[:, soft]), np.ascontiguousarray(AB[:, soft])
+    G = B.T @ AB
+    try:
+        Gi = np.linalg.inv(G)
+    except np.linalg.LinAlgError:
+        return ml.solve(b, x0=x0, tol=tol, accel="cg", maxiter=maxiter, residuals=residuals, callback=callback)
+    M = ml.aspreconditioner(cycle="V")
+
+    def mv(r):
+        r = np.asarray(r).ravel()
+        c = Gi @ (B.T @ r)
+        z1 = M.matvec(r - AB @ c)
+        return B @ c + z1 - B @ (Gi @ (AB.T @ z1))
+
+    Mop = sla.LinearOperator(A.shape, matvec=mv, dtype=A.dtype)
+    bn = float(np.linalg.norm(b))
+    residuals.append(float(np.linalg.norm(b - A @ x0)) if x0 is not None else bn)
+
+    def cb(xk):
+        # the TRUE residual, one sparse product per iteration: the history the callers' guards read
+        residuals.append(float(np.linalg.norm(b - A @ xk)))
+        if callback is not None:
+            callback(xk)
+
+    # scipy's CG, not pyamg.krylov.cg: with this same preconditioner on the soft-support slab, scipy converged in
+    # 182 iterations (1.2e-8) and pyamg's cg reached 9.7e-3 after 1501 (pyamg 5.4.1, 2026-11-26)
+    x, _info = sla.cg(A, b, x0=x0, rtol=tol, atol=0.0, maxiter=maxiter, M=Mop, callback=cb)
+    return x
+
+
 class Factor:
     """solve(b) for one matrix, direct or AMG-preconditioned Krylov."""
 
@@ -431,6 +487,7 @@ class Factor:
         if near_null is not None and near_null.shape[0] == n:
             B = near_null
         self.ml = pyamg.smoothed_aggregation_solver(A, B=B, symmetry="symmetric" if sym else "nonsymmetric")
+        self.B = B if sym else None  # the exact near-null correction (amg_cg) is for the symmetric CG path
         self.A = A
         self.log = log
         self.x0 = None
@@ -444,7 +501,10 @@ class Factor:
         bn = float(np.linalg.norm(b))
         if bn == 0.0:
             return np.zeros_like(b)
-        x = self.ml.solve(b, x0=self.x0, tol=ITER_TOL, accel=self.accel, maxiter=500, residuals=res)
+        if self.accel == "cg":
+            x = amg_cg(self.A, self.ml, getattr(self, "B", None), b, self.x0, ITER_TOL, 500, res)
+        else:
+            x = self.ml.solve(b, x0=self.x0, tol=ITER_TOL, accel=self.accel, maxiter=500, residuals=res)
         rel = float(np.linalg.norm(b - self.A @ x)) / bn
         self.log.iterations.append(len(res))
         self.log.residuals.append(rel)

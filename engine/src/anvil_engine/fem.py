@@ -729,6 +729,7 @@ def _solve(A, b, asm=None, I=None):
 
 
 TOPO_ITER_TOL = 1e-8  # topology's iterative path (see solve_topology.topo_iterative)
+DIVERGE_FACTOR = 1e3  # topology CG: a residual this x its start is a failed preconditioner, not slow progress
 SPILL_DIR: str | None = None  # set by study's time_convergence: per-step states go to disk (section 47)
 
 
@@ -2101,17 +2102,66 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
         ml = pyamg.smoothed_aggregation_solver(As, B=Bs, symmetry="symmetric")
         res = []
         x0 = None if warm["x"] is None else warm["x"] / d
-        ys = ml.solve(b * d, x0=x0, tol=TOPO_ITER_TOL, accel="cg", maxiter=3000, residuals=res)
-        x = ys * d
-        rel = float(np.linalg.norm(b - A @ x) / max(np.linalg.norm(b), 1e-300))
+
+        class _Diverged(Exception):
+            pass
+
+        def watch(_xk):
+            # stop a CG whose residual has grown DIVERGE_FACTOR over its start (trial2's cuff with a soft Robin
+            # support: 8.6e11 after 3001 iterations). Slow progress is NOT stopped early: a "no new minimum in N"
+            # rule stopped a slab still converging (5.9e-5 x its start at 562 iterations); it keeps maxiter
+            if len(res) > 2 and res[-1] > DIVERGE_FACTOR * res[0]:
+                raise _Diverged()
+
+        diverged = False
+        try:
+            ys = LS.amg_cg(As, ml, Bs, b * d, x0, TOPO_ITER_TOL, 3000, res, callback=watch)
+            x = ys * d
+            rel = float(np.linalg.norm(b - A @ x) / max(np.linalg.norm(b), 1e-300))
+        except _Diverged:
+            diverged, x, rel = True, None, float(res[-1] / max(res[0], 1e-300)) if res else float("inf")
         topo_log["iterations"].append(len(res))
-        if rel > 10 * TOPO_ITER_TOL:
-            raise StudyError(f"topology solve did not converge (relative residual {rel:.2e} after {len(res)} "
-                             "scaled-AMG CG iterations)", "solver")
+        if diverged or rel > 10 * TOPO_ITER_TOL:
+            r0 = float(res[0]) if res else float("nan")
+            hist = {"iterations": len(res), "first": r0, "last": float(res[-1]) if res else None,
+                    "best": float(min(res)) if res else None, "design_iteration": len(topo_log["iterations"])}
+            topo_log.setdefault("cg_failures", []).append(hist)
+            # the direct solve when it fits under the cap (a solve child only: an overrun is a MemoryError there)
+            est = LS.est_direct(A.shape[0], A.nnz)
+            room = LS.budget() - LS.used()
+            if LS._rlimited() and est <= LS.TRY_DIRECT_RATIO * room:
+                try:
+                    x = topo_direct(A, b)
+                    topo_log["path"] = "direct (after scaled-AMG CG " + ("diverged" if diverged else "stalled") + ")"
+                    warm["x"] = x
+                    return x
+                except MemoryError:
+                    topo_log["direct_retry"] = "out of memory under the cap"
+            how = (f"diverged (residual {hist['last'] / max(r0, 1e-300):.2g}x its start after {len(res)} iterations)"
+                   if diverged else f"did not converge (relative residual {rel:.2e} after {len(res)} iterations)")
+            why_not = ("ran out of memory under the cap" if topo_log.get("direct_retry") else
+                       "was not tried: no memory cap in this process (solves run in a capped child)"
+                       if not LS._rlimited() else "does not fit")
+            err = StudyError(f"topology solve {how}: the scaled-AMG preconditioner failed on this operator, and the "
+                             f"direct solve ({est / 2**30:.2f} GiB estimated, {room / 2**30:.2f} GiB left) {why_not}"
+                             ". Soft (Robin) supports and very thin designs make it ill-conditioned; a stiffer "
+                             "support or a coarser mesh helps", "solver")
+            err.topology = {"linear_solver": dict(topo_log), "design_iteration": hist["design_iteration"]}
+            raise err
         warm["x"] = x
         return x
 
     from scipy.sparse import csr_matrix
+
+    def topo_direct(A, b):
+        """SuperLU on this operator, whatever ANVIL_SOLVER says: the fallback after a failed CG (the generic
+        Factor would honour a forced "amg" and stall again). Its residual is recorded beside the CG's."""
+        from scipy.sparse.linalg import splu
+
+        x = splu(A.tocsc()).solve(b)
+        topo_log.setdefault("direct_residuals", []).append(
+            float(np.linalg.norm(b - A @ x) / max(np.linalg.norm(b), 1e-300)))
+        return x
 
     def solve_u(xp):
         s_e = Emin + xp ** p * (1 - Emin)
@@ -2126,7 +2176,9 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
             forced = _os.environ.get("ANVIL_SOLVER", "").lower()
             fits = LS.est_direct(A.shape[0], A.nnz) <= LS.budget() - LS.used()
             topo_log["path"] = "direct" if (forced == "direct" or (fits and forced != "amg")) else "scaled-amg-cg"
-        U[I] = _solve(A, F[I], asm, I) if topo_log["path"] == "direct" else topo_iterative(A, F[I])
+        path = topo_log["path"]
+        U[I] = (_solve(A, F[I], asm, I) if path == "direct" else
+                topo_direct(A, F[I]) if path.startswith("direct (after") else topo_iterative(A, F[I]))
         return U, s_e
 
     def comp_and_sens(xp):

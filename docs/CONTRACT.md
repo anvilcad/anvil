@@ -856,6 +856,14 @@ refusal now names the budget's real make-up, not "ANVIL_MEM_BUDGET". The pre-mes
 budget (was 1.5x): its element count is a volume estimate 1.3-1.4x high, and the post-mesh gate re-checks on the
 real count (trial2's 4 mm half-sole: 49,531 estimated, 36,735 meshed).
 
+- **Iterative elastic and topology solves correct the rigid-body modes exactly (r95).** Status (r95): agreed, not
+  shipped. Where the rigid-body modes are given (vector elasticity, symmetric), CG is preconditioned by the AMG V-cycle
+  plus an exact correction on those six modes (Q = B (B'AB)^-1 B', in the symmetric balancing form). A body held
+  only by soft (Robin/spring) supports stalled or diverged without it (a slab: elastic 3.0e-4 after 501 iterations,
+  topology 5.5e12 x its start; with it, 7.4e-8 and 172-199 iterations); a fixed support is unchanged. A topology
+  CG whose residual grows 1e3 x its start stops at once: in a solve child it retries direct when that fits under
+  the cap; otherwise the error names the soft supports and why direct was not run, and the result keeps the CG log
+  (`topology[].linear_solver.cg_failures`).
 ### 23.2 Requirements and locks (agent constraints)
 
 Project-level `requirements`:
@@ -2811,4 +2819,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r92 (2026-11-26): section 23.1, the post-mesh gate runs a solve within 1.5x of its budget under the memory cap (solve child only); memory_gate in resources. Status: shipped in engine 62943fa.
 - v0 r93 (2026-11-26): section 23.1, the iterative path within 1.5x runs under the memory cap (solver_memory_gate); its refusal names the real budget; the pre-mesh gate refuses only above 2.0x. Status: shipped in engine 71640ef and ea02c2d.
 - v0 r94 (2026-11-26): section 18, fillets on cast parts: edge refs in either face order; failing edges named; skip_failing with part and study warnings; drafted straight-edged extrusions get planar sides (named refs unchanged, positional refs may move; validate warns); positional refs are current-build only. Status: shipped in engine 695b044.
-- v0 r95 (2026-11-26): section 39 mesh_solid import checks (T-junctions repaired, separate bodies warned), extraction drops unanchored surface pieces, curved-face verification remap; section 18 sliver-face warning and mesh-quality warning; section 51.2 exact plane extents and axial ranges. Status: agreed, not shipped.
+- v0 r95 (2026-11-26): section 39 mesh_solid import checks (T-junctions repaired, separate bodies warned), extraction drops unanchored surface pieces, curved-face verification remap; section 18 sliver-face warning and mesh-quality warning; section 51.2 exact plane extents and axial ranges; section 23.1 exact rigid-body correction in elastic/topology AMG-CG and the topology divergence stop with direct retry. Status: agreed, not shipped.

@@ -4916,3 +4916,78 @@ def test_mesh_solid_import_checks_name_what_is_wrong():
     assert any(m.startswith("not closed") for m in e), e
     F3, n = TX.repair_t_junctions(P2, F2)
     assert n == 1 and TX.check_closed_mesh(P2, F3)[0] == [] and abs(TX.volume_of(P2, F3) - 1.0) < 1e-12
+
+
+def test_topology_cg_divergence_stops_early_keeps_diagnostics_and_tries_direct(tmp_path, monkeypatch):
+    """trial2's cuff (t2-struct, 2026-11-26): with a soft Robin support the topology's scaled-AMG CG ran 3001
+    iterations to a residual of 8.6e11 and the failure said only "did not converge". Now a CG whose residual grows
+    DIVERGE_FACTOR over its start stops at once (slow progress keeps its 3000 iterations). Inside a solve child it
+    retries direct when that fits under the cap; otherwise the error names the soft supports, and the result keeps the
+    solver log. Divergence is forced here (DIVERGE_FACTOR 0) on a small slab."""
+    from helpers import box_project
+    from anvil_engine import fem
+    from anvil_engine import solver as LS
+    from anvil_engine.expr import StudyError
+    from anvil_engine.study import StudyRun
+    monkeypatch.setenv("ANVIL_SOLVER", "amg")
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="2 mm")
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        if abs(c.X + 0.02) < 1e-9:
+            p.doc["regions"]["bar.left"] = {"part": "bar", "select": f"face:{i}"}
+        if abs(c.X - 0.02) < 1e-9:
+            p.doc["regions"]["bar.right"] = {"part": "bar", "select": f"face:{i}"}
+    p._invalidate()
+    s = {"id": "topo", "parameters": {"Ey": "1 GPa", "tau": "1 MPa", "kw": "1e9 Pa/m"},
+         "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+         "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": "0 = div(sig)", "solve_for": "u",
+                        "topology": {"stress": "sig", "E": "Ey", "nu": "0.3", "volume_fraction": 0.5,
+                                     "filter_radius": "3 mm", "iterations": 3}}],
+         "boundary_conditions": [{"equation": "el", "on": "bar.left", "type": "robin", "expr": "-kw*u"},
+                                 {"equation": "el", "on": "bar.right", "type": "traction", "expr": "[0, -tau, 0]"}],
+         "solver": {"mesh_size": "2 mm"}}
+    monkeypatch.setattr(fem, "DIVERGE_FACTOR", 0.0)
+    with pytest.raises(StudyError) as ei:
+        StudyRun(p, json.loads(json.dumps(s))).solve()
+    err = ei.value
+    assert "topology solve diverged" in str(err) and "Soft supports on 'el': bar.left (robin" in str(err), str(err)
+    tl = err.partial["topology"][0]
+    assert tl["equation"] == "el" and tl["linear_solver"]["cg_failures"][0]["iterations"] <= 3, tl
+    # in a solve child (an address-space cap) with room for direct: it falls back to direct and finishes
+    monkeypatch.setattr(LS, "_rlimited", lambda: True)
+    res = StudyRun(p, json.loads(json.dumps(s))).solve()
+    ls = res["topology"][0]["linear_solver"]
+    assert ls["path"] == "direct (after scaled-AMG CG diverged)", ls
+
+
+def test_soft_support_converges_iteratively_on_elastic_and_topology(tmp_path, monkeypatch):
+    """trial2's cuff (2026-11-26): with only a soft (Robin) support the elastic AMG-CG stalled and the topology one
+    diverged (8.6e11). Root cause, measured on a slab: the six rigid-body modes are about 1e-9 of the material
+    stiffness; SA with them is a positive preconditioner, but the V-cycle does not resolve them exactly, so CG lost
+    them. An exact correction on those modes (solver.amg_cg), with scipy's CG, converges. On main this slab's
+    elastic solve stalled at 3.0e-4 and went direct; the topology diverged to 5.5e12."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    monkeypatch.setenv("ANVIL_SOLVER", "amg")
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="2 mm")
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        if abs(c.X + 0.02) < 1e-9:
+            p.doc["regions"]["bar.left"] = {"part": "bar", "select": f"face:{i}"}
+        if abs(c.X - 0.02) < 1e-9:
+            p.doc["regions"]["bar.right"] = {"part": "bar", "select": f"face:{i}"}
+    p._invalidate()
+    bcs = [{"equation": "el", "on": "bar.left", "type": "robin", "expr": "-kw*u"},
+           {"equation": "el", "on": "bar.right", "type": "traction", "expr": "[0, -tau, 0]"}]
+    base = {"parameters": {"E": "1 GPa", "nu": "0.3", "tau": "1 MPa", "kw": "1e9 Pa/m"},
+            "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+            "boundary_conditions": bcs, "solver": {"mesh_size": "2 mm"}}
+    el = {**base, "id": "e", "equations": [{"id": "el", "kind": "pde", "region": "bar", "solve_for": "u",
+          "expr": "0 = div(E*nu/((1+nu)*(1-2*nu))*tr(sym_grad(u))*I + E/(1+nu)*sym_grad(u))"}]}
+    pe = StudyRun(p, json.loads(json.dumps(el))).solve()["resources"]["per_equation"][0]
+    assert pe["method"] == "pyamg smoothed aggregation + CG" and pe["final_residual_max"] <= 1e-7, pe
+    tp = {**base, "id": "t", "equations": [{"id": "el", "kind": "pde", "region": "bar", "solve_for": "u",
+          "expr": "0 = div(sig)", "topology": {"stress": "sig", "E": "E", "nu": "0.3", "volume_fraction": 0.5,
+                                               "filter_radius": "3 mm", "iterations": 5}}]}
+    ls = StudyRun(p, json.loads(json.dumps(tp))).solve()["topology"][0]["linear_solver"]
+    assert ls["path"] == "scaled-amg-cg" and max(ls["cg_iterations"]) < 400 and not ls.get("cg_failures"), ls

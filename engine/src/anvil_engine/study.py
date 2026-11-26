@@ -3146,7 +3146,20 @@ class StudyRun:
                             float(tb.get("tol", 0.01)), region_elems(keep_names), region_elems(tb.get("void")),
                             (tb.get("symmetry") or {}).get("plane"), bool(tb.get("crisp", True)),
                             float(tb.get("beta_max", 16.0)))
-        S, rep, q = fem.solve_topology(P, spec, prog)
+        try:
+            S, rep, q = fem.solve_topology(P, spec, prog)
+        except StudyError as err:
+            tl = getattr(err, "topology", None)
+            if tl is None:
+                raise
+            soft = [f"{b_.get('on')} ({b_.get('type')}: " + ", ".join(f"{k} {b_[k]}" for k in sorted(b_)
+                                                                      if k not in ("equation", "on", "type")) + ")"
+                    for b_ in self.study.get("boundary_conditions", [])
+                    if b_.get("equation") == e.id and str(b_.get("type", "")).lower() in ("robin", "spring")]
+            if soft:
+                err.args = (f"{err.args[0]} Soft supports on {e.id!r}: {'; '.join(soft)}.",) + err.args[1:]
+            err.partial = {"topology": [{"equation": e.id, **tl, **({"soft_supports": soft} if soft else {})}]}
+            raise
         info = {"eq": e, "comp": comp, "vm": vm, "sol": S, "bcs": bcs, "ndofs": S.asm.basis.N,
                 "nelem": vm.mesh.nelements, "topology": rep}
         derived = []
