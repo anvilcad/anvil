@@ -3199,3 +3199,49 @@ def test_scientific_notation_in_a_study(tmp_path):
     r = StudyRun(p, st).solve()
     assert abs(r["scalars"]["yq"]["value"] - 2.5e-9) < 1e-20
     assert next(c for c in r["checks"] if c["name"] == "req:r")["status"] == "pass"
+
+
+def test_workshop_profile_checked_at_every_level(tmp_path, monkeypatch):
+    """trial2: {"skills": ["soldering"]} crashed workshop.put with "internal error: AttributeError"; skills
+    written {name, level} were stored without a skill name. Contract 37 decides: "skill" is canonical, "name"
+    an alias (deprecated, stored as skill), a plain string is {skill, level: competent}, with notes; a wrong
+    shape anywhere is an error in words; no "tools" key (hand tools are machines of kind "hand")."""
+    import re
+
+    monkeypatch.setenv("ANVIL_DATA", str(tmp_path))
+    from anvil_engine import workshop as W
+    r = W.put({"skills": ["soldering", {"name": "welding_mig", "level": "basic"},
+                          {"skill": "turning", "level": "expert"}]})
+    assert any("'soldering' stored as" in n and "competent" in n for n in r["notes"]), r
+    assert any("is deprecated here" in n for n in r["notes"]), r
+    skills = W.get()["profile"]["skills"]
+    assert skills == [{"skill": "soldering", "level": "competent"}, {"skill": "welding_mig", "level": "basic"},
+                      {"skill": "turning", "level": "expert"}], skills
+    for bad, msg in (({"skills": [{"level": "basic"}]}, "needs a skill name"),
+                     ({"skills": [3]}, "must be {skill, level}"),
+                     ({"machines": ["mk4"]}, "must be an object {id, kind"),
+                     ({"machines": {"id": "x"}}, "machines is a list"),
+                     ({"tools": ["screwdriver"]}, 'hand tools are machines of kind "hand"'),
+                     ({"stock": ["bar"]}, "stock[0] must be an object"),
+                     ("not a profile", "the workshop profile is an object")):
+        with pytest.raises(Exception, match=re.escape(msg)):
+            W.put(bad)
+    r = W.patch("add", "/skills/-", "drilling")
+    assert r["notes"] and W.get()["profile"]["skills"][-1] == {"skill": "drilling", "level": "competent"}
+
+
+def test_stored_workshop_skills_with_name_are_read_as_skill(tmp_path, monkeypatch):
+    """The installed anvil's profile held 4 skills as {"name", "level"} (stored before the fix). They read as
+    {"skill", "level"}; the file on disk is untouched until the next put or patch."""
+    import json
+
+    monkeypatch.setenv("ANVIL_DATA", str(tmp_path))
+    from anvil_engine import workshop as W
+    f = tmp_path / "workshop.json"
+    old = {"revision": 2, "profile": {"skills": [{"name": "soldering and small electronics", "level": "competent"}]}}
+    f.write_text(json.dumps(old))
+    assert W.get()["profile"]["skills"] == [{"skill": "soldering and small electronics", "level": "competent"}]
+    assert json.loads(f.read_text()) == old  # reading never rewrites user data
+    W.patch("add", "/skills/-", {"skill": "drilling", "level": "basic"})
+    assert json.loads(f.read_text())["profile"]["skills"][0] == {"skill": "soldering and small electronics",
+                                                                 "level": "competent"}

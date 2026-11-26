@@ -37,7 +37,14 @@ def _load() -> dict:
     f = _path()
     if not f.exists():
         return {"revision": 0, "profile": {"machines": [], "stock": [], "parts": [], "skills": [], "safety": []}}
-    return json.loads(f.read_text())
+    st = json.loads(f.read_text())
+    # stored before 2026-11-26: skills written {"name", "level"} were kept with "name" (the engine read only
+    # "level"), e.g. the installed anvil's profile; read them as contract 37's "skill". The file itself is
+    # rewritten only by the next put/patch, so reading never changes user data on disk.
+    for sk in (st.get("profile") or {}).get("skills") or []:
+        if isinstance(sk, dict) and "skill" not in sk and isinstance(sk.get("name"), str):
+            sk["skill"] = sk.pop("name")
+    return st
 
 
 def _save(state: dict):
@@ -84,15 +91,40 @@ def money(v, default_currency: str | None = None, where: str = "budget") -> dict
     return {"amount": amt, "currency": cur or default_currency}
 
 
-def validate(profile: dict) -> dict:
-    """Units parse, envelopes positive, ids unique, kinds and levels known."""
+PROFILE_KEYS = ("currency", "budget", "machines", "stock", "parts", "skills", "safety")
+
+
+def _list_of_objects(profile: dict, key: str) -> list:
+    v = profile.get(key, [])
+    if v is None:
+        return []
+    if not isinstance(v, list):
+        raise StudyError(f"{key} is a list, got {type(v).__name__} {v!r}"[:200])
+    return v
+
+
+def normalize(profile) -> tuple[dict, list[str]]:
+    """The profile, checked at every level, in its stored form, plus notes on what was rewritten.
+    Contract 37 shapes; any wrong type is an error in words, never an internal error. trial2: a plain-string
+    skill ("soldering") crashed put with AttributeError, and {"name", "level"} skills were stored without a
+    skill name (only "level" was read)."""
     if not isinstance(profile, dict):
-        raise StudyError("the workshop profile is an object")
-    if profile.get("budget") is not None:
-        money(profile["budget"], profile.get("currency"), "budget")
+        raise StudyError("the workshop profile is an object (contract 37: currency, budget, machines, stock, "
+                         "parts, skills, safety)")
+    notes: list[str] = []
+    bad = sorted(set(profile) - set(PROFILE_KEYS))
+    if bad:
+        hint = "; hand tools are machines of kind \"hand\"" if "tools" in bad else ""
+        raise StudyError(f"unknown workshop field(s) {', '.join(bad)}; the profile takes "
+                         f"{', '.join(PROFILE_KEYS)}{hint}")
+    prof = dict(profile)
+    if prof.get("budget") is not None:
+        money(prof["budget"], prof.get("currency"), "budget")
     ids = set()
-    for k, m in enumerate(profile.get("machines", [])):
+    for k, m in enumerate(_list_of_objects(prof, "machines")):
         w = f"machines[{k}]"
+        if not isinstance(m, dict):
+            raise StudyError(f"{w} must be an object {{id, kind, name?, envelope?, params?}}, got {m!r}"[:200])
         mid = m.get("id")
         if not mid or mid in ids:
             raise StudyError(f"{w}: machine ids must be present and unique ({mid!r})")
@@ -106,19 +138,44 @@ def validate(profile: dict) -> dict:
             for e in env:
                 if _q(e, f"{w}.envelope", length=True).to("m").magnitude <= 0:
                     raise StudyError(f"{w}.envelope: lengths must be positive")
-        for pk, pv in (m.get("params") or {}).items():
+        params = m.get("params") or {}
+        if not isinstance(params, dict):
+            raise StudyError(f"{w}.params must be an object, got {params!r}"[:200])
+        for pk, pv in params.items():
             if isinstance(pv, str):
                 _q(pv, f"{w}.params.{pk}")
-    for k, sk in enumerate(profile.get("skills", [])):
+    skills = []
+    for k, sk in enumerate(_list_of_objects(prof, "skills")):
+        w = f"skills[{k}]"
+        if isinstance(sk, str):
+            notes.append(f"{w}: {sk!r} stored as {{\"skill\": {sk!r}, \"level\": \"competent\"}}; give a level "
+                         f"({', '.join(sorted(LEVELS))}) to say otherwise")
+            sk = {"skill": sk, "level": "competent"}
+        if not isinstance(sk, dict):
+            raise StudyError(f"{w} must be {{skill, level}} (level: {', '.join(sorted(LEVELS))}), got {sk!r}"[:200])
+        sk = dict(sk)
+        if "skill" not in sk and "name" in sk:
+            notes.append(f"{w}: \"name\" is deprecated here, the key is \"skill\" (stored as skill)")
+            sk["skill"] = sk.pop("name")
+        if not isinstance(sk.get("skill"), str) or not sk["skill"].strip():
+            raise StudyError(f"{w} needs a skill name: {{\"skill\": \"welding_mig\", \"level\": \"basic\"}}")
         if sk.get("level") not in LEVELS:
-            raise StudyError(f"skills[{k}]: level must be one of {sorted(LEVELS)}")
-    for key in ("stock", "parts"):
-        for k, it in enumerate(profile.get(key, [])):
+            raise StudyError(f"{w}: level must be one of {sorted(LEVELS)}, not {sk.get('level')!r}")
+        skills.append(sk)
+    if "skills" in prof:
+        prof["skills"] = skills
+    for key in ("stock", "parts", "safety"):
+        for k, it in enumerate(_list_of_objects(prof, key)):
             if not isinstance(it, dict):
-                raise StudyError(f"{key}[{k}]: an object")
+                raise StudyError(f"{key}[{k}] must be an object, got {it!r}"[:200])
             if "qty" in it and not isinstance(it["qty"], (int, float)):
                 raise StudyError(f"{key}[{k}].qty: a number")
-    return profile
+    return prof, notes
+
+
+def validate(profile: dict) -> dict:
+    """Units parse, envelopes positive, ids unique, kinds and levels known (normalize() checks and rewrites)."""
+    return normalize(profile)[0]
 
 
 def get() -> dict:
@@ -127,11 +184,11 @@ def get() -> dict:
 
 
 def put(profile: dict) -> dict:
-    validate(profile)
+    profile, notes = normalize(profile)
     st = _load()
     st = {"revision": st["revision"] + 1, "profile": profile}
     _save(st)
-    return {"revision": st["revision"]}
+    return {"revision": st["revision"], **({"notes": notes} if notes else {})}
 
 
 def _pointer(path: str) -> list:
@@ -198,11 +255,10 @@ def _apply(doc, op: str, path: str, value=None, from_: str | None = None):
 
 def patch(op: str, path: str, value=None, from_: str | None = None) -> dict:
     st = _load()
-    prof = _apply(st["profile"], op, path, value, from_)
-    validate(prof)
+    prof, notes = normalize(_apply(st["profile"], op, path, value, from_))
     st = {"revision": st["revision"] + 1, "profile": prof}
     _save(st)
-    return {"revision": st["revision"]}
+    return {"revision": st["revision"], **({"notes": notes} if notes else {})}
 
 
 def requirements(project) -> list[dict]:
