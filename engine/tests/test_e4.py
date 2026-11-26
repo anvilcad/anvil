@@ -3726,3 +3726,20 @@ def test_stepped_progress_says_how_long_is_left(monkeypatch):
     assert fem._eta(now - 1, 5, 10) == ""     # too early to tell
     assert fem._eta(now - 90, 10, 10) == ""   # done
     assert fem._eta(now - 90, 0, 10) == ""    # nothing measured yet
+
+
+def test_inner_cg_reports_the_tolerances_its_solves_used():
+    """anvil-19's live check (3db2f80, rocket-wall-plastic, 4 increments): plasticity.inner_cg said accepted_below
+    1e-8 with worst_residual 9.954e-4, while resources said every inexact-Newton solve met its own 1e-2. inner_cg
+    now comes from the same per-solve log; the invariant (conftest, every solve) flags the old shape."""
+    from types import SimpleNamespace
+
+    from helpers import residual_violations
+    from anvil_engine.fem import _inner_cg
+    old = {"plasticity": [{"inner_cg": {"tol": 1e-10, "accepted_below": 1e-8, "worst_residual": 9.954e-4}}]}
+    assert residual_violations(old) == ["plasticity[0].inner_cg: worst_residual 0.0009954 > accepted_below 1e-08"]
+    log = SimpleNamespace(residuals=[9.954e-4, 2e-9], per_solve=[(1e-3, 1e-2), (1e-10, 1e-8)])
+    cg = _inner_cg(log)
+    assert cg == {"relative": True, "worst_residual": 9.954e-4, "tol": 1e-3, "accepted_below": 1e-2,
+                  "worst_residual_over_tol": 0.2}, cg
+    assert residual_violations({"plasticity": [{"inner_cg": cg}]}) == []
