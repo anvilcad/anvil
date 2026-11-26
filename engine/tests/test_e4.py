@@ -4545,3 +4545,36 @@ def test_stalled_solve_tries_direct_beyond_its_estimate_only_inside_a_limit(tmp_
         and "hit the memory cap" in bad["msg"], bad
     inproc = run("inproc")
     assert not inproc["ok"] and "tried" not in inproc["msg"] and "a direct solve needs" in inproc["msg"], inproc
+
+
+def test_post_mesh_gate_runs_under_the_cap_within_one_and_a_half_times(tmp_path, monkeypatch):
+    """manager-18: the topology estimate is an upper bound (trial2's 4 mm half-sole: 2.79 GiB estimated, 2.28
+    measured) and the gate refused it at 2.78 GiB of room. Inside a solve child (RLIMIT_AS set) an estimate within
+    1.5x of the budget now runs under the memory cap, and the result says so; beyond 1.5x, or in-process, it is
+    refused as before. The honest estimate stays in the message."""
+    from anvil_engine import solver as LS
+    from anvil_engine.study import StudyRun
+    p, st = _bracket(tmp_path)
+    st["equations"][0]["topology"]["iterations"] = 2
+    real = LS.peak_estimate
+
+    def over(x):
+        def f(*a, **k):
+            d = dict(real(*a, **k))
+            d["bytes"] = int(x * LS.budget())
+            return d
+        return f
+    monkeypatch.setattr(LS, "_rlimited", lambda: True)
+    monkeypatch.setattr(LS, "peak_estimate", over(1.2))
+    r = StudyRun(p, json.loads(json.dumps(st)))
+    r._no_verify = True
+    res = r.solve()
+    g = res["resources"]["per_equation"][0]["memory_gate"]
+    assert g["decision"] == "run under the memory cap" and g["estimate_bytes"] > g["budget_bytes"], g
+    monkeypatch.setattr(LS, "peak_estimate", over(1.6))
+    with pytest.raises(Exception, match=r"(the mesh has .* elements and|this mesh) needs ~"):
+        StudyRun(p, json.loads(json.dumps(st))).solve()
+    monkeypatch.setattr(LS, "peak_estimate", over(1.2))
+    monkeypatch.setattr(LS, "_rlimited", lambda: False)                 # in-process: no limit, no try
+    with pytest.raises(Exception, match=r"(the mesh has .* elements and|this mesh) needs ~"):
+        StudyRun(p, json.loads(json.dumps(st))).solve()
