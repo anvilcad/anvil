@@ -33,3 +33,19 @@ def test_advise_prompt_carries_the_index() -> None:
 
     assert "{capabilities}" in prompt("advise.md")
     assert "topology" in prompt("advise.md") and "topology" in prompt("ask.md")
+
+
+def test_print_blocks_reads_the_engines_shape(capsys) -> None:  # type: ignore[no-untyped-def]
+    """f8/topo-example's engine.study_kinds "blocks": a top-level doc string beside the blocks."""
+    from anvil_agent.cli import _print_blocks
+
+    _print_blocks({"doc": "A block on an elasticity pde.",
+                   "topology": {"doc": "SIMP.", "keys": {"filter_radius": "the minimum member size"},
+                                "limits": ["One load case per study."],
+                                "example": "examples/bracket: studies/bracket-topology.json"}})
+    out = capsys.readouterr().out
+    assert "A block on an elasticity pde." in out and "  topology: SIMP." in out
+    assert "filter_radius: the minimum member size" in out and "limit: One load case" in out
+    assert "examples/bracket" in out
+    _print_blocks(None)                              # an older engine: the contract's own list
+    assert "topology: Generative design" in capsys.readouterr().out

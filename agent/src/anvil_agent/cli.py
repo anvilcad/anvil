@@ -569,19 +569,32 @@ def _study_kinds(args: argparse.Namespace) -> int:
 
 def _print_blocks(engine_blocks: Any) -> None:
     """Blocks are not study kinds, so `kinds` never showed them (trial2 concluded anvil cannot do
-    topology optimisation). The engine's own "blocks" key when it has one, else the contract's."""
-    if isinstance(engine_blocks, dict) and engine_blocks:
-        items = [{"name": k, "title": (v or {}).get("title", ""), "doc": (v or {}).get("doc", "")}
-                 for k, v in engine_blocks.items()]
-    else:
-        from .capabilities import blocks
+    topology optimisation). The engine's own "blocks" key when it has one (f8/topo-example:
+    {doc, <name>: {doc, keys, limits, example}}), else the contract's examples."""
+    if isinstance(engine_blocks, dict) and any(isinstance(v, dict) for v in engine_blocks.values()):
+        print("== blocks on an elasticity equation (added to its pde, not a study kind)")
+        if isinstance(engine_blocks.get("doc"), str):
+            print(engine_blocks["doc"])
+        for name, b in engine_blocks.items():
+            if not isinstance(b, dict):
+                continue
+            print(f"  {name}: {b.get('doc', '')}")
+            for k, d in (b.get("keys") or {}).items():
+                print(f"      {k}: {d}")
+            for lim in b.get("limits") or []:
+                print(f"      limit: {lim}")
+            if b.get("example"):
+                print(f"      example: {b['example']}")
+        print()
+        return
+    from .capabilities import blocks
 
-        items = blocks()
+    items = blocks()
     if not items:
         return
     print("== blocks on an elasticity equation (added to its pde, not a study kind)")
-    for b in items:
-        print(f"  {b['name']}: {b['title']}" + (f". {b['doc']}" if b.get("doc") else ""))
+    for c in items:
+        print(f"  {c['name']}: {c['title']}" + (f". {c['doc']}" if c.get("doc") else ""))
     print()
 
 
