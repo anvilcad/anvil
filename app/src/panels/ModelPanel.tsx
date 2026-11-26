@@ -72,10 +72,10 @@ export function ModelPanel() {
       <section className="sheet-section sheet-grow">
         <div className="section-row">
           <h2>{w('history')}</h2>
-          <StepProblems />
           <ColorModeToggle />
           <button className="ghost-btn" onClick={() => setNewPart(true)}><Icon name="plus" size={14} />Part</button>
         </div>
+        <StepProblems />
         {newPart && <NewPart onDone={() => setNewPart(false)} />}
         {project.parts.map((p) => (
           <PartHistory key={p.id} part={p.id} features={p.features} material={p.material} active={p.id === activePart} />

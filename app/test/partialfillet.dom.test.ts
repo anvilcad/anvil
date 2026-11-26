@@ -54,6 +54,13 @@ describe('the step summary beside the heading (always in view)', () => {
     expect(badge?.textContent).toBe('1 built only partly');
     expect(badge?.getAttribute('title')).toContain('p47 fr5: fr5: fillet r 5 mm applied to 19 of 89 edges');
     expect(host.querySelector('#step-p47-fr5')).not.toBeNull();
+    // a click opens the part with the problem and scrolls its step into view
+    const scrolled: string[] = [];
+    (Element.prototype as any).scrollIntoView = function () { scrolled.push((this as Element).id); };
+    await act(async () => { (badge as HTMLButtonElement).click(); });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(useStore.getState().activePart).toBe('p47');
+    expect(scrolled).toContain('step-p47-fr5');
     await act(async () => root.unmount()); host.remove();
   });
 });
