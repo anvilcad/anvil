@@ -4178,3 +4178,29 @@ def test_topology_validate_warns_when_the_filter_is_below_one_and_a_half_element
     elastic = LS.peak_estimate(est["elements"], 2, True, False)["bytes"]
     assert est["peak_memory_bytes"] == elastic, (est, elastic)
     assert elastic < 0.6 * LS.peak_estimate(est["elements"], 2, True, True)["bytes"]
+
+
+def test_a_long_silent_phase_still_sends_progress(monkeypatch):
+    """manager-18 / anvil-ba (2026-11-26): clients give up after 10 minutes without progress, and a direct
+    factorisation or a topology verification can block that long. While a phase is silent, the last message
+    is repeated every _Heartbeat.EVERY seconds with its elapsed time and the same fraction; it stops with
+    the solve. (EVERY is 45 s in use; 0.3 s here.)"""
+    import time
+    from anvil_engine import study as S
+    monkeypatch.setattr(S._Heartbeat, "EVERY", 0.3)
+
+    def slow(self, progress):
+        progress(0.42, "el: factorising")
+        time.sleep(1.4)   # the blocking call: no progress of its own
+        progress(0.9, "el: done")
+        return {"status": "ok"}
+    monkeypatch.setattr(S.StudyRun, "_solve", slow)
+    got = []
+    r = S.StudyRun(None, {"id": "x"}).solve(lambda f, m: got.append((round(time.time(), 2), f, m)))
+    assert r == {"status": "ok"}
+    beats = [g for g in got if g[2].startswith("el: factorising, ") and g[2].endswith(" elapsed")]
+    assert len(beats) >= 2 and all(b[1] == 0.42 for b in beats), got
+    assert beats[0][2] == "el: factorising, 0:00 elapsed" or beats[0][2].endswith(":00 elapsed"), beats
+    n = len(got)
+    time.sleep(0.8)
+    assert len(got) == n, "the heartbeat must stop with the solve"
