@@ -119,7 +119,8 @@ def mem_available() -> int | None:
     return None
 
 
-TRY_DIRECT_RATIO = 2.0  # a stalled solve tries direct when est_direct is at most this x the memory left
+TRY_DIRECT_RATIO = 4.0  # a stalled solve tries direct when est_direct is at most this x the memory left: the worst
+# measured overestimate is 3.8x (a thin topology part); trial2's thin cuff stood at 6.11 GiB estimated against 1.62 left
 
 
 def _rlimited() -> bool:

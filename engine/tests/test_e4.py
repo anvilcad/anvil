@@ -4503,7 +4503,7 @@ b = np.ones(A.shape[0])
 LS.ITER_ACCEPT = 1e-300                     # every iterative solve "stalls"
 LS.budget = lambda: 400 * 2 ** 20
 LS.used = lambda: 0
-LS.est_direct = lambda n_, nnz_: 700 * 2 ** 20   # over the 400 MiB left, within 2x of it
+LS.est_direct = lambda n_, nnz_: 700 * 2 ** 20   # over the 400 MiB left, within 4x of it
 import os
 os.environ["ANVIL_SOLVER"] = "amg"
 v = int(next(l for l in open("/proc/self/status") if l.startswith("VmSize")).split()[1]) << 10
