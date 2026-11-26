@@ -3070,25 +3070,32 @@ class StudyRun:
                     first = _verify_failure(err)
                     rep["verified"] = {"error": first, "limits": {"overall": "not_run"},
                                        "budget": {"released_before_bytes": int(released), "text": LS.budget_text()}}
-                    if drep.get("triangles_out", len(F0)) < len(F0):
-                        # quadric decimation can fold triangles over each other (trial2's sole: "Invalid boundary
-                        # mesh (overlapping facets)"); retry once on the surface as extracted
-                        tmp2 = stl(P0, F0)
-                        try:
-                            rep["verified"] = self._verify_topology(e, pt, tb, tmp2, float(spec.E), float(spec.nu))
-                            drep["verified_on"] = "undecimated"
-                            drep["decimated_failed"] = first
-                            info["topology_stl"] = open(tmp2, "rb").read()
-                            Pp, Fp = P0, F0
-                        except Exception as err2:
-                            second = _verify_failure(err2)
-                            both_mesh = first.startswith("mesh failed") and second.startswith("mesh failed")
-                            rep["verified"] = {"error": ("extracted surface not meshable: " if both_mesh else
-                                                         "verification could not run: ")
-                                                        + f"decimated: {first}; undecimated: {second}",
-                                               "limits": {"overall": "not_run"}}
-                        finally:
-                            _os.unlink(tmp2)
+                    retry = drep.get("triangles_out", len(F0)) < len(F0)
+                else:
+                    retry = False
+                # the retry runs OUTSIDE the except block: while an exception is being handled its traceback keeps the
+                # failed attempt's frames (its matrices, a partial factorisation) alive, and the retry was then
+                # refused for the memory they held (2026-11-26: 1.70 GiB "solve process" after an overrun)
+                if retry:
+                    LS.release_memory()  # a failed first attempt (a refused or overrun solve) frees its memory
+                    # quadric decimation can fold triangles over each other (trial2's sole: "Invalid boundary
+                    # mesh (overlapping facets)"); retry once on the surface as extracted
+                    tmp2 = stl(P0, F0)
+                    try:
+                        rep["verified"] = self._verify_topology(e, pt, tb, tmp2, float(spec.E), float(spec.nu))
+                        drep["verified_on"] = "undecimated"
+                        drep["decimated_failed"] = first
+                        info["topology_stl"] = open(tmp2, "rb").read()
+                        Pp, Fp = P0, F0
+                    except Exception as err2:
+                        second = _verify_failure(err2)
+                        both_mesh = first.startswith("mesh failed") and second.startswith("mesh failed")
+                        rep["verified"] = {"error": ("extracted surface not meshable: " if both_mesh else
+                                                     "verification could not run: ")
+                                                    + f"decimated: {first}; undecimated: {second}",
+                                           "limits": {"overall": "not_run"}}
+                    finally:
+                        _os.unlink(tmp2)
             _os.unlink(tmp_)
             rep["surface"] = {"triangles": int(len(Fp)), "closed": TX.is_closed(Fp),
                               "volume_m3": TX.volume_of(Pp, Fp), "smoothed_volume_m3": vol_thr,

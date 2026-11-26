@@ -471,7 +471,9 @@ class Factor:
                                          f"beyond its estimate (~{self.ed / g:.2f} GiB, {max(left, 0) / g:.2f} GiB "
                                          "left) and hit the memory cap: coarsen mesh_size", "budget") from None
                     self.kind = "direct"
-                    fill = int(self.lu.L.nnz + self.lu.U.nnz)
+                    # SuperLU's own count: lu.L / lu.U would build both factors as new matrices, a full extra
+                    # copy of the factorisation (it pushed a tried-beyond-estimate solve over its limit)
+                    fill = int(self.lu.nnz)
                     self.log.direct_fill = {"lu_nnz": fill, "lu_bytes": fill * 12, "estimate_bytes": int(self.ed),
                                             "tried_beyond_estimate": bool(trial)}
                     self.log.method = (f"direct (SuperLU) after the iterative solve stalled ({stalled})"
