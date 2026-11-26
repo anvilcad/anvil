@@ -4,6 +4,15 @@ This file is the boundary between the three parts of anvil. Each part is built
 by a different agent, and they meet only here. Change it deliberately: bump
 `contract_version`, note the change at the bottom, and tell the other builders.
 
+**Status lines (manager-18, 2026-11-26).** A user cannot tell "documented" from
+"shipped": Ask quoted r81's prices as working while the engine still refused them. Every
+revision entry, and every section it changes, carries a status: `Status: agreed, not
+shipped` or `Status: shipped in <component> <rev>` (several components: each with its
+rev; partly shipped: which half). The builder who ships a change flips its status in the
+same commit.
+
+Status (r73): shipped in agent a4bd986.
+
 **What the agents read (CR-ba-8).** The ask, research and advise agents get
 this contract in their system prompt, so every byte is paid on every turn.
 Two things are left out of that copy:
@@ -153,6 +162,8 @@ runs checks, and returns results the UI draws generically.
   citation. No unsourced magic numbers; `validate` warns on missing sources.
 
 ## 5. Results
+
+Status (r80): shipped in engine 469e5c0.
 
 ```json
 {
@@ -1272,6 +1283,10 @@ bounding box (`geometry.measure`). The project document gains
 stock size covering its bounding box plus an allowance, matched against the
 profile's stock and parts: `have`, `short by …`, or `buy`.
 
+Status (r81): agreed, partly shipped. BOM totals: shipped in agent 8b7cc19. Price
+validation in `purchased.set` and `workshop.put/patch`: NOT shipped (anvil-f8); until it
+ships, the engine refuses `price` on a bought part.
+
 **Prices and totals (r81, CR-ba-prices, 2026-11-26).** A bought part
 (`purchased` item) and a workshop stock item may carry a `price`:
 
@@ -1441,6 +1456,8 @@ the whole argument of `div()`):
   optional symmetry plane.
 
 ## 40. Links to external services (CR-circuits-1)
+
+Status (r53): shipped in engine 76c6516 and anvil-circuits 3e2afe7 (circuitsd link.plan/push/update/temperatures). Implemented by both: a citation is shipped only where both services reach r53.
 
 A **link** records that some parts and parameters in the project were
 generated from a document another service owns. The first such service is
@@ -1691,6 +1708,8 @@ was killed at its 3.0 GiB cap, against 2.26 GiB for the plain run.
 
 ## 50. max/min of a field over a region in study equations (CR-32, r67)
 
+Status (r80): shipped in engine 469e5c0.
+
 - In an algebraic equation, `max(f, R)` and `min(f, R)` take the extreme of the field `f` over region
   `R`: a part (`chip`) or a face region (`bar.bottom`).
 - The reduction is the requirements' own, one shared function: the extreme over the region's mesh
@@ -1784,6 +1803,8 @@ what tells a shaft from a hole.
 
 #### 51.2a As built in the engine (r70)
 
+Status (r70): shipped in engine 2facf67, motion 44924cc, app bd40ca9. Status (r79, bond_set and the hole's thread tag): shipped in engine a014ade, motion 3bf4b53.
+
 - **`assembly.get`** replies `{"assembly": {revision, instances, surfaces}, "warnings"?: [...]}`, the
   wrapped form of every engine getter. The warnings name instances whose part no longer exists. They are
   kept, so an undo can restore the part.
@@ -1823,6 +1844,8 @@ what tells a shaft from a hole.
   - A record id is written `surfaces:<id>#<property>`.
 
 ### 51.3 Seats (M)
+
+Status (r78, seat ids a~b and the sign rule): shipped in motion c9e1b3e, app bf32194.
 
 M recognises a seat between two instances from their faces at the current poses:
 
@@ -1948,6 +1971,8 @@ force is `{"force": "(gas.p - p_atm)*A_piston", "on": "piston/cylinder"}`.
 
 ### 51.5 Motion service API (M, JSON-RPC 2.0, ws://127.0.0.1:7881)
 
+Status (r77, recorded-run format): shipped in motion 4d1bbee.
+
 The conventions of sections 6 and 9: errors carry `data.kind`, and
 notifications go to every client of the session.
 
@@ -2019,6 +2044,8 @@ arrives at about 30 Hz. `motion.done {run_id, status, checks, duration_s, frames
 
 ### 51.10 As built (r68b, 2026-11-24)
 
+Status (r72a): shipped in motion 5d69363, app 35f572e and 6f88235.
+
 What changed between the CR and the running service (anvil-motion 99e11ca and later):
 
 - **run.start** `{study, overrides?, realtime, duration?, couple?, time?}`. `couple`
@@ -2079,6 +2106,8 @@ What changed between the CR and the running service (anvil-motion 99e11ca and la
 - Sweeps (M4; a separate CR).
 
 ## 52. The study language is a shared package: anvil-lang (r69)
+
+Status (r75): shipped in engine cd002fd (anvil-lang pin 1d8fd1f).
 <!-- audience: not-agent -->
 
 - **What.** The study language's units, expressions, chemistry, mechanisms and materials database live in
@@ -2119,6 +2148,8 @@ What changed between the CR and the running service (anvil-motion 99e11ca and la
 
 ## 53. Long waits announce themselves: engine.progress (r71)
 
+Status (r71): shipped in engine 557dc11, app 2e44bbd.
+
 Bogdan, 2026-11-24 (verified): no wait of more than about 5 s may be silent. Solves already stream
 `study.progress`. Other engine operations that can run long send:
 
@@ -2136,6 +2167,8 @@ Bogdan, 2026-11-24 (verified): no wait of more than about 5 s may be silent. Sol
   four 5120-triangle parts with an edit to the fourth, the edit took 60.2 s before and 8.0 s after.
 
 ## 54. Conditions and sweeps (CR-motion-2, r72)
+
+Status (r72, r74a): shipped in motion 60d8cb9 and e57b86a, app 5548862.
 
 Accepted by manager-18 with three fixes (several flips per requirement, untrusted
 points, measured memory). The full proposal is anvil-motion docs/CR-motion-2.md.
@@ -2279,6 +2312,8 @@ says what it changes:
 
 ## 55. Live control during Play (CR-motion-3, r74)
 
+Status (r74): shipped in motion f78dda5, app fd75ca1.
+
 Accepted by manager-18. Agreed with anvil-circuits-13 (55.3) and anvil-19 (55.4).
 The full text is anvil-motion docs/CR-motion-3.md.
 The bar:
@@ -2410,6 +2445,8 @@ The bar is 100 ms.
 
 ## 56. Engine sweeps: study.sweep (CR-33, r76)
 
+Status (r76): shipped in engine 11cbbed, agent b94ebd8.
+
 The engine runs a sweep as one request. The agent plans the points and writes the summary.
 
 - **`study.sweep {id, points: [{overrides}], outputs?: [names], parallel?: int | "auto"}`** -> `{sweep_id}`.
@@ -2503,7 +2540,7 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r50 (2026-11-24): section 37: workshop profile (engine store, workshop.get/put/patch), soft workshop:<machine>:<rule> requirements, gaps on ask answers, tool-gap advisor mode with enforced cost sourcing (as_of, prices change), safety drops and blocks, BOM with purchased parts (CR-ba-6).
 - v0 r51 (2026-11-24): section 38: geometry.export (stl/step/3mf) and geometry.bom facts incl. capabilities, min_wall estimate, purchased (CR-25).
 - v0 r52 (2026-11-24): section 39: topology optimisation (SIMP, filter, OC; volume-fraction bisection for mass), mesh_solid parts, mandatory verification, cost reporting (CR-26).
-- v0 r53 (2026-11-24): section 40, links to external services: links[], origin/override on owned items, link.* methods, stale propagation, service parameter sources (CR-circuits-1).
+- v0 r53 (2026-11-24): section 40, links to external services: links[], origin/override on owned items, link.* methods, stale propagation, service parameter sources (CR-circuits-1). Status: shipped in engine 76c6516, anvil-circuits 3e2afe7.
 - v0 r54 (2026-11-24): section 41, optional user context (workspace, stage, selection, link) on agent.ask/advise.
 - v0 r55 (2026-11-24): section 41, the field is renamed `where` (agent.advise already has `context`); where wins over ui.state (CR-ba-7).
 - v0 r56 (2026-11-24): section 37: purchased.get/set named; workshop requirements only for projects naming a workshop; min_wall is an estimate with its sampling spacing.
@@ -2525,18 +2562,18 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r68 (2026-11-24): section 51, assembly and motion (CR-motion-1): assembly instances and surface conditions in the project, seats recognised from faces and never stored, motion studies (kind motion) with provider symbols and apply entries, the motion service API on 7881, lockstep co-simulation with circuits.
 - v0 r68a (2026-11-24): section 51.5 drag takes `grab` (the pulled point, default the centre of mass) and returns `grab_pos`; found at implementation.
 - v0 r69 (2026-11-24): section 52, the study language split into anvil-lang (step 1); abs/sign/clamp; pinned commit named.
-- v0 r70 (2026-11-24): section 51.2a, the engine side of CR-motion-1 as built (assembly.get reply shape, op details, revisions never reused, faces fields, mass properties, cited surface records); section 52 pin moves to 3197c2d over SSH.
+- v0 r70 (2026-11-24): section 51.2a, the engine side of CR-motion-1 as built (assembly.get reply shape, op details, revisions never reused, faces fields, mass properties, cited surface records); section 52 pin moves to 3197c2d over SSH. Status: shipped in engine 2facf67, motion 44924cc, app bd40ca9.
 - v0 r68b (2026-11-24): section 51.10, motion as built: coupling modes (one-way chunked; two-way with couple.exchange, default 5 ms), time_convergence and exchange_convergence with remedies, sustained vs impact penetration, progress on frames, run.start couple/time overrides.
-- v0 r71 (2026-11-24): section 53, engine.progress for long non-solve waits (mesh-solid builds), with measured typical durations.
-- v0 r72 (2026-11-24): section 54, conditions (parameter, constant, load, surface, gravity, exchange, time) on run.start, and sweeps (grid and boundary modes; every flip reported; untrusted points excluded from brackets; parallel 3 by default within anvil-motion's 1 GiB), CR-motion-2.
-- v0 r72a (2026-11-24): section 51.10, motion.mode/run.play (compute ahead, play back at any speed), declared free parts, requirement value and unit, metrics.
-- v0 r73 (2026-11-24): preamble, CR-ba-8: the agents' copy of the contract leaves out the change log and sections marked `<!-- audience: not-agent -->` (default include; listed by heading); sections 47 and 52 marked (11 and 20 stay in: the guard test found they name methods the agents call, e.g. the study_patch apply steps in 11).
-- v0 r74 (2026-11-24): section 55, live control during Play (CR-motion-3): study controls and board inputs (batched, serial), run.step, firmware outputs, line trace and watched globals, input timelines replayed by simulated time, the slow live mode.
-- v0 r75 (2026-11-24): section 52, anvil-lang steps 2a (system) and 2b (symbols for values) done; pin 1d8fd1f.
-- v0 r76 (2026-11-24): section 56, study.sweep / sweep_cancel / sweep_check with the shared convergence rule, the quoting rule for inherited points, and memory-based parallelism (CR-33).
-- v0 r74a (2026-11-24): section 54 as built: per-point convergence markers (section 56's words), values as {value, unit, text}, sweep.rerun_point, condition parameters with range and label.
-- v0 r77 (2026-11-25): section 51.5, recorded runs are `result.json` + `series.bin` (versioned binary header, float64 columns) + `poses.bin`; `series.json` runs still read; readers named (anvil-motion only). CR from anvil-motion-dd (motion 4d1bbee), accepted by manager-18 with the format version.
-- v0 r78 (2026-11-25): section 51, stable seat ids `a~b` (sorted) and one sign convention (the second part relative to the first; + toward its COM); old `moving/other` ids are exact aliases with a warning and a `migrated` study from validate. CR from anvil-motion-dd (motion c9e1b3e); the `~` separator, changed from the approved `/` to rule out a silent sign flip, accepted by manager-18.
-- v0 r79 (2026-11-25): section 51, `assembly.bond_set` (bonded | welded, stored in motion's shape) and a hole's `thread` tag on its wall faces in `geometry.faces`; no fastener op. CR from anvil-motion-dd (M20, motion 3bf4b53), accepted by manager-18. Engine half: f8-dev 372a970 (lands with the next engine batch).
-- v0 r80 (2026-11-26): section 5, an error result may carry the fields and the outputs that evaluated, plus `not_computed [{name, reason}]` (trial2: one failed output discarded a finished FEA solve). Section 50: max/min over a region also take a scalar field EXPRESSION (`max(kw*max(-dot(u, n), 0), shell.inner)`), its extreme over the integral's quadrature points (a bare field keeps the vertex extreme), and a dotted face region parses there; max/min/clamp apply pointwise inside integral()/mean() (anvil-lang pin 56d3155).
-- v0 r81 (2026-11-26): section 37: prices on bought parts and stock, validated by the engine; BOM totals per currency against the budget, material-only for made parts, machine time not costed, rates only with a date (CR-ba-prices, agreed with anvil-f8).
+- v0 r71 (2026-11-24): section 53, engine.progress for long non-solve waits (mesh-solid builds), with measured typical durations. Status: shipped in engine 557dc11, app 2e44bbd.
+- v0 r72 (2026-11-24): section 54, conditions (parameter, constant, load, surface, gravity, exchange, time) on run.start, and sweeps (grid and boundary modes; every flip reported; untrusted points excluded from brackets; parallel 3 by default within anvil-motion's 1 GiB), CR-motion-2. Status: shipped in motion 60d8cb9, app 5548862.
+- v0 r72a (2026-11-24): section 51.10, motion.mode/run.play (compute ahead, play back at any speed), declared free parts, requirement value and unit, metrics. Status: shipped in motion 5d69363, app 35f572e.
+- v0 r73 (2026-11-24): preamble, CR-ba-8: the agents' copy of the contract leaves out the change log and sections marked `<!-- audience: not-agent -->` (default include; listed by heading); sections 47 and 52 marked (11 and 20 stay in: the guard test found they name methods the agents call, e.g. the study_patch apply steps in 11). Status: shipped in agent a4bd986.
+- v0 r74 (2026-11-24): section 55, live control during Play (CR-motion-3): study controls and board inputs (batched, serial), run.step, firmware outputs, line trace and watched globals, input timelines replayed by simulated time, the slow live mode. Status: shipped in motion f78dda5, app fd75ca1.
+- v0 r75 (2026-11-24): section 52, anvil-lang steps 2a (system) and 2b (symbols for values) done; pin 1d8fd1f. Status: shipped in engine cd002fd.
+- v0 r76 (2026-11-24): section 56, study.sweep / sweep_cancel / sweep_check with the shared convergence rule, the quoting rule for inherited points, and memory-based parallelism (CR-33). Status: shipped in engine 11cbbed, agent b94ebd8.
+- v0 r74a (2026-11-24): section 54 as built: per-point convergence markers (section 56's words), values as {value, unit, text}, sweep.rerun_point, condition parameters with range and label. Status: shipped in motion e57b86a, app 5548862.
+- v0 r77 (2026-11-25): section 51.5, recorded runs are `result.json` + `series.bin` (versioned binary header, float64 columns) + `poses.bin`; `series.json` runs still read; readers named (anvil-motion only). CR from anvil-motion-dd (motion 4d1bbee), accepted by manager-18 with the format version. Status: shipped in motion 4d1bbee.
+- v0 r78 (2026-11-25): section 51, stable seat ids `a~b` (sorted) and one sign convention (the second part relative to the first; + toward its COM); old `moving/other` ids are exact aliases with a warning and a `migrated` study from validate. CR from anvil-motion-dd (motion c9e1b3e); the `~` separator, changed from the approved `/` to rule out a silent sign flip, accepted by manager-18. Status: shipped in motion c9e1b3e, app bf32194.
+- v0 r79 (2026-11-25): section 51, `assembly.bond_set` (bonded | welded, stored in motion's shape) and a hole's `thread` tag on its wall faces in `geometry.faces`; no fastener op. CR from anvil-motion-dd (M20, motion 3bf4b53), accepted by manager-18. Engine half: f8-dev 372a970 (lands with the next engine batch). Status: shipped in engine a014ade, motion 3bf4b53.
+- v0 r80 (2026-11-26): section 5, an error result may carry the fields and the outputs that evaluated, plus `not_computed [{name, reason}]` (trial2: one failed output discarded a finished FEA solve). Section 50: max/min over a region also take a scalar field EXPRESSION (`max(kw*max(-dot(u, n), 0), shell.inner)`), its extreme over the integral's quadrature points (a bare field keeps the vertex extreme), and a dotted face region parses there; max/min/clamp apply pointwise inside integral()/mean() (anvil-lang pin 56d3155). Status: shipped in engine 469e5c0.
+- v0 r81 (2026-11-26): section 37: prices on bought parts and stock, validated by the engine; BOM totals per currency against the budget, material-only for made parts, machine time not costed, rates only with a date (CR-ba-prices, agreed with anvil-f8). Status: agreed, partly shipped: BOM totals in agent 8b7cc19; engine price validation not shipped (anvil-f8).
