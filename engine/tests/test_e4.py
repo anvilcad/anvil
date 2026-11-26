@@ -4023,3 +4023,42 @@ def test_failed_solve_keeps_partial_diagnostics(tmp_path, monkeypatch):
         solve_in_child(p, s, lambda f, m: None)
     assert "fake failure with diagnostics" in str(ei.value)
     assert ei.value.partial == {"topology": [{"equation": "el", "mass_search": {"probes": [{"counted": "fail"}]}}]}
+
+
+def test_topology_mass_search_goes_down_from_a_counted_pass(tmp_path, monkeypatch):
+    """The other direction (manager-18): a COUNTED pass at 0.5 makes the next probe smaller (0.275), and a
+    counted fail there makes the one after rise to the bracket's middle (0.3875). Only the probe sequence is
+    checked: the fake probes carry no fields, so building the result after the search is expected to fail."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="2 mm")
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        if abs(c.X + 0.02) < 1e-9:
+            p.doc["regions"]["bar.left"] = {"part": "bar", "select": f"face:{i}"}
+        if abs(c.X - 0.02) < 1e-9:
+            p.doc["regions"]["bar.right"] = {"part": "bar", "select": f"face:{i}"}
+    p._invalidate()
+    s = {"id": "topo", "parameters": {"Ey": "1 GPa", "tau": "1 MPa"},
+         "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+         "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": "0 = div(sig)", "solve_for": "u",
+                        "topology": {"stress": "sig", "E": "Ey", "nu": "0.3", "objective": "mass",
+                                     "limits": {"displacement": "2 mm"}, "bisection_steps": 3,
+                                     "filter_radius": "3 mm"}}],
+         "boundary_conditions": [{"equation": "el", "on": "bar.left", "type": "dirichlet", "expr": "[0, 0, 0]"},
+                                 {"equation": "el", "on": "bar.right", "type": "traction", "expr": "[0, -tau, 0]"}],
+         "solver": {"mesh_size": "4 mm"}}
+    seen = []
+
+    def fake(self, e, P, comp, vm, bcs, prog, vf):
+        seen.append(vf)
+        ok = vf >= 0.45
+        return {"topology": {"volume_fraction": vf, "verified": {
+            "limits": {"displacement": "pass" if ok else "fail", "overall": "pass" if ok else "fail"},
+            "max_von_mises_Pa": 1e6, "max_displacement_m": 1e-3 if ok else 3e-3}}}
+    monkeypatch.setattr(StudyRun, "_topo_once", fake)
+    try:
+        StudyRun(p, s).solve()
+    except Exception:
+        pass
+    assert np.allclose(seen, [0.5, 0.275, 0.3875]), seen
