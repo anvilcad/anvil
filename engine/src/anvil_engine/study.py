@@ -2039,11 +2039,14 @@ class StudyRun:
             h = cost.get("mesh_size_m")
             where = f"{h * 1e3:.3g} mm, " if h else ""
             prog(0.0, f"{e.id}: meshing at {where}~{nel // 1000}k elements, ~{mem / 2**30:.2f} GiB estimated "
-                      f"(budget {budget / 2**30:.2f} GiB; {LS.PEAK_NOTE})")
+                      f"({LS.budget_text()}; {LS.PEAK_NOTE})")
             note = LS.low_memory_note(mem)
             if note and mem <= avail:
                 self.issues.warn(f"equations.{e.id}", note)
                 prog(0.0, f"{e.id}: {note}")
+            if mem > avail and cost.get("solid_memory_bytes", mem) <= avail:
+                prog(0.0, f"{e.id}: the thin-wall estimate is over the budget; meshing to count the elements")
+                continue
             if mem > avail:
                 # the solver's own formula and wording (_budget_message): unknowns ~ h^-3, the denominator
                 # floored at 5 % of the budget so a nearly spent budget does not suggest an absurd size
@@ -2052,8 +2055,8 @@ class StudyRun:
                 fit = (f"; a mesh_size of {h * (max(mem - LS.PEAK_FIXED, 1) / room) ** p_ * 1.05 * 1e3:.3g} mm "
                        "or coarser would fit") if h else ""
                 raise StudyError(f"{e.id}: this mesh needs ~{mem / 2**30:.2f} GiB ({nel // 1000}k elements, "
-                                 f"{cost['unknowns'] // 1000}k unknowns; {LS.PEAK_NOTE}), over the "
-                                 f"{budget / 2**30:.2f} GiB memory budget{fit} (or set ANVIL_MEM_BUDGET)",
+                                 f"{cost['unknowns'] // 1000}k unknowns; {LS.PEAK_NOTE}), over the memory "
+                                 f"{LS.budget_text()}{fit} (or set ANVIL_MEM_BUDGET)",
                                  "budget")
 
     def _mesh_gate(self, e: Eq, vm, prog):
@@ -2065,10 +2068,11 @@ class StudyRun:
         nel = int(sum(len(vm.part_tets[pt]) for pt in e.parts if pt in vm.part_tets)) or int(vm.mesh.nelements)
         vec = self.base.get(e.unknown) is not None and self.base[e.unknown].shape == (3,)
         order = int(cost.get("order") or (self.study.get("solver", {}) or {}).get("order", 2 if vec else 1))
-        pk = LS.peak_estimate(nel, order, vec, bool(getattr(e, "plast", None)))
+        hc = getattr(self.base.get(e.unknown), "space", "h1") == "hcurl"
+        pk = LS.peak_estimate(nel, order, vec, bool(getattr(e, "plast", None)), hcurl=hc)
         budget = LS.budget()
         prog(0.0, f"{e.id}: {nel // 1000}k elements meshed, ~{pk['bytes'] / 2**30:.2f} GiB expected "
-                  f"(budget {budget / 2**30:.2f} GiB; {LS.PEAK_NOTE})")
+                  f"({LS.budget_text()}; {LS.PEAK_NOTE})")
         if pk["bytes"] > budget:
             h = cost.get("mesh_size_m")
             p_ = 0.5 if cost.get("thin") else 1 / 3  # thin walls: elements grow with h^-2, solids h^-3
@@ -2076,7 +2080,7 @@ class StudyRun:
             fit = (f"; a mesh_size of {h * ((pk['bytes'] - LS.PEAK_FIXED) / room) ** p_ * 1.05 * 1e3:.3g} mm "
                    "or coarser would fit") if h else ""
             raise StudyError(f"{e.id}: the mesh has {nel // 1000}k elements and needs ~{pk['bytes'] / 2**30:.2f} "
-                             f"GiB ({LS.PEAK_NOTE}), over the {budget / 2**30:.2f} GiB memory budget{fit} "
+                             f"GiB ({LS.PEAK_NOTE}), over the memory {LS.budget_text()}{fit} "
                              "(or set ANVIL_MEM_BUDGET)", "budget")
 
     def _cost_warnings(self):
@@ -2101,18 +2105,24 @@ class StudyRun:
             h = si(explicit, expect="m") if explicit else d["h"]
             nel = d["volume"] / (self._TET_PER_H3 * h ** 3)
             thin = d.get("thinnest")
+            thin_f = h / thin if (thin and thin < h) else 1.0
             if thin and thin < h:
                 # a wall thinner than the mesh size: the tets flatten to it, so the count grows with h/t
                 # (trial2's 3.5 mm greave at 8 mm: 3,702 estimated, 6,565 meshed; with h/t, 8,460)
                 nel *= h / thin
             vec = self.base.get(e.unknown) is not None and self.base[e.unknown].shape == (3,)
             order = int(sol_cfg.get("order", 2 if vec else 1))
-            pk = LS.peak_estimate(int(nel), order, vec, bool(getattr(e, "plast", None)))
+            hc = getattr(self.base.get(e.unknown), "space", "h1") == "hcurl"
+            pk = LS.peak_estimate(int(nel), order, vec, bool(getattr(e, "plast", None)), hcurl=hc)
             dofs, mem = pk["dofs"], pk["bytes"]
+            # the pre-mesh gate refuses on the solid count only: the thin-wall factor uses the "thinnest
+            # member", which is tiny on organic topology parts (9.85 GiB estimated for a verification solve
+            # that peaks under 2 GiB); the post-mesh gate then decides on the real element count
+            solid = LS.peak_estimate(int(nel / thin_f), order, vec, bool(getattr(e, "plast", None)), hcurl=hc)["bytes"]
             mult = 4.1 if "mesh_convergence" in checks else 1.0
             e.cost = {"elements": int(nel), "unknowns": int(dofs), "memory_bytes": int(mem), "convergence_x": mult,
                       "mesh_size_m": float(h), "thin": bool(thin and thin < h), "order": order, "vector": vec,
-                      "note": LS.PEAK_NOTE}
+                      "hcurl": hc, "solid_memory_bytes": int(solid), "note": LS.PEAK_NOTE}
             tb = (getattr(e, "plast", None) or {}).get("block") if getattr(e, "plast", None) else None
             if tb is not None and getattr(e, "plast", {}).get("key") == "topology":
                 # calibrated on ONE measurement (10.5k unknowns: 0.47 s per iteration, 0.66 GiB peak, plus

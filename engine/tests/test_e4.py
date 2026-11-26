@@ -3568,6 +3568,7 @@ MEMCAL = [("heat_P1_h2.0", 1, False, False, 37254, 121), ("heat_P1_h1.2", 1, Fal
           ("pl_P2_h2.0", 2, True, True, 6518, 596), ("pl_P2_h1.5", 2, True, True, 14654, 1271),
           ("greave_h8", 2, True, True, 6565, 624), ("greave_h6", 2, True, True, 12116, 1108),
           ("greave_h5", 2, True, True, 16456, 1497), ("greave_h4.5", 2, True, True, 20407, 1903)]
+MEMCAL_HCURL = [("solenoid_12mm", 32745, 947)]  # Nedelec, direct
 
 
 def test_peak_estimate_never_below_a_measured_peak(monkeypatch):
@@ -3577,6 +3578,8 @@ def test_peak_estimate_never_below_a_measured_peak(monkeypatch):
     monkeypatch.setenv("ANVIL_MEM_BUDGET", "3G")
     low = [(c, LS.peak_estimate(nel, o, v, pl)["bytes"] / 2**20, mib) for c, o, v, pl, nel, mib in MEMCAL
            if LS.peak_estimate(nel, o, v, pl)["bytes"] < mib * 2**20]
+    low += [(c, LS.peak_estimate(nel, 1, True, hcurl=True)["bytes"] / 2**20, mib) for c, nel, mib in MEMCAL_HCURL
+            if LS.peak_estimate(nel, 1, True, hcurl=True)["bytes"] < mib * 2**20]
     assert not low, low
     assert "rough" in LS.PEAK_NOTE
 
@@ -3621,3 +3624,27 @@ def test_a_dying_solve_child_says_why(tmp_path, monkeypatch):
     m = str(ei.value)
     assert "exited with code 1 without a result" in m and "peak memory was" in m, m
     assert "too many memory regions" in m and "likely out of memory" in m and ei.value.kind == "budget", m
+
+
+def test_budget_leaves_room_for_the_server_in_a_capped_cgroup(monkeypatch):
+    """manager-18: inside a cgroup with memory.max the solve gets cap - the server's own memory - (in a
+    solve child) the child's start - 256 MiB, and the message says so. trial2's 3 GiB scopes with a 2.4 GiB
+    budget left no room for the 0.5-0.9 GB server in the same cgroup. (cgroup and RSS readers faked.)"""
+    from anvil_engine import solver as LS
+    G = 2 ** 30
+    monkeypatch.delenv("ANVIL_MEM_BUDGET", raising=False)
+    monkeypatch.delenv("ANVIL_SERVER_PID", raising=False)
+    monkeypatch.setattr(LS, "cgroup_limit", lambda: 3 * G)
+    monkeypatch.setattr(LS, "rss", lambda: int(0.85 * G))
+    p = LS.budget_parts()
+    assert p["source"] == "cgroup" and abs(p["budget"] - (3 - 0.85 - 0.25) * G) < 2 ** 20, p
+    assert LS.budget_text() == "budget 1.90 GiB = 3.00 cap - 0.85 server - 0.25 margin", LS.budget_text()
+    # in a solve child: the parent server's RSS (its pid passed in the environment) plus the child's start
+    monkeypatch.setenv("ANVIL_SERVER_PID", "1")
+    monkeypatch.setattr(LS, "_vmrss", lambda pid: int(0.85 * G))
+    monkeypatch.setattr(LS, "rss", lambda: int(0.40 * G))
+    monkeypatch.setattr(LS, "_BASELINE", [0])
+    assert LS.budget_text() == "budget 1.50 GiB = 3.00 cap - 0.85 server - 0.40 solve process - 0.25 margin"
+    # a roomy cap leaves the fixed default alone
+    monkeypatch.setattr(LS, "cgroup_limit", lambda: 64 * G)
+    assert LS.budget_parts()["source"] == "default" and LS.budget() == min(LS.DEFAULT_BUDGET_MAX, int(0.4 * LS.total_ram()))

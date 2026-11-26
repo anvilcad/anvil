@@ -115,16 +115,64 @@ def mem_available() -> int | None:
 
 
 def budget() -> int:
-    """ANVIL_MEM_BUDGET (e.g. 300M, 6G); without it min(3 GiB, 40 % of physical RAM); never above 80 % of this
-    process's cgroup memory.max. FIXED per machine, so a study passes or fails the same way whatever else is
+    """ANVIL_MEM_BUDGET (e.g. 300M, 6G); without it min(3 GiB, 40 % of physical RAM); inside a capped cgroup,
+    never above what the cap leaves (budget_parts). FIXED per machine, so a study passes or fails the same way whatever else is
     running (manager-18, 2026-11-26: a default taken from momentary MemAvailable made results depend on the
     machine's load). The old default was 40 % of RAM alone (6.4 GB on a 16 GB box), and a trial2 Ask solve
     grew to 3.7 GB inside it; 3 GiB caps that. Low free memory at solve time is a warning (low_memory_note),
     not a refusal."""
+    return budget_parts()["budget"]
+
+
+CGROUP_MARGIN = 256 * 2 ** 20
+
+
+def _vmrss(pid) -> int:
+    try:
+        with open(f"/proc/{pid}/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def budget_parts() -> dict:
+    """The budget and what it is made of. Inside a cgroup with memory.max (an engine in a capped scope), the
+    solve gets what the cap leaves: cap - the engine server's resident memory - the solve process's own start
+    (a spawned child's libraries, outside the budget like everything set_baseline excludes) - 256 MiB margin.
+    manager-18 (2026-11-26): the server's 0.5-0.9 GB sat in the same cgroup but outside the budget, so a
+    3 GiB scope with a 2.4 GiB budget had no room. Read at every call (each gate)."""
     s = os.environ.get("ANVIL_MEM_BUDGET")
-    b = _parse_bytes(s) if s else min(DEFAULT_BUDGET_MAX, int(0.4 * total_ram()))
+    base = _parse_bytes(s) if s else min(DEFAULT_BUDGET_MAX, int(0.4 * total_ram()))
+    out = {"budget": base, "source": "ANVIL_MEM_BUDGET" if s else "default", "cap": None}
     lim = cgroup_limit()
-    return min(b, int(0.8 * lim)) if lim else b
+    if not lim:
+        return out
+    spid = os.environ.get("ANVIL_SERVER_PID")
+    if spid and spid.isdigit() and int(spid) != os.getpid():
+        server = _vmrss(int(spid))           # in a solve child: the parent server's memory
+        own = _BASELINE[0] or rss()          # and this child's own start
+    else:
+        server, own = rss(), 0               # the server itself (an in-process solve)
+    room = lim - server - own - CGROUP_MARGIN
+    out.update(cap=lim, server=server, own=own, margin=CGROUP_MARGIN, room=room)
+    if room < base:
+        out["budget"] = max(room, 64 * 2 ** 20)
+        out["source"] = "cgroup"
+    return out
+
+
+def budget_text() -> str:
+    """"budget 1.90 GiB" plus, when the cgroup sets it, how: "= 3.00 cap - 0.85 server - 0.25 margin"."""
+    p = budget_parts()
+    g = 2 ** 30
+    t = f"budget {p['budget'] / g:.2f} GiB"
+    if p["source"] == "cgroup":
+        own = f" - {p['own'] / g:.2f} solve process" if p.get("own") else ""
+        t += f" = {p['cap'] / g:.2f} cap - {p['server'] / g:.2f} server{own} - {p['margin'] / g:.2f} margin"
+    return t
 
 
 def rss() -> int:
@@ -166,14 +214,30 @@ PEAK_PLASTIC = {(2, True): 115.0e3}   # plasticity: tangent re-assembly and the 
 PLASTIC_FACTOR = 1.9                  # other element types with plasticity: the P2-vector ratio, unmeasured
 DOFS_PER_ELEMENT = {(1, False): 0.19, (1, True): 0.57, (2, False): 1.45, (2, True): 4.35}
 NNZ_PER_DOF = {(1, False): 15, (1, True): 45, (2, False): 30, (2, True): 210}
-PEAK_NOTE = "rough: calibrated on 20 measured solves, box and tube geometries"
+PEAK_NOTE = "rough: calibrated on 22 measured solves, box, tube and coil geometries"
+
+
+# Lowest-order Nedelec (one dof per edge), always direct. ONE measured mesh (the solenoid example at 12 mm,
+# 32,745 tets, 35,679 unknowns): 944 MiB peak, of which ~710 MiB the LU, 0.45x est_direct's P1/P2 fit;
+# 0.6x is used. Rough: a different coil or mesh may fill differently.
+HCURL_PER_ELEMENT = 4.0e3
+HCURL_DOFS_PER_ELEMENT = 1.25
+HCURL_NNZ_PER_DOF = 20
+HCURL_LU_FACTOR = 0.6
 
 
 def peak_estimate(elements: int, order: int, vector: bool, plastic: bool = False,
-                  dofs: int | None = None) -> dict:
+                  dofs: int | None = None, hcurl: bool = False) -> dict:
     """Expected peak memory of one field solve with this many tets: {bytes, dofs, nnz, method}. The linear
     solver is the one Factor would choose (direct when its estimate fits the budget and direct_max, which
-    adds its fill), never the cheaper of the two."""
+    adds its fill), never the cheaper of the two. H(curl) fields are lowest-order Nedelec and always solved
+    direct (no curl-curl AMG), so their fill is always added."""
+    if hcurl:
+        n = int(dofs if dofs is not None else elements * HCURL_DOFS_PER_ELEMENT)
+        nnz = n * HCURL_NNZ_PER_DOF
+        ed = HCURL_LU_FACTOR * est_direct(n, nnz)
+        return {"bytes": int(PEAK_FIXED + HCURL_PER_ELEMENT * elements + ed), "dofs": n, "nnz": int(nnz),
+                "method": "direct"}
     key = (int(order), bool(vector))
     per = PEAK_PLASTIC.get(key, PEAK_PER_ELEMENT[key] * PLASTIC_FACTOR) if plastic else PEAK_PER_ELEMENT[key]
     n = int(dofs if dofs is not None else elements * DOFS_PER_ELEMENT[key])

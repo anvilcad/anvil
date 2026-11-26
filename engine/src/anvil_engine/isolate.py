@@ -254,8 +254,10 @@ def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | 
     # already loaded, so the temporary change does not pin the parent
     n = str(solve_threads())
     with _env_lock:
-        old = {k: os.environ.get(k) for k in _THREAD_VARS}
+        old = {k: os.environ.get(k) for k in _THREAD_VARS + ("ANVIL_SERVER_PID",)}
         os.environ.update({k: n for k in _THREAD_VARS})
+        # the child sizes its budget to what the cgroup leaves after this server (solver.budget_parts)
+        os.environ.setdefault("ANVIL_SERVER_PID", str(os.getpid()))
         try:
             proc.start()
         finally:
