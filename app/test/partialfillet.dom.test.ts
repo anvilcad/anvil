@@ -27,3 +27,33 @@ describe('a partial fillet in the model panel', () => {
     await act(async () => root.unmount()); host.remove();
   });
 });
+
+import { stepProblems } from '../src/panels/ModelPanel';
+describe('the step summary beside the heading (always in view)', () => {
+  it('counts failed and partial steps across all parts, failed first', () => {
+    const p = stepProblems({
+      a: { errors: { e2: { message: 'boom' } }, warnings: {} },
+      b: { errors: {}, warnings: { f1: { message: 'skipped 4' } } },
+      c: undefined,
+    } as any);
+    expect(p.map((x) => `${x.part}.${x.feature}:${x.kind}`)).toEqual(['a.e2:failed', 'b.f1:partial']);
+  });
+  it('shows in the real panel when the problem is on a part far down a long project', async () => {
+    const parts = Array.from({ length: 48 }, (_, i) => ({ id: `p${i}`, material: 'al-6061-t6', features: [{ id: 's1', op: 'sketch', plane: 'XY', shapes: [] }] }));
+    parts[47].features.push({ id: 'fr5', op: 'fillet', edges: 'all', r: '5 mm', skip_failing: true } as any);
+    useStore.setState({
+      project: { contract_version: 0, name: 'big', parameters: {}, regions: {}, studies: [], parts } as any,
+      activePart: 'p0',
+      meshes: { p47: { part: 'p47', unit: 'm', positions: [], normals: [], indices: [], face_ids: [], edges: [], bbox: null, errors: {},
+        warnings: { fr5: { kind: 'fillet_skipped', message: 'fr5: fillet r 5 mm applied to 19 of 89 edges; 70 skipped: ...' } } } as any },
+    } as any);
+    const host = document.createElement('div'); document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => { root.render(createElement(ModelPanel)); });
+    const badge = host.querySelector('.step-problems');
+    expect(badge?.textContent).toBe('1 built only partly');
+    expect(badge?.getAttribute('title')).toContain('p47 fr5: fr5: fillet r 5 mm applied to 19 of 89 edges');
+    expect(host.querySelector('#step-p47-fr5')).not.toBeNull();
+    await act(async () => root.unmount()); host.remove();
+  });
+});

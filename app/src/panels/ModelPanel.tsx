@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { lazyPart } from '../lib/lazyPart';
-import { useEffect, useRef, useState, Suspense } from 'react';
+import { useEffect, useMemo, useRef, useState, Suspense } from 'react';
 import type { Feature, Value } from '../rpc/types';
 import { addFeature as addFeatureFromPanel, isDirtyState, projectTitle, freePartId, newProject, openProject, saveProject, useStore, updateFeature, deleteFeature, setParam, setScrub, addPart, selectFace, rpc, toast } from '../state/store';
 import { Icon } from './Icon';
@@ -72,6 +72,7 @@ export function ModelPanel() {
       <section className="sheet-section sheet-grow">
         <div className="section-row">
           <h2>{w('history')}</h2>
+          <StepProblems />
           <ColorModeToggle />
           <button className="ghost-btn" onClick={() => setNewPart(true)}><Icon name="plus" size={14} />Part</button>
         </div>
@@ -214,7 +215,7 @@ function PartHistory({ part, features, material, active }: { part: string; featu
           const err = errors[f.id];
           const warn = !err ? partial[f.id] : undefined;
           return (
-            <li key={f.id} className={`feat ${rolledBack ? 'is-rolled' : ''} ${err ? 'is-error' : warn ? 'is-partial' : ''} ${open === f.id ? 'is-open' : ''}`}>
+            <li key={f.id} id={stepAnchor(part, f.id)} className={`feat ${rolledBack ? 'is-rolled' : ''} ${err ? 'is-error' : warn ? 'is-partial' : ''} ${open === f.id ? 'is-open' : ''}`}>
               <div className="feat-row">
                 <button className="feat-scrub" title={i === scrubIndex ? 'History is shown up to here' : 'Show the model as of this step'} aria-label={`Roll back to ${f.id}`}
                   onClick={() => void setScrub(part, i === features.length - 1 ? null : f.id)}>
@@ -392,5 +393,37 @@ function WorkshopButton() {
     <button className="ghost-btn ws-open" onClick={() => toggleWorkshop()} title={`Workshop (W): ${workshopSummary(profile)}`}>
       <Icon name="wrench" size={14} />Workshop{profile && profile.machines.length > 0 && <span className="ws-count">{profile.machines.length}</span>}
     </button>
+  );
+}
+
+/** Steps that failed or built only partly, across every part (engine "errors" / "warnings" per feature). */
+export function stepProblems(meshes: Record<string, { errors?: Record<string, { message: string }>; warnings?: Record<string, { message: string }> } | undefined>) {
+  const out: { part: string; feature: string; kind: 'failed' | 'partial'; message: string }[] = [];
+  for (const [part, m] of Object.entries(meshes)) {
+    for (const [feature, e] of Object.entries(m?.errors ?? {})) out.push({ part, feature, kind: 'failed', message: e.message });
+    for (const [feature, w] of Object.entries(m?.warnings ?? {})) if (!m?.errors?.[feature]) out.push({ part, feature, kind: 'partial', message: w.message });
+  }
+  return out.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'failed' ? -1 : 1));
+}
+const stepAnchor = (part: string, feature: string) => `step-${part}-${feature}`;
+
+/**
+ * A summary beside the heading, always in view: in a 48-part project a failed or partial step far down the list was
+ * silent in practice (live check, 2026-11-26), against r94's "never silent". Clicking scrolls to the first one.
+ */
+function StepProblems() {
+  const meshes = useStore((s) => s.meshes); // the stored object itself: a selector returning a new array loops (React #185)
+  const problems = useMemo(() => stepProblems(meshes as any), [meshes]);
+  if (!problems.length) return null;
+  const failed = problems.filter((p) => p.kind === 'failed').length, partial = problems.length - failed;
+  const text = [failed && `${failed} ${failed === 1 ? 'step failed' : 'steps failed'}`, partial && `${partial} built only partly`].filter(Boolean).join(', ');
+  const go = () => {
+    const first = problems[0];
+    useStore.setState({ activePart: first.part });
+    requestAnimationFrame(() => document.getElementById(stepAnchor(first.part, first.feature))?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  };
+  return (
+    <button className={`step-problems ${failed ? 'is-failed' : 'is-partial'}`} onClick={go}
+      title={problems.map((p) => `${p.part} ${p.feature}: ${p.message}`).join('\n')}>{text}</button>
   );
 }
