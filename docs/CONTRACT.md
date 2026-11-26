@@ -341,7 +341,7 @@ vectors such as displacement; the UI draws magnitude and may warp.
   `study.progress` is older than 45 s, the engine repeats it with the same
   fraction and ", m:ss elapsed" (counted from that message), so a client may
   treat 10 minutes without progress as a dead solve.
-  **One solve at a time (r90; Status (r90): agreed, not shipped).** An engine runs one solve child at a time:
+  **One solve at a time (r90; Status (r90): shipped in engine 8a395ff and 69cf046).** An engine runs one solve child at a time:
   study solves, what-if solves and field-study sweep points queue in arrival
   order. `study.solve` still replies at once, `{id, started: true,
   queued_behind}`. While queued, `study.progress {fraction 0, "queued behind X,
@@ -1516,7 +1516,7 @@ the whole argument of `div()`):
       than 1 %; otherwise a milder reduction, then none. `decimation.protected_coverage_m2 {undecimated,
       decimated?}` and `rejected [{reduction, protected_coverage_m2}]` report it (r90; trial2's pad on a
       0.5 mm boss under a 1.25 mm error bound mapped at 0.64 / 0.38). Topology progress reads "topology
-      iteration n/N ..., ~m:ss left". Status (r90): agreed, not shipped.
+      iteration n/N ..., ~m:ss left". Status (r90): shipped in engine 8a395ff and 69cf046.
   - `islands {pieces, dropped_pieces, dropped_elements, dropped_volume_m3}` (r86): solid pieces (rho >= 0.5,
     connected through element faces) that hold no keep, load or support element are dropped before the
     surface is extracted. A piece is anchored by the keep set and every boundary-condition region of the
@@ -1530,7 +1530,7 @@ the whole argument of `div()`):
     element) are the kept layer, not the design: the layer under a kept face is the elements owning its
     facets, which meet only along edges where the design beside them is void. They are counted apart in
     `kept_layer_pinches`, without a warning. The shipped bracket: 1 piece, 0 design pinches, 39 kept-layer
-    pinches (r86 reported "25 pieces"). Status (r90): agreed, not shipped.
+    pinches (r86 reported "25 pieces"). Status (r90): shipped in engine 8a395ff and 69cf046.
     Decimation is quadric. Its bound is a quarter of `filter_radius`, and `error_m` is the measured
     symmetric vertex-to-surface distance. When the library is absent or no reduction meets the bound,
     it is skipped and a note says so.
@@ -1558,7 +1558,7 @@ the whole argument of `div()`):
     (`verified.error`) is `counted: unknown`. It moves neither end of the bracket: the search tries vf + 0.05
     once, then bisects from what is known. Two unknowns in a row stop the search: "the mass search stopped:
     verification could not run at vf X and Y: <errors>" (kept in `mass_search.stopped` when a pass was
-    already found) (r90; trial2: a meshing failure at 0.500 made the search climb). Status (r90): agreed, not shipped. When no probe passes, the solve fails
+    already found) (r90; trial2: a meshing failure at 0.500 made the search climb). Status (r90): shipped in engine 8a395ff and 69cf046. When no probe passes, the solve fails
     with every probe listed by its counted verdict, reason, verified von Mises and displacement; when
     area ratio was the only cause it adds "set keep_bc_regions true, or put the load and support faces
     in keep". The error result keeps `topology` (the last probe's history and `mass_search` with every
@@ -2744,4 +2744,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r85 (2026-11-26): section 39 gains its Status line (shipped in engine 76c6516 and 2172021; not shipped: several load cases, keep-outs from other parts or STL, stress-constrained minimum mass) and the worked example examples/bracket. 39.1: mass_search probes carry `counted` and `reason`; a failed search lists them and keeps `topology` in its error result (section 5). engine.study_kinds gains `blocks` {plasticity, topology}; validate refuses a P1 topology block. Status: shipped in engine 063c755 and f0bc3e2.
 - v0 r86 (2026-11-26): section 39.1: floating pieces dropped before extraction (`topology.islands`); verification retried on the undecimated surface (`decimation.verified_on`, `decimated_failed`; "extracted surface not meshable" when both fail); validate warns on filter_radius < 1.5 x mesh_size; the memory estimate is elastic; a partly removed support region counts at area ratio >= 0.5 (`verified.support_note`), loads still disqualify below 0.99; the kept-layer limitation stated, local refinement planned first, then keep_depth (trial2's sole). Status: shipped in engine 86658a8 and 9061b8c.
 - v0 r87 (2026-11-26): section 6, study.progress never goes silent: the last message repeats every 45 s with ", m:ss elapsed" (anvil-ba's client waits on progress, 18b22f0). Status: shipped in engine 041aaf1.
-- v0 r90 (2026-11-26): section 39.1, a probe whose verification could not run is `counted: unknown` and does not steer the mass search (vf + 0.05 once; two unknowns stop it); decimation may not cut the coverage of keep and load/support faces by more than 1 % (`decimation.protected_coverage_m2`, `rejected`); topology progress carries n/N and an ETA; islands are vertex-connected, with `pinched_joins`, `pinched_at_m` and a warning. Section 6, one solve at a time per engine, queued (`queued_behind`, "queued behind X" progress, engine.busy `running`/`queued`, cancel while queued); before r90 different studies solved concurrently, so earlier timings and peaks of overlapping solves are suspect. (r88 keep_depth and r89 local refinement are approved and written when they land.) Status: agreed, not shipped.
+- v0 r90 (2026-11-26): section 39.1, a probe whose verification could not run is `counted: unknown` and does not steer the mass search (vf + 0.05 once; two unknowns stop it); decimation may not cut the coverage of keep and load/support faces by more than 1 % (`decimation.protected_coverage_m2`, `rejected`); topology progress carries n/N and an ETA; islands are vertex-connected, with `pinched_joins`, `pinched_at_m` and a warning. Section 6, one solve at a time per engine, queued (`queued_behind`, "queued behind X" progress, engine.busy `running`/`queued`, cancel while queued); before r90 different studies solved concurrently, so earlier timings and peaks of overlapping solves are suspect. (r88 keep_depth and r89 local refinement are approved and written when they land.) Status: shipped in engine 8a395ff and 69cf046.
