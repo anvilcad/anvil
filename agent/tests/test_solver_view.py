@@ -89,7 +89,7 @@ def test_topology_lines_from_a_failed_mass_search() -> None:
     assert got[0] == ("topology (stress): dropped 2 floating piece(s) touching no keep, load or support "
                       "(41 elements, 0.21 cm^3)")
     assert "undecimated surface" in got[1] and "overlapping facets" in got[1]
-    assert got[2] == "topology (stress): mass search: no volume fraction met the verified limits"
-    assert got[3] == "  probe 0.500: fail, limits fail (displacement) (von Mises 81 MPa, displacement 0.26 mm)"
-    assert "not counted: area ratio" in got[4]
+    assert got[3] == "topology (stress): mass search: no volume fraction met the verified limits"
+    assert got[4] == "  probe 0.500: fail, limits fail (displacement) (von Mises 81 MPa, displacement 0.26 mm)"
+    assert "not counted: area ratio" in got[5]
     assert lines({"topology": [{"equation": "s", "islands": {"dropped_pieces": 0}}]}) == []

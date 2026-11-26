@@ -1,0 +1,54 @@
+{
+ "document": {
+  "contract_version": 0,
+  "name": "bracket",
+  "parameters": {
+   "h": "30 mm",
+   "t": "3 mm",
+   "w": "60 mm"
+  },
+  "parts": [
+   {
+    "features": [
+     {
+      "id": "s1",
+      "op": "sketch",
+      "plane": "XY",
+      "shapes": [
+       {
+        "h": "h",
+        "type": "rect",
+        "w": "w"
+       }
+      ]
+     },
+     {
+      "distance": "t",
+      "id": "e1",
+      "op": "extrude",
+      "sketch": "s1"
+     }
+    ],
+    "id": "plate",
+    "material": "steel-304"
+   }
+  ],
+  "regions": {
+   "plate.load": {
+    "part": "plate",
+    "select": "face:2"
+   },
+   "plate.wall": {
+    "part": "plate",
+    "select": "face:0"
+   }
+  },
+  "studies": [
+   "bracket-topology"
+  ]
+ },
+ "path": "/mnt/anvil/ba-r2/engine/examples/bracket/bracket.anvil.json",
+ "revision": 4,
+ "saved_revision": 4,
+ "stale_studies": []
+}

@@ -1,0 +1,518 @@
+{
+ "checks": [
+  {
+   "detail": "u: not run: a vector field has no maximum principle",
+   "name": "field_bounds",
+   "status": "not_run",
+   "where": "equations.el"
+  }
+ ],
+ "checks_version": 2,
+ "engine_rev": "9061b8c",
+ "fields": {
+  "rho": {
+   "axis": "times",
+   "components": 1,
+   "dofs": 605,
+   "elements": 1656,
+   "mesh": "study.field:bracket-topology/rho",
+   "range": [
+    -2.219862048281248e-17,
+    0.9999994580870877
+   ],
+   "region": "plate",
+   "times": [
+    0.0
+   ],
+   "unit": "1"
+  },
+  "u": {
+   "axis": "times",
+   "components": 3,
+   "dofs": 10404,
+   "elements": 1656,
+   "mesh": "study.field:bracket-topology/u",
+   "range": [
+    0.0,
+    21.052116187246956
+   ],
+   "region": "plate",
+   "times": [
+    0.0
+   ],
+   "unit": "um",
+   "viz": "heatmap"
+  }
+ },
+ "order": [
+  "el"
+ ],
+ "resources": {
+  "budget": 1806282752,
+  "dofs": 10095,
+  "elements": 1656,
+  "method": "direct (SuperLU)",
+  "peak_rss": 714117120,
+  "peak_rss_over_start": 222040064,
+  "per_equation": [
+   {
+    "dofs": 10095,
+    "elements": 1656,
+    "equation": "el",
+    "estimate_bytes": 160486677,
+    "method": "direct (SuperLU)"
+   }
+  ],
+  "solve_threads": 2,
+  "wall_s": 41.958
+ },
+ "scalars": {},
+ "solve_seconds": 41.958,
+ "stale": false,
+ "status": "ok",
+ "study": "bracket-topology",
+ "topology": [
+  {
+   "compliance": 0.0018308495626737052,
+   "compliance_solid": 0.0006516347106309012,
+   "converged": false,
+   "dofs": 10404,
+   "elements": 1656,
+   "equation": "el",
+   "filter_radius_m": 0.0045000000000000005,
+   "grey_fraction": 0.11473429951690821,
+   "grey_fraction_first": 0.9516908212560387,
+   "history": [
+    {
+     "beta": 1.0,
+     "change": 0.20000000000000007,
+     "compliance": 0.009768398690677398,
+     "grey": 0.9516908212560387,
+     "iteration": 1,
+     "seconds": 0.36,
+     "volume_fraction": 0.3999972777372326
+    },
+    {
+     "beta": 1.0,
+     "change": 0.20000000000000004,
+     "compliance": 0.007580987295408861,
+     "grey": 0.9516908212560387,
+     "iteration": 2,
+     "seconds": 0.358,
+     "volume_fraction": 0.3999717891298396
+    },
+    {
+     "beta": 1.0,
+     "change": 0.20000000000000007,
+     "compliance": 0.0057380914322571735,
+     "grey": 0.9112318840579711,
+     "iteration": 3,
+     "seconds": 0.36,
+     "volume_fraction": 0.4000178959240682
+    },
+    {
+     "beta": 1.0,
+     "change": 0.20000000000000007,
+     "compliance": 0.0052170142367876,
+     "grey": 0.8997584541062802,
+     "iteration": 4,
+     "seconds": 0.368,
+     "volume_fraction": 0.39999436095446567
+    },
+    {
+     "beta": 1.0,
+     "change": 0.20000000000000007,
+     "compliance": 0.004949179422399095,
+     "grey": 0.8768115942028986,
+     "iteration": 5,
+     "seconds": 0.376,
+     "volume_fraction": 0.4000037660723225
+    },
+    {
+     "beta": 1.0,
+     "change": 0.20000000000000007,
+     "compliance": 0.0048109654953894946,
+     "grey": 0.875,
+     "iteration": 6,
+     "seconds": 0.379,
+     "volume_fraction": 0.4000042387752591
+    },
+    {
+     "beta": 1.0,
+     "change": 0.20000000000000007,
+     "compliance": 0.004613611329462005,
+     "grey": 0.8278985507246377,
+     "iteration": 7,
+     "seconds": 0.373,
+     "volume_fraction": 0.40000651512656865
+    },
+    {
+     "beta": 1.0,
+     "change": 0.20000000000000007,
+     "compliance": 0.004441785193088053,
+     "grey": 0.8357487922705314,
+     "iteration": 8,
+     "seconds": 0.384,
+     "volume_fraction": 0.3999957454043488
+    },
+    {
+     "beta": 1.0,
+     "change": 0.16800342004116575,
+     "compliance": 0.004252729009210532,
+     "grey": 0.8043478260869565,
+     "iteration": 9,
+     "seconds": 0.382,
+     "volume_fraction": 0.3999960948099827
+    },
+    {
+     "beta": 1.0,
+     "change": 0.20000000000000007,
+     "compliance": 0.004071231773577632,
+     "grey": 0.8019323671497585,
+     "iteration": 10,
+     "seconds": 0.387,
+     "volume_fraction": 0.39998490615108456
+    },
+    {
+     "beta": 1.0,
+     "change": 0.16584442885198114,
+     "compliance": 0.003915307229746098,
+     "grey": 0.7723429951690821,
+     "iteration": 11,
+     "seconds": 0.386,
+     "volume_fraction": 0.40002316894118084
+    },
+    {
+     "beta": 1.0,
+     "change": 0.20000000000000007,
+     "compliance": 0.003763810480475877,
+     "grey": 0.7530193236714976,
+     "iteration": 12,
+     "seconds": 0.381,
+     "volume_fraction": 0.40000732944692646
+    },
+    {
+     "beta": 1.0,
+     "change": 0.145687684380716,
+     "compliance": 0.003640697205143338,
+     "grey": 0.7342995169082126,
+     "iteration": 13,
+     "seconds": 0.382,
+     "volume_fraction": 0.39999752663127175
+    },
+    {
+     "beta": 1.0,
+     "change": 0.20000000000000007,
+     "compliance": 0.003519926360739001,
+     "grey": 0.7246376811594203,
+     "iteration": 14,
+     "seconds": 0.388,
+     "volume_fraction": 0.40000765803072524
+    },
+    {
+     "beta": 1.0,
+     "change": 0.1281920750969061,
+     "compliance": 0.003418785770822253,
+     "grey": 0.7101449275362319,
+     "iteration": 15,
+     "seconds": 0.393,
+     "volume_fraction": 0.4000128924867017
+    },
+    {
+     "beta": 1.0,
+     "change": 0.16977054937044822,
+     "compliance": 0.003331469050043983,
+     "grey": 0.7004830917874396,
+     "iteration": 16,
+     "seconds": 0.376,
+     "volume_fraction": 0.3999933355988264
+    },
+    {
+     "beta": 1.0,
+     "change": 0.10601345628922842,
+     "compliance": 0.0032606008873122586,
+     "grey": 0.6902173913043478,
+     "iteration": 17,
+     "seconds": 0.399,
+     "volume_fraction": 0.40001244049603557
+    },
+    {
+     "beta": 1.0,
+     "change": 0.118537407415239,
+     "compliance": 0.0032028379699574894,
+     "grey": 0.6841787439613527,
+     "iteration": 18,
+     "seconds": 0.418,
+     "volume_fraction": 0.39999012720674226
+    },
+    {
+     "beta": 1.0,
+     "change": 0.08342375396240143,
+     "compliance": 0.003154798989070734,
+     "grey": 0.677536231884058,
+     "iteration": 19,
+     "seconds": 0.402,
+     "volume_fraction": 0.400010240731974
+    },
+    {
+     "beta": 2.0,
+     "change": 1.0,
+     "compliance": 0.003115144337260275,
+     "grey": 0.6068840579710145,
+     "iteration": 20,
+     "seconds": 0.39,
+     "volume_fraction": 0.3969991246997904
+    },
+    {
+     "beta": 2.0,
+     "change": 0.18223116169649523,
+     "compliance": 0.0029472032606249854,
+     "grey": 0.6038647342995169,
+     "iteration": 21,
+     "seconds": 0.324,
+     "volume_fraction": 0.4000120140667471
+    },
+    {
+     "beta": 2.0,
+     "change": 0.09542357483209807,
+     "compliance": 0.002862104410256446,
+     "grey": 0.5966183574879227,
+     "iteration": 22,
+     "seconds": 0.385,
+     "volume_fraction": 0.40001055800485713
+    },
+    {
+     "beta": 2.0,
+     "change": 0.12739398396634904,
+     "compliance": 0.002836229996430617,
+     "grey": 0.5935990338164251,
+     "iteration": 23,
+     "seconds": 0.318,
+     "volume_fraction": 0.4000110238550849
+    },
+    {
+     "beta": 2.0,
+     "change": 0.08267660323956671,
+     "compliance": 0.0028165031582799093,
+     "grey": 0.5893719806763285,
+     "iteration": 24,
+     "seconds": 0.325,
+     "volume_fraction": 0.40000722218407386
+    },
+    {
+     "beta": 2.0,
+     "change": 0.08720271385192091,
+     "compliance": 0.002799813933295428,
+     "grey": 0.5893719806763285,
+     "iteration": 25,
+     "seconds": 0.33,
+     "volume_fraction": 0.40000399321175495
+    },
+    {
+     "beta": 2.0,
+     "change": 0.0777685787297272,
+     "compliance": 0.0027865073866702155,
+     "grey": 0.5869565217391305,
+     "iteration": 26,
+     "seconds": 0.324,
+     "volume_fraction": 0.3999970218478881
+    },
+    {
+     "beta": 2.0,
+     "change": 0.05883290799171925,
+     "compliance": 0.00277513332471323,
+     "grey": 0.5851449275362319,
+     "iteration": 27,
+     "seconds": 0.333,
+     "volume_fraction": 0.40000831271379195
+    },
+    {
+     "beta": 2.0,
+     "change": 0.049802581176509375,
+     "compliance": 0.0027654170887370993,
+     "grey": 0.5821256038647343,
+     "iteration": 28,
+     "seconds": 0.323,
+     "volume_fraction": 0.39999161463161464
+    },
+    {
+     "beta": 2.0,
+     "change": 0.049894794294532696,
+     "compliance": 0.00275739301557319,
+     "grey": 0.5791062801932367,
+     "iteration": 29,
+     "seconds": 0.32,
+     "volume_fraction": 0.39999331346373673
+    },
+    {
+     "beta": 2.0,
+     "change": 0.04865820866326964,
+     "compliance": 0.0027503510298344113,
+     "grey": 0.5785024154589372,
+     "iteration": 30,
+     "seconds": 0.334,
+     "volume_fraction": 0.3999901980070499
+    },
+    {
+     "beta": 2.0,
+     "change": 0.040801553772943255,
+     "compliance": 0.002744267702894637,
+     "grey": 0.5766908212560387,
+     "iteration": 31,
+     "seconds": 0.316,
+     "volume_fraction": 0.40000443024572374
+    },
+    {
+     "beta": 2.0,
+     "change": 0.042538822816071575,
+     "compliance": 0.0027388106728502082,
+     "grey": 0.5760869565217391,
+     "iteration": 32,
+     "seconds": 0.314,
+     "volume_fraction": 0.40000478724375405
+    },
+    {
+     "beta": 2.0,
+     "change": 0.043460888849089274,
+     "compliance": 0.0027341995750096992,
+     "grey": 0.5748792270531401,
+     "iteration": 33,
+     "seconds": 0.311,
+     "volume_fraction": 0.40000878244414
+    },
+    {
+     "beta": 2.0,
+     "change": 0.044221786848932965,
+     "compliance": 0.0027299478579516923,
+     "grey": 0.5742753623188406,
+     "iteration": 34,
+     "seconds": 0.321,
+     "volume_fraction": 0.3999949097526424
+    },
+    {
+     "beta": 2.0,
+     "change": 0.04489531123411161,
+     "compliance": 0.002726398478246397,
+     "grey": 0.5736714975845411,
+     "iteration": 35,
+     "seconds": 0.318,
+     "volume_fraction": 0.39999171917242854
+    },
+    {
+     "beta": 2.0,
+     "change": 0.045371357191803297,
+     "compliance": 0.002723093951305819,
+     "grey": 0.5736714975845411,
+     "iteration": 36,
+     "seconds": 0.321,
+     "volume_fraction": 0.39999396789174496
+    },
+    {
+     "beta": 2.0,
+     "change": 0.04545941456948133,
+     "compliance": 0.002720044133233962,
+     "grey": 0.5718599033816425,
+     "iteration": 37,
+     "seconds": 0.32,
+     "volume_fraction": 0.4000016953727348
+    },
+    {
+     "beta": 2.0,
+     "change": 0.039278400932700075,
+     "compliance": 0.0027171784416746836,
+     "grey": 0.5718599033816425,
+     "iteration": 38,
+     "seconds": 0.313,
+     "volume_fraction": 0.39999876752312497
+    },
+    {
+     "beta": 2.0,
+     "change": 0.03485286663298881,
+     "compliance": 0.002714753063422625,
+     "grey": 0.572463768115942,
+     "iteration": 39,
+     "seconds": 0.309,
+     "volume_fraction": 0.39999518944279006
+    },
+    {
+     "beta": 4.0,
+     "change": 1.0,
+     "compliance": 0.0027125805058523735,
+     "grey": 0.4281400966183575,
+     "iteration": 40,
+     "seconds": 0.313,
+     "volume_fraction": 0.40100385461674176
+    }
+   ],
+   "islands": {
+    "dropped_elements": 0,
+    "dropped_pieces": 0,
+    "dropped_volume_m3": 0.0,
+    "pieces": 25
+   },
+   "iterations": 100,
+   "linear_solver": {
+    "cg_iterations": null,
+    "path": "direct"
+   },
+   "note": "the optimiser's own numbers on the density field; the verified answer is a normal solve on the extracted shape (section 39)",
+   "objective": "compliance",
+   "peak_rss_GiB": 0.664,
+   "peak_rss_growth_GiB": 0.019,
+   "penal": 3.0,
+   "projection": {
+    "beta_final": 16.0,
+    "crisp": true
+   },
+   "ratio_to_solid": 2.809625596679939,
+   "seconds_per_iteration": 0.3492715287208557,
+   "surface": {
+    "closed": true,
+    "decimation": {
+     "error_m": 9.167612243531189e-07,
+     "max_error_bound_m": 0.0011250000000000001,
+     "reduction": 0.3,
+     "triangles_in": 842,
+     "triangles_out": 588,
+     "verified_on": "decimated"
+    },
+    "manifold_repair_elements": 59,
+    "manifold_repair_narrow": 59,
+    "smoothed_volume_m3": 2.327423259448116e-06,
+    "surface_pieces": 1,
+    "threshold": 0.5,
+    "thresholded_volume_m3": 2.3274232594481174e-06,
+    "triangles": 588,
+    "volume_m3": 2.3273966582122113e-06
+   },
+   "target_volume_fraction": 0.4,
+   "verified": {
+    "compliance": 0.0016146639931869568,
+    "dofs": 11595,
+    "elements": 1693,
+    "limits": {
+     "displacement": "pass",
+     "overall": "pass",
+     "stress": "pass"
+    },
+    "max_displacement_m": 1.9057503389995487e-05,
+    "max_von_mises_Pa": 35517732.812593795,
+    "note": "linear elastic solve on the extracted part (solid material, no density); stress is the quadrature-point maximum, sensitive to faceted corners",
+    "regions_mapped": {
+     "plate.load": {
+      "area_ratio": 1.0,
+      "faces": 1
+     },
+     "plate.wall": {
+      "area_ratio": 1.0,
+      "faces": 1
+     }
+    },
+    "regions_unmapped": [],
+    "seconds": 5.5
+   },
+   "volume_fraction": 0.4000016666362819
+  }
+ ],
+ "warnings": []
+}

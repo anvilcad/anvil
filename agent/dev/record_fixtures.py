@@ -165,6 +165,11 @@ def record_engine(rec: Recorder, url: str) -> None:
                        "source": "https://shop.example/sg90", "as_of": "2026-11-25"}}]})
         rec.save("purchased.get", c.call("purchased.get"))
         rec.save("geometry.bom.priced", c.call("geometry.bom"))
+        # a topology run (contract 39, r85/r86): islands, the verified surface, the decimation
+        # report; the engine's own example, about 42 s and 680 MiB (examples/bracket expected)
+        bracket = ROOT / "engine" / "examples" / "bracket" / "bracket.anvil.json"
+        rec.save("project.open.bracket", c.call("project.open", {"path": str(bracket)}))
+        rec.save("study.result.topology", c.solve("bracket-topology"))
 
 
 def record_motion(rec: Recorder, url: str, murl: str) -> None:

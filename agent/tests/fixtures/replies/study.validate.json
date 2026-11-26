@@ -2,7 +2,7 @@
  "errors": [],
  "id": "rocket-wall",
  "memory": {
-  "budget_bytes": 3221225472,
+  "budget_bytes": 2417258496,
   "equations": [
    {
     "elements": 29301,

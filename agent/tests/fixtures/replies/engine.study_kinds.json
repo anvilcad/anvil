@@ -1,4 +1,84 @@
 {
+ "blocks": {
+  "doc": "A block on an elasticity pde changes its constitutive law or what it solves for: {\"id\": \"el\", \"kind\": \"pde\", \"expr\": \"0 = div(sig)\", \"solve_for\": \"u\", \"plasticity\" | \"topology\": {\"stress\": \"sig\", ...}}. The named stress may appear only as the whole argument of div(). One block per equation.",
+  "plasticity": {
+   "doc": "J2 (von Mises) plasticity with linear isotropic hardening, solved by Newton increments along the load (or the time grid). Contract section 32.",
+   "example": "examples/rocket: studies/rocket-wall-plastic.json",
+   "keys": {
+    "E": "Young's modulus (expression)",
+    "eigenstrain": "eigenstrain tensor, e.g. thermal",
+    "hardening": "hardening modulus H (default 0)",
+    "increments": "load increments, 1-1000 (default 10; with a time block the time steps)",
+    "nu": "Poisson's ratio",
+    "outputs": "names for result fields, e.g. {\"plastic_strain\": \"ep\"}",
+    "stress": "the stress name used in div()",
+    "yield": "yield stress (required)"
+   },
+   "limits": [
+    "Small strain; no kinematic hardening; no contact in the same equation.",
+    "Long runs: rocket-wall-plastic (319 increments) takes about 30 minutes."
+   ]
+  },
+  "topology": {
+   "doc": "Topology optimisation by SIMP densities with a density filter and OC updates: the stiffest design at a volume fraction (objective compliance), or the smallest volume fraction whose extracted, re-solved shape meets the limits (objective mass, by bisection; not a true minimum mass). The result is ALWAYS verified: the iso-surface becomes a part and a normal elasticity solve runs on it. Contract section 39.",
+   "example": "examples/bracket: studies/bracket-topology.json",
+   "keys": {
+    "E": "Young's modulus",
+    "beta_max": "final projection sharpness (default 16)",
+    "bisection_steps": "mass objective: bisection steps, 1-10 (default 5)",
+    "crisp": "Heaviside projection for a crisp 0/1 design (default true)",
+    "filter_radius": "filter radius: the minimum member size",
+    "iterations": "optimiser iterations",
+    "keep": "regions forced solid",
+    "keep_bc_regions": "boundary-condition regions kept solid (default true)",
+    "limits": "{displacement, stress}: checked on the verified part",
+    "nu": "Poisson's ratio",
+    "objective": "compliance (default) or mass",
+    "outputs": "names for result fields, e.g. {\"density\": \"rho\"}",
+    "penal": "SIMP penalty (default 3)",
+    "stress": "the stress name used in div()",
+    "symmetry": "{plane}: a mirror-symmetric design",
+    "tol": "convergence on the density change",
+    "void": "regions forced empty",
+    "volume_fraction": "kept share of the design volume, 0-1"
+   },
+   "limits": [
+    "One load case per study; keep-outs only as void regions on the design part.",
+    "Quadratic elements only (solver.order 1 is refused); homogeneous supports.",
+    "No dt(), plasticity or contact in the same equation.",
+    "Mass objective is a volume-fraction bisection, not stress-constrained minimum mass.",
+    "validate's time and memory estimates are rough (one calibration case)."
+   ]
+  }
+ },
+ "interfaces": {
+  "doc": "Interfaces couple ONE field equation across two TOUCHING parts (coincident faces; overlapping parts are refused, and there is no gap between separately meshed faces): {\"equation\": EQ, \"between\": [\"a.face\", \"b.face\"], \"type\": \"contact\", \"expr\": FLUX}. FLUX is the rate INTO this side per area: U is this side's value, U_other the other side's, n this side's outward normal.",
+  "examples": [
+   "examples/shrink-fit: studies/shrink-fit.json (bilateral, against Lame) and studies/shrink-fit-spin.json (one-sided, lift-off under spin, against the exact solution)"
+  ],
+  "forms": {
+   "bilateral": {
+    "doc": "elastic contact that never separates (a normal spring); delta is the interference (0 when the parts just touch).",
+    "expr": "kn*(dot(u_other - u, n) - delta)*n"
+   },
+   "one-sided": {
+    "doc": "elastic contact that may separate: the spring acts only where the faces press. Solved by an active set (passes until no interface facet changes state; the result's resources.per_equation[].contact lists the passes).",
+    "expr": "kn*min(dot(u_other - u, n) - delta, 0)*n"
+   },
+   "thermal": {
+    "doc": "contact conductance h_c (W/(m^2 K)) between two parts.",
+    "expr": "h_c*(T_other - T)"
+   }
+  },
+  "kn": "kn is a penalty stiffness: about 100 x E/h (E the softer part's modulus, h the mesh size; steel at 2.5 mm: 1e16 Pa/m). It leaves a spurious interpenetration of pressure/kn; larger kn makes that smaller but the system stiffer, and the iterative solver (AMG-CG) may stall: give the budget room for the direct solve, or lower kn.",
+  "limits": [
+   "The active set may not settle on large stiff contacts (trial C40, kn = 100 E/h: cycling among 15-30 of 334 facets after 40 passes); the solve then refuses (\"the contact set did not settle in 40 passes\") rather than report a result.",
+   "Stiff kn can stall AMG-CG (C40: 1.49e-7 after 501 iterations against 1e-7 accepted); under solver method auto it falls back to a direct solve where that fits the memory budget."
+  ],
+  "sign": "\"- delta\" is the right sign: \"+ delta\" mirrors the answer (a shrunk hub grows).",
+  "sign_check": "For the bilateral form, check the normal stress on a contact face: an output \"sn_max = max(dot(dot(SIGMA, n), n), a.face)\" on an algebraic equation WITH \"region\": \"a\" (so the material's E and nu resolve). sn_max <= 0: compression everywhere, the result holds. sn_max > 0: the spring is holding faces together where real parts would open; use the one-sided form.",
+  "support": "When one-sided contact opens fully, a part held only by it moves freely: the solve stops naming the part (\"after contact opened, part 'hub' is held only in z\"). Give it a support (a dirichlet condition) or a weak foundation, a term - k0*u in the equation with k0 about 1e-5 x E/L^2."
+ },
  "kinds": {
   "lumped": {
    "doc": "Scalar quantities only (algebraic equations and ODEs in time); no field (pde/eigen) equations. Leaving kind out runs the same study: lumped only adds that check.",

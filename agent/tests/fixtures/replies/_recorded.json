@@ -1,5 +1,5 @@
 {
- "anvil": "9b5a8c1",
+ "anvil": "9e8626d",
  "anvil_motion": "3b85c6e",
  "anvil_circuits": "1e586f4",
  "replies": [
@@ -34,6 +34,7 @@
   "place.preview",
   "project.get",
   "project.open",
+  "project.open.bracket",
   "purchased.get",
   "region.list",
   "requirements.list",
@@ -47,6 +48,7 @@
   "study.result.fea",
   "study.result.lumped",
   "study.result.plastic",
+  "study.result.topology",
   "study.sweep",
   "study.sweep_done",
   "study.validate",
@@ -65,6 +67,9 @@
    ".face_ids": 1302,
    ".edges": 2604,
    ".edge_ids": 434
+  },
+  "study.result.topology": {
+   ".topology[].history": 100
   },
   "circuits.spice.result": {
    ".vectors.time": 208,

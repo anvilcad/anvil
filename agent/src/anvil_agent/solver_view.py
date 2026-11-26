@@ -95,6 +95,13 @@ def topology_lines(result: dict[str, Any]) -> list[str]:
         ver = t.get("verified") or {}
         if ver.get("error"):
             out.append(f"{who}: VERIFICATION DID NOT RUN: {ver['error']}")
+        elif ver.get("limits"):
+            # the result is always re-solved on the extracted part (section 39); say so, and what it found
+            lim = ver["limits"]
+            each = ", ".join(f"{k} {v}" for k, v in lim.items() if k != "overall")
+            out.append(f"{who}: verified on the extracted part: limits {lim.get('overall', '?')}"
+                       + (f" ({each})" if each else "") + f"; von Mises {_mpa(ver.get('max_von_mises_Pa'))}, "
+                       f"displacement {_mm(ver.get('max_displacement_m'))}")
         ms = t.get("mass_search") or {}
         if ms:
             vf = ms.get("volume_fraction")

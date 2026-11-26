@@ -1,6 +1,6 @@
 {
  "contract_version": 0,
- "memory_budget": 3221225472,
+ "memory_budget": 2476728320,
  "methods": [
   "annotations.clear",
   "annotations.list",

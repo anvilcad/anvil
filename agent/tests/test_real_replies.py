@@ -218,3 +218,17 @@ def test_costs_on_a_real_priced_bom() -> None:
     assert nozzle["cost"]["how"].endswith("kg in the part")    # material only, by mass
     assert set(c["by_currency"]) == {"EUR", "USD"}
     assert c["budget"]["compared"] is False                    # USD and no dated rate
+
+
+def test_a_real_topology_result_reads_as_verified() -> None:
+    """examples/bracket bracket-topology at the recorded engine (r86): nothing dropped, verified on
+    the decimated surface, so the only topology line is the verification itself."""
+    from anvil_agent.solver_view import topology_lines
+
+    r = reply("study.result.topology")
+    t = r["topology"][0]
+    assert t["islands"]["dropped_pieces"] == 0 and t["surface"]["decimation"]["verified_on"] == "decimated"
+    got = topology_lines(r)
+    assert len(got) == 1, got
+    assert got[0].startswith("topology (el): verified on the extracted part: limits pass "
+                             "(displacement pass, stress pass); von Mises 35.5 MPa, displacement 0.0191 mm")
