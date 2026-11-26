@@ -318,6 +318,12 @@ def decimate(P: np.ndarray, F: np.ndarray, max_error: float,
         Fd = np.asarray(Fd, dtype=np.int64)
         if len(Fd) == 0 or not is_closed(Fd) or len(_pinched_vertices(Fd)):
             continue
+        n_si = self_intersecting(Pd, Fd)
+        if n_si:
+            # an edge collapse folded the surface through itself (trial2's cuff, 2026-11-27: 2 triangles, which the
+            # import check then flagged): a weaker reduction, or none, never a crossing surface
+            rep.setdefault("rejected", []).append({"reduction": r, "self_intersecting_triangles": n_si})
+            continue
         err = deviation(P, F, Pd, Fd)
         if err <= max_error and abs(volume_of(Pd, Fd) - volume_of(P, F)) <= 0.05 * abs(volume_of(P, F)):
             if cov0:
@@ -450,6 +456,40 @@ def repair_t_junctions(P: np.ndarray, F: np.ndarray, tol: float = 1e-7, rounds: 
     return F, n_split
 
 
+def self_intersecting(P: np.ndarray, F: np.ndarray, max_self_tests: int = 2_000_000) -> int:
+    """How many triangles cross another triangle of the surface (pairs sharing a vertex never count)."""
+    A, B, C = P[F[:, 0]], P[F[:, 1]], P[F[:, 2]]
+    lo, hi = np.minimum(np.minimum(A, B), C), np.maximum(np.maximum(A, B), C)
+    # candidate pairs: overlapping bounding boxes, by sweep and prune on x (a long thin triangle stays cheap,
+    # unlike a radius search), then drop pairs sharing a vertex
+    order = np.argsort(lo[:, 0])
+    los, his = lo[order], hi[order]
+    ends = np.searchsorted(los[:, 0], his[:, 0], side="right")
+    chunks, total = [], 0
+    for i in range(len(order)):
+        js = np.arange(i + 1, ends[i])
+        if not len(js):
+            continue
+        ov = np.all((los[js, 1:] <= his[i, 1:]) & (his[js, 1:] >= los[i, 1:]), axis=1)
+        if ov.any():
+            chunks.append(np.column_stack([np.full(int(ov.sum()), order[i]), order[js[ov]]]))
+            total += int(ov.sum())
+            if total > max_self_tests:
+                break
+    pairs = np.concatenate(chunks) if chunks else np.zeros((0, 2), np.int64)
+    if len(pairs):
+        share = (F[pairs[:, 0]][:, :, None] == F[pairs[:, 1]][:, None, :]).any(axis=(1, 2))
+        pairs = pairs[~share][:max_self_tests]
+    bad_t = set()
+    for x, y in ((0, 1), (1, 2), (2, 0)):
+        for i_, j_ in ((0, 1), (1, 0)):
+            a_, b_ = pairs[:, i_], pairs[:, j_]
+            hit = _seg_tri_hits(P[F[a_, x]], P[F[a_, y]], A[b_], B[b_], C[b_])
+            bad_t.update(a_[hit].tolist())
+            bad_t.update(b_[hit].tolist())
+    return len(bad_t)
+
+
 def check_closed_mesh(P: np.ndarray, F: np.ndarray, max_self_tests: int = 2_000_000) -> tuple[list[str], list[str]]:
     """(errors, warnings) for a triangle surface as a solid, in words. Errors: holes, non-manifold edges, flipped
     triangles, overlapping or same-facing nested shells. Warnings: self-intersection, several separate bodies. trial2's cuff (2026-11-26): an STL that was not one
@@ -505,40 +545,12 @@ def check_closed_mesh(P: np.ndarray, F: np.ndarray, max_self_tests: int = 2_000_
                 "and a body without its own support makes a solve singular; import one per part if they are "
                 "separate pieces")
     if not (open_e or nm_e):
-        A, B, C = P[F[:, 0]], P[F[:, 1]], P[F[:, 2]]
-        lo, hi = np.minimum(np.minimum(A, B), C), np.maximum(np.maximum(A, B), C)
-        # candidate pairs: overlapping bounding boxes, by sweep and prune on x (a long thin triangle stays cheap,
-        # unlike a radius search), then drop pairs sharing a vertex
-        order = np.argsort(lo[:, 0])
-        los, his = lo[order], hi[order]
-        ends = np.searchsorted(los[:, 0], his[:, 0], side="right")
-        chunks, total = [], 0
-        for i in range(len(order)):
-            js = np.arange(i + 1, ends[i])
-            if not len(js):
-                continue
-            ov = np.all((los[js, 1:] <= his[i, 1:]) & (his[js, 1:] >= los[i, 1:]), axis=1)
-            if ov.any():
-                chunks.append(np.column_stack([np.full(int(ov.sum()), order[i]), order[js[ov]]]))
-                total += int(ov.sum())
-                if total > max_self_tests:
-                    break
-        pairs = np.concatenate(chunks) if chunks else np.zeros((0, 2), np.int64)
-        if len(pairs):
-            share = (F[pairs[:, 0]][:, :, None] == F[pairs[:, 1]][:, None, :]).any(axis=(1, 2))
-            pairs = pairs[~share][:max_self_tests]
-        bad_t = set()
-        for x, y in ((0, 1), (1, 2), (2, 0)):
-            for i_, j_ in ((0, 1), (1, 0)):
-                a_, b_ = pairs[:, i_], pairs[:, j_]
-                hit = _seg_tri_hits(P[F[a_, x]], P[F[a_, y]], A[b_], B[b_], C[b_])
-                bad_t.update(a_[hit].tolist())
-                bad_t.update(b_[hit].tolist())
-        if bad_t:
+        n_si = self_intersecting(P, F, max_self_tests)
+        if n_si:
             # a WARNING, not an error: topology's own extracted surface had 2 crossing triangles after decimation on
-            # trial2's cuff (2026-11-27), and refusing it stopped a verification that meshing would have handled
-            # (it falls back to the undecimated surface); a badly self-intersecting STL still fails at meshing, named
-            warn.append(f"self-intersecting: {len(bad_t)} triangle(s) cross another triangle of the surface; "
+            # trial2's cuff (2026-11-27; decimate now rejects such a reduction); refusing it stopped a verification
+            # that meshing would have handled. A badly self-intersecting STL still fails at meshing, named
+            warn.append(f"self-intersecting: {n_si} triangle(s) cross another triangle of the surface; "
                         "meshing may fail there")
     return out, warn
 

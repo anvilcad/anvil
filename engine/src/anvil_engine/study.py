@@ -120,6 +120,13 @@ def probe(info: dict, points: np.ndarray, step: int = -1) -> np.ndarray:
     return S.asm.basis.probes(np.asarray(points, dtype=float)) @ S.U[step]
 
 
+# The topology time estimate is LOW until recalibrated (manager-18, 2026-11-27): measured 5.2x (sole v4: 11.6 s per
+# iteration estimated, 60.6 measured) and 6.2x (trial2's cuff: 6.4 estimated, 39.7 measured) on the two recent
+# parts. Said wherever the estimate is shown, and the long-run warning counts it, so it is never optimistic in silence
+TOPO_ETA_LOW = 5.0
+TOPO_ETA_NOTE = "rough: measured 5-6x LOW on 2 recent parts (expect up to ~6x this) until recalibrated"
+
+
 def _region_warnings(partial: dict, bcs: list, eq_id: str, support_min: float = 0.5) -> tuple:
     """(warning or None, support_note or None) for the load/support regions a verified topology part covers only
     partly ({region: area ratio < 0.99}). Loads and supports differ (r86; manager-18, with trial2's rock pad at
@@ -2516,6 +2523,7 @@ class StudyRun:
                 s_it = 0.47 * (dofs / 10461.0) ** 1.2
                 secs = runs * (its * s_it + 25.0 * max(1.0, dofs / 10461.0))
                 e.topo_cost = {"elements": int(nel), "unknowns": int(dofs), "seconds_per_iteration": round(s_it, 2),
+                               "seconds_note": TOPO_ETA_NOTE,
                                "iterations": its, "runs": runs, "seconds": int(secs),
                                "peak_memory_bytes": int(max(mem, 0.66 * 2 ** 30)),
                                "note": "calibrated on one measured case; rough (about +-50 % or worse)"}
@@ -2535,11 +2543,11 @@ class StudyRun:
                                      f"<= {h_need * 1e3:.3g} mm (about {int(n_need):,} elements, "
                                      f"{m_need / 2 ** 30:.1f} GiB estimated) or raise filter_radius to "
                                      f">= {1.5 * h * 1e3:.3g} mm")
-                if secs > 600:
+                if secs * TOPO_ETA_LOW >= 600:
                     self.issues.warn(f"equations.{e.id}.topology",
                                      f"long run: about {secs / 60:.0f} min ({runs} optimisation run(s) x {its} "
-                                     f"iterations at ~{s_it:.1f} s each); a coarser mesh_size or fewer "
-                                     "iterations shortens it")
+                                     f"iterations at ~{s_it:.1f} s each), {TOPO_ETA_NOTE}; a coarser mesh_size or "
+                                     "fewer iterations shortens it")
             if explicit and (nel > 60000 or mem * mult > 1.5 * 2 ** 30):
                 thin = d.get("thinnest")
                 sug = d["h"]

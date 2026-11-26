@@ -802,7 +802,10 @@ class Engine:
         if b.shape is None:
             raise RpcError(f"the extracted surface did not build into a solid: {b.errors}", "geometry")
         self.changed("part", [pid])
-        return {"part": pid, "file": ref, "volume_m3": float(b.shape.volume), "faces": len(b.faces)}
+        # the part's build warnings in the reply (manager-18: an import note on topology's own surface must be
+        # visible where the part is made, not only in a later study)
+        return {"part": pid, "file": ref, "volume_m3": float(b.shape.volume), "faces": len(b.faces),
+                "warnings": [w.get("message", k) for k, w in sorted((b.warnings or {}).items())]}
 
     # export and BOM facts (contract section 38): read-only
     def m_geometry_export(self, target="all", format: str = "stl", tolerance=None, units: str = "mm",

@@ -1236,6 +1236,15 @@ def test_topology_surface_to_part_round_trip(tmp_path):
                                     "params": {"study": "topo"}}, WS()))
     part = mk["result"]
     assert abs(part["volume_m3"] - sf["volume_m3"]) < 1e-3 * sf["volume_m3"]
+    # manager-18 (2026-11-27): make_part goes through mesh_solid's import check; its warnings are in the reply, and
+    # topology's own surface never crosses itself (the oracle lacked this; trial2's cuff failed verification on it)
+    assert isinstance(part["warnings"], list) and not any("self-intersecting" in w for w in part["warnings"]), part
+    from anvil_engine import topo_extract as TX
+    f_ = pathlib.Path(part["file"])
+    Pm, Fm = TX.read_stl(str(f_ if f_.is_absolute() else p.path.parent / f_))
+    Fm, _n = TX.repair_t_junctions(Pm, Fm)
+    errs, warns = TX.check_closed_mesh(Pm, Fm)
+    assert errs == [] and not any("self-intersecting" in w for w in warns), (errs, warns)
     vm = mesh_parts([p.built(part["part"])], 0.002, 1.0)
     record("topology_round_trip", triangles=sf["triangles"], triangles_in=dec["triangles_in"],
            dec_error_mm=dec["error_m"] * 1e3, faces=part["faces"], repaired=sf["manifold_repair_elements"],
@@ -5065,3 +5074,34 @@ def test_lofted_part_edges_and_faces_can_be_found(tmp_path):
     assert on and all(face in e["faces"] for e in on)
     fi = [f for f in G.face_info(b) if f["type"] in ("bspline", "other", "bezier")]
     assert fi and all({"centroid", "normal", "bbox", "area"} <= set(f) for f in fi), [f["type"] for f in G.face_info(b)]
+
+
+def test_decimation_never_returns_a_self_intersecting_surface(monkeypatch):
+    """trial2's cuff (2026-11-27): topology's decimation produced 2 crossing triangles, which the import check then
+    refused. A reduction whose result crosses itself is rejected now and a weaker one (or none) used. Forced here:
+    the strongest reduction returns a surface with a box pushed through another."""
+    import numpy as np
+    import fast_simplification as fsm
+    from anvil_engine import topo_extract as TX
+
+    def box(o=(0, 0, 0), s=1.0):
+        c = np.array([[x, y, z] for x in (0, s) for y in (0, s) for z in (0, s)], float) + np.asarray(o, float)
+        f = np.array([[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4],
+                      [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]])[:, ::-1]
+        return c * 0.01, f.copy()
+    P, F = box()
+    Pa, Fa = box()
+    Pb, Fb = box((0.5, 0.3, 0.4))
+    bad = (np.vstack([Pa, Pb]), np.vstack([Fa, Fb + 8]))
+    real = fsm.simplify
+    calls = []
+
+    def fake(Pn, Fn, target_reduction, agg=7.0):
+        calls.append(target_reduction)
+        if target_reduction == 0.95:
+            return bad[0] / 0.01, bad[1].astype(np.int32)   # the caller scales by max|P| = 0.01
+        return real(Pn, Fn, target_reduction=target_reduction, agg=agg)
+    monkeypatch.setattr(fsm, "simplify", fake)
+    Pd, Fd, rep = TX.decimate(P, F, 1e-3, reductions=(0.95, 0.0))
+    assert calls[0] == 0.95 and {"reduction": 0.95, "self_intersecting_triangles": rep["rejected"][0]["self_intersecting_triangles"]} == rep["rejected"][0], rep
+    assert rep["rejected"][0]["self_intersecting_triangles"] > 0 and TX.self_intersecting(Pd, Fd) == 0, rep
