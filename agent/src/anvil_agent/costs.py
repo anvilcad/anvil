@@ -88,63 +88,28 @@ def source_label(src: Any) -> str:
     return s if s.startswith(("http://", "https://")) else f"{s} (not a web page)"
 
 
-def totals(rep: dict[str, Any], profile: dict[str, Any] | None,
-           rates: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Cost every priced line of a bom.match report, in place, and total it."""
-    profile = profile or {}
-    lines: list[dict[str, Any]] = []
-    unpriced: list[str] = []
-    for p in rep.get("purchased") or []:
-        price = p.get("price")
-        need = float(p.get("qty") or 1)
-        if not isinstance(price, dict):
-            unpriced.append(f"bought: {p.get('name')}")
-            continue
-        short = max(0.0, need - float(p.get("on_hand") or 0))
-        amount, how = bought_cost(price, need)
-        spend, _ = bought_cost(price, short)
-        p["cost"] = {"amount": round(amount, 2), "currency": price["currency"], "how": how,
-                     "to_spend": round(spend, 2), "source": source_label(price.get("source")),
-                     "as_of": price.get("as_of")}
-        lines.append(p["cost"])
-    for r in rep.get("parts") or []:
-        st = r.get("stock_match") or next(
-            (s for s in profile.get("stock") or [] if s.get("material_id") == r.get("material")
-             and isinstance(s.get("price"), dict)), None)
-        price = (st or {}).get("price")
-        got = material_cost(price, r.get("mass_kg"), max(r.get("stock_needed_mm") or [0]) or None) \
-            if isinstance(price, dict) else None
-        if got is None or not isinstance(price, dict):
-            unpriced.append(f"material: {r.get('part')} ({r.get('material')})")
-            continue
-        amount, how = got
-        # Stock on hand is already paid for: it counts in the total, not in what is left to spend.
-        r["cost"] = {"amount": round(amount, 2), "currency": price["currency"], "how": how,
-                     "to_spend": 0.0 if r.get("stock") == "have" else round(amount, 2),
-                     "source": source_label(price.get("source")), "as_of": price.get("as_of"),
-                     "scope": SCOPE}
-        lines.append(r["cost"])
+def _sum(lines: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
     by: dict[str, dict[str, float]] = {}
     for c in lines:
         t = by.setdefault(c["currency"], {"total": 0.0, "to_spend": 0.0})
         t["total"] += c["amount"]
         t["to_spend"] += c["to_spend"]
-    out: dict[str, Any] = {"by_currency": {k: {n: round(v, 2) for n, v in t.items()}
-                                           for k, t in by.items()},
-                           "unpriced": unpriced, "scope": SCOPE,
-                           "at_least": bool(unpriced)}
-    budget = money(profile.get("budget"), profile.get("currency"))
+    return {k: {n: round(v, 2) for n, v in t.items()} for k, t in by.items()}
+
+
+def _compare(by: dict[str, dict[str, float]], budget: tuple[float, str | None] | None,
+             rates: list[dict[str, Any]] | None, unpriced: bool) -> dict[str, Any] | None:
+    """r81's rules: compared only if something is priced and every line is in the budget's
+    currency or converted with a dated rate."""
     if budget is None:
-        out["budget"] = None
-        return out
+        return None
     b_amount, b_cur = budget
     if not by:
-        out["budget"] = {"amount": b_amount, "currency": b_cur, "compared": False,
-                         "why": "nothing is priced yet: add prices to bought parts and stock"}
-        return out
+        return {"amount": b_amount, "currency": b_cur, "compared": False,
+                "why": "nothing is priced yet: add prices to bought parts and stock"}
     used = {r["from"]: r for r in rates or [] if r["to"] == b_cur}
     spend = 0.0
-    missing: list[str] = []  # missing: currencies with no rate to the budget's
+    missing: list[str] = []  # currencies with no rate to the budget's
     for cur, t in by.items():
         if cur == b_cur:
             spend += t["to_spend"]
@@ -153,14 +118,117 @@ def totals(rep: dict[str, Any], profile: dict[str, Any] | None,
         else:
             missing.append(cur)
     if missing:
-        out["budget"] = {"amount": b_amount, "currency": b_cur, "compared": False,
-                         "why": f"lines in {', '.join(missing)} and no rate to {b_cur}: give "
-                                f"--rate {missing[0]}:{b_cur}=RATE@DATE"}
-        return out
+        return {"amount": b_amount, "currency": b_cur, "compared": False,
+                "why": f"lines in {', '.join(missing)} and no rate to {b_cur}: give "
+                       f"--rate {missing[0]}:{b_cur}=RATE@DATE"}
     left = b_amount - spend
-    out["budget"] = {"amount": b_amount, "currency": b_cur, "compared": True,
-                     "to_spend": round(spend, 2), "left": round(left, 2),
-                     "verdict": ("under" if left >= 0 else "over") +
-                                (" (at most: some lines are unpriced)" if unpriced else ""),
-                     "rates": [used[c] for c in by if c in used]}
+    return {"amount": b_amount, "currency": b_cur, "compared": True,
+            "to_spend": round(spend, 2), "left": round(left, 2),
+            "verdict": ("under" if left >= 0 else "over") +
+                       (" (at most: some lines are unpriced)" if unpriced else ""),
+            "rates": [used[c] for c in by if c in used]}
+
+
+def _in(line: dict[str, Any], option: str | None) -> bool:
+    """A line with no options is common to every option."""
+    return option is None or not line.get("options") or option in line["options"]
+
+
+def totals(rep: dict[str, Any], profile: dict[str, Any] | None,
+           rates: list[dict[str, Any]] | None = None, *,
+           project_bom: dict[str, Any] | None = None,
+           part_tags: dict[str, dict[str, Any]] | None = None,
+           option: str | None = None) -> dict[str, Any]:
+    """Cost every priced line of a bom.match report, in place, and total it.
+
+    r83: the project's `bom` block (project.get document.bom) gives the budget (over the
+    workshop's), groups with budgets and declared options; part tags come from project.get's
+    parts[].bom, purchased tags are on the items. `option` keeps the common lines and that
+    option's; without it, each declared option is totalled side by side.
+    """
+    profile = profile or {}
+    pbom = project_bom or {}
+    declared = pbom.get("options") or {}
+    if option is not None and option not in declared:
+        raise CostError(f"--option {option!r}: this project declares "
+                        f"{', '.join(sorted(declared)) or 'no options'} (project.set_bom)")
+    lines: list[dict[str, Any]] = []
+    unpriced: list[dict[str, Any]] = []
+    for p in rep.get("purchased") or []:
+        tags = {"group": p.get("group"), "options": p.get("options")}
+        price = p.get("price")
+        need = float(p.get("qty") or 1)
+        if not isinstance(price, dict):
+            unpriced.append({"label": f"bought: {p.get('name')}", **tags})
+            continue
+        short = max(0.0, need - float(p.get("on_hand") or 0))
+        amount, how = bought_cost(price, need)
+        spend, _ = bought_cost(price, short)
+        p["cost"] = {"amount": round(amount, 2), "currency": price["currency"], "how": how,
+                     "to_spend": round(spend, 2), "source": source_label(price.get("source")),
+                     "as_of": price.get("as_of")}
+        lines.append({**p["cost"], **tags})
+    for r in rep.get("parts") or []:
+        tags = {k: ((part_tags or {}).get(str(r.get("part"))) or {}).get(k)
+                for k in ("group", "options")}
+        r.update({k: v for k, v in tags.items() if v})
+        st = r.get("stock_match") or next(
+            (s for s in profile.get("stock") or [] if s.get("material_id") == r.get("material")
+             and isinstance(s.get("price"), dict)), None)
+        price = (st or {}).get("price")
+        got = material_cost(price, r.get("mass_kg"), max(r.get("stock_needed_mm") or [0]) or None) \
+            if isinstance(price, dict) else None
+        if got is None or not isinstance(price, dict):
+            unpriced.append({"label": f"material: {r.get('part')} ({r.get('material')})", **tags})
+            continue
+        amount, how = got
+        # Stock on hand is already paid for: it counts in the total, not in what is left to spend.
+        r["cost"] = {"amount": round(amount, 2), "currency": price["currency"], "how": how,
+                     "to_spend": 0.0 if r.get("stock") == "have" else round(amount, 2),
+                     "source": source_label(price.get("source")), "as_of": price.get("as_of"),
+                     "scope": SCOPE}
+        lines.append({**r["cost"], **tags})
+    sel = [c for c in lines if _in(c, option)]
+    sel_unpriced = [u for u in unpriced if _in(u, option)]
+    if pbom.get("budget") is not None:
+        budget, budget_from = money(pbom["budget"], profile.get("currency")), "project"
+    else:
+        budget, budget_from = money(profile.get("budget"), profile.get("currency")), "workshop"
+    out: dict[str, Any] = {"by_currency": _sum(sel),
+                           "unpriced": [u["label"] for u in sel_unpriced], "scope": SCOPE,
+                           "at_least": bool(sel_unpriced), "option": option,
+                           "budget_from": budget_from if budget is not None else None,
+                           "budget": _compare(_sum(sel), budget, rates, bool(sel_unpriced))}
+    groups = pbom.get("groups") or {}
+    if groups:
+        out["groups"] = {}
+        for gid in [*groups, None]:
+            g_lines = [c for c in sel if c.get("group") == gid]
+            g_unp = [u for u in sel_unpriced if u.get("group") == gid]
+            if gid is None and not g_lines and not g_unp:
+                continue
+            g = groups.get(gid) or {}
+            g_budget = money(g["budget"], profile.get("currency")) if g.get("budget") else None
+            g_cmp = _compare(_sum(g_lines), g_budget, rates, bool(g_unp))
+            if g_cmp and declared and option is None and any(
+                    x.get("options") for x in g_lines + g_unp):
+                g_cmp = {**{k: g_cmp[k] for k in ("amount", "currency")}, "compared": False,
+                         "why": "it holds lines of different options: use --option ID"}
+            out["groups"][gid or "(no group)"] = {
+                "label": g.get("label"), "by_currency": _sum(g_lines),
+                "at_least": bool(g_unp), "budget": g_cmp}
+    if declared and option is None:
+        # Options are alternatives: every option's lines added together is no real design,
+        # so that sum is labelled as such and only each option is held against the budget.
+        out["every_option_together"] = True
+        out["budget"] = None
+        out["options"] = {}
+        common = [c for c in lines if not c.get("options")]
+        out["common"] = {"by_currency": _sum(common)}
+        for oid, o in declared.items():
+            o_lines = [c for c in lines if _in(c, oid)]
+            o_unp = [u for u in unpriced if _in(u, oid)]
+            out["options"][oid] = {"label": (o or {}).get("label"),
+                                   "by_currency": _sum(o_lines), "at_least": bool(o_unp),
+                                   "budget": _compare(_sum(o_lines), budget, rates, bool(o_unp))}
     return out

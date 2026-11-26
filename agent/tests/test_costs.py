@@ -72,3 +72,59 @@ def test_no_prices_at_all_is_not_zero() -> None:
     c = totals(rep, {"budget": "20 EUR"})
     assert c["by_currency"] == {} and c["unpriced"] == ["bought: m3 screw"] and c["at_least"]
     assert c["budget"]["compared"] is False and "nothing is priced" in c["budget"]["why"]
+
+
+# r83: shapes as the engine on f8/bom-groups (3dcc097) returns them: purchased items carry
+# group/options inline; part tags and the bom block come from project.get's document.
+P = {"source": "https://shop.example/x", "as_of": "2026-11-26"}
+BOM = {"budget": "90 USD",
+       "groups": {"wheels": {"budget": "40 USD", "label": "Wheel module"},
+                  "frame": {"label": "Frame"}},
+       "options": {"o1": {"label": "3D-printed hub"}, "o2": {"label": "Machined hub"}}}
+
+
+def _tagged() -> dict:
+    return {"parts": [{"part": "hub", "material": "al-6061-t6", "mass_kg": 0.03, "stock": "buy",
+                       "stock_match": None, "stock_needed_mm": [42, 42, 12]}],
+            "purchased": [
+                {"name": "608 bearing", "qty": 4, "on_hand": 0, "group": "wheels",
+                 "price": {"amount": 1.2, "currency": "USD", "per": "each", **P}},
+                {"name": "PLA hub print", "qty": 0.05, "on_hand": 0, "group": "wheels",
+                 "options": ["o1"], "price": {"amount": 20, "currency": "USD", "per": "kg", **P}},
+                {"name": "M4 screws", "qty": 20, "on_hand": 0, "group": "frame",
+                 "price": {"amount": 5, "currency": "USD", "per": "pack", "pack_qty": 50, **P}},
+                {"name": "zip ties", "qty": 10, "on_hand": 0,
+                 "price": {"amount": 0.05, "currency": "USD", "per": "each", **P}}]}
+
+
+TAGS = {"hub": {"group": "wheels", "options": ["o2"]}}
+
+
+def test_options_side_by_side_and_project_budget() -> None:
+    c = totals(_tagged(), {"budget": "3000 USD"}, project_bom=BOM, part_tags=TAGS)
+    assert c["budget_from"] == "project" and c["every_option_together"] and c["budget"] is None
+    assert c["common"]["by_currency"]["USD"]["total"] == 10.30      # bearings, screws, ties
+    o1, o2 = c["options"]["o1"], c["options"]["o2"]
+    assert o1["by_currency"]["USD"]["total"] == 11.30 and not o1["at_least"]
+    assert o1["budget"]["left"] == pytest.approx(78.70)            # the project's 90, not 3000
+    assert o2["by_currency"]["USD"]["total"] == 10.30 and o2["at_least"]   # the hub is unpriced
+    wheels = c["groups"]["wheels"]
+    assert wheels["by_currency"]["USD"]["total"] == 5.80
+    assert wheels["budget"]["compared"] is False and "--option" in wheels["budget"]["why"]
+    assert c["groups"]["(no group)"]["by_currency"]["USD"]["total"] == 0.50
+
+
+def test_one_option() -> None:
+    c = totals(_tagged(), {}, project_bom=BOM, part_tags=TAGS, option="o2")
+    assert c["by_currency"]["USD"]["total"] == 10.30 and c["at_least"]
+    w = c["groups"]["wheels"]
+    assert w["by_currency"]["USD"]["total"] == 4.80 and w["budget"]["left"] == pytest.approx(35.20)
+    assert "options" not in c and c["budget"]["left"] == pytest.approx(79.70)
+    with pytest.raises(CostError, match="declares o1, o2"):
+        totals(_tagged(), {}, project_bom=BOM, part_tags=TAGS, option="o9")
+
+
+def test_no_bom_block_is_r81_exactly() -> None:
+    c = totals(_tagged(), {"budget": "50 USD"})
+    assert c["budget_from"] == "workshop" and "groups" not in c and "options" not in c
+    assert c["by_currency"]["USD"]["total"] == 11.30 and c["budget"]["compared"]

@@ -438,6 +438,9 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="bill of materials matched against the workshop profile "
                              "(have/short/buy), with costs where prices are given",
                         epilog=BOM_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    bp.add_argument("--option", metavar="ID",
+                    help="total the common lines and this design option's (r83); without it, "
+                         "each declared option is totalled side by side")
     bp.add_argument("--rate", action="append", metavar="FROM:TO=RATE@DATE",
                     help="an exchange rate with its date, e.g. USD:EUR=0.92@2026-11-26; "
                          "without one, totals stay per currency (repeatable)")
@@ -616,12 +619,38 @@ def _print_costs(rep: dict[str, Any]) -> None:
                 f"{cost['as_of']})" if cost else "no price")
         print(f"bought {p.get('name')!s:<24} need {p.get('qty', 1)!s:>4}  have "
               f"{p.get('on_hand', 0)!s:>4}  {p.get('status'):<5}  {tail}")
-    print("\ncosts: " + c.get("scope", ""))
+    print("\ncosts: " + c.get("scope", "")
+          + (f"; option {c['option']} (common lines + {c['option']})" if c.get("option") else ""))
+    if c.get("every_option_together"):
+        print("  every option's lines together (options are alternatives: see each option "
+              "below, or --option ID):")
     for cur, t in (c.get("by_currency") or {}).items():
         print(f"  {cur}: total {t['total']:.2f}, still to spend {t['to_spend']:.2f}"
               f"{' (at least)' if c.get('at_least') else ''}")
     if c.get("unpriced"):
         print("  unpriced: " + "; ".join(c["unpriced"]))
+    def money_line(by: dict[str, Any], at_least: bool) -> str:
+        return ", ".join(f"{t['total']:.2f} {cur}" for cur, t in by.items()) + \
+            (" (at least)" if at_least and by else "") if by else "nothing priced"
+
+    def budget_line(b: dict[str, Any] | None) -> str:
+        if not b:
+            return ""
+        if not b.get("compared"):
+            return f"; budget {b['amount']:.2f} {b['currency']}: not compared, {b['why']}"
+        side = "left" if b["left"] >= 0 else "over budget"
+        return f"; budget {b['amount']:.2f} {b['currency']}: {abs(b['left']):.2f} {side}"
+
+    for gid, g in (c.get("groups") or {}).items():
+        print(f"  group {gid}{' (' + g['label'] + ')' if g.get('label') else ''}: "
+              f"{money_line(g['by_currency'], g['at_least'])}{budget_line(g.get('budget'))}")
+    if c.get("options"):
+        print(f"  common to every option: {money_line(c['common']['by_currency'], False)}")
+        for oid, o in c["options"].items():
+            print(f"  option {oid}{' (' + o['label'] + ')' if o.get('label') else ''}: "
+                  f"{money_line(o['by_currency'], o['at_least'])}{budget_line(o.get('budget'))}")
+    if c.get("budget_from"):
+        print(f"  budget from the {c['budget_from']}")
     b = c.get("budget")
     if b and b.get("compared"):
         side = "left" if b["left"] >= 0 else "over budget"
@@ -784,7 +813,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             with EngineClient(args.url) as client:
                 profile = (client.call("workshop.get") or {}).get("profile")
                 rep = match(client.call("geometry.bom") or {}, profile)
-            rep["costs"] = totals(rep, profile, rates)
+                doc = (client.call("project.get") or {}).get("document") or {}
+            # r83: the project's bom block and part tags live in the project document
+            # (geometry.bom carries the purchased items' tags only).
+            tags = {str(p.get("id")): p.get("bom") or {} for p in doc.get("parts") or []}
+            rep["costs"] = totals(rep, profile, rates, project_bom=doc.get("bom"),
+                                  part_tags=tags, option=args.option)
         except CostError as exc:
             print(f"anvil: bom: {exc}", file=sys.stderr)
             return 2
