@@ -1,0 +1,1098 @@
+{
+ "hitmap": {
+  "bbox": [
+   100.0,
+   100.0,
+   180.0,
+   160.0
+  ],
+  "footprints": [
+   {
+    "angle": 0.0,
+    "bbox": [
+     130.55,
+     102.55,
+     163.94,
+     109.45
+    ],
+    "bbox_source": "courtyard",
+    "footprint": "Resistor_THT:R_Axial_Power_L25.0mm_W6.4mm_P30.48mm",
+    "id": "R5",
+    "models": [
+     "${KICAD10_3DMODEL_DIR}/Resistor_THT.3dshapes/R_Axial_Power_L25.0mm_W6.4mm_P30.48mm.step"
+    ],
+    "pads": [
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "+12V",
+      "num": "1",
+      "shape": "circle",
+      "size": [
+       2.4,
+       2.4
+      ],
+      "xy": [
+       132.0,
+       106.0
+      ]
+     },
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "/HEAT",
+      "num": "2",
+      "shape": "circle",
+      "size": [
+       2.4,
+       2.4
+      ],
+      "xy": [
+       162.48,
+       106.0
+      ]
+     }
+    ],
+    "side": "top",
+    "value": "47",
+    "xy": [
+     132.0,
+     106.0
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     165.29,
+     120.6,
+     175.79,
+     125.5
+    ],
+    "bbox_source": "courtyard",
+    "footprint": "Package_TO_SOT_THT:TO-220-3_Vertical",
+    "id": "Q1",
+    "models": [
+     "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_THT.3dshapes/TO-220-3_Vertical.step"
+    ],
+    "pads": [
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "/GATE",
+      "num": "1",
+      "shape": "rect",
+      "size": [
+       1.905,
+       2.0
+      ],
+      "xy": [
+       168.0,
+       124.0
+      ]
+     },
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "/HEAT",
+      "num": "2",
+      "shape": "oval",
+      "size": [
+       1.905,
+       2.0
+      ],
+      "xy": [
+       170.54,
+       124.0
+      ]
+     },
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "GND",
+      "num": "3",
+      "shape": "oval",
+      "size": [
+       1.905,
+       2.0
+      ],
+      "xy": [
+       173.08,
+       124.0
+      ]
+     }
+    ],
+    "side": "top",
+    "value": "IRLZ44N",
+    "xy": [
+     168.0,
+     124.0
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     150.95,
+     132.5,
+     163.21,
+     135.5
+    ],
+    "bbox_source": "courtyard",
+    "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+    "id": "R4",
+    "models": [
+     "${KICAD10_3DMODEL_DIR}/Resistor_THT.3dshapes/R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal.step"
+    ],
+    "pads": [
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "/LED_DRV",
+      "num": "1",
+      "shape": "circle",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       152.0,
+       134.0
+      ]
+     },
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "/LED_A",
+      "num": "2",
+      "shape": "circle",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       162.16,
+       134.0
+      ]
+     }
+    ],
+    "side": "top",
+    "value": "1k",
+    "xy": [
+     152.0,
+     134.0
+    ]
+   },
+   {
+    "angle": -90.0,
+    "bbox": [
+     100.9,
+     108.96,
+     111.71000000000001,
+     120.13
+    ],
+    "bbox_source": "courtyard",
+    "footprint": "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal",
+    "id": "J1",
+    "models": [
+     "${KICAD10_3DMODEL_DIR}/TerminalBlock_Phoenix.3dshapes/TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal.step"
+    ],
+    "pads": [
+     {
+      "angle": 270.0,
+      "kind": "thru_hole",
+      "net": "+12V",
+      "num": "1",
+      "shape": "roundrect",
+      "size": [
+       2.6,
+       2.6
+      ],
+      "xy": [
+       106.0,
+       112.0
+      ]
+     },
+     {
+      "angle": 270.0,
+      "kind": "thru_hole",
+      "net": "GND",
+      "num": "2",
+      "shape": "circle",
+      "size": [
+       2.6,
+       2.6
+      ],
+      "xy": [
+       106.0,
+       117.08
+      ]
+     }
+    ],
+    "side": "top",
+    "value": "12V in",
+    "xy": [
+     106.0,
+     112.0
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     138.95,
+     112.5,
+     151.21,
+     115.5
+    ],
+    "bbox_source": "courtyard",
+    "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+    "id": "TH1",
+    "models": [
+     "${KICAD10_3DMODEL_DIR}/Resistor_THT.3dshapes/R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal.step"
+    ],
+    "pads": [
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "+5V",
+      "num": "1",
+      "shape": "circle",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       140.0,
+       114.0
+      ]
+     },
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "/NTC",
+      "num": "2",
+      "shape": "circle",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       150.16,
+       114.0
+      ]
+     }
+    ],
+    "side": "top",
+    "value": "10k B3950",
+    "xy": [
+     140.0,
+     114.0
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     168.06,
+     142.79,
+     174.49,
+     149.21
+    ],
+    "bbox_source": "courtyard",
+    "footprint": "LED_THT:LED_D5.0mm",
+    "id": "D1",
+    "models": [
+     "${KICAD10_3DMODEL_DIR}/LED_THT.3dshapes/LED_D5.0mm.step"
+    ],
+    "pads": [
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "GND",
+      "num": "1",
+      "shape": "rect",
+      "size": [
+       1.8,
+       1.8
+      ],
+      "xy": [
+       170.0,
+       146.0
+      ]
+     },
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "/LED_A",
+      "num": "2",
+      "shape": "circle",
+      "size": [
+       1.8,
+       1.8
+      ],
+      "xy": [
+       172.54,
+       146.0
+      ]
+     }
+    ],
+    "side": "top",
+    "value": "red",
+    "xy": [
+     170.0,
+     146.0
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     138.95,
+     118.5,
+     151.21,
+     121.5
+    ],
+    "bbox_source": "courtyard",
+    "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+    "id": "R3",
+    "models": [
+     "${KICAD10_3DMODEL_DIR}/Resistor_THT.3dshapes/R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal.step"
+    ],
+    "pads": [
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "/NTC",
+      "num": "1",
+      "shape": "circle",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       140.0,
+       120.0
+      ]
+     },
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "GND",
+      "num": "2",
+      "shape": "circle",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       150.16,
+       120.0
+      ]
+     }
+    ],
+    "side": "top",
+    "value": "10k",
+    "xy": [
+     140.0,
+     120.0
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     130.95,
+     126.5,
+     143.21,
+     129.5
+    ],
+    "bbox_source": "courtyard",
+    "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+    "id": "R1",
+    "models": [
+     "${KICAD10_3DMODEL_DIR}/Resistor_THT.3dshapes/R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal.step"
+    ],
+    "pads": [
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "/GATE_DRV",
+      "num": "1",
+      "shape": "circle",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       132.0,
+       128.0
+      ]
+     },
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "/GATE",
+      "num": "2",
+      "shape": "circle",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       142.16,
+       128.0
+      ]
+     }
+    ],
+    "side": "top",
+    "value": "100",
+    "xy": [
+     132.0,
+     128.0
+    ]
+   },
+   {
+    "angle": 90.0,
+    "bbox": [
+     101.94,
+     139.25,
+     148.16,
+     157.53
+    ],
+    "bbox_source": "courtyard",
+    "footprint": "Module:Arduino_Nano",
+    "id": "A1",
+    "models": [
+     "${KICAD10_3DMODEL_DIR}/Module.3dshapes/Arduino_Nano_WithMountingHoles.step"
+    ],
+    "pads": [
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-D1{slash}TX-Pad1)",
+      "num": "1",
+      "shape": "rect",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       106.0,
+       156.0
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-D0{slash}RX-Pad2)",
+      "num": "2",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       108.54,
+       156.0
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-~{RESET}-Pad3)",
+      "num": "3",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       111.08,
+       156.0
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "GND",
+      "num": "4",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       113.62,
+       156.0
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-D2-Pad5)",
+      "num": "5",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       116.16,
+       156.0
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-D3-Pad6)",
+      "num": "6",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       118.7,
+       156.0
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-D4-Pad7)",
+      "num": "7",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       121.24,
+       156.0
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-D5-Pad8)",
+      "num": "8",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       123.78,
+       156.0
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-D6-Pad9)",
+      "num": "9",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       126.32,
+       156.0
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-D7-Pad10)",
+      "num": "10",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       128.86,
+       156.0
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-D8-Pad11)",
+      "num": "11",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       131.4,
+       156.0
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "/GATE_DRV",
+      "num": "12",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       133.94,
+       156.0
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-D10-Pad13)",
+      "num": "13",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       136.48,
+       156.0
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-D11-Pad14)",
+      "num": "14",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       139.02,
+       156.0
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-D12-Pad15)",
+      "num": "15",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       141.56,
+       156.0
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "/LED_DRV",
+      "num": "16",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       141.56,
+       140.76
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-3V3-Pad17)",
+      "num": "17",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       139.02,
+       140.76
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-AREF-Pad18)",
+      "num": "18",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       136.48,
+       140.76
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "/NTC",
+      "num": "19",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       133.94,
+       140.76
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-A1-Pad20)",
+      "num": "20",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       131.4,
+       140.76
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-A2-Pad21)",
+      "num": "21",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       128.86,
+       140.76
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-A3-Pad22)",
+      "num": "22",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       126.32,
+       140.76
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-A4-Pad23)",
+      "num": "23",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       123.78,
+       140.76
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-A5-Pad24)",
+      "num": "24",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       121.24000000000001,
+       140.76
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-A6-Pad25)",
+      "num": "25",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       118.7,
+       140.76
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-A7-Pad26)",
+      "num": "26",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       116.16,
+       140.76
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "+5V",
+      "num": "27",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       113.62,
+       140.76
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "unconnected-(A1-~{RESET}-Pad28)",
+      "num": "28",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       111.08,
+       140.76
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "GND",
+      "num": "29",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       108.54,
+       140.76
+      ]
+     },
+     {
+      "angle": 90.0,
+      "kind": "thru_hole",
+      "net": "+12V",
+      "num": "30",
+      "shape": "oval",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       106.0,
+       140.76
+      ]
+     }
+    ],
+    "side": "top",
+    "value": "Arduino_Nano_v3.x",
+    "xy": [
+     106.0,
+     156.0
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     109.5,
+     121.75,
+     118.0,
+     130.25
+    ],
+    "bbox_source": "courtyard",
+    "footprint": "Capacitor_THT:CP_Radial_D8.0mm_P3.50mm",
+    "id": "C1",
+    "models": [
+     "${KICAD10_3DMODEL_DIR}/Capacitor_THT.3dshapes/CP_Radial_D8.0mm_P3.50mm.step"
+    ],
+    "pads": [
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "+12V",
+      "num": "1",
+      "shape": "roundrect",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       112.0,
+       126.0
+      ]
+     },
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "GND",
+      "num": "2",
+      "shape": "circle",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       115.5,
+       126.0
+      ]
+     }
+    ],
+    "side": "top",
+    "value": "100u",
+    "xy": [
+     112.0,
+     126.0
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     130.95,
+     132.5,
+     143.21,
+     135.5
+    ],
+    "bbox_source": "courtyard",
+    "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+    "id": "R2",
+    "models": [
+     "${KICAD10_3DMODEL_DIR}/Resistor_THT.3dshapes/R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal.step"
+    ],
+    "pads": [
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "/GATE",
+      "num": "1",
+      "shape": "circle",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       132.0,
+       134.0
+      ]
+     },
+     {
+      "angle": 0.0,
+      "kind": "thru_hole",
+      "net": "GND",
+      "num": "2",
+      "shape": "circle",
+      "size": [
+       1.6,
+       1.6
+      ],
+      "xy": [
+       142.16,
+       134.0
+      ]
+     }
+    ],
+    "side": "top",
+    "value": "10k",
+    "xy": [
+     132.0,
+     134.0
+    ]
+   }
+  ],
+  "frame": {
+   "svg": "kicad-cli pcb export svg, page mode",
+   "unit": "mm",
+   "y": "down"
+  },
+  "nets": [
+   "+12V",
+   "+5V",
+   "/GATE",
+   "/GATE_DRV",
+   "/HEAT",
+   "/LED_A",
+   "/LED_DRV",
+   "/NTC",
+   "GND",
+   "unconnected-(A1-3V3-Pad17)",
+   "unconnected-(A1-A1-Pad20)",
+   "unconnected-(A1-A2-Pad21)",
+   "unconnected-(A1-A3-Pad22)",
+   "unconnected-(A1-A4-Pad23)",
+   "unconnected-(A1-A5-Pad24)",
+   "unconnected-(A1-A6-Pad25)",
+   "unconnected-(A1-A7-Pad26)",
+   "unconnected-(A1-AREF-Pad18)",
+   "unconnected-(A1-D0{slash}RX-Pad2)",
+   "unconnected-(A1-D10-Pad13)",
+   "unconnected-(A1-D11-Pad14)",
+   "unconnected-(A1-D12-Pad15)",
+   "unconnected-(A1-D1{slash}TX-Pad1)",
+   "unconnected-(A1-D2-Pad5)",
+   "unconnected-(A1-D3-Pad6)",
+   "unconnected-(A1-D4-Pad7)",
+   "unconnected-(A1-D5-Pad8)",
+   "unconnected-(A1-D6-Pad9)",
+   "unconnected-(A1-D7-Pad10)",
+   "unconnected-(A1-D8-Pad11)",
+   "unconnected-(A1-~{RESET}-Pad28)",
+   "unconnected-(A1-~{RESET}-Pad3)"
+  ],
+  "outline": [
+   [
+    [
+     180.0,
+     160.0
+    ],
+    [
+     100.0,
+     160.0
+    ],
+    [
+     100.0,
+     100.0
+    ],
+    [
+     180.0,
+     100.0
+    ]
+   ]
+  ],
+  "tracks": [],
+  "vias": [],
+  "zones": []
+ },
+ "layers": [
+  "F.Cu",
+  "B.Cu",
+  "F.Silkscreen",
+  "Edge.Cuts"
+ ]
+}

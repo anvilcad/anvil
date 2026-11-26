@@ -1,0 +1,12 @@
+{
+ "expect": [],
+ "leds": {
+  "led": 1
+ },
+ "passed": true,
+ "run_id": "sim-0002",
+ "serial": "heater controller up\r\n",
+ "servos": {},
+ "state": "running",
+ "t_sim": 0.521
+}

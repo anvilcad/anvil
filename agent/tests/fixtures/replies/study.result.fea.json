@@ -19,11 +19,11 @@
    "status": "pass"
   },
   {
-   "detail": "heat: residual 4.6e-13% of the largest term (flux@boundary_conditions[0] [-120151.4327], storage [120151.4327]); stress: residual 2.67e-05% of the largest term (dirichlet@boundary_conditions[1] [-2.9688e-06  9.1667e-07 -1.0706e-06]); gradient-recovered dirichlet flux differs by dirichlet@boundary_conditions[1] 8.3e+05%; balanced, but boundary flux is under-resolved where the gap is large: refine the mesh there before trusting a flux read from the gradient",
-   "flux_gap": 8345.881949182813,
+   "detail": "heat: residual 4.6e-13% of the largest term (flux@boundary_conditions[0] [-120151.4327], storage [120151.4327]); stress: residual 2.69e-05% of the largest term (dirichlet@boundary_conditions[1] [-2.9883e-06  9.4721e-07 -9.8378e-07]); gradient-recovered dirichlet flux differs by dirichlet@boundary_conditions[1] 8.3e+05%; balanced, but boundary flux is under-resolved where the gap is large: refine the mesh there before trusting a flux read from the gradient",
+   "flux_gap": 8345.881949182121,
    "name": "energy_balance",
    "status": "warn",
-   "value": 2.668062294677348e-07
+   "value": 2.685565582182222e-07
   },
   {
    "detail": "max(T, nozzle) = 1298.21 (SI) <= 1065 degC = 1338.15 (SI); margin +2.98%; max(T, nozzle) at t = 1.2 s",
@@ -53,9 +53,6 @@
  "engine_rev": "469e5c0",
  "fields": {
   "T": {
-   "_truncated_from": {
-    "times": 61
-   },
    "axis": "times",
    "components": 1,
    "dofs": 7399,
@@ -119,7 +116,7 @@
    "mesh": "study.field:rocket-wall/u",
    "range": [
     0.0,
-    0.0011246440730390721
+    0.0011246440730392738
    ],
    "region": "nozzle",
    "times": [
@@ -148,8 +145,8 @@
   "dofs": 139302,
   "elements": 26429,
   "method": "direct (SuperLU); pyamg smoothed aggregation + CG",
-  "peak_rss": 2122379264,
-  "peak_rss_over_start": 1572536320,
+  "peak_rss": 2095529984,
+  "peak_rss_over_start": 1540833280,
   "per_equation": [
    {
     "dofs": 7399,
@@ -169,7 +166,7 @@
    }
   ],
   "solve_threads": 2,
-  "wall_s": 87.238
+  "wall_s": 39.999
  },
  "scalars": {
   "M": {
@@ -182,10 +179,6 @@
   },
   "T_hot": {
    "series": {
-    "_truncated_from": {
-     "times": 61,
-     "values": 61
-    },
     "times": [
      0.0,
      0.02,
@@ -305,15 +298,15 @@
      1.2
     ],
     "values": [
-     132.4434089900249,
-     192.82936201951176
+     132.4434089900231,
+     192.82936201950673
     ]
    },
    "unit": "MPa",
-   "value": 192.82936201951176
+   "value": 192.82936201950673
   }
  },
- "solve_seconds": 87.238,
+ "solve_seconds": 39.999,
  "stale": false,
  "status": "ok",
  "study": "rocket-wall",

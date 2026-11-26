@@ -1,12 +1,4 @@
 {
- "_truncated_from": {
-  "edge_ids": 434,
-  "edges": 2604,
-  "face_ids": 1302,
-  "indices": 3906,
-  "normals": 2910,
-  "positions": 2910
- },
  "bbox": [
   [
    -0.0332842712474619,

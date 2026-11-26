@@ -1,0 +1,94 @@
+{
+ "board": "wokwi-arduino-nano",
+ "components": {
+  "A1/ATmega328P": {
+   "P_W": 0.07575,
+   "basis": "estimate",
+   "notes": "measured; same chip as the Uno",
+   "source": "Nick Gammon, 'Power saving techniques for microprocessors', 2012-01-13, https://www.gammon.com.au/power (bench measurement, not a manufacturer figure)"
+  },
+  "A1/FT232RL": {
+   "P_W": 0.075,
+   "basis": "estimate",
+   "notes": "datasheet typ, normal operation",
+   "source": "FTDI FT232R datasheet v1.04 (2005), Table 6 section 6.2 (SparkFun mirror; FTDI's site refused the fetch), https://cdn.sparkfun.com/assets/2/5/b/9/e/FT232R_v104.pdf"
+  },
+  "A1/PWR LED": {
+   "P_W": 0.015,
+   "basis": "estimate",
+   "notes": "computed: green LED (~2 V) from 5 V through 1 k (nano_sch)",
+   "source": "Arduino Nano V3.3 schematic A000005, https://docs.arduino.cc/resources/schematics/A000005-schematics.pdf"
+  },
+  "C1": {
+   "P_W": 0.0,
+   "basis": "spice",
+   "notes": "ngspice operating point with every MCU pin low (no firmware run); loads switched by the MCU are off"
+  },
+  "D1": {
+   "P_W": 2.2865589627848653e-78,
+   "basis": "spice",
+   "notes": "ngspice operating point with every MCU pin low (no firmware run); loads switched by the MCU are off"
+  },
+  "J1": {
+   "P_W": null,
+   "basis": "not estimated",
+   "lib_id": "Connector:Screw_Terminal_01x02",
+   "notes": "excluded from simulation in the schematic",
+   "value": "12V in"
+  },
+  "Q1": {
+   "P_W": 1.544790961738145e-10,
+   "basis": "spice",
+   "notes": "ngspice operating point with every MCU pin low (no firmware run); loads switched by the MCU are off"
+  },
+  "R1": {
+   "P_W": 0.0,
+   "basis": "spice",
+   "notes": "ngspice operating point with every MCU pin low (no firmware run); loads switched by the MCU are off"
+  },
+  "R2": {
+   "P_W": 0.0,
+   "basis": "spice",
+   "notes": "ngspice operating point with every MCU pin low (no firmware run); loads switched by the MCU are off"
+  },
+  "R3": {
+   "P_W": 0.0,
+   "basis": "spice",
+   "notes": "ngspice operating point with every MCU pin low (no firmware run); loads switched by the MCU are off"
+  },
+  "R4": {
+   "P_W": 2.2639197651335303e-69,
+   "basis": "spice",
+   "notes": "ngspice operating point with every MCU pin low (no firmware run); loads switched by the MCU are off"
+  },
+  "R5": {
+   "P_W": 7.788876280437488e-21,
+   "basis": "spice",
+   "notes": "ngspice operating point with every MCU pin low (no firmware run); loads switched by the MCU are off"
+  },
+  "RTH1": {
+   "P_W": 0.0025,
+   "basis": "spice",
+   "notes": "ngspice operating point with every MCU pin low (no firmware run); loads switched by the MCU are off"
+  }
+ },
+ "duty": {},
+ "not_estimated": [
+  "J1"
+ ],
+ "notes": "basis per component: 'run' = circuit weighted by the firmware run's pin duties, 'spice' = circuit with MCU pins low, 'worst' = all MCU outputs high, 'estimate' = board chips from datasheet currents, 'not estimated' = no model or excluded (P_W null)",
+ "source": "estimate",
+ "states": [
+  {
+   "pins_high": [],
+   "weight": 1.0
+  }
+ ],
+ "supplies": {
+  "+12V": 12,
+  "+5V": 5
+ },
+ "warnings": [
+  "1 part(s) not estimated: J1. The total excludes them. Give a part a SPICE model (KiCad Simulation Model dialog) to include it."
+ ]
+}

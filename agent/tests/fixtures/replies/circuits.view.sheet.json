@@ -1,0 +1,2202 @@
+{
+ "hitmap": {
+  "frame": {
+   "svg": "kicad-cli sch export svg",
+   "unit": "mm",
+   "y": "down"
+  },
+  "junctions": [],
+  "labels": [
+   {
+    "angle": 180.0,
+    "id": "label:GATE_DRV@86.36,109.22",
+    "kind": "label",
+    "net": "/GATE_DRV",
+    "text": "GATE_DRV",
+    "xy": [
+     86.36,
+     109.22
+    ]
+   },
+   {
+    "angle": 180.0,
+    "id": "label:LED_DRV@86.36,119.38",
+    "kind": "label",
+    "net": "/LED_DRV",
+    "text": "LED_DRV",
+    "xy": [
+     86.36,
+     119.38
+    ]
+   },
+   {
+    "angle": 0.0,
+    "id": "label:NTC@116.84,101.6",
+    "kind": "label",
+    "net": "/NTC",
+    "text": "NTC",
+    "xy": [
+     116.84,
+     101.6
+    ]
+   },
+   {
+    "angle": 180.0,
+    "id": "label:GATE_DRV@151.13,101.6",
+    "kind": "label",
+    "net": "/GATE_DRV",
+    "text": "GATE_DRV",
+    "xy": [
+     151.13,
+     101.6
+    ]
+   },
+   {
+    "angle": 0.0,
+    "id": "label:GATE@163.83,101.6",
+    "kind": "label",
+    "net": "/GATE",
+    "text": "GATE",
+    "xy": [
+     163.83,
+     101.6
+    ]
+   },
+   {
+    "angle": 0.0,
+    "id": "label:GATE@172.72,110.49",
+    "kind": "label",
+    "net": "/GATE",
+    "text": "GATE",
+    "xy": [
+     172.72,
+     110.49
+    ]
+   },
+   {
+    "angle": 180.0,
+    "id": "label:GATE@182.88,101.6",
+    "kind": "label",
+    "net": "/GATE",
+    "text": "GATE",
+    "xy": [
+     182.88,
+     101.6
+    ]
+   },
+   {
+    "angle": 0.0,
+    "id": "label:HEAT@193.04,93.98",
+    "kind": "label",
+    "net": "/HEAT",
+    "text": "HEAT",
+    "xy": [
+     193.04,
+     93.98
+    ]
+   },
+   {
+    "angle": 0.0,
+    "id": "label:HEAT@195.58,82.55",
+    "kind": "label",
+    "net": "/HEAT",
+    "text": "HEAT",
+    "xy": [
+     195.58,
+     82.55
+    ]
+   },
+   {
+    "angle": 0.0,
+    "id": "label:NTC@157.48,69.85",
+    "kind": "label",
+    "net": "/NTC",
+    "text": "NTC",
+    "xy": [
+     157.48,
+     69.85
+    ]
+   },
+   {
+    "angle": 0.0,
+    "id": "label:NTC@157.48,74.93",
+    "kind": "label",
+    "net": "/NTC",
+    "text": "NTC",
+    "xy": [
+     157.48,
+     74.93
+    ]
+   },
+   {
+    "angle": 180.0,
+    "id": "label:LED_DRV@151.13,132.08",
+    "kind": "label",
+    "net": "/LED_DRV",
+    "text": "LED_DRV",
+    "xy": [
+     151.13,
+     132.08
+    ]
+   },
+   {
+    "angle": 0.0,
+    "id": "label:LED_A@163.83,132.08",
+    "kind": "label",
+    "net": "/LED_A",
+    "text": "LED_A",
+    "xy": [
+     163.83,
+     132.08
+    ]
+   },
+   {
+    "angle": 180.0,
+    "id": "label:LED_A@168.91,132.08",
+    "kind": "label",
+    "net": "/LED_A",
+    "text": "LED_A",
+    "xy": [
+     168.91,
+     132.08
+    ]
+   }
+  ],
+  "no_connects": [
+   [
+    88.9,
+    88.9
+   ],
+   [
+    88.9,
+    86.36
+   ],
+   [
+    114.3,
+    88.9
+   ],
+   [
+    88.9,
+    91.44
+   ],
+   [
+    88.9,
+    93.98
+   ],
+   [
+    88.9,
+    96.52
+   ],
+   [
+    88.9,
+    99.06
+   ],
+   [
+    88.9,
+    101.6
+   ],
+   [
+    88.9,
+    104.14
+   ],
+   [
+    88.9,
+    106.68
+   ],
+   [
+    88.9,
+    111.76
+   ],
+   [
+    88.9,
+    114.3
+   ],
+   [
+    88.9,
+    116.84
+   ],
+   [
+    104.14,
+    76.2
+   ],
+   [
+    114.3,
+    96.52
+   ],
+   [
+    114.3,
+    104.14
+   ],
+   [
+    114.3,
+    106.68
+   ],
+   [
+    114.3,
+    109.22
+   ],
+   [
+    114.3,
+    111.76
+   ],
+   [
+    114.3,
+    114.3
+   ],
+   [
+    114.3,
+    116.84
+   ],
+   [
+    114.3,
+    119.38
+   ],
+   [
+    114.3,
+    86.36
+   ]
+  ],
+  "paper": "A4",
+  "sheets": [],
+  "symbols": [
+   {
+    "angle": 0.0,
+    "bbox": [
+     88.89999999999999,
+     76.19999999999999,
+     114.3,
+     127.0
+    ],
+    "exclude_from_sim": true,
+    "footprint": "Module:Arduino_Nano",
+    "id": "A1",
+    "instances": [
+     "A1"
+    ],
+    "kind": "part",
+    "lib_id": "MCU_Module:Arduino_Nano_v3.x",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "D1/TX",
+      "net": "unconnected-(A1-D1{slash}TX-Pad1)",
+      "num": "1",
+      "type": "bidirectional",
+      "xy": [
+       88.9,
+       88.9
+      ]
+     },
+     {
+      "name": "D0/RX",
+      "net": "unconnected-(A1-D0{slash}RX-Pad2)",
+      "num": "2",
+      "type": "bidirectional",
+      "xy": [
+       88.9,
+       86.36
+      ]
+     },
+     {
+      "name": "~{RESET}",
+      "net": "unconnected-(A1-~{RESET}-Pad3)",
+      "num": "3",
+      "type": "input",
+      "xy": [
+       114.3,
+       88.9
+      ]
+     },
+     {
+      "name": "GND",
+      "net": "GND",
+      "num": "4",
+      "type": "power_in",
+      "xy": [
+       101.6,
+       127.0
+      ]
+     },
+     {
+      "name": "D2",
+      "net": "unconnected-(A1-D2-Pad5)",
+      "num": "5",
+      "type": "bidirectional",
+      "xy": [
+       88.9,
+       91.44
+      ]
+     },
+     {
+      "name": "D3",
+      "net": "unconnected-(A1-D3-Pad6)",
+      "num": "6",
+      "type": "bidirectional",
+      "xy": [
+       88.9,
+       93.98
+      ]
+     },
+     {
+      "name": "D4",
+      "net": "unconnected-(A1-D4-Pad7)",
+      "num": "7",
+      "type": "bidirectional",
+      "xy": [
+       88.9,
+       96.52
+      ]
+     },
+     {
+      "name": "D5",
+      "net": "unconnected-(A1-D5-Pad8)",
+      "num": "8",
+      "type": "bidirectional",
+      "xy": [
+       88.9,
+       99.06
+      ]
+     },
+     {
+      "name": "D6",
+      "net": "unconnected-(A1-D6-Pad9)",
+      "num": "9",
+      "type": "bidirectional",
+      "xy": [
+       88.9,
+       101.6
+      ]
+     },
+     {
+      "name": "D7",
+      "net": "unconnected-(A1-D7-Pad10)",
+      "num": "10",
+      "type": "bidirectional",
+      "xy": [
+       88.9,
+       104.14
+      ]
+     },
+     {
+      "name": "D8",
+      "net": "unconnected-(A1-D8-Pad11)",
+      "num": "11",
+      "type": "bidirectional",
+      "xy": [
+       88.9,
+       106.68
+      ]
+     },
+     {
+      "name": "D9",
+      "net": "/GATE_DRV",
+      "num": "12",
+      "type": "bidirectional",
+      "xy": [
+       88.9,
+       109.22
+      ]
+     },
+     {
+      "name": "D10",
+      "net": "unconnected-(A1-D10-Pad13)",
+      "num": "13",
+      "type": "bidirectional",
+      "xy": [
+       88.9,
+       111.76
+      ]
+     },
+     {
+      "name": "D11",
+      "net": "unconnected-(A1-D11-Pad14)",
+      "num": "14",
+      "type": "bidirectional",
+      "xy": [
+       88.9,
+       114.3
+      ]
+     },
+     {
+      "name": "D12",
+      "net": "unconnected-(A1-D12-Pad15)",
+      "num": "15",
+      "type": "bidirectional",
+      "xy": [
+       88.9,
+       116.84
+      ]
+     },
+     {
+      "name": "D13",
+      "net": "/LED_DRV",
+      "num": "16",
+      "type": "bidirectional",
+      "xy": [
+       88.9,
+       119.38
+      ]
+     },
+     {
+      "name": "3V3",
+      "net": "unconnected-(A1-3V3-Pad17)",
+      "num": "17",
+      "type": "power_out",
+      "xy": [
+       104.14,
+       76.2
+      ]
+     },
+     {
+      "name": "AREF",
+      "net": "unconnected-(A1-AREF-Pad18)",
+      "num": "18",
+      "type": "input",
+      "xy": [
+       114.3,
+       96.52
+      ]
+     },
+     {
+      "name": "A0",
+      "net": "/NTC",
+      "num": "19",
+      "type": "bidirectional",
+      "xy": [
+       114.3,
+       101.6
+      ]
+     },
+     {
+      "name": "A1",
+      "net": "unconnected-(A1-A1-Pad20)",
+      "num": "20",
+      "type": "bidirectional",
+      "xy": [
+       114.3,
+       104.14
+      ]
+     },
+     {
+      "name": "A2",
+      "net": "unconnected-(A1-A2-Pad21)",
+      "num": "21",
+      "type": "bidirectional",
+      "xy": [
+       114.3,
+       106.68
+      ]
+     },
+     {
+      "name": "A3",
+      "net": "unconnected-(A1-A3-Pad22)",
+      "num": "22",
+      "type": "bidirectional",
+      "xy": [
+       114.3,
+       109.22
+      ]
+     },
+     {
+      "name": "A4",
+      "net": "unconnected-(A1-A4-Pad23)",
+      "num": "23",
+      "type": "bidirectional",
+      "xy": [
+       114.3,
+       111.76
+      ]
+     },
+     {
+      "name": "A5",
+      "net": "unconnected-(A1-A5-Pad24)",
+      "num": "24",
+      "type": "bidirectional",
+      "xy": [
+       114.3,
+       114.3
+      ]
+     },
+     {
+      "name": "A6",
+      "net": "unconnected-(A1-A6-Pad25)",
+      "num": "25",
+      "type": "bidirectional",
+      "xy": [
+       114.3,
+       116.84
+      ]
+     },
+     {
+      "name": "A7",
+      "net": "unconnected-(A1-A7-Pad26)",
+      "num": "26",
+      "type": "bidirectional",
+      "xy": [
+       114.3,
+       119.38
+      ]
+     },
+     {
+      "name": "+5V",
+      "net": "+5V",
+      "num": "27",
+      "type": "power_out",
+      "xy": [
+       106.68,
+       76.2
+      ]
+     },
+     {
+      "name": "~{RESET}",
+      "net": "unconnected-(A1-~{RESET}-Pad28)",
+      "num": "28",
+      "type": "input",
+      "xy": [
+       114.3,
+       86.36
+      ]
+     },
+     {
+      "name": "GND",
+      "net": "GND",
+      "num": "29",
+      "type": "power_in",
+      "xy": [
+       104.14,
+       127.0
+      ]
+     },
+     {
+      "name": "VIN",
+      "net": "+12V",
+      "num": "30",
+      "type": "power_in",
+      "xy": [
+       99.06,
+       76.2
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "91cf38db-b032-5ac2-a901-62c6c778a499",
+    "value": "Arduino_Nano_v3.x",
+    "xy": [
+     101.6,
+     101.6
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     100.33,
+     129.54,
+     102.86999999999999,
+     132.07999999999998
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR01",
+    "instances": [
+     "#PWR01"
+    ],
+    "kind": "power",
+    "lib_id": "power:GND",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       101.6,
+       129.54
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "5816c5d3-a3dd-5142-a483-de0a79003e03",
+    "value": "GND",
+    "xy": [
+     101.6,
+     129.54
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     105.918,
+     71.11999999999999,
+     107.44200000000001,
+     73.66
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR02",
+    "instances": [
+     "#PWR02"
+    ],
+    "kind": "power",
+    "lib_id": "power:+5V",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       106.68,
+       73.66
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "815ee2bb-f504-5f49-9282-331214ba4c79",
+    "value": "+5V",
+    "xy": [
+     106.68,
+     73.66
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     102.87,
+     129.54,
+     105.41,
+     132.07999999999998
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR03",
+    "instances": [
+     "#PWR03"
+    ],
+    "kind": "power",
+    "lib_id": "power:GND",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       104.14,
+       129.54
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "8884e79b-b0fc-5b05-a621-362a56884bde",
+    "value": "GND",
+    "xy": [
+     104.14,
+     129.54
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     98.298,
+     71.11999999999999,
+     99.822,
+     73.66
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR04",
+    "instances": [
+     "#PWR04"
+    ],
+    "kind": "power",
+    "lib_id": "power:+12V",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       99.06,
+       73.66
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "60ebd8b9-7f4e-5ced-9828-5ce634924db8",
+    "value": "+12V",
+    "xy": [
+     99.06,
+     73.66
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     33.02,
+     62.23,
+     39.370000000000005,
+     67.31
+    ],
+    "exclude_from_sim": true,
+    "footprint": "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal",
+    "id": "J1",
+    "instances": [
+     "J1"
+    ],
+    "kind": "part",
+    "lib_id": "Connector:Screw_Terminal_01x02",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "Pin_1",
+      "net": "+12V",
+      "num": "1",
+      "type": "passive",
+      "xy": [
+       33.02,
+       63.5
+      ]
+     },
+     {
+      "name": "Pin_2",
+      "net": "GND",
+      "num": "2",
+      "type": "passive",
+      "xy": [
+       33.02,
+       66.04
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "a366b357-af29-5b9a-9bce-a480bb247645",
+    "value": "12V in",
+    "xy": [
+     38.1,
+     63.5
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     29.718,
+     60.96,
+     31.242,
+     63.5
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR05",
+    "instances": [
+     "#PWR05"
+    ],
+    "kind": "power",
+    "lib_id": "power:+12V",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       30.48,
+       63.5
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "2590a6b0-9601-517e-85f4-1dbdbfd89fd6",
+    "value": "+12V",
+    "xy": [
+     30.48,
+     63.5
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     29.21,
+     66.04,
+     31.75,
+     68.58000000000001
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR06",
+    "instances": [
+     "#PWR06"
+    ],
+    "kind": "power",
+    "lib_id": "power:GND",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       30.48,
+       66.04
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "8a83ead0-a596-50ab-b422-3b601bc5f04e",
+    "value": "GND",
+    "xy": [
+     30.48,
+     66.04
+    ]
+   },
+   {
+    "angle": 90.0,
+    "bbox": [
+     153.67,
+     100.58399999999999,
+     161.29,
+     102.616
+    ],
+    "exclude_from_sim": false,
+    "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+    "id": "R1",
+    "instances": [
+     "R1"
+    ],
+    "kind": "part",
+    "lib_id": "Device:R",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": "/GATE_DRV",
+      "num": "1",
+      "type": "passive",
+      "xy": [
+       153.67,
+       101.6
+      ]
+     },
+     {
+      "name": "",
+      "net": "/GATE",
+      "num": "2",
+      "type": "passive",
+      "xy": [
+       161.29,
+       101.6
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "89db8bd4-38c4-5465-a945-8a25e46cbf75",
+    "value": "100",
+    "xy": [
+     157.48,
+     101.6
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     171.704,
+     113.03,
+     173.736,
+     120.65
+    ],
+    "exclude_from_sim": false,
+    "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+    "id": "R2",
+    "instances": [
+     "R2"
+    ],
+    "kind": "part",
+    "lib_id": "Device:R",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": "/GATE",
+      "num": "1",
+      "type": "passive",
+      "xy": [
+       172.72,
+       113.03
+      ]
+     },
+     {
+      "name": "",
+      "net": "GND",
+      "num": "2",
+      "type": "passive",
+      "xy": [
+       172.72,
+       120.65
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "7e4a8b34-f7db-53cd-a3e2-b52a5f4bd9f8",
+    "value": "10k",
+    "xy": [
+     172.72,
+     116.84
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     171.45,
+     123.19,
+     173.99,
+     125.73
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR07",
+    "instances": [
+     "#PWR07"
+    ],
+    "kind": "power",
+    "lib_id": "power:GND",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       172.72,
+       123.19
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "c332eff0-62ef-558d-85ef-6bc9b7242b3c",
+    "value": "GND",
+    "xy": [
+     172.72,
+     123.19
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     185.42,
+     96.52,
+     194.945,
+     106.68
+    ],
+    "exclude_from_sim": false,
+    "footprint": "Package_TO_SOT_THT:TO-220-3_Vertical",
+    "id": "Q1",
+    "instances": [
+     "Q1"
+    ],
+    "kind": "part",
+    "lib_id": "Transistor_FET:IRLZ44N",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "G",
+      "net": "/GATE",
+      "num": "1",
+      "type": "input",
+      "xy": [
+       185.42,
+       101.6
+      ]
+     },
+     {
+      "name": "D",
+      "net": "/HEAT",
+      "num": "2",
+      "type": "passive",
+      "xy": [
+       193.04,
+       96.52
+      ]
+     },
+     {
+      "name": "S",
+      "net": "GND",
+      "num": "3",
+      "type": "passive",
+      "xy": [
+       193.04,
+       106.68
+      ]
+     }
+    ],
+    "sim": {
+     "Sim.Device": "SUBCKT",
+     "Sim.Library": "IRLZ44N.lib",
+     "Sim.Name": "IRLZ44N",
+     "Sim.Pins": "1=G 2=D 3=S"
+    },
+    "unit": 1,
+    "uuid": "4ada563b-2991-5629-a1ac-3470590ff7f4",
+    "value": "IRLZ44N",
+    "xy": [
+     190.5,
+     101.6
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     191.76999999999998,
+     109.22,
+     194.31,
+     111.76
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR08",
+    "instances": [
+     "#PWR08"
+    ],
+    "kind": "power",
+    "lib_id": "power:GND",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       193.04,
+       109.22
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "456b77ad-f41d-533a-ab8f-96321a12a480",
+    "value": "GND",
+    "xy": [
+     193.04,
+     109.22
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     194.56400000000002,
+     72.39,
+     196.596,
+     80.01
+    ],
+    "exclude_from_sim": false,
+    "footprint": "Resistor_THT:R_Axial_Power_L25.0mm_W6.4mm_P30.48mm",
+    "id": "R5",
+    "instances": [
+     "R5"
+    ],
+    "kind": "part",
+    "lib_id": "Device:R",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": "+12V",
+      "num": "1",
+      "type": "passive",
+      "xy": [
+       195.58,
+       72.39
+      ]
+     },
+     {
+      "name": "",
+      "net": "/HEAT",
+      "num": "2",
+      "type": "passive",
+      "xy": [
+       195.58,
+       80.01
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "ae087cee-3a60-5d60-a1c7-c4034ace12ed",
+    "value": "47",
+    "xy": [
+     195.58,
+     76.2
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     194.818,
+     67.30999999999999,
+     196.342,
+     69.85
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR09",
+    "instances": [
+     "#PWR09"
+    ],
+    "kind": "power",
+    "lib_id": "power:+12V",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       195.58,
+       69.85
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "f06ea6d1-e088-5b89-9f30-3b5713d3a492",
+    "value": "+12V",
+    "xy": [
+     195.58,
+     69.85
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     154.30499999999998,
+     59.69,
+     159.25799999999998,
+     67.31
+    ],
+    "exclude_from_sim": false,
+    "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+    "id": "TH1",
+    "instances": [
+     "TH1"
+    ],
+    "kind": "part",
+    "lib_id": "Device:Thermistor_NTC",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": "+5V",
+      "num": "1",
+      "type": "passive",
+      "xy": [
+       157.48,
+       59.69
+      ]
+     },
+     {
+      "name": "",
+      "net": "/NTC",
+      "num": "2",
+      "type": "passive",
+      "xy": [
+       157.48,
+       67.31
+      ]
+     }
+    ],
+    "sim": {
+     "Sim.Device": "R",
+     "Sim.Params": "r=10k",
+     "Sim.Pins": "1=+ 2=-"
+    },
+    "unit": 1,
+    "uuid": "513a7faf-dd7e-5ad4-9b9f-03397a5d50c1",
+    "value": "10k B3950",
+    "xy": [
+     157.48,
+     63.5
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     156.718,
+     54.61,
+     158.242,
+     57.15
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR10",
+    "instances": [
+     "#PWR10"
+    ],
+    "kind": "power",
+    "lib_id": "power:+5V",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       157.48,
+       57.15
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "9a560a6d-1919-5be1-a73b-a2a3e10a91a8",
+    "value": "+5V",
+    "xy": [
+     157.48,
+     57.15
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     156.464,
+     77.47,
+     158.49599999999998,
+     85.09
+    ],
+    "exclude_from_sim": false,
+    "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+    "id": "R3",
+    "instances": [
+     "R3"
+    ],
+    "kind": "part",
+    "lib_id": "Device:R",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": "/NTC",
+      "num": "1",
+      "type": "passive",
+      "xy": [
+       157.48,
+       77.47
+      ]
+     },
+     {
+      "name": "",
+      "net": "GND",
+      "num": "2",
+      "type": "passive",
+      "xy": [
+       157.48,
+       85.09
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "df0bcd0e-9e2a-5fda-882b-ea811d23e72f",
+    "value": "10k",
+    "xy": [
+     157.48,
+     81.28
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     156.20999999999998,
+     87.63,
+     158.75,
+     90.17
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR11",
+    "instances": [
+     "#PWR11"
+    ],
+    "kind": "power",
+    "lib_id": "power:GND",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       157.48,
+       87.63
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "d71dc071-d6b6-572c-92c1-9cac2b3e3e78",
+    "value": "GND",
+    "xy": [
+     157.48,
+     87.63
+    ]
+   },
+   {
+    "angle": 90.0,
+    "bbox": [
+     153.67,
+     131.06400000000002,
+     161.29,
+     133.096
+    ],
+    "exclude_from_sim": false,
+    "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+    "id": "R4",
+    "instances": [
+     "R4"
+    ],
+    "kind": "part",
+    "lib_id": "Device:R",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": "/LED_DRV",
+      "num": "1",
+      "type": "passive",
+      "xy": [
+       153.67,
+       132.08
+      ]
+     },
+     {
+      "name": "",
+      "net": "/LED_A",
+      "num": "2",
+      "type": "passive",
+      "xy": [
+       161.29,
+       132.08
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "e0129ac6-6965-5fbe-94a0-44d775e4fef0",
+    "value": "1k",
+    "xy": [
+     157.48,
+     132.08
+    ]
+   },
+   {
+    "angle": 180.0,
+    "bbox": [
+     171.45,
+     129.794,
+     179.832,
+     133.35000000000002
+    ],
+    "exclude_from_sim": false,
+    "footprint": "LED_THT:LED_D5.0mm",
+    "id": "D1",
+    "instances": [
+     "D1"
+    ],
+    "kind": "part",
+    "lib_id": "Device:LED",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "K",
+      "net": "GND",
+      "num": "1",
+      "type": "passive",
+      "xy": [
+       179.07,
+       132.08
+      ]
+     },
+     {
+      "name": "A",
+      "net": "/LED_A",
+      "num": "2",
+      "type": "passive",
+      "xy": [
+       171.45,
+       132.08
+      ]
+     }
+    ],
+    "sim": {
+     "Sim.Device": "D",
+     "Sim.Params": "is=1e-20 n=1.7 rs=10",
+     "Sim.Pins": "1=K 2=A"
+    },
+    "unit": 1,
+    "uuid": "1bfee350-7265-5152-a845-daa46967d041",
+    "value": "red",
+    "xy": [
+     175.26,
+     132.08
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     180.34,
+     132.08,
+     182.88000000000002,
+     134.62
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR12",
+    "instances": [
+     "#PWR12"
+    ],
+    "kind": "power",
+    "lib_id": "power:GND",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       181.61,
+       132.08
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "698a6dc4-53eb-5b40-afcc-3c50a06a374e",
+    "value": "GND",
+    "xy": [
+     181.61,
+     132.08
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     53.594,
+     59.69,
+     58.166000000000004,
+     67.31
+    ],
+    "exclude_from_sim": false,
+    "footprint": "Capacitor_THT:CP_Radial_D8.0mm_P3.50mm",
+    "id": "C1",
+    "instances": [
+     "C1"
+    ],
+    "kind": "part",
+    "lib_id": "Device:C_Polarized",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": "+12V",
+      "num": "1",
+      "type": "passive",
+      "xy": [
+       55.88,
+       59.69
+      ]
+     },
+     {
+      "name": "",
+      "net": "GND",
+      "num": "2",
+      "type": "passive",
+      "xy": [
+       55.88,
+       67.31
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "a7542659-5ddc-5f9b-859b-518f97ad93f9",
+    "value": "100u",
+    "xy": [
+     55.88,
+     63.5
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     55.118,
+     54.61,
+     56.642,
+     57.15
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR13",
+    "instances": [
+     "#PWR13"
+    ],
+    "kind": "power",
+    "lib_id": "power:+12V",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       55.88,
+       57.15
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "3a00f6fe-0123-5d63-9bf8-cfeee8728dc2",
+    "value": "+12V",
+    "xy": [
+     55.88,
+     57.15
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     54.61,
+     69.85,
+     57.150000000000006,
+     72.39
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR14",
+    "instances": [
+     "#PWR14"
+    ],
+    "kind": "power",
+    "lib_id": "power:GND",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       55.88,
+       69.85
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "093a637a-cdd3-5d2b-8660-3c549e4297c4",
+    "value": "GND",
+    "xy": [
+     55.88,
+     69.85
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     37.084,
+     43.18,
+     39.116,
+     45.72
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#FLG15",
+    "instances": [
+     "#FLG15"
+    ],
+    "kind": "power",
+    "lib_id": "power:PWR_FLAG",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_out",
+      "xy": [
+       38.1,
+       45.72
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "291146ab-8f46-51db-ace0-60d08503a042",
+    "value": "PWR_FLAG",
+    "xy": [
+     38.1,
+     45.72
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     37.338,
+     45.72,
+     38.862,
+     48.26
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR16",
+    "instances": [
+     "#PWR16"
+    ],
+    "kind": "power",
+    "lib_id": "power:+12V",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       38.1,
+       48.26
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "07fccde8-da6b-5887-8276-be578ce42dbe",
+    "value": "+12V",
+    "xy": [
+     38.1,
+     48.26
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     44.704,
+     43.18,
+     46.736,
+     45.72
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#FLG17",
+    "instances": [
+     "#FLG17"
+    ],
+    "kind": "power",
+    "lib_id": "power:PWR_FLAG",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_out",
+      "xy": [
+       45.72,
+       45.72
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "7a527b70-f0f5-581a-8e1b-00d67a644c26",
+    "value": "PWR_FLAG",
+    "xy": [
+     45.72,
+     45.72
+    ]
+   },
+   {
+    "angle": 0.0,
+    "bbox": [
+     44.449999999999996,
+     48.26,
+     46.99,
+     50.8
+    ],
+    "exclude_from_sim": false,
+    "footprint": "",
+    "id": "#PWR18",
+    "instances": [
+     "#PWR18"
+    ],
+    "kind": "power",
+    "lib_id": "power:GND",
+    "mirror": null,
+    "pins": [
+     {
+      "name": "",
+      "net": null,
+      "num": "1",
+      "type": "power_in",
+      "xy": [
+       45.72,
+       48.26
+      ]
+     }
+    ],
+    "sim": {},
+    "unit": 1,
+    "uuid": "86ae31f2-2e3a-5665-bd3f-fdc351da3536",
+    "value": "GND",
+    "xy": [
+     45.72,
+     48.26
+    ]
+   }
+  ],
+  "wires": [
+   {
+    "id": "w0",
+    "net": "GND",
+    "pts": [
+     [
+      101.6,
+      127.0
+     ],
+     [
+      101.6,
+      129.54
+     ]
+    ]
+   },
+   {
+    "id": "w1",
+    "net": "/GATE_DRV",
+    "pts": [
+     [
+      88.9,
+      109.22
+     ],
+     [
+      86.36,
+      109.22
+     ]
+    ]
+   },
+   {
+    "id": "w2",
+    "net": "/LED_DRV",
+    "pts": [
+     [
+      88.9,
+      119.38
+     ],
+     [
+      86.36,
+      119.38
+     ]
+    ]
+   },
+   {
+    "id": "w3",
+    "net": "/NTC",
+    "pts": [
+     [
+      114.3,
+      101.6
+     ],
+     [
+      116.84,
+      101.6
+     ]
+    ]
+   },
+   {
+    "id": "w4",
+    "net": "+5V",
+    "pts": [
+     [
+      106.68,
+      76.2
+     ],
+     [
+      106.68,
+      73.66
+     ]
+    ]
+   },
+   {
+    "id": "w5",
+    "net": "GND",
+    "pts": [
+     [
+      104.14,
+      127.0
+     ],
+     [
+      104.14,
+      129.54
+     ]
+    ]
+   },
+   {
+    "id": "w6",
+    "net": "+12V",
+    "pts": [
+     [
+      99.06,
+      76.2
+     ],
+     [
+      99.06,
+      73.66
+     ]
+    ]
+   },
+   {
+    "id": "w7",
+    "net": "+12V",
+    "pts": [
+     [
+      33.02,
+      63.5
+     ],
+     [
+      30.48,
+      63.5
+     ]
+    ]
+   },
+   {
+    "id": "w8",
+    "net": "GND",
+    "pts": [
+     [
+      33.02,
+      66.04
+     ],
+     [
+      30.48,
+      66.04
+     ]
+    ]
+   },
+   {
+    "id": "w9",
+    "net": "/GATE_DRV",
+    "pts": [
+     [
+      153.67,
+      101.6
+     ],
+     [
+      151.13,
+      101.6
+     ]
+    ]
+   },
+   {
+    "id": "w10",
+    "net": "/GATE",
+    "pts": [
+     [
+      161.29,
+      101.6
+     ],
+     [
+      163.83,
+      101.6
+     ]
+    ]
+   },
+   {
+    "id": "w11",
+    "net": "/GATE",
+    "pts": [
+     [
+      172.72,
+      113.03
+     ],
+     [
+      172.72,
+      110.49
+     ]
+    ]
+   },
+   {
+    "id": "w12",
+    "net": "GND",
+    "pts": [
+     [
+      172.72,
+      120.65
+     ],
+     [
+      172.72,
+      123.19
+     ]
+    ]
+   },
+   {
+    "id": "w13",
+    "net": "/GATE",
+    "pts": [
+     [
+      185.42,
+      101.6
+     ],
+     [
+      182.88,
+      101.6
+     ]
+    ]
+   },
+   {
+    "id": "w14",
+    "net": "/HEAT",
+    "pts": [
+     [
+      193.04,
+      96.52
+     ],
+     [
+      193.04,
+      93.98
+     ]
+    ]
+   },
+   {
+    "id": "w15",
+    "net": "GND",
+    "pts": [
+     [
+      193.04,
+      106.68
+     ],
+     [
+      193.04,
+      109.22
+     ]
+    ]
+   },
+   {
+    "id": "w16",
+    "net": "+12V",
+    "pts": [
+     [
+      195.58,
+      72.39
+     ],
+     [
+      195.58,
+      69.85
+     ]
+    ]
+   },
+   {
+    "id": "w17",
+    "net": "/HEAT",
+    "pts": [
+     [
+      195.58,
+      80.01
+     ],
+     [
+      195.58,
+      82.55
+     ]
+    ]
+   },
+   {
+    "id": "w18",
+    "net": "+5V",
+    "pts": [
+     [
+      157.48,
+      59.69
+     ],
+     [
+      157.48,
+      57.15
+     ]
+    ]
+   },
+   {
+    "id": "w19",
+    "net": "/NTC",
+    "pts": [
+     [
+      157.48,
+      67.31
+     ],
+     [
+      157.48,
+      69.85
+     ]
+    ]
+   },
+   {
+    "id": "w20",
+    "net": "/NTC",
+    "pts": [
+     [
+      157.48,
+      77.47
+     ],
+     [
+      157.48,
+      74.93
+     ]
+    ]
+   },
+   {
+    "id": "w21",
+    "net": "GND",
+    "pts": [
+     [
+      157.48,
+      85.09
+     ],
+     [
+      157.48,
+      87.63
+     ]
+    ]
+   },
+   {
+    "id": "w22",
+    "net": "/LED_DRV",
+    "pts": [
+     [
+      153.67,
+      132.08
+     ],
+     [
+      151.13,
+      132.08
+     ]
+    ]
+   },
+   {
+    "id": "w23",
+    "net": "/LED_A",
+    "pts": [
+     [
+      161.29,
+      132.08
+     ],
+     [
+      163.83,
+      132.08
+     ]
+    ]
+   },
+   {
+    "id": "w24",
+    "net": "GND",
+    "pts": [
+     [
+      179.07,
+      132.08
+     ],
+     [
+      181.61,
+      132.08
+     ]
+    ]
+   },
+   {
+    "id": "w25",
+    "net": "/LED_A",
+    "pts": [
+     [
+      171.45,
+      132.08
+     ],
+     [
+      168.91,
+      132.08
+     ]
+    ]
+   },
+   {
+    "id": "w26",
+    "net": "+12V",
+    "pts": [
+     [
+      55.88,
+      59.69
+     ],
+     [
+      55.88,
+      57.15
+     ]
+    ]
+   },
+   {
+    "id": "w27",
+    "net": "GND",
+    "pts": [
+     [
+      55.88,
+      67.31
+     ],
+     [
+      55.88,
+      69.85
+     ]
+    ]
+   },
+   {
+    "id": "w28",
+    "net": null,
+    "pts": [
+     [
+      38.1,
+      45.72
+     ],
+     [
+      38.1,
+      48.26
+     ]
+    ]
+   },
+   {
+    "id": "w29",
+    "net": null,
+    "pts": [
+     [
+      45.72,
+      45.72
+     ],
+     [
+      45.72,
+      48.26
+     ]
+    ]
+   }
+  ]
+ },
+ "sheet": "heater.kicad_sch"
+}

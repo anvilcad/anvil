@@ -139,8 +139,6 @@ def _paths(v: Any, p: str = "") -> set[str]:
     out: set[str] = set()
     if isinstance(v, dict):
         for k, x in v.items():
-            if k == "_truncated_from":
-                continue
             key = "*" if p.rsplit(".", 1)[-1] in _NAMED else k
             out |= {f"{p}.{key}"} | _paths(x, f"{p}.{key}")
     elif isinstance(v, list):
@@ -170,3 +168,29 @@ def test_explain_offers_series_extremes_from_a_real_result() -> None:
 
     names = {n for n, _, _ in values(reply("study.result.fea"))}
     assert {"T_hot", "T_hot (max)", "T_hot (end)", "vm_hot (max)"} <= names
+
+
+def test_circuits_sheet_board_spice_views() -> None:
+    from anvil_agent.circuits import _trim_spice, trim_board, trim_sheet
+
+    sheet = trim_sheet(reply("circuits.view.sheet"))
+    a1 = next(x for x in sheet["symbols"] if x["id"] == "A1")
+    assert {"num", "name", "net"} <= set(a1["pins"][0]) and any(p["net"] for p in a1["pins"])
+    board = trim_board(reply("circuits.view.board"))
+    assert board["unit"] == "mm" and board["footprints"] and board["nets"]
+    sp = _trim_spice(reply("circuits.spice.result"))
+    assert sp["status"] and sp["power"]["balance"]["ok"] in (True, False, None)
+    v = next(iter(sp["vectors"].values()))
+    assert {"min", "max", "final", "points"} <= set(v)
+
+
+def test_circuits_sim_and_power_shapes() -> None:
+    st = reply("circuits.sim.script")
+    assert {"passed", "serial", "leds", "t_sim", "state"} <= set(st)
+    pt = reply("circuits.power.table")
+    comps = pt["components"]
+    # anvil-circuits 2026-11-25: P_W may be null ("not estimated"). The agent passes the
+    # table through and never sums it; anything that does must skip None.
+    assert any(c.get("P_W") is None for c in comps.values()), "the heater has a null P_W"
+    assert sum(c["P_W"] for c in comps.values() if c.get("P_W") is not None) >= 0
+    assert {"parts", "wires", "exists"} <= set(reply("circuits.wiring.get"))

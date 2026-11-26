@@ -57,7 +57,7 @@
    ]
   },
   {
-   "detail": "computed at 4.73x real time (212 us per step); a batch run",
+   "detail": "computed at 9.01x real time (111 us per step); a batch run",
    "name": "realtime",
    "status": "info"
   }
@@ -65,9 +65,10 @@
  "checks_version": 1,
  "conditions": [],
  "disk": {
-  "bytes": 227195,
-  "path": "/home/bodas/.local/share/anvil-motion/runs/a8b20195c8a01e8b/r20261126-035053-02d4"
+  "bytes": 227210,
+  "path": "/home/bodas/.local/share/anvil-motion/runs/a8b20195c8a01e8b/r20261126-035926-25cc"
  },
+ "drives": [],
  "dt": 0.001,
  "duration_s": 1.4999999999999456,
  "error": null,
@@ -75,8 +76,7 @@
  "inputs": [],
  "metrics": {},
  "notes": [
-  "seat arm~block: no surface or material friction data; frictionless",
-  "run process peak memory 128 MB"
+  "seat arm~block: no surface or material friction data; frictionless"
  ],
  "recorded": true,
  "requirements": [
@@ -89,13 +89,9 @@
    "value": 0.000827359
   }
  ],
- "run_id": "r20261126-035053-02d4",
+ "run_id": "r20261126-035926-25cc",
  "series": {
   "angle(arm~block)": {
-   "_truncated_from": {
-    "t": 1500,
-    "v": 1500
-   },
    "t": [
     0.0,
     0.001,
@@ -183,10 +179,6 @@
    ]
   },
   "omega(arm~block)": {
-   "_truncated_from": {
-    "t": 1500,
-    "v": 1500
-   },
    "t": [
     0.0,
     0.001,
@@ -274,10 +266,6 @@
    ]
   },
   "tau": {
-   "_truncated_from": {
-    "t": 1500,
-    "v": 1500
-   },
    "t": [
     0.0,
     0.001,
@@ -365,10 +353,6 @@
    ]
   },
   "theta": {
-   "_truncated_from": {
-    "t": 1500,
-    "v": 1500
-   },
    "t": [
     0.0,
     0.001,
@@ -456,10 +440,6 @@
    ]
   },
   "theta_t": {
-   "_truncated_from": {
-    "t": 1500,
-    "v": 1500
-   },
    "t": [
     0.0,
     0.001,
@@ -547,10 +527,6 @@
    ]
   },
   "torque: tau": {
-   "_truncated_from": {
-    "t": 1500,
-    "v": 1500
-   },
    "t": [
     0.0,
     0.001,
@@ -639,5 +615,5 @@
   }
  },
  "status": "ok",
- "wall_s": 0.3365761779987224
+ "wall_s": 0.17161059099998965
 }

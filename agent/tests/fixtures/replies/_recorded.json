@@ -1,10 +1,21 @@
 {
- "anvil": "8b7cc19",
+ "anvil": "33b652f",
  "anvil_motion": "f0952f9",
+ "anvil_circuits": "2581dd4",
  "replies": [
   "annotations.list",
   "assembly.get",
   "assembly.load",
+  "circuits.check.erc",
+  "circuits.fw.list",
+  "circuits.hello",
+  "circuits.power.table",
+  "circuits.project.open",
+  "circuits.sim.script",
+  "circuits.spice.result",
+  "circuits.view.board",
+  "circuits.view.sheet",
+  "circuits.wiring.get",
   "engine.feature_ops",
   "engine.hello",
   "engine.info",
@@ -38,5 +49,67 @@
   "study.sweep_done",
   "study.validate",
   "workshop.get"
- ]
+ ],
+ "cut_to_40": {
+  "study.result.fea": {
+   ".scalars.T_hot.series.times": 61,
+   ".scalars.T_hot.series.values": 61,
+   ".fields.T.times": 61
+  },
+  "geometry.tessellate": {
+   ".positions": 2910,
+   ".normals": 2910,
+   ".indices": 3906,
+   ".face_ids": 1302,
+   ".edges": 2604,
+   ".edge_ids": 434
+  },
+  "circuits.spice.result": {
+   ".vectors.time": 208,
+   ".vectors.v(/GATE_DRV)": 208,
+   ".vectors.v(/GATE)": 208,
+   ".vectors.v(/HEAT)": 208,
+   ".vectors.v(n3_xq1_0)": 208,
+   ".vectors.v(n2_xq1_1)": 208,
+   ".vectors.v(0_xq1_2)": 208,
+   ".vectors.v(+12V)": 208,
+   ".vectors.v(+5V)": 208,
+   ".vectors.v(/NTC)": 208,
+   ".vectors.v(/LED_A)": 208,
+   ".vectors.v(/LED_DRV)": 208,
+   ".vectors.i(vsense_xq1_2)": 208,
+   ".vectors.i(vsense_xq1_1)": 208,
+   ".vectors.i(vsense_xq1_0)": 208,
+   ".vectors.v(m.xq1.m1#body_diode)": 208,
+   ".vectors.i(@r1[i])": 208,
+   ".vectors.i(@r2[i])": 208,
+   ".vectors.i(@m.xq1.m1[id])": 208,
+   ".vectors.i(@m.xq1.m1[is])": 208,
+   ".vectors.i(@m.xq1.m1[ig])": 208,
+   ".vectors.i(@m.xq1.m1[ib])": 208,
+   ".vectors.i(@r5[i])": 208,
+   ".vectors.i(@rth1[i])": 208,
+   ".vectors.i(@r3[i])": 208,
+   ".vectors.i(@d1[id])": 208,
+   ".vectors.i(@r4[i])": 208,
+   ".vectors.i(@c1[i])": 208
+  },
+  "seat.clearance": {
+   ".samples": 121
+  },
+  "run.result": {
+   ".series.theta_t.t": 1500,
+   ".series.theta_t.v": 1500,
+   ".series.theta.t": 1500,
+   ".series.theta.v": 1500,
+   ".series.tau.t": 1500,
+   ".series.tau.v": 1500,
+   ".series.angle(arm~block).t": 1500,
+   ".series.angle(arm~block).v": 1500,
+   ".series.omega(arm~block).t": 1500,
+   ".series.omega(arm~block).v": 1500,
+   ".series.torque: tau.t": 1500,
+   ".series.torque: tau.v": 1500
+  }
+ }
 }

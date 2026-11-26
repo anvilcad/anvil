@@ -1,0 +1,9 @@
+{
+ "board": "heater.kicad_pcb",
+ "name": "heater",
+ "root": "/mnt/anvil/anvil-circuits/examples/heater",
+ "schematic": "heater.kicad_sch",
+ "sheets": [
+  "heater.kicad_sch"
+ ]
+}

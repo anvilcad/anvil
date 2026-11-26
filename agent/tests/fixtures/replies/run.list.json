@@ -1,8 +1,16 @@
 [
  {
+  "bytes": 227195,
+  "duration_s": 1.4999999999999456,
+  "run_id": "r20261126-035053-02d4",
+  "started": "20261126-035053",
+  "status": "ok",
+  "study": null
+ },
+ {
   "duration_s": 1.4999999999999456,
   "frames": 1500,
-  "run_id": "r20261126-035053-02d4",
+  "run_id": "r20261126-035926-25cc",
   "status": "ok",
   "study": "swing"
  }

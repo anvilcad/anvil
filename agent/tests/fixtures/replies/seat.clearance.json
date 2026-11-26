@@ -1,7 +1,4 @@
 {
- "_truncated_from": {
-  "samples": 121
- },
  "current": -0.0,
  "first_contact": {
   "at_mm": [
@@ -45,7 +42,7 @@
  "moving_parts": [
   "arm"
  ],
- "ms": 29.9,
+ "ms": 20.6,
  "notes": [],
  "pairs_checked": 2,
  "samples": [

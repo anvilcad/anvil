@@ -1,0 +1,83 @@
+{
+ "board": "nano",
+ "exists": true,
+ "name": "main",
+ "parts": [
+  {
+   "id": "nano",
+   "type": "wokwi-arduino-nano",
+   "x": 40,
+   "y": 160
+  },
+  {
+   "attrs": {
+    "ambient_C": 25,
+    "note": "Q1 + R5 of heater.kicad_sch: 12 V / 47 R = 3.06 W when on. R_th and tau are a guess for a small printed case until anvil's study replaces them.",
+    "power_W": 3.06,
+    "r_th_K_per_W": 25,
+    "tau_s": 60
+   },
+   "id": "heat",
+   "type": "anvil-heater",
+   "x": 320,
+   "y": 40
+  },
+  {
+   "attrs": {
+    "thermal": "heat"
+   },
+   "id": "ntc",
+   "type": "wokwi-ntc-temperature-sensor",
+   "x": 320,
+   "y": 180
+  },
+  {
+   "attrs": {
+    "color": "red"
+   },
+   "id": "led",
+   "type": "wokwi-led",
+   "x": 320,
+   "y": 300
+  }
+ ],
+ "path": "/mnt/anvil/anvil-circuits/examples/heater/wiring/main.wiring.json",
+ "revision": 1,
+ "wires": [
+  {
+   "from": "nano:9",
+   "id": "w1",
+   "to": "heat:IN"
+  },
+  {
+   "from": "heat:GND",
+   "id": "w2",
+   "to": "nano:GND.1"
+  },
+  {
+   "from": "ntc:VCC",
+   "id": "w3",
+   "to": "nano:5V"
+  },
+  {
+   "from": "ntc:GND",
+   "id": "w4",
+   "to": "nano:GND.2"
+  },
+  {
+   "from": "ntc:OUT",
+   "id": "w5",
+   "to": "nano:A0"
+  },
+  {
+   "from": "nano:13",
+   "id": "w6",
+   "to": "led:A"
+  },
+  {
+   "from": "led:C",
+   "id": "w7",
+   "to": "nano:GND.1"
+  }
+ ]
+}

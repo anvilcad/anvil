@@ -10,8 +10,10 @@ engine or motiond change and look at the diff.
 
 It starts its own engine (and motiond) on anvil-ba's ports 17912/17913, checks
 they are free first and that the listeners are the processes it started, and
-stops them at the end. Long arrays are cut to 40 items (keys and types kept), so
-the fixtures stay small; `_truncated_from` says where.
+stops them at the end. Long arrays are cut to 40 items so the fixtures stay small;
+_recorded.json's "cut_to_40" lists where (never inside a reply: an in-band marker
+became a fake spice vector). circuitsd replies come from anvil-circuits'
+examples/heater on port 17915.
 """
 
 from __future__ import annotations
@@ -31,21 +33,22 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "agent" / "tests" / "fixtures" / "replies"
-ENGINE_PORT, MOTION_PORT = 17912, 17913  # anvil-ba's range is 17910-17919
+ENGINE_PORT, MOTION_PORT, CIRCUITS_PORT = 17912, 17913, 17915  # anvil-ba's range: 17910-17919
 CUT = 40
 
 sys.path.insert(0, str(ROOT / "agent" / "src"))
 from anvil_agent.client import EngineClient
 
 
-def trim(v: Any) -> Any:
+def trim(v: Any, path: str, cut: dict[str, int]) -> Any:
+    """Long arrays cut to CUT items. Where is recorded in `cut` (path -> original length), not in
+    the reply: an in-band marker became a fake spice vector and a fake series key."""
     if isinstance(v, list):
-        return [trim(x) for x in v[:CUT]]
+        if len(v) > CUT:
+            cut[path] = len(v)
+        return [trim(x, f"{path}[]", cut) for x in v[:CUT]]
     if isinstance(v, dict):
-        out = {k: trim(x) for k, x in v.items()}
-        cut = {k: len(x) for k, x in v.items() if isinstance(x, list) and len(x) > CUT}
-        if cut:
-            out["_truncated_from"] = cut
+        out = {k: trim(x, f"{path}.{k}", cut) for k, x in v.items()}
         if isinstance(v.get("data_b64"), str):
             out["data_b64"] = v["data_b64"][:64] + "...(cut)"
         return out
@@ -91,9 +94,13 @@ def _children(pid: int) -> set[int]:
 class Recorder:
     def __init__(self) -> None:
         self.saved: dict[str, Any] = {}
+        self.cut: dict[str, dict[str, int]] = {}
 
     def save(self, name: str, reply: Any) -> Any:
-        self.saved[name] = trim(reply)
+        cut: dict[str, int] = {}
+        self.saved[name] = trim(reply, "", cut)
+        if cut:
+            self.cut[name] = cut
         return reply
 
 
@@ -186,26 +193,61 @@ def record_motion(rec: Recorder, url: str, murl: str) -> None:
         rec.save("run.list", m.call("run.list"))
 
 
+def record_circuits(rec: Recorder, curl: str, project: Path) -> None:
+    """The heater example: the raw replies circuits.py's tools read (call_tool, trim_*)."""
+    with EngineClient(curl, client_name=None, hello="circuits.hello", timeout=600) as c:
+        rec.save("circuits.hello", c.call("circuits.hello"))
+        rec.save("circuits.project.open", c.call("project.open", {"path": str(project)}))
+        rec.save("circuits.view.sheet", c.call("view.sheet", {"svg": False}))
+        rec.save("circuits.view.board", c.call("view.board", {"svg": False}))
+        rec.save("circuits.check.erc", c.call("check.erc"))
+        rid = c.call("spice.run", {"analysis": {"kind": "tran", "step": "10u", "stop": "2m"}}
+                     )["run_id"]
+        c.wait_for("spice.done", lambda p: p.get("run_id") == rid, timeout=600)
+        rec.save("circuits.spice.result", c.call("spice.result", {"run_id": rid}))
+        rec.save("circuits.wiring.get", c.call("wiring.get", {}))
+        rec.save("circuits.fw.list", c.call("fw.list"))
+        rec.save("circuits.sim.script", c.call("sim.script", {
+            "firmware": "heater", "seconds": 0.5, "inputs": [], "expect": []}))
+        rec.save("circuits.power.table", c.call("power.table", {
+            "source": "estimate", "supplies": {"+12V": 12, "+5V": 5}}))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--motion", default="/mnt/anvil/anvil-motion",
                     help="anvil-motion checkout with a .venv (skipped if absent)")
+    ap.add_argument("--circuits", default="/mnt/anvil/anvil-circuits",
+                    help="anvil-circuits checkout with service/.venv (skipped if absent)")
+    ap.add_argument("--only", choices=["engine", "motion", "circuits"], action="append",
+                    help="record only these (default: all that are installed)")
     a = ap.parse_args()
     data = Path(tempfile.mkdtemp(prefix="anvil-fixtures-"))
     env = {**os.environ, "ANVIL_DATA": str(data)}
     eng_bin = ROOT / "engine" / ".venv" / "bin" / "anvil-engine"
     url, murl = f"ws://127.0.0.1:{ENGINE_PORT}", f"ws://127.0.0.1:{MOTION_PORT}"
+    want = set(a.only or ["engine", "motion", "circuits"])
     procs = [start([str(eng_bin), "serve", "--port", str(ENGINE_PORT)], ENGINE_PORT,
-                   data / "engine.log", env)]
+                   data / "engine.log", env)] if want & {"engine", "motion"} else []
     rec = Recorder()
     try:
-        record_engine(rec, url)
+        if want & {"engine", "motion"}:
+            record_engine(rec, url)
+        cbin = Path(a.circuits) / "service" / ".venv" / "bin" / "anvil-circuits"
+        heater = Path(a.circuits) / "examples" / "heater" / "heater.kicad_pro"
+        if "circuits" in want and cbin.exists() and heater.exists():
+            procs.append(start([str(cbin), "serve", "--port", str(CIRCUITS_PORT)], CIRCUITS_PORT,
+                               data / "circuitsd.log", env))
+            record_circuits(rec, f"ws://127.0.0.1:{CIRCUITS_PORT}", heater)
+        elif "circuits" in want:
+            print(f"no anvil-circuits at {a.circuits}: circuits replies not recorded",
+                  file=sys.stderr)
         mbin = Path(a.motion) / ".venv" / "bin" / "anvil-motion"
-        if mbin.exists():
+        if "motion" in want and mbin.exists():
             procs.append(start([str(mbin), "serve", "--port", str(MOTION_PORT)], MOTION_PORT,
                                data / "motiond.log", env))
             record_motion(rec, url, murl)
-        else:
+        elif "motion" in want:
             print(f"no anvil-motion at {a.motion}: motion replies not recorded", file=sys.stderr)
     finally:
         for p in procs:
@@ -219,11 +261,20 @@ def main() -> int:
                          capture_output=True, text=True, check=False).stdout.strip()
     mrev = subprocess.run(["git", "-C", a.motion, "rev-parse", "--short", "HEAD"],
                           capture_output=True, text=True, check=False).stdout.strip()
+    crev = subprocess.run(["git", "-C", a.circuits, "rev-parse", "--short", "HEAD"],
+                          capture_output=True, text=True, check=False).stdout.strip()
     OUT.mkdir(parents=True, exist_ok=True)
+    if a.only:  # a partial run keeps the other recordings
+        prev = json.loads((OUT / "_recorded.json").read_text()) if (OUT / "_recorded.json").exists() else {}
+        rec.cut = {**prev.get("cut_to_40", {}), **rec.cut}
+        rec.saved = {**{n: json.loads((OUT / f"{n}.json").read_text())
+                        for n in prev.get("replies", []) if (OUT / f"{n}.json").exists()},
+                     **rec.saved}
     for name, reply in rec.saved.items():
         (OUT / f"{name}.json").write_text(json.dumps(reply, indent=1, sort_keys=True) + "\n")
     (OUT / "_recorded.json").write_text(json.dumps(
-        {"anvil": rev, "anvil_motion": mrev, "replies": sorted(rec.saved)}, indent=1) + "\n")
+        {"anvil": rev, "anvil_motion": mrev, "anvil_circuits": crev,
+         "replies": sorted(rec.saved), "cut_to_40": rec.cut}, indent=1) + "\n")
     print(f"recorded {len(rec.saved)} replies at anvil {rev}, anvil-motion {mrev} -> {OUT}")
     return 0
 

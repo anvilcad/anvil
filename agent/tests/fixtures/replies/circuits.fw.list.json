@@ -1,0 +1,10 @@
+{
+ "firmware": [
+  {
+   "files": [
+    "heater.ino"
+   ],
+   "name": "heater"
+  }
+ ]
+}
