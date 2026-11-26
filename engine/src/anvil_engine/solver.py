@@ -34,7 +34,12 @@ LU_BYTES_PER_NZ = 22.0       # measured: 555 MiB for 26.1 M LU nonzeros
 LU_FILL_C, LU_FILL_P = 1.8, 1.67  # LU nnz ~ C * N^P (conservative over P1 and P2-vector fits)
 A_BYTES_PER_NZ = 40.0        # CSR/CSC copies, slicing, rhs and work vectors
 AMG_BYTES_PER_NZ = 60.0      # hierarchy (~1x A) + smoother + Krylov vectors, with margin
-ITER_TOL = 1e-10
+ITER_TOL = 1e-10      # what CG is asked for
+ITER_ACCEPT = 1e-7    # the relative residual accepted as converged, stated in every result (measured 2026-11-26:
+                      # 16 suite solves between 1e-10 and 1e-7 were within 4e-8 of a direct solve, and trial2's
+                      # thin-shell lock at 5.0e-8 matched direct to 4 decimals)
+CHECK_ITERS = 300     # a solve that needed this many iterations is badly conditioned: confirmed by direct
+                      # where that fits, otherwise flagged
 
 
 def direct_max() -> int:
@@ -266,12 +271,19 @@ class SolveLog:
     tol: float | None = None
     estimate: float = 0.0
     residuals: list = field(default_factory=list)  # final relative residual of each iterative solve
+    accept: float | None = None                      # the relative residual accepted as converged
+    checks: list = field(default_factory=list)       # badly conditioned solves re-solved directly
 
     def as_dict(self) -> dict:
         d = {"method": self.method, "dofs": self.dofs, "estimate_bytes": int(self.estimate)}
         if self.tol is not None:
-            d["tol"] = self.tol
+            # the tolerance actually ACCEPTED, and the target CG was asked for (trial2: "tol 1e-10" was shown
+            # for a solve accepted at 5e-8)
+            d["tol"] = self.accept if self.accept is not None else self.tol
+            d["tol_target"] = self.tol
             d["max_iterations"] = max(self.iterations) if self.iterations else 0
+            if self.checks:
+                d["direct_checks"] = self.checks
             if self.residuals:
                 # what was reached, not only what was asked (trial2: "tol 1e-10" was reported for a solve that
                 # stopped at the 500-iteration cap, its residual unrecorded)
@@ -358,7 +370,8 @@ class Factor:
         audit = os.environ.get("ANVIL_RESIDUAL_AUDIT")
         if audit and rel > ITER_TOL:
             _audit_solve(audit, self, b, x, rel, len(res))
-        if not np.isfinite(rel) or rel > 1e3 * ITER_TOL:
+        self.log.accept = ITER_ACCEPT
+        if not np.isfinite(rel) or rel > ITER_ACCEPT:
             stalled = f"relative residual {rel:.2e} after {len(res)} iterations, method {self.log.method}"
             # exo-trial M27: a small elastic plate stalled at 3.39e-06; under "auto", solve it directly when
             # the factorisation fits the memory budget (direct_max is a speed preference, not a limit)
@@ -372,6 +385,21 @@ class Factor:
                                 f"; a direct solve needs ~{self.ed / 2**30:.2f} GiB, over the "
                                 f"{max(budget() - used(), 0) / 2**30:.2f} GiB left: coarsen mesh_size"),
                              "solver")
+        if len(res) >= CHECK_ITERS and self.ed <= budget() - used():
+            # converged, but only after many iterations: a badly conditioned system, where a small residual
+            # need not mean a small error. Where the direct solve fits, use it and record the difference
+            # (trial2's lock: 501 iterations, 5.0e-8, identical to direct to 4 decimals)
+            if getattr(self, "lu", None) is None:
+                self.lu = sla.splu(self.A.tocsc())
+            xd = self.lu.solve(b)
+            dn = float(np.abs(xd).max()) or 1.0
+            self.log.checks.append({"iterations": len(res), "residual": rel,
+                                    "max_rel_difference": float(np.abs(x - xd).max() / dn)})
+            x = xd
+        elif len(res) >= CHECK_ITERS:
+            self.log.checks.append({"iterations": len(res), "residual": rel,
+                                    "max_rel_difference": None,
+                                    "note": "not checked: the direct solve does not fit the memory budget"})
         self.x0 = x  # warm start for the next time step
         return x
 

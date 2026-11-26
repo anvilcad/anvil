@@ -3682,3 +3682,29 @@ def test_bom_budgets_groups_and_options(tmp_path, monkeypatch):
     with pytest.raises(Exception, match="has no currency"):
         p.bom_set({**bom, "budget": 90})
     assert p.part_set_bom("bar")["bom"] is None
+
+
+def test_iterative_solves_state_what_they_reached(tmp_path, monkeypatch):
+    """trial2's lock said "ok", tol 1e-10, after CG stopped at its cap at 5.0e-8 (accepted up to 1e-7, the
+    residual recorded nowhere). Every iterative solve now states the accepted tolerance, the target and the
+    residual it reached; a badly conditioned one (many iterations) is confirmed by a direct solve where that
+    fits, and the difference is recorded."""
+    from helpers import box_project
+    from anvil_engine import solver as LS
+    from anvil_engine.study import StudyRun
+    monkeypatch.setenv("ANVIL_SOLVER", "amg")
+    p = box_project(tmp_path, w="10 mm", h="10 mm", L="40 mm")
+    st = {"id": "r", "parameters": {"q": "1e5 W/m**3"},
+          "quantities": [{"name": "T", "kind": "field", "unit": "K", "region": "bar"}],
+          "equations": [{"id": "heat", "kind": "pde", "region": "bar", "expr": "0 = div(k*grad(T)) + q"}],
+          "boundary_conditions": [{"equation": "heat", "on": "bar.bottom", "type": "dirichlet", "expr": "300 K"}],
+          "solver": {"mesh_size": "2 mm"}}
+    pe = StudyRun(p, json.loads(json.dumps(st))).solve()["resources"]["per_equation"][0]
+    assert pe["tol"] == LS.ITER_ACCEPT == 1e-7 and pe["tol_target"] == LS.ITER_TOL == 1e-10, pe
+    assert pe["final_residual_max"] <= pe["tol"], pe
+    assert "direct_checks" not in pe, pe
+    # force the "badly conditioned" rule on this small solve: it is confirmed by direct, the difference kept
+    monkeypatch.setattr(LS, "CHECK_ITERS", 1)
+    pe = StudyRun(p, json.loads(json.dumps(st))).solve()["resources"]["per_equation"][0]
+    ch = pe["direct_checks"][0]
+    assert ch["iterations"] >= 1 and ch["max_rel_difference"] is not None and ch["max_rel_difference"] < 1e-6, pe
