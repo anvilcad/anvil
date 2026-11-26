@@ -341,6 +341,15 @@ vectors such as displacement; the UI draws magnitude and may warp.
   `study.progress` is older than 45 s, the engine repeats it with the same
   fraction and ", m:ss elapsed" (counted from that message), so a client may
   treat 10 minutes without progress as a dead solve.
+  **One solve at a time (r90; Status (r90): agreed, not shipped).** An engine runs one solve child at a time:
+  study solves, what-if solves and field-study sweep points queue in arrival
+  order. `study.solve` still replies at once, `{id, started: true,
+  queued_behind}`. While queued, `study.progress {fraction 0, "queued behind X,
+  m:ss"}` repeats every 45 s, and `study.cancel` stops a queued solve.
+  `engine.busy` adds `running {id, seconds}` and `queued [ids]`. Before r87,
+  different studies solved concurrently, each budgeting the memory cap as if
+  alone; timings and peaks of overlapping solves before r90 are suspect
+  (trial2's c20k2: 2x its time, 3.28 GB in a 3.5G scope).
 - **study.validate returns a result, not an error**:
   `{id, valid, errors:[{where, kind, message, hint?}], warnings:[...]}`, with
   every problem reported at once. `study.solve` on an invalid study is a
@@ -1503,6 +1512,11 @@ the whole argument of `div()`):
       (overlapping facets are the usual cause), verification retries once on the surface as extracted:
       `verified_on` is `decimated` or `undecimated`, and `decimated_failed` holds the first error. If both
       fail, `verified.error` reads "extracted surface not meshable: decimated: ...; undecimated: ..." (r86).
+      Decimation may not reduce the area verification's remap finds on keep and load/support faces by more
+      than 1 %; otherwise a milder reduction, then none. `decimation.protected_coverage_m2 {undecimated,
+      decimated?}` and `rejected [{reduction, protected_coverage_m2}]` report it (r90; trial2's pad on a
+      0.5 mm boss under a 1.25 mm error bound mapped at 0.64 / 0.38). Topology progress reads "topology
+      iteration n/N ..., ~m:ss left". Status (r90): agreed, not shipped.
   - `islands {pieces, dropped_pieces, dropped_elements, dropped_volume_m3}` (r86): solid pieces (rho >= 0.5,
     connected through element faces) that hold no keep, load or support element are dropped before the
     surface is extracted. A piece is anchored by the keep set and every boundary-condition region of the
@@ -1530,7 +1544,11 @@ the whole argument of `div()`):
     per-area load on a partly removed face totals less force. A support region (dirichlet) counts at 0.5
     or above: it still carries the full reaction, and the verification models the smaller pad. It is
     reported in `verified.support_note` and the probe's reason. Below 0.5 it disqualifies ("support region
-    X mostly removed"). A region carrying both counts as a load. When no probe passes, the solve fails
+    X mostly removed"). A region carrying both counts as a load. A probe whose verification could not run
+    (`verified.error`) is `counted: unknown`. It moves neither end of the bracket: the search tries vf + 0.05
+    once, then bisects from what is known. Two unknowns in a row stop the search: "the mass search stopped:
+    verification could not run at vf X and Y: <errors>" (kept in `mass_search.stopped` when a pass was
+    already found) (r90; trial2: a meshing failure at 0.500 made the search climb). Status (r90): agreed, not shipped. When no probe passes, the solve fails
     with every probe listed by its counted verdict, reason, verified von Mises and displacement; when
     area ratio was the only cause it adds "set keep_bc_regions true, or put the load and support faces
     in keep". The error result keeps `topology` (the last probe's history and `mass_search` with every
@@ -1545,10 +1563,9 @@ the whole argument of `div()`):
   memory, or the filter the mesh supports (r86).
 - **Limitation: kept layers cost mass at coarse meshes (r86).** A `keep` region, and a load or support
   region kept by `keep_bc_regions`, fixes the whole element layer under the face, so its thickness is
-  the mesh size (trial2's sole: 6 mm layers against a 4 mm skin, most of a vf 0.3 design). Planned
-  first: `keep_depth` (elements whose centroid lies within that distance of the face; validate warns
-  when it is below the element size), because it costs no extra elements inside a memory cap. Local
-  mesh refinement near kept faces comes after.
+  the mesh size (trial2's sole: 6 mm layers against a 4 mm skin, most of a vf 0.3 design). Planned:
+  local mesh refinement near kept faces first (r89), then `keep_depth` (r88); together they give a
+  skin thinner than the interior's elements.
 - **RPC `topology.make_part {study, id?}`** -> `{part, file, volume_m3, faces}`. MUTATING, one history
   entry.
   - Writes the extracted surface to `exports/<part>.stl` beside the project (in the data directory
@@ -2717,3 +2734,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r85 (2026-11-26): section 39 gains its Status line (shipped in engine 76c6516 and 2172021; not shipped: several load cases, keep-outs from other parts or STL, stress-constrained minimum mass) and the worked example examples/bracket. 39.1: mass_search probes carry `counted` and `reason`; a failed search lists them and keeps `topology` in its error result (section 5). engine.study_kinds gains `blocks` {plasticity, topology}; validate refuses a P1 topology block. Status: shipped in engine 063c755 and f0bc3e2.
 - v0 r86 (2026-11-26): section 39.1: floating pieces dropped before extraction (`topology.islands`); verification retried on the undecimated surface (`decimation.verified_on`, `decimated_failed`; "extracted surface not meshable" when both fail); validate warns on filter_radius < 1.5 x mesh_size; the memory estimate is elastic; a partly removed support region counts at area ratio >= 0.5 (`verified.support_note`), loads still disqualify below 0.99; the kept-layer limitation stated, local refinement planned first, then keep_depth (trial2's sole). Status: shipped in engine 86658a8 and 9061b8c.
 - v0 r87 (2026-11-26): section 6, study.progress never goes silent: the last message repeats every 45 s with ", m:ss elapsed" (anvil-ba's client waits on progress, 18b22f0). Status: shipped in engine 041aaf1.
+- v0 r90 (2026-11-26): section 39.1, a probe whose verification could not run is `counted: unknown` and does not steer the mass search (vf + 0.05 once; two unknowns stop it); decimation may not cut the coverage of keep and load/support faces by more than 1 % (`decimation.protected_coverage_m2`, `rejected`); topology progress carries n/N and an ETA. Section 6, one solve at a time per engine, queued (`queued_behind`, "queued behind X" progress, engine.busy `running`/`queued`, cancel while queued); before r90 different studies solved concurrently, so earlier timings and peaks of overlapping solves are suspect. (r88 keep_depth and r89 local refinement are approved and written when they land.) Status: agreed, not shipped.

@@ -4097,7 +4097,7 @@ def test_topology_surface_failure_is_a_counted_failure_with_its_reason(tmp_path,
     ver = tp["verified"]
     assert ver["limits"]["overall"] == "not_run" and "surface extraction failed" in ver["error"], ver
     counted, reason = _probe_verdict(ver)
-    assert counted == "fail" and "No space left on device" in reason, reason
+    assert counted == "unknown" and "No space left on device" in reason, reason
 
 
 def _bracket(tmp_path):
@@ -4231,3 +4231,149 @@ def test_topology_support_regions_count_unless_mostly_removed():
     assert w and "both 0.90" in w
     w, note = _region_warnings({"pad": 0.7, "top": 0.8}, bcs, "el")
     assert "top 0.80" in w and "pad 0.70" in note
+
+
+def test_topology_decimation_keeps_protected_faces():
+    """trial2's pad on a 0.5 mm boss mapped at area ratio 0.64 / 0.38: quadric decimation under a 1.25 mm error
+    bound flattened the boss, so the pad's triangles left its plane and verification's 1e-6 m remap lost them.
+    Smoothing was not the cause (it pins the design domain's boundary). Measured here on a 0.02 boss under a
+    0.05 bound: unguarded, the 0.95 reduction keeps 0 of the boss top's 0.16; guarded, every reduction loses
+    coverage (0 to 0.14 of 0.16), so the surface is not decimated and keeps all of it."""
+    from skfem import MeshTet
+    from anvil_engine import topo_extract as TX
+    xs = np.linspace(0, 1, 21)
+    m = MeshTet.init_tensor(xs, xs, np.concatenate([np.linspace(0, 1, 11), [1.02]]))
+    c = m.p[:, m.t].mean(axis=1)
+    boss = (c[2] > 1.0) & (abs(c[0] - 0.5) < 0.2) & (abs(c[1] - 0.5) < 0.2)
+    P, F, _ = TX.threshold_surface(m, np.arange(m.nelements), np.where((c[2] < 1.0) | boss, 1.0, 0.0), 0.5)
+    fac = m.boundary_facets()
+    fc = m.p[:, m.facets[:, fac]].mean(axis=1)
+    top = fac[(abs(fc[2] - 1.02) < 1e-9) & (abs(fc[0] - 0.5) < 0.2) & (abs(fc[1] - 0.5) < 0.2)]
+    V = m.p[:, m.facets[:, top]]
+    prot = (V[:, 0].T, V[:, 1].T, V[:, 2].T)
+    assert abs(TX.coverage(P, F, prot) - 0.16) < 1e-9
+    Pd, Fd, rep = TX.decimate(P, F, 0.05)
+    assert len(Fd) < len(F) and TX.coverage(Pd, Fd, prot) < 0.5 * 0.16    # the bug, reproduced
+    Pg, Fg, repg = TX.decimate(P, F, 0.05, protect=prot)
+    assert abs(TX.coverage(Pg, Fg, prot) - 0.16) < 1e-9, repg
+    assert repg["protected_coverage_m2"]["undecimated"] == pytest.approx(0.16) and repg["rejected"]
+    assert "kept the protected faces" in repg["note"]
+
+
+def test_topology_mass_search_unknown_probe_does_not_steer(tmp_path, monkeypatch):
+    """manager-18 / trial2 v2: a meshing failure at 0.500 made the search climb to 0.725, which then verified at
+    31.7 of 110 MPa. An unknown probe moves neither end of the bracket: the search tries vf + 0.05 once, then
+    bisects from what is known; two unknowns in a row stop it, naming both errors, never guessing."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun, _probe_verdict
+    assert _probe_verdict({"error": "meshing failed"})[0] == "unknown"
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="2 mm")
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        if abs(c.X + 0.02) < 1e-9:
+            p.doc["regions"]["bar.left"] = {"part": "bar", "select": f"face:{i}"}
+        if abs(c.X - 0.02) < 1e-9:
+            p.doc["regions"]["bar.right"] = {"part": "bar", "select": f"face:{i}"}
+    p._invalidate()
+    s = {"id": "topo", "parameters": {"Ey": "1 GPa", "tau": "1 MPa"},
+         "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+         "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": "0 = div(sig)", "solve_for": "u",
+                        "topology": {"stress": "sig", "E": "Ey", "nu": "0.3", "objective": "mass",
+                                     "limits": {"displacement": "2 mm"}, "bisection_steps": 3,
+                                     "filter_radius": "3 mm"}}],
+         "boundary_conditions": [{"equation": "el", "on": "bar.left", "type": "dirichlet", "expr": "[0, 0, 0]"},
+                                 {"equation": "el", "on": "bar.right", "type": "traction", "expr": "[0, -tau, 0]"}],
+         "solver": {"mesh_size": "4 mm"}}
+    seen = []
+
+    def fake(fail_at):
+        def f(self, e, P, comp, vm, bcs, prog, vf):
+            seen.append(round(vf, 4))
+            if any(abs(vf - x) < 1e-9 for x in fail_at):
+                return {"topology": {"volume_fraction": vf, "verified": {
+                    "error": "verification solve failed: meshing failed: Invalid boundary mesh (overlapping facets)",
+                    "limits": {"overall": "not_run"}}}}
+            return {"topology": {"volume_fraction": vf, "verified": {
+                "limits": {"overall": "pass"}, "max_von_mises_Pa": 1e6, "max_displacement_m": 1e-3}}}
+        return f
+    monkeypatch.setattr(StudyRun, "_topo_once", fake([0.5]))
+    try:
+        StudyRun(p, s).solve()   # the fake probes carry no fields: building the result afterwards may fail
+    except Exception:
+        pass
+    assert seen[:3] == [0.5, 0.55, 0.3], seen    # unknown at 0.5 -> 0.55 (passes) -> bisect DOWN, not up
+    seen.clear()
+    monkeypatch.setattr(StudyRun, "_topo_once", fake([0.5, 0.55]))
+    with pytest.raises(Exception) as ei:
+        StudyRun(p, s).solve()
+    assert seen == [0.5, 0.55], seen
+    msg = str(ei.value)
+    assert "mass search stopped: verification could not run at vf 0.500 and 0.550" in msg and "overlapping facets" in msg
+    assert ei.value.partial["topology"][0]["mass_search"]["label"] == "stopped: verification could not run"
+
+
+def test_solves_run_one_at_a_time_and_a_queued_one_says_so(monkeypatch):
+    """r87 (manager-18): two solves in one engine ran side by side, each budgeting the cap as if alone (c20k2:
+    2x its time, 3.28 GB in a 3.5G scope). A second solve now waits; while it waits, its progress says behind
+    what; engine.busy's queue lists it; a cancel while queued stops it."""
+    import threading
+    import time
+    from anvil_engine import isolate as I
+    monkeypatch.setattr(I, "QUEUE_NOTICE_EVERY", 0.2)
+    order, msgs = [], []
+    gate = threading.Event()
+
+    def fake_now(project, study, progress, *a, **k):
+        order.append(("start", study["id"]))
+        if study["id"] == "a":
+            gate.wait(5)
+        order.append(("end", study["id"]))
+        return {}, {}, {}
+    monkeypatch.setattr(I, "_solve_in_child_now", fake_now)
+    ta = threading.Thread(target=I.solve_in_child, args=(None, {"id": "a"}, lambda f, m: None))
+    ta.start()
+    time.sleep(0.2)
+    tb = threading.Thread(target=I.solve_in_child, args=(None, {"id": "b"}, lambda f, m: msgs.append((f, m))))
+    tb.start()
+    time.sleep(0.6)
+    q = I.solve_queue()
+    assert q["running"]["id"] == "a" and q["queued"] == ["b"], q
+    assert msgs and msgs[0] == (0.0, "queued behind a, 0:00"), msgs
+    gate.set()
+    ta.join(5)
+    tb.join(5)
+    assert order == [("start", "a"), ("end", "a"), ("start", "b"), ("end", "b")], order
+    assert I.solve_queue() == {"running": None, "queued": []}
+    # a cancel while queued
+    gate.clear()
+    ta = threading.Thread(target=I.solve_in_child, args=(None, {"id": "a"}, lambda f, m: None))
+    ta.start()
+    time.sleep(0.2)
+    h, err = {}, []
+
+    def queued():
+        try:
+            I.solve_in_child(None, {"id": "c"}, lambda f, m: None, handle=h)
+        except Exception as e:
+            err.append(e)
+    tc = threading.Thread(target=queued)
+    tc.start()
+    time.sleep(0.3)
+    h["cancelled"] = True
+    tc.join(3)
+    gate.set()
+    ta.join(5)
+    assert err and "cancelled while queued" in str(err[0]) and getattr(err[0], "kind", "") == "cancelled"
+    assert ("start", "c") not in order
+
+
+def test_topology_progress_says_how_long_is_left(tmp_path):
+    """trial2's c20k2 ran 40 minutes with no ETA: topology iterations carry "n/N" (and "~m:ss left" after 2 s)."""
+    from anvil_engine.study import StudyRun
+    p, st = _bracket(tmp_path)
+    st["equations"][0]["topology"]["iterations"] = 3
+    msgs = []
+    StudyRun(p, st).solve(lambda f, m: msgs.append(m))
+    its = [m for m in msgs if "topology iteration" in m]
+    assert [m.split(":")[0] for m in its][-3:] == ["topology iteration 1/3", "topology iteration 2/3",
+                                                    "topology iteration 3/3"], its

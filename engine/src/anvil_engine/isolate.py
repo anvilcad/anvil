@@ -17,6 +17,7 @@ import multiprocessing as mp
 import os
 import resource
 import threading
+import time
 import traceback
 
 from .expr import StudyError
@@ -231,8 +232,58 @@ def has_fields(study: dict | None) -> bool:
         or any(isinstance(q, dict) and q.get("kind") == "field" for q in st.get("quantities", []) or [])
 
 
+# One solve child at a time per engine (r87; manager-18, 2026-11-26). Each child budgets the cap minus the server
+# minus its own start, so two at once could together exceed the scope; t2-struct's c20k2 ran beside a second
+# study for 2x its time and a 3.28 GB peak in a 3.5G scope. A second solve waits here, saying so.
+_SOLVE_LOCK = threading.Lock()
+_QUEUE_LOCK = threading.Lock()
+_QUEUE: list[str] = []          # study ids waiting, in order
+_RUNNING: dict = {}             # {"id": ..., "since": time}
+QUEUE_NOTICE_EVERY = 45.0
+
+
+def solve_queue() -> dict:
+    """{running: {id, seconds} | None, queued: [ids]}: for engine.busy and anvil study status."""
+    with _QUEUE_LOCK:
+        run = dict(_RUNNING)
+        q = list(_QUEUE)
+    return {"running": {"id": run["id"], "seconds": round(time.time() - run["since"], 1)} if run else None,
+            "queued": q}
+
+
 def solve_in_child(project, study: dict, progress, lock=None, overrides: dict | None = None,
                    handle: dict | None = None, budget: float | None = None):
+    """(results, blobs, sections) or raises StudyError (kind budget on a kill). Waits its turn: one solve child
+    per engine; while queued, study.progress says behind what and for how long, and a cancel takes effect."""
+    sid = str((study or {}).get("id", "study"))
+    with _QUEUE_LOCK:
+        _QUEUE.append(sid)
+    t0, last = time.time(), None
+    try:
+        while not _SOLVE_LOCK.acquire(timeout=1.0):
+            if handle is not None and handle.get("cancelled"):
+                raise StudyError("the solve was cancelled while queued", "cancelled")
+            now = time.time()
+            if last is None or now - last >= QUEUE_NOTICE_EVERY:
+                el = int(now - t0)
+                ahead = _RUNNING.get("id", "another solve")
+                progress(0.0, f"queued behind {ahead}, {el // 60}:{el % 60:02d}")
+                last = now
+    finally:
+        with _QUEUE_LOCK:
+            _QUEUE.remove(sid)
+    try:
+        with _QUEUE_LOCK:
+            _RUNNING.update(id=sid, since=time.time())
+        return _solve_in_child_now(project, study, progress, lock, overrides, handle, budget)
+    finally:
+        with _QUEUE_LOCK:
+            _RUNNING.clear()
+        _SOLVE_LOCK.release()
+
+
+def _solve_in_child_now(project, study: dict, progress, lock=None, overrides: dict | None = None,
+                        handle: dict | None = None, budget: float | None = None):
     """(results, blobs, sections) or raises StudyError (kind budget on a kill)."""
     from . import solver as LS
 

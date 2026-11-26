@@ -150,10 +150,12 @@ def _region_warnings(partial: dict, bcs: list, eq_id: str, support_min: float = 
 def _probe_verdict(ver: dict) -> tuple[str, str]:
     """A mass-search probe as the search counts it: (pass | fail, why). A probe whose limits pass but whose
     verification warned (a load or support face partly removed) is not counted (contract 39.1)."""
+    # a verification that could not run says nothing about the design: unknown, not fail (manager-18 / trial2 v2:
+    # a meshing failure at 0.500 made the search climb to 0.725, which then verified at 31.7 of 110 MPa)
     if ver.get("error"):
-        return "fail", f"verification failed: {ver['error']}"
+        return "unknown", f"verification failed: {ver['error']}"
     if not ver:
-        return "fail", "verification did not run (no verified block)"
+        return "unknown", "verification did not run (no verified block)"
     lim = ver.get("limits") or {}
     if lim.get("overall") != "pass":
         bad = [k for k, v_ in lim.items() if k != "overall" and v_ == "fail"]
@@ -2831,9 +2833,11 @@ class StudyRun:
         n = int(tb.get("bisection_steps", 5))
         probes, best, last = [], None, None
         vf = 0.5
-        for k in range(n):
+        counted_steps, stopped = 0, None
+        while counted_steps < n and len(probes) < n + 2:
+            k = len(probes)
             info = self._topo_once(e, P, comp, vm, bcs,
-                                   lambda f, m, k=k: prog((k + f) / n, f"volume fraction {vf:.3f}: {m}"), vf)
+                                   lambda f, m, k=k: prog(min((k + f) / n, 0.99), f"volume fraction {vf:.3f}: {m}"), vf)
             last = info
             ver = info["topology"].get("verified") or {}
             counted, reason = _probe_verdict(ver)
@@ -2844,11 +2848,28 @@ class StudyRun:
                            "support_note": ver.get("support_note")})
             # the search moves on the COUNTED verdict, the one printed (trial2, 2026-11-26: probes printed
             # "pass" from the limits alone while area-ratio warnings made the search count them as failures)
+            if counted == "unknown":
+                # moves neither end of the bracket: one neighbouring, heavier fraction instead (a heavier design
+                # meshes more readily); a second unknown in a row stops the search
+                if len(probes) >= 2 and probes[-2]["counted"] == "unknown":
+                    stopped = (f"verification could not run at vf {probes[-2]['volume_fraction']:.3f} and "
+                               f"{vf:.3f}: {probes[-2]['reason']}; {reason}")
+                    break
+                vf = min(vf + 0.05, 0.95)
+                continue
+            counted_steps += 1
             if counted == "pass":
                 best, hi = info, vf
             else:
                 lo = vf
             vf = 0.5 * (lo + hi)
+        if best is None and stopped:
+            err = StudyError(f"the mass search stopped: {stopped}", "solver", f"equations.{e.id}")
+            tp = dict(last["topology"]) if last else {}
+            tp["mass_search"] = {"label": "stopped: verification could not run", "volume_fraction": None,
+                                 "bracket": [lo, hi], "probes": probes}
+            err.partial = {"topology": [{"equation": e.id, **tp}]}
+            raise err
         if best is None:
             def mm(p_):
                 a = p_.get("max_von_mises_Pa")
@@ -2871,6 +2892,8 @@ class StudyRun:
         best["topology"]["mass_search"] = {
             "label": "smallest volume fraction found meeting the verified limits (not a proven minimum mass)",
             "volume_fraction": hi, "bracket": [lo, hi], "probes": probes}
+        if stopped:
+            best["topology"]["mass_search"]["stopped"] = stopped
         return best
 
     def _region_on(self, rn: str, pt: str) -> bool:
@@ -2934,6 +2957,12 @@ class StudyRun:
                         raise  # a bug, never a fallback (silent-except audit, F14)
                     except Exception:
                         pass
+        def region_facets(rn):
+            if self.project.is_part(rn):
+                return np.zeros(0, dtype=np.int64)
+            rp = self.project.region_part(rn)
+            return np.asarray(vm.facets(rp, self.project.region_faces(rn, rp), True), dtype=np.int64)
+
         bc_names = [b_.get("on") for b_ in self.study.get("boundary_conditions", [])
                     if b_.get("equation") == e.id and b_.get("on") and not self.project.is_part(b_["on"])
                     and self._region_on(b_["on"], pt)]
@@ -2975,7 +3004,12 @@ class StudyRun:
             vol_thr = TX.volume_of(Pp, Fp)
             P0, F0 = Pp, Fp
             # quadric decimation, error bound a quarter of the filter radius (the minimum member size)
-            Pp, Fp, drep = TX.decimate(Pp, Fp, 0.25 * spec.rmin)
+            pf = np.unique(np.concatenate([region_facets(n_) for n_ in keep_names + bc_names] or [np.zeros(0, int)]))
+            prot = None
+            if len(pf):
+                V = vm.mesh.p[:, vm.mesh.facets[:, pf]]
+                prot = (V[:, 0].T, V[:, 1].T, V[:, 2].T)
+            Pp, Fp, drep = TX.decimate(Pp, Fp, 0.25 * spec.rmin, protect=prot)
             import os as _os
 
             def stl(P_, F_):
