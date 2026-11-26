@@ -4407,6 +4407,11 @@ INTERFACES_DOC = {
     "support": ("When one-sided contact opens fully, a part held only by it moves freely: the solve stops naming the "
                 "part (\"after contact opened, part 'hub' is held only in z\"). Give it a support (a dirichlet "
                 "condition) or a weak foundation, a term - k0*u in the equation with k0 about 1e-5 x E/L^2."),
+    "limits": ["The active set may not settle on large stiff contacts (trial C40, kn = 100 E/h: cycling among "
+               "15-30 of 334 facets after 40 passes); the solve then refuses (\"the contact set did not settle in "
+               "40 passes\") rather than report a result.",
+               "Stiff kn can stall AMG-CG (C40: 1.49e-7 after 501 iterations against 1e-7 accepted); under solver "
+               "method auto it falls back to a direct solve where that fits the memory budget."],
     "examples": ["examples/shrink-fit: studies/shrink-fit.json (bilateral, against Lame) and "
                  "studies/shrink-fit-spin.json (one-sided, lift-off under spin, against the exact solution)"],
 }
