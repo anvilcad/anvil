@@ -94,7 +94,12 @@ def topology_lines(result: dict[str, Any]) -> list[str]:
                        f"({dec.get('decimated_failed', '?')})")
         ver = t.get("verified") or {}
         if ver.get("error"):
-            out.append(f"{who}: VERIFICATION DID NOT RUN: {ver['error']}")
+            # r91 (cfaaab2): the error names the exact reason; when it is a memory refusal, the budget
+            # it was refused against says how far off it was (a refusal once read as a meshing bug)
+            budget = (ver.get("budget") or {}).get("text")
+            refused = "solve refused" in ver["error"] or "memory" in ver["error"].lower()
+            out.append(f"{who}: VERIFICATION DID NOT RUN: {ver['error']}"
+                       + (f" ({budget})" if budget and refused else ""))
         elif ver.get("limits"):
             # the result is always re-solved on the extracted part (section 39); say so, and what it found
             lim = ver["limits"]

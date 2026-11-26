@@ -93,3 +93,19 @@ def test_topology_lines_from_a_failed_mass_search() -> None:
     assert got[4] == "  probe 0.500: fail, limits fail (displacement) (von Mises 81 MPa, displacement 0.26 mm)"
     assert "not counted: area ratio" in got[5]
     assert lines({"topology": [{"equation": "s", "islands": {"dropped_pieces": 0}}]}) == []
+
+
+def test_a_verification_refused_for_memory_names_its_budget() -> None:
+    """r91 (cfaaab2): verified.error gives the exact reason and verified.budget the budget it ran under."""
+    from anvil_agent.solver_view import topology_lines
+
+    ver = {"error": "solve refused: a direct solve needs ~2.10 GiB, 1.61 GiB left",
+           "limits": {"overall": "not_run"},
+           "budget": {"released_before_bytes": 343932928,
+                      "text": "budget 1.61 GiB = 3.00 cap - 0.43 server - 0.72 solve process - 0.25 margin"}}
+    got = topology_lines({"topology": [{"equation": "el", "verified": ver}]})
+    assert got == ["topology (el): VERIFICATION DID NOT RUN: solve refused: a direct solve needs ~2.10 GiB, "
+                   "1.61 GiB left (budget 1.61 GiB = 3.00 cap - 0.43 server - 0.72 solve process - 0.25 margin)"]
+    ver2 = {"error": "mesh failed: Invalid boundary mesh (overlapping facets)", "limits": {"overall": "not_run"},
+            "budget": {"text": "budget 1.61 GiB"}}
+    assert "budget" not in topology_lines({"topology": [{"equation": "el", "verified": ver2}]})[0]
