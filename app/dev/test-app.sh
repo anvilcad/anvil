@@ -2,8 +2,8 @@
 # A dev/test launch of the app that cannot attach to the INSTALLED anvil's services.
 # Since 2026-11-25 ports 7878 (engine) and 7879 (agent) belong to the installed anvil the exo-trial team uses
 # (manager-18). bin/anvil-app defaults to exactly those ports, so a test launch that leaves one out talks to the
-# trial's live services. This wrapper requires the engine, refuses 7878/7879, and points the agent at an unused port
-# unless one is given (Ask then says it cannot connect instead of reaching someone else's agent).
+# trial's live services. This wrapper requires the engine, refuses 7878/7879, and points the agent at 17929, the top
+# of anvil-19's own range (17920-17929, manager-18), unless one is given (Ask then says it cannot connect instead of reaching someone else's agent).
 #   dev/test-app.sh --engine ws://127.0.0.1:17890 [--agent URL] [--motion URL] [--circuits URL] [--vd NAME] [...]
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,5 +21,5 @@ for u in "$engine" "$agent"; do
     *:7878|*:7878/*|*:7879|*:7879/*) echo "test-app: $u is the installed anvil's port (exo-trial); use a private one" >&2; exit 2 ;;
   esac
 done
-[ -n "$agent" ] || args+=(--agent ws://127.0.0.1:17999)
+[ -n "$agent" ] || args+=(--agent ws://127.0.0.1:17929)
 exec "$here/bin/anvil-app" "${args[@]}"
