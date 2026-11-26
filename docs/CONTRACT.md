@@ -532,16 +532,15 @@ boundary condition (section 12). `T` is this side's value and `T_other` is
 the other side's (in general `<field>_other`). A gap with no conduction is
 contact with `h_c = 0`; there is no separate type.
 
-**Elastic contact on interfaces (r84, written from the engine's INTERFACES_DOC, f8/contact 43fc7a9).**
+**Elastic contact on interfaces (r84, written from the engine's INTERFACES_DOC, f8/contact 43fc7a9; unchanged at 2480edd).**
 The same `interfaces` list couples a vector elasticity field across two touching parts. `u` is
 this side's displacement, `u_other` the other side's, `n` this side's outward normal; `delta` is
 the interference (0 when the parts just touch). `engine.study_kinds` carries this text as its
 `interfaces` key (`anvil study kinds` prints it).
 
-Status (r84, bilateral): shipped in engine 9b5a8c1 (the generic interface term solves it);
-validated against Lame and documented with the shrink-fit example only on f8/contact (agreed, not
-shipped there).
-Status (r84, one-sided): agreed, not shipped. f8/contact, pending its oracle.
+Status (r84): shipped in engine 2480edd (f8/contact: the one-sided form, the shrink-fit example
+with its Lame check, and this text in engine.study_kinds; the bilateral form already solved from
+9b5a8c1) and agent (anvil study kinds prints it).
 
 | Form | `expr` | Meaning |
 |---|---|---|
@@ -2669,4 +2668,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r81 (2026-11-26): section 37: prices on bought parts and stock, validated by the engine; BOM totals per currency against the budget, material-only for made parts, machine time not costed, rates only with a date (CR-ba-prices, agreed with anvil-f8). Status: shipped in agent 8b7cc19 (BOM totals) and engine 2612b4a (price validation).
 - v0 r82 (2026-11-26): section 51.11, motion features shipped without a section: seat.clearance, run.render, prescribed motion, tables, context bodies, stops per freedom, motion.status.starting, shapes.bin, the anvil-motion CLI, motion.hello's contract and features (anvil-motion-dd's list, accepted by manager-18). Status: shipped in anvil-motion (each item's rev in 51.11).
 - v0 r83 (2026-11-26): section 37, budgets per project and group and design options on BOM lines: project.set_bom, part.set_bom, tags on purchased items, no dangling tags, totals per group and per option (CR-ba-budgets, agreed with anvil-f8). Status: shipped in engine 881333c, agent ecd7fa0.
-- v0 r84 (2026-11-26): section 16, elastic contact on interfaces: the bilateral and one-sided forms, kn, the sign, the sign check, support after lift-off, limitations (written from the engine's INTERFACES_DOC at f8/contact 43fc7a9; manager-18: an engine feature with no contract entry). Status: agreed, partly shipped: the bilateral form works in engine 9b5a8c1 (the generic interface term) and is validated and documented on f8/contact; the one-sided form is not shipped.
+- v0 r84 (2026-11-26): section 16, elastic contact on interfaces: the bilateral and one-sided forms, kn, the sign, the sign check, support after lift-off, limitations (written from the engine's INTERFACES_DOC at f8/contact 43fc7a9; manager-18: an engine feature with no contract entry). Status: shipped in engine 2480edd (bilateral solving since 9b5a8c1), agent: anvil study kinds.
