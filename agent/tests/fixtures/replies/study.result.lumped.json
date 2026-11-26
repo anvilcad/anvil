@@ -23,7 +23,7 @@
    "gri30.yaml"
   ]
  },
- "engine_rev": "3bb7a1f",
+ "engine_rev": "9b5a8c1",
  "fields": {},
  "order": [
   "tc",
@@ -43,11 +43,11 @@
   "dofs": 0,
   "elements": 0,
   "method": "none (no PDE)",
-  "peak_rss": 529903616,
-  "peak_rss_over_start": 1363968,
+  "peak_rss": 527810560,
+  "peak_rss_over_start": 1331200,
   "per_equation": [],
   "solve_threads": 2,
-  "wall_s": 0.025
+  "wall_s": 0.027
  },
  "scalars": {
   "F": {
@@ -95,7 +95,7 @@
    "value": 2836.940701912466
   }
  },
- "solve_seconds": 0.025,
+ "solve_seconds": 0.027,
  "stale": false,
  "status": "ok",
  "study": "rocket-perf",

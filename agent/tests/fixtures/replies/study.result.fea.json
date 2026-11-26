@@ -19,11 +19,11 @@
    "status": "pass"
   },
   {
-   "detail": "heat: residual 4.6e-13% of the largest term (flux@boundary_conditions[0] [-120151.4327], storage [120151.4327]); stress: residual 2.62e-05% of the largest term (dirichlet@boundary_conditions[1] [-2.9198e-06  8.7059e-07 -9.2844e-07]); gradient-recovered dirichlet flux differs by dirichlet@boundary_conditions[1] 8.3e+05%; balanced, but boundary flux is under-resolved where the gap is large: refine the mesh there before trusting a flux read from the gradient",
-   "flux_gap": 8345.88194918182,
+   "detail": "heat: residual 4.6e-13% of the largest term (flux@boundary_conditions[0] [-120151.4327], storage [120151.4327]); stress: residual 6.04e-05% of the largest term (dirichlet@boundary_conditions[1] [-6.7231e-06 -3.2318e-06  1.4138e-06]); gradient-recovered dirichlet flux differs by dirichlet@boundary_conditions[1] 8.3e+05%; balanced, but boundary flux is under-resolved where the gap is large: refine the mesh there before trusting a flux read from the gradient",
+   "flux_gap": 8345.88194884466,
    "name": "energy_balance",
    "status": "warn",
-   "value": 2.623960581713627e-07
+   "value": 6.0420045600013e-07
   },
   {
    "detail": "max(T, nozzle) = 1298.21 (SI) <= 1065 degC = 1338.15 (SI); margin +2.98%; max(T, nozzle) at t = 1.2 s",
@@ -50,7 +50,7 @@
    "gri30.yaml"
   ]
  },
- "engine_rev": "3bb7a1f",
+ "engine_rev": "9b5a8c1",
  "fields": {
   "T": {
    "axis": "times",
@@ -116,7 +116,7 @@
    "mesh": "study.field:rocket-wall/u",
    "range": [
     0.0,
-    0.001124644073039082
+    0.0011246440730488918
    ],
    "region": "nozzle",
    "times": [
@@ -145,8 +145,8 @@
   "dofs": 139302,
   "elements": 26429,
   "method": "direct (SuperLU); pyamg smoothed aggregation + CG",
-  "peak_rss": 2098102272,
-  "peak_rss_over_start": 1544364032,
+  "peak_rss": 2117779456,
+  "peak_rss_over_start": 1562976256,
   "per_equation": [
    {
     "dofs": 7399,
@@ -160,15 +160,15 @@
     "elements": 26429,
     "equation": "stress",
     "estimate_bytes": 617882268,
-    "final_residual_max": 8.5292710203449e-11,
-    "max_iterations": 118,
+    "final_residual_max": 9.985902611120856e-11,
+    "max_iterations": 117,
     "method": "pyamg smoothed aggregation + CG",
     "tol": 1e-07,
     "tol_target": 1e-10
    }
   ],
   "solve_threads": 2,
-  "wall_s": 33.035
+  "wall_s": 32.94
  },
  "scalars": {
   "M": {
@@ -300,15 +300,15 @@
      1.2
     ],
     "values": [
-     132.44340899003035,
-     192.82936201950923
+     132.44340898943625,
+     192.82936201816648
     ]
    },
    "unit": "MPa",
-   "value": 192.82936201950923
+   "value": 192.82936201816648
   }
  },
- "solve_seconds": 33.035,
+ "solve_seconds": 32.94,
  "stale": false,
  "status": "ok",
  "study": "rocket-wall",

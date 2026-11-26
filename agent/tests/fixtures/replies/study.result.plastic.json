@@ -60,7 +60,7 @@
    "gri30.yaml"
   ]
  },
- "engine_rev": "3bb7a1f",
+ "engine_rev": "9b5a8c1",
  "fields": {
   "T": {
    "axis": "times",
@@ -91,7 +91,7 @@
    "mesh": "study.field:rocket-wall-plastic/ep",
    "range": [
     0.0,
-    0.0015392402009617573
+    0.0015392402009614624
    ],
    "region": "nozzle",
    "times": [
@@ -111,8 +111,8 @@
    "elements": 6972,
    "mesh": "study.field:rocket-wall-plastic/svm",
    "range": [
-    2.361235152350048e-19,
-    52.388156028403344
+    2.3612351998008515e-19,
+    52.38815602840335
    ],
    "region": "nozzle",
    "times": [
@@ -133,7 +133,7 @@
    "mesh": "study.field:rocket-wall-plastic/u",
    "range": [
     0.0,
-    9.151236297216467e-05
+    9.151236297217165e-05
    ],
    "region": "nozzle",
    "times": [
@@ -169,16 +169,18 @@
    "equation": "stress",
    "increments": 5,
    "inner_cg": {
-    "accepted_below": 1e-08,
-    "tol": 1e-10,
-    "worst_residual": 0.0009955103528337173
+    "accepted_below": 0.01,
+    "relative": true,
+    "tol": 0.001,
+    "worst_residual": 0.0009955594740118162,
+    "worst_residual_over_tol": 0.09955594740118161
    },
    "newton_final_residual": [
-    2.6641620752245806e-11,
-    3.953942977974548e-10,
-    9.626807127668874e-13,
-    4.247990671108541e-10,
-    2.831248724765485e-11
+    2.6651070161272054e-11,
+    3.9539521135316115e-10,
+    9.608017590604444e-13,
+    4.248003592982384e-10,
+    2.8313232749312827e-11
    ],
    "newton_iterations": [
     4,
@@ -204,8 +206,8 @@
   "dofs": 41367,
   "elements": 6972,
   "method": "direct (SuperLU); pyamg SA on the elastic operator, preconditioning CG on the plastic tangent",
-  "peak_rss": 1265147904,
-  "peak_rss_over_start": 711413760,
+  "peak_rss": 1268142080,
+  "peak_rss_over_start": 712404992,
   "per_equation": [
    {
     "dofs": 2387,
@@ -219,16 +221,16 @@
     "elements": 6972,
     "equation": "stress",
     "estimate_bytes": 13386240,
-    "final_residual_max": 0.0009955103528337173,
+    "final_residual_max": 0.0009955594740118162,
     "inexact_newton": true,
     "method": "pyamg SA on the elastic operator, preconditioning CG on the plastic tangent",
     "tol": 0.01,
     "tol_target": 0.001,
-    "worst_residual_over_tol": 0.09955103528337172
+    "worst_residual_over_tol": 0.09955594740118161
    }
   ],
   "solve_threads": 2,
-  "wall_s": 23.109
+  "wall_s": 23.444
  },
  "scalars": {
   "M": {
@@ -302,14 +304,14 @@
     ],
     "values": [
      0.0,
-     1.6344520668764805e-05,
-     6.194371356823152e-05,
-     9.651986911933717e-05,
-     0.00011727917667373512
+     1.6344520668764757e-05,
+     6.194371356822953e-05,
+     9.651986911933674e-05,
+     0.00011727917667373037
     ]
    },
    "unit": "1",
-   "value": 0.00011727917667373512
+   "value": 0.00011727917667373037
   },
   "g": {
    "unit": "1",
@@ -333,18 +335,18 @@
      0.08
     ],
     "values": [
-     1.1741983677897956e-14,
-     21.331930160298825,
-     30.329547065097767,
-     33.2769104379349,
-     34.040634486922364
+     1.1741983677898516e-14,
+     21.3319301602988,
+     30.329547065097593,
+     33.27691043793487,
+     34.040634486922094
     ]
    },
    "unit": "MPa",
-   "value": 34.040634486922364
+   "value": 34.040634486922094
   }
  },
- "solve_seconds": 23.109,
+ "solve_seconds": 23.444,
  "stale": false,
  "status": "ok",
  "study": "rocket-wall-plastic",
