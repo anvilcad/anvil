@@ -18,18 +18,25 @@ def _g(x: Any) -> str:
 
 
 def _gated(line: str, eq: dict[str, Any], peak: Any = None) -> str:
-    """r92 (engine 62943fa): a solve whose estimate was over its budget (within 1.5x) ran under the
-    memory cap. Say so with the measured peak, so an answer from a near-limit solve is not read as
-    a comfortable one; a plain "run" adds nothing."""
-    g = eq.get("memory_gate") or {}
-    if g.get("decision") != "run under the memory cap":
-        return line
+    """r92/r93: a solve whose estimate was over its budget (within 1.5x) ran under the memory cap
+    instead of being refused. Two records say so: memory_gate (the post-mesh gate: estimate vs
+    budget_bytes, engine 62943fa) and solver_memory_gate (the iterative path: estimate vs
+    left_bytes, engine 71640ef). Say so with the study's peak, so an answer from a near-limit solve
+    is not read as a comfortable one; a plain "run" adds nothing."""
     gib = 2 ** 30
-    # peak_rss is the study's (resources.peak_rss), not this equation's own
-    est, bud, pk = g.get("estimate_bytes"), g.get("budget_bytes"), peak
-    num = (lambda v: f"{v / gib:.2f} GiB" if isinstance(v, (int, float)) else "?")
-    return (line + f"; ran under the memory cap (estimate {num(est)} over the {num(bud)} budget"
-            + (f", study peak {num(pk)}" if isinstance(pk, (int, float)) else "") + ")")
+    def num(v: Any) -> str:
+        return f"{v / gib:.2f} GiB" if isinstance(v, (int, float)) else "?"
+    notes = []
+    for key, room, word in (("memory_gate", "budget_bytes", "budget"),
+                            ("solver_memory_gate", "left_bytes", "left")):
+        g = eq.get(key) or {}
+        if g.get("decision") == "run under the memory cap":
+            notes.append(f"estimate {num(g.get('estimate_bytes'))} over the {num(g.get(room))} {word}")
+    if not notes:
+        return line
+    # peak_rss is the study's (resources.peak_rss), not this equation's own (r92 text, 4d5be87)
+    return (line + "; ran under the memory cap (" + "; ".join(notes)
+            + (f", study peak {num(peak)}" if isinstance(peak, (int, float)) else "") + ")")
 
 
 def lines(result: dict[str, Any]) -> list[str]:

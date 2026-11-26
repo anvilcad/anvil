@@ -126,3 +126,15 @@ def test_a_solve_run_under_the_memory_cap_says_so() -> None:
     assert got[0] == ("el: direct (SuperLU); ran under the memory cap (estimate 2.79 GiB over the "
                       "2.25 GiB budget, study peak 2.28 GiB)")
     assert got[1] == "heat: direct (SuperLU)"
+
+
+def test_the_iterative_path_gate_reads_too() -> None:
+    """r93 (engine 71640ef): solver_memory_gate {estimate_bytes, left_bytes, decision}."""
+    from anvil_agent.solver_view import lines
+
+    g = 2 ** 30
+    res = {"resources": {"per_equation": [
+        {"equation": "el", "method": "AMG-CG",
+         "solver_memory_gate": {"estimate_bytes": int(1.3 * g), "left_bytes": int(1.0 * g),
+                                "decision": "run under the memory cap"}}]}}
+    assert lines(res) == ["el: AMG-CG; ran under the memory cap (estimate 1.30 GiB over the 1.00 GiB left)"]
