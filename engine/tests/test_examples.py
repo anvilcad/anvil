@@ -77,6 +77,7 @@ def test_example_study_validates_and_solves(example, sid, st):
     r = _run(example, sid, change)
     assert r["valid"], (sid, r["errors"])
     assert r["status"] == "ok", (sid, r.get("status"), r.get("error"))
+    assert not r["residual_violations"], (sid, r["residual_violations"])
     failed = [c for c, s in r["checks"].items() if s == "fail"]
     assert not failed, (sid, failed)
     for name, (want, tol) in pinned.items():

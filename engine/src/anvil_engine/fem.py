@@ -969,6 +969,20 @@ def solve(P: Problem) -> Solution:
     return _march(Stepper(P, asm=asm), prog)
 
 
+def _inner_cg(slog) -> dict:
+    """plasticity.inner_cg from the same per-solve log as resources.per_equation, so the two cannot disagree.
+    Under inexact Newton each inner CG has its own relative tolerance: tol is the loosest asked, accepted_below
+    the loosest accepted, worst_residual the worst relative residual reached (<= accepted_below), and
+    worst_residual_over_tol (<= 1) says every solve met its own. anvil-19 (2026-11-26): the fixed 1e-10 / 1e-8
+    stayed in the report while the solves ran at 1e-3 / 1e-2, so a met tolerance read as missed by 1e5x."""
+    d = {"relative": True, "worst_residual": float(max(slog.residuals))}
+    if slog.per_solve and len(slog.per_solve) == len(slog.residuals):
+        d["tol"] = float(max(t_ for t_, _a in slog.per_solve))
+        d["accepted_below"] = float(max(a_ for _t, a_ in slog.per_solve))
+        d["worst_residual_over_tol"] = float(max(r_ / a_ for r_, (_t, a_) in zip(slog.residuals, slog.per_solve)))
+    return d
+
+
 def _eta(t0: float, done: int, total: int) -> str:
     """", ~m:ss left" from the mean time per unit so far; empty at the end or in the first two seconds."""
     import time as _tm
@@ -1573,7 +1587,7 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
               "path": "driver" if drivers else "ramp", "cutback_steps": [],
               # what each increment reached, so a result can be checked (manager-18 / t2-struct, 2026-11-26)
               "newton_final_residual": [], "newton_tol": None,
-              "inner_cg": {"tol": 1e-10, "accepted_below": 1e-8, "worst_residual": None}}
+              "inner_cg": {"tol": None, "accepted_below": None, "worst_residual": None}}
     c = None
     tol = P.newton_tol
     state_prev = (0.0, 0, 0.0)  # (t, tindex, load factor) of the last converged state
@@ -1752,7 +1766,7 @@ def solve_plastic(P: Problem, spec, prog=None) -> tuple[Solution, dict, dict]:
                 report["newton_final_residual"].append(float(hist[-1]) if hist else None)
                 report["newton_tol"] = float(max(tol, 1e-10))
                 if asm.slog.residuals:
-                    report["inner_cg"]["worst_residual"] = float(max(asm.slog.residuals))
+                    report["inner_cg"] = _inner_cg(asm.slog)
                 report["increments"] += 1
                 state_prev = (tt, kt_, ff)
                 t0, k0, f0 = state_prev

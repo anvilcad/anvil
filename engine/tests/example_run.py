@@ -32,6 +32,8 @@ def main(example, sid, change):
         out = {"valid": v["valid"], "errors": v["errors"]}
         if v["valid"]:
             r = StudyRun(p, sd).solve()
+            from helpers import residual_violations  # this file's directory is on sys.path (run as a script)
+            out["residual_violations"] = residual_violations(r)
             out |= {"status": r["status"], "error": r.get("error"),
                     "scalars": {k: x.get("value") for k, x in (r.get("scalars") or {}).items()},
                     "checks": {c["name"]: c["status"] for c in r.get("checks", [])}}
