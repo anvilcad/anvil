@@ -156,6 +156,24 @@ def _is_plastic(e) -> bool:
     return bool(pl) and (pl or {}).get("key") != "topology"
 
 
+def _verify_failure(err) -> str:
+    """One exact reason for a verification that could not run (manager-18, 2026-11-26: a budget refusal was
+    reported as "extracted surface not meshable", which sent users after meshing bugs). One of:
+    "mesh failed: ...", "solve refused: <budget line>", "solve did not converge: <residual>", "error: ..."."""
+    msg = str(err)
+    low = msg.lower()
+    kind = getattr(err, "kind", None)
+    if kind == "budget" or ("direct solve needs" in low and "left" in low) or "memory budget" in low or \
+            "out of memory" in low:
+        return "solve refused: " + msg  # an iterative stall then a refused direct solve: both facts, in order
+    if "did not converge" in low:
+        return "solve did not converge: " + msg
+    if "no tetrahedra" in low or "invalid boundary mesh" in low or ("mesh" in low and "fail" in low) or \
+            low.startswith("meshing "):
+        return "mesh failed: " + msg
+    return f"error: {type(err).__name__}: {msg}"
+
+
 def _probe_verdict(ver: dict) -> tuple[str, str]:
     """A mass-search probe as the search counts it: (pass | fail, why). A probe whose limits pass but whose
     verification warned (a load or support face partly removed) is not counted (contract 39.1)."""
@@ -3036,11 +3054,16 @@ class StudyRun:
             info["topology_stl"] = open(tmp_, "rb").read()
             if not getattr(self, "_no_verify", False):
                 try:
+                    from . import solver as LS
+
+                    released = LS.release_memory()  # the optimiser's freed memory goes back before verification
                     rep["verified"] = self._verify_topology(e, pt, tb, tmp_, float(spec.E), float(spec.nu))
+                    rep["verified"]["budget"] = {"released_before_bytes": int(released), "text": LS.budget_text()}
                     drep["verified_on"] = "decimated"
                 except Exception as err:
-                    first = f"{err}"
-                    rep["verified"] = {"error": f"verification solve failed: {err}", "limits": {"overall": "not_run"}}
+                    first = _verify_failure(err)
+                    rep["verified"] = {"error": first, "limits": {"overall": "not_run"},
+                                       "budget": {"released_before_bytes": int(released), "text": LS.budget_text()}}
                     if drep.get("triangles_out", len(F0)) < len(F0):
                         # quadric decimation can fold triangles over each other (trial2's sole: "Invalid boundary
                         # mesh (overlapping facets)"); retry once on the surface as extracted
@@ -3052,8 +3075,12 @@ class StudyRun:
                             info["topology_stl"] = open(tmp2, "rb").read()
                             Pp, Fp = P0, F0
                         except Exception as err2:
-                            rep["verified"] = {"error": f"extracted surface not meshable: decimated: {first}; "
-                                                        f"undecimated: {err2}", "limits": {"overall": "not_run"}}
+                            second = _verify_failure(err2)
+                            both_mesh = first.startswith("mesh failed") and second.startswith("mesh failed")
+                            rep["verified"] = {"error": ("extracted surface not meshable: " if both_mesh else
+                                                         "verification could not run: ")
+                                                        + f"decimated: {first}; undecimated: {second}",
+                                               "limits": {"overall": "not_run"}}
                         finally:
                             _os.unlink(tmp2)
             _os.unlink(tmp_)

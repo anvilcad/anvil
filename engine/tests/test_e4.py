@@ -4158,8 +4158,9 @@ def test_topology_verification_retries_on_the_undecimated_surface(tmp_path, monk
     monkeypatch.setattr(StudyRun, "_verify_topology", never)
     tp = StudyRun(p, json.loads(json.dumps(st))).solve()["topology"][0]
     v = tp["verified"]
-    assert v["error"].startswith("extracted surface not meshable: decimated: gmsh produced no tetrahedra; "
-                                 "undecimated: gmsh produced no tetrahedra") and v["limits"]["overall"] == "not_run", v
+    assert v["error"].startswith("extracted surface not meshable: decimated: mesh failed: gmsh produced no "
+                                 "tetrahedra; undecimated: mesh failed: gmsh produced no tetrahedra") \
+        and v["limits"]["overall"] == "not_run", v
 
 
 def test_topology_validate_warns_when_the_filter_is_below_one_and_a_half_elements(tmp_path):
@@ -4449,3 +4450,40 @@ def test_chunked_volume_assembly_equals_whole(tmp_path, monkeypatch):
     K2 = got["K"][0]
     assert K1.shape == K2.shape
     assert spla.norm(K1 - K2) <= 1e-12 * spla.norm(K1), spla.norm(K1 - K2) / spla.norm(K1)
+
+
+def test_verification_failure_reasons_are_exact(tmp_path):
+    """manager-18 (2026-11-26): a budget refusal was reported as "extracted surface not meshable". Each verification
+    failure now reads as exactly one of: mesh failed / solve refused (its budget line) / solve did not converge (its
+    residual) / error; and a verification that ran records the budget it ran under."""
+    from anvil_engine.study import StudyRun, _verify_failure
+    refused = Exception("iterative solve did not converge (relative residual 1.49e-06 after 501 iterations, method "
+                        "pyamg smoothed aggregation + CG); a direct solve needs ~2.60 GiB, over the 1.33 GiB left "
+                        "(budget 1.60 GiB = 3.00 cap - 1.15 server - 0.25 margin): coarsen mesh_size")
+    assert _verify_failure(refused).startswith("solve refused: iterative solve did not converge (relative residual 1.49e-06")
+    assert _verify_failure(Exception("iterative solve did not converge (relative residual 3e-4 after 501 "
+                                     "iterations)")).startswith("solve did not converge: ")
+    assert _verify_failure(RuntimeError("meshing o_soleblk2 failed: Invalid boundary mesh (overlapping facets)")) \
+        .startswith("mesh failed: ")
+    assert _verify_failure(KeyError("x")).startswith("error: KeyError")
+    p, st = _bracket(tmp_path)
+    st["equations"][0]["topology"]["iterations"] = 40
+    ver = StudyRun(p, st).solve()["topology"][0]["verified"]
+    assert ver["budget"]["released_before_bytes"] >= 0 and ver["budget"]["text"].startswith("budget "), ver
+
+
+def test_in_process_budget_counts_the_solve_once(monkeypatch):
+    """2026-11-26: an in-process solve inside a capped cgroup took server = the CURRENT rss (its own growth included)
+    and Factor subtracted used() = rss - baseline again: cap - 2 x rss + baseline. The server part is now the
+    process at the solve's start, so growth is counted once."""
+    from anvil_engine import solver as LS
+    monkeypatch.delenv("ANVIL_SERVER_PID", raising=False)
+    monkeypatch.setattr(LS, "cgroup_limit", lambda: 3 * 2 ** 30)
+    LS.set_baseline()
+    s0 = LS.budget_parts()["server"]
+    big = np.ones(200 * 2 ** 20 // 8)                     # 200 MiB of this solve's own growth
+    big[::4096] = 2.0
+    p1 = LS.budget_parts()
+    assert p1["server"] == s0, (p1["server"] - s0) >> 20
+    assert LS.used() >= 150 * 2 ** 20                     # ...counted once, as used()
+    del big

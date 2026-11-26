@@ -160,7 +160,10 @@ def budget_parts() -> dict:
         server = _vmrss(int(spid))           # in a solve child: the parent server's memory
         own = _BASELINE[0] or rss()          # and this child's own start
     else:
-        server, own = rss(), 0               # the server itself (an in-process solve)
+        # an in-process solve: the process as it was when this solve started (its baseline). Not the current RSS:
+        # that already holds this solve's own growth, which Factor subtracts again as used() (2026-11-26: an
+        # in-process topology verification was budgeted at cap - 2 x rss + baseline)
+        server, own = (_BASELINE[0] or rss()), 0
     room = lim - server - own - CGROUP_MARGIN
     out.update(cap=lim, server=server, own=own, margin=CGROUP_MARGIN, room=room)
     if room < base:
@@ -178,6 +181,24 @@ def budget_text() -> str:
         own = f" - {p['own'] / g:.2f} solve process" if p.get("own") else ""
         t += f" = {p['cap'] / g:.2f} cap - {p['server'] / g:.2f} server{own} - {p['margin'] / g:.2f} margin"
     return t
+
+
+def release_memory() -> int:
+    """Return freed memory to the OS before a later phase is budgeted (bytes released, measured by RSS): a gc pass,
+    then glibc's malloc_trim. After a large free glibc raises its mmap threshold, so later mid-size arrays come from
+    the heap and stay resident when freed; a topology run's verification was then budgeted with the optimiser's
+    freed memory still counted (2026-11-26: "1.15 server" in a 3 GiB scope). Where malloc_trim is absent (not glibc),
+    only the gc pass runs."""
+    import ctypes
+    import gc
+
+    before = rss()
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+    return max(0, before - rss())
 
 
 def rss() -> int:
