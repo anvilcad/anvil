@@ -379,41 +379,76 @@ def solid_from_triangles(P: np.ndarray, F: np.ndarray):
 
 
 def drop_islands(mesh, tets: np.ndarray, density: np.ndarray, anchors: np.ndarray, thr: float = 0.5):
-    """(density with floating solid pieces set to 0, report). A piece is a face-connected set of elements at
-    or above thr; it is kept when it holds an anchor element (keep and load/support regions, positions into
-    tets). Material touching nothing that carries load is a casting defect and breaks the verification mesh
-    (trial2's sole, 2026-11-26: 4 surface pieces). Solid connectivity, not surface pieces: an internal void is
-    a second surface of the same piece. No anchors: nothing is dropped."""
+    """(density with floating solid pieces set to 0, report). A piece is a VERTEX-connected set of elements at or
+    above thr (material joined only at an edge or a vertex is still attached: the manifold repair bridges it);
+    it is kept when it holds an anchor element (keep and load/support regions, positions into tets). Material
+    touching nothing that carries load is a casting defect and breaks the verification mesh (trial2's sole,
+    2026-11-26: 4 surface pieces). No anchors: nothing is dropped.
+    The report also counts pinched joins: places where face-connected pieces meet only at an edge or a vertex
+    (the shipped bracket: 25 face-connected pieces in 1 attached piece, 59 repair elements). A member attached
+    only there is a stress concentration on the verified part and a casting defect (manager-18)."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
     density = np.asarray(density, dtype=float).copy()
     solid = np.flatnonzero(density >= thr)
-    rep = {"pieces": 0, "dropped_pieces": 0, "dropped_elements": 0, "dropped_volume_m3": 0.0}
-    if len(solid) == 0 or len(anchors) == 0:
+    rep = {"pieces": 0, "dropped_pieces": 0, "dropped_elements": 0, "dropped_volume_m3": 0.0,
+           "pinched_joins": 0, "pinched_at_m": [], "kept_layer_pinches": 0}
+    if len(solid) == 0:
         return density, rep
+    n = len(solid)
     T = np.sort(mesh.t[:, tets[solid]].T, axis=1)                      # (n, 4) vertex ids per solid element
+    inc = coo_matrix((np.ones(4 * n), (np.repeat(np.arange(n), 4), T.ravel())),
+                     shape=(n, mesh.p.shape[1])).tocsr()
+    kv, labv = connected_components((inc @ inc.T).tocsr(), directed=False)
     faces = np.concatenate([T[:, [1, 2, 3]], T[:, [0, 2, 3]], T[:, [0, 1, 3]], T[:, [0, 1, 2]]])
-    owner = np.tile(np.arange(len(solid)), 4)
+    owner = np.tile(np.arange(n), 4)
     _, inv = np.unique(faces, axis=0, return_inverse=True)
     inv = inv.ravel()
     order = np.argsort(inv, kind="stable")
     si_, so = inv[order], owner[order]
-    pair = np.flatnonzero(si_[1:] == si_[:-1])                          # a face shared by two solid elements
-    n = len(solid)
-    g = coo_matrix((np.ones(len(pair)), (so[pair], so[pair + 1])), shape=(n, n))
-    k, lab = connected_components(g, directed=False)
-    rep["pieces"] = int(k)
+    pair = np.flatnonzero(si_[1:] == si_[:-1])
+    kf, labf = connected_components(coo_matrix((np.ones(len(pair)), (so[pair], so[pair + 1])), shape=(n, n)),
+                                    directed=False)
+    rep["pieces"] = int(kv)
+    if kf > kv:
+        # where: a vertex shared by elements of two different face-connected pieces. One on the design domain's
+        # boundary and touching a kept (anchor) element is a kept-layer pinch: the layer under a kept face is the elements
+        # owning its facets, which meet each other only along edges where the design around them is void.
+        # Those are reported apart, not warned about: the optimiser did not make them (the shipped bracket: all
+        # 24 joins sit on its wall and load faces).
+        anc = set(int(a) for a in anchors)
+        is_anchor = np.array([int(x) in anc for x in solid])
+        on_boundary = np.zeros(mesh.p.shape[1], dtype=bool)
+        on_boundary[np.unique(boundary_faces(mesh.t[:, tets], mesh.p))] = True
+        V = inc.T.tocsr()
+        seen, kept_seen = set(), set()
+        for v in np.unique(T):
+            els = V.indices[V.indptr[v]:V.indptr[v + 1]]
+            fl = set(int(x) for x in labf[els])
+            if len(fl) > 1:
+                key = tuple(sorted(fl))
+                if on_boundary[v] and is_anchor[els].any():  # on a kept face's outline: the layer, not the design
+                    kept_seen.add(key)
+                    continue
+                if key not in seen:
+                    seen.add(key)
+                    if len(rep["pinched_at_m"]) < 20:
+                        rep["pinched_at_m"].append([round(float(c), 6) for c in mesh.p[:, v]])
+        rep["pinched_joins"] = int(len(seen))
+        rep["kept_layer_pinches"] = int(len(kept_seen - seen))
+    if len(anchors) == 0:
+        return density, rep
     loc = {int(s_): i for i, s_ in enumerate(solid)}
-    anchored = {int(lab[loc[int(a)]]) for a in anchors if int(a) in loc}
+    anchored = {int(labv[loc[int(a)]]) for a in anchors if int(a) in loc}
     if not anchored:
         return density, rep  # the anchors are all below threshold: leave the design as the optimiser made it
-    drop = ~np.isin(lab, list(anchored))
+    drop = ~np.isin(labv, list(anchored))
     if drop.any():
         P = mesh.p[:, mesh.t[:, tets[solid[drop]]]]                      # (3, 4, m)
         a, b, c, d = (P[:, i] for i in range(4))
         vol = np.abs(np.einsum("ij,ij->j", np.cross((b - a).T, (c - a).T).T, d - a)) / 6.0
-        rep.update(dropped_pieces=int(len(set(lab[drop]))), dropped_elements=int(drop.sum()),
+        rep.update(dropped_pieces=int(len(set(labv[drop]))), dropped_elements=int(drop.sum()),
                    dropped_volume_m3=float(vol.sum()))
         density[solid[drop]] = 0.0
     return density, rep

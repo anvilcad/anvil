@@ -1520,7 +1520,17 @@ the whole argument of `div()`):
   - `islands {pieces, dropped_pieces, dropped_elements, dropped_volume_m3}` (r86): solid pieces (rho >= 0.5,
     connected through element faces) that hold no keep, load or support element are dropped before the
     surface is extracted. A piece is anchored by the keep set and every boundary-condition region of the
-    equation on the part, even with `keep_bc_regions` false. An internal void is not a piece.
+    equation on the part, even with `keep_bc_regions` false. An internal void is not a piece. From r90,
+    pieces are VERTEX-connected: material joined only at an edge or a vertex is attached (the manifold
+    repair bridges it) and is never dropped. `pinched_joins` counts the places where face-connected pieces
+    meet only at an edge or a vertex, and `pinched_at_m` lists up to 20 of them. When there are any, the
+    topology block and the result's warnings say "N join(s) are only edge- or vertex-connected (repaired with
+    elements the optimiser did not design); the design is not reliable there: raise filter_radius or
+    iterations". Joins on a kept face's outline (the vertex on the design domain's boundary, touching a kept
+    element) are the kept layer, not the design: the layer under a kept face is the elements owning its
+    facets, which meet only along edges where the design beside them is void. They are counted apart in
+    `kept_layer_pinches`, without a warning. The shipped bracket: 1 piece, 0 design pinches, 39 kept-layer
+    pinches (r86 reported "25 pieces"). Status (r90): agreed, not shipped.
     Decimation is quadric. Its bound is a quarter of `filter_radius`, and `error_m` is the measured
     symmetric vertex-to-surface distance. When the library is absent or no reduction meets the bound,
     it is skipped and a note says so.
@@ -2734,4 +2744,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r85 (2026-11-26): section 39 gains its Status line (shipped in engine 76c6516 and 2172021; not shipped: several load cases, keep-outs from other parts or STL, stress-constrained minimum mass) and the worked example examples/bracket. 39.1: mass_search probes carry `counted` and `reason`; a failed search lists them and keeps `topology` in its error result (section 5). engine.study_kinds gains `blocks` {plasticity, topology}; validate refuses a P1 topology block. Status: shipped in engine 063c755 and f0bc3e2.
 - v0 r86 (2026-11-26): section 39.1: floating pieces dropped before extraction (`topology.islands`); verification retried on the undecimated surface (`decimation.verified_on`, `decimated_failed`; "extracted surface not meshable" when both fail); validate warns on filter_radius < 1.5 x mesh_size; the memory estimate is elastic; a partly removed support region counts at area ratio >= 0.5 (`verified.support_note`), loads still disqualify below 0.99; the kept-layer limitation stated, local refinement planned first, then keep_depth (trial2's sole). Status: shipped in engine 86658a8 and 9061b8c.
 - v0 r87 (2026-11-26): section 6, study.progress never goes silent: the last message repeats every 45 s with ", m:ss elapsed" (anvil-ba's client waits on progress, 18b22f0). Status: shipped in engine 041aaf1.
-- v0 r90 (2026-11-26): section 39.1, a probe whose verification could not run is `counted: unknown` and does not steer the mass search (vf + 0.05 once; two unknowns stop it); decimation may not cut the coverage of keep and load/support faces by more than 1 % (`decimation.protected_coverage_m2`, `rejected`); topology progress carries n/N and an ETA. Section 6, one solve at a time per engine, queued (`queued_behind`, "queued behind X" progress, engine.busy `running`/`queued`, cancel while queued); before r90 different studies solved concurrently, so earlier timings and peaks of overlapping solves are suspect. (r88 keep_depth and r89 local refinement are approved and written when they land.) Status: agreed, not shipped.
+- v0 r90 (2026-11-26): section 39.1, a probe whose verification could not run is `counted: unknown` and does not steer the mass search (vf + 0.05 once; two unknowns stop it); decimation may not cut the coverage of keep and load/support faces by more than 1 % (`decimation.protected_coverage_m2`, `rejected`); topology progress carries n/N and an ETA; islands are vertex-connected, with `pinched_joins`, `pinched_at_m` and a warning. Section 6, one solve at a time per engine, queued (`queued_behind`, "queued behind X" progress, engine.busy `running`/`queued`, cancel while queued); before r90 different studies solved concurrently, so earlier timings and peaks of overlapping solves are suspect. (r88 keep_depth and r89 local refinement are approved and written when they land.) Status: agreed, not shipped.

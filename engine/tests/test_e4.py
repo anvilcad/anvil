@@ -2538,7 +2538,8 @@ def test_project_open_refused_while_busy(tmp_path):
         r = asyncio.run(dispatch(eng, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, WS()))
         return r.get("result", r.get("error"))
     saved = call("project.save", path=str(tmp_path / "a.anvil.json"))["path"]
-    assert call("engine.busy") == {"busy": False, "solving": [], "sweeps": [], "project": saved, "epoch": 0}
+    assert call("engine.busy") == {"busy": False, "solving": [], "sweeps": [], "running": None, "queued": [],
+                                   "project": saved, "epoch": 0}
     gate = threading.Event()
     t = threading.Thread(target=gate.wait, daemon=True)
     t.start()
@@ -2995,7 +2996,7 @@ def test_solve_result_discarded_after_a_project_change(tmp_path):
     eng.p.studies["s"] = {"id": "s", "constants": [{"name": "c", "value": "3 m", "source": "t"}],
                           "quantities": [{"name": "xo", "kind": "scalar", "unit": "m"}],
                           "equations": [{"id": "e", "kind": "algebraic", "expr": "xo = c"}]}
-    assert eng.m_study_solve("s") == {"id": "s", "started": True}
+    assert eng.m_study_solve("s") == {"id": "s", "started": True, "queued_behind": None}
     eng.epoch += 1  # as if another project had been opened meanwhile
     eng.solving["s"].join(120)
     done = [p for m, p in sent if m == "study.done"]
@@ -4122,6 +4123,7 @@ def test_topology_floating_pieces_are_dropped_before_extraction():
     dens = np.where((cx < 0.3) | (cx > 0.7), 1.0, 0.0)          # two blocks with a void slab between
     d2, rep = drop_islands(m, tets, dens, anchors=np.flatnonzero(cx < 0.1))
     assert rep["pieces"] == 2 and rep["dropped_pieces"] == 1 and abs(rep["dropped_volume_m3"] - 1 / 3) < 1e-9
+    assert rep["pinched_joins"] == 0
     assert (d2[cx > 0.7] == 0).all() and (d2[cx < 0.3] == 1).all()
     d3, rep3 = drop_islands(m, tets, dens, anchors=np.flatnonzero((cx < 0.1) | (cx > 0.9)))
     assert rep3["dropped_pieces"] == 0 and (d3 == dens).all()   # both pieces carry a region: both stay
@@ -4375,5 +4377,24 @@ def test_topology_progress_says_how_long_is_left(tmp_path):
     msgs = []
     StudyRun(p, st).solve(lambda f, m: msgs.append(m))
     its = [m for m in msgs if "topology iteration" in m]
-    assert [m.split(":")[0] for m in its][-3:] == ["topology iteration 1/3", "topology iteration 2/3",
-                                                    "topology iteration 3/3"], its
+    assert [m.split("topology iteration ")[1].split(":")[0] for m in its][-3:] == ["1/3", "2/3", "3/3"], its
+
+
+def test_topology_pinched_material_is_attached_and_reported():
+    """anvil-ba / manager-18 on the shipped bracket: islands said 25 pieces, dropped 0, on ONE closed surface.
+    The count was face connectivity; 24 of those joins were edge- or vertex-only (59 repair elements). Pieces
+    are now vertex-connected (pinched material is attached, never dropped), and the pinched joins are counted,
+    located and warned about."""
+    from skfem import MeshTet
+    from anvil_engine.topo_extract import drop_islands
+    m = MeshTet.init_tensor(np.linspace(0, 1, 5), np.linspace(0, 1, 5), np.linspace(0, 1, 5))
+    c = m.p[:, m.t].mean(axis=1)
+    tets = np.arange(m.nelements)
+    # two cubes of the 4x4x4 grid meeting only along an edge (x = y = 0.5)
+    a = (c[0] < 0.5) & (c[1] < 0.5) & (c[2] < 0.5)
+    b = (c[0] > 0.5) & (c[1] > 0.5) & (c[2] < 0.5) & (c[0] < 0.75) & (c[1] < 0.75)
+    d = np.where(a | b, 1.0, 0.0)
+    d2, rep = drop_islands(m, tets, d, anchors=np.flatnonzero(a))
+    assert rep["pieces"] == 1 and rep["dropped_pieces"] == 0 and (d2 == d).all(), rep    # attached: kept
+    assert rep["pinched_joins"] >= 1 and rep["pinched_at_m"], rep
+    assert all(abs(x - 0.5) < 1e-9 and abs(y - 0.5) < 1e-9 for x, y, _z in rep["pinched_at_m"]), rep["pinched_at_m"]
