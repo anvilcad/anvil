@@ -394,6 +394,13 @@ def _build_parser() -> argparse.ArgumentParser:
                     "A motion study's example is the one `anvil motion --help` runs end to end.")
     kp.set_defaults(study_kinds=True)
 
+    fp = groups["study"].add_parser(
+        "functions", parents=leaf, help="the functions study expressions may use, and reserved names",
+        description="The functions study expressions may use, the names you cannot give a quantity, "
+                    "and how to write units (engine.study_functions). trial2: Max, heaviside and pos "
+                    "failed with no list of what exists.")
+    fp.set_defaults(study_functions=True)
+
     pp = groups["study"].add_parser(
         "patch", parents=leaf,
         help="apply an RFC 6902 patch (e.g. a research proposal) to a study and put it back")
@@ -525,6 +532,33 @@ def _study_kinds(args: argparse.Namespace) -> int:
         print()
     if isinstance(got, dict) and got.get("note"):
         print(got["note"])
+    return 0
+
+
+def _study_functions(args: argparse.Namespace) -> int:
+    try:
+        with EngineClient(args.url) as client:
+            got = client.call("engine.study_functions")
+    except EngineError as exc:
+        if exc.code == -32601 or "not found" in str(exc):
+            print("anvil: study functions: this engine is older than the function list "
+                  "(engine.study_functions); `anvil --version` shows which you run",
+                  file=sys.stderr)
+            return 1
+        _print_error("engine.study_functions", exc, args)
+        return 1
+    if args.json:
+        print(json.dumps(got))
+        return 0
+    fns = got.get("functions") or {}
+    width = min(max((len(k) for k in fns), default=0), 44)
+    print("Functions:")
+    for sig, what in fns.items():
+        print(f"  {sig:<{width}}  {what}" if len(sig) <= width else f"  {sig}\n  {'':<{width}}  {what}")
+    if got.get("reserved"):
+        print(f"\nReserved names (not for quantities): {got['reserved']}")
+    if got.get("units_in_equations"):
+        print(f"\nUnits inside equations: {got['units_in_equations']}")
     return 0
 
 
@@ -745,6 +779,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         contract=args.contract)
     if args.group == "study" and getattr(args, "study_kinds", False):
         return _study_kinds(args)
+    if args.group == "study" and getattr(args, "study_functions", False):
+        return _study_functions(args)
     if args.group == "feature" and getattr(args, "feature_ops", False):
         return _feature_ops(args)
     if args.group == "engine" and getattr(args, "lifecycle", None):

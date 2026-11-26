@@ -247,3 +247,38 @@ def test_workshop_put_help_example_is_a_valid_profile() -> None:
     assert all(m["kind"] in kinds for m in ex["machines"])
     assert all(set(s) == {"skill", "level"} and s["level"] in
                {"none", "basic", "competent", "expert"} for s in ex["skills"])
+
+
+def test_study_functions_on_an_older_engine(engine_url: str, capsys) -> None:  # type: ignore[no-untyped-def]
+    """The mock engine predates engine.study_functions: the CLI says so in words."""
+    from anvil_agent.cli import main
+
+    assert main(["--url", engine_url, "study", "functions"]) == 1
+    assert "older than the function list" in capsys.readouterr().err
+
+
+def test_study_functions_prints_the_catalogue(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    from anvil_agent import cli
+
+    reply = {"functions": {"abs(x)": "|x|, keeps x's unit"}, "reserved": "x, y, z, t",
+             "units_in_equations": "never"}
+
+    class C:
+        def __init__(self, *a: object, **k: object) -> None:
+            pass
+
+        def __enter__(self) -> "C":
+            return self
+
+        def __exit__(self, *a: object) -> None:
+            pass
+
+        def call(self, method: str, params: object = None) -> dict:
+            assert method == "engine.study_functions"
+            return reply
+
+    monkeypatch.setattr(cli, "EngineClient", C)
+    assert cli.main(["study", "functions"]) == 0
+    out = capsys.readouterr().out
+    assert "abs(x)" in out and "Reserved names (not for quantities): x, y, z, t" in out
+    assert "Units inside equations: never" in out

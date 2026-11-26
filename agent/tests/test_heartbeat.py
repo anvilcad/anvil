@@ -53,7 +53,7 @@ def test_no_typical_figure_while_solving(tmp_path, monkeypatch) -> None:  # type
         {"type": "tool_use", "id": "t1", "name": "mcp__anvil__study_solve",
          "input": {"id": "bracket"}}]}})
     res = json.dumps({"type": "result", "result": "ANSWER: ok", "is_error": False})
-    fake.write_text(f"#!/bin/sh\necho '{init}'\necho '{call}'\nsleep 6\necho '{res}'\n")
+    fake.write_text(f"#!/bin/sh\necho '{init}'\necho '{call}'\nsleep 11\necho '{res}'\n")  # 11 s, not 6: a loaded box (load 16) ate a 1 s margin
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     events: list[dict] = []
