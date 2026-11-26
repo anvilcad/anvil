@@ -1,5 +1,6 @@
 {
   "id": "torch-heat",
+  "expected": {"wall_s": 16.2, "peak_mib": 864, "measured_at": "b025c6c", "machine": "archserver (Ryzen 5 5600, 15 GiB)"},
   "question": "Butane gas generation from a 30% butane / 70% propane canister, valve force, and heat exchange through the brass nozzle over the first minute",
   "parameters": {
     "x_butane": {

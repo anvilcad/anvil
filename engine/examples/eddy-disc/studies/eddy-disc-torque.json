@@ -1,5 +1,6 @@
 {
   "id": "eddy-disc-torque",
+  "expected": {"wall_s": 4.9, "peak_mib": 757, "measured_at": "b025c6c", "machine": "archserver (Ryzen 5 5600, 15 GiB)"},
   "question": "Braking torque of a thin copper disc rotating under one circular magnet pole, at low speed (eddy-current damper). The current's return paths come from the electric potential phi; compare Smythe 1942 eq. 22.",
   "parameters": {"w": "1 rad/s", "B0": "0.5 T", "a": "15 mm", "c": "60 mm", "kreg": "1e3 S/m**3"},
   "constants": [{"name": "sig", "value": "5.8e7 S/m", "source": "annealed copper, 100 % IACS (5.80e7 S/m at 20 degC)"}],
