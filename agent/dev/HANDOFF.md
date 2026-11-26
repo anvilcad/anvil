@@ -56,17 +56,26 @@
    - M25: constants sourced `part:<part>#<prop>` once the engine has it. Until
      then, a value-less `materials:<id>#<prop>@<row>` reference already works.
    - Seat ids a~b and the sign rule (live in anvil-motion 79cacba).
+   - Memory (trial2 incident, 2026-11-26: a t2-struct Ask meshed a shell FEA
+     itself and its solve worker grew to 3.0 GB, uncapped). Once anvil-f8's
+     engine reports a memory estimate: the MCP study_solve/study_run results
+     lead with "meshing at 2 mm, ~1.1 GB", and the prompt says so before
+     solving. On a budget refusal: coarsen once to the engine's number and
+     say so, or ask; never retry the same mesh.
    - Run a fresh main baseline on the current engine at the eval's normal
      cap. At a 1.5 GiB cap, beginner-bracket can now end in the engine's
      honest out-of-memory error (anvil-f8's 7cd3921); that is not a
      regression.
-2. Expose new engine methods once engine.info lists them: param.delete,
+2. trial2 #4/#5: `anvil study functions` (functions and reserved names)
+   once anvil-f8 lists them. #1 needs nothing more: when study.validate
+   {study} lands, `study validate @file` uses it.
+3. Expose new engine methods once engine.info lists them: param.delete,
    project.set_workshop, engine.busy (`anvil study status`), geometry.export
    path/overwrite, geometry.measure instance.
-3. Remove the algebraic-sweep parallel-1 stopgap once engine 5(a) has
+4. Remove the algebraic-sweep parallel-1 stopgap once engine 5(a) has
    shipped. Check engine.info / the engine log first.
-4. Proposal: the eval pins a private motiond at a fixed anvil-motion rev.
-5. Class evals are thin: one run each. A sheet that states the family only
+5. Proposal: the eval pins a private motiond at a fixed anvil-motion rev.
+6. Class evals are thin: one run each. A sheet that states the family only
    indirectly (a CF-filled grade in a table footnote) is untested.
 
 ## Limitations
