@@ -190,7 +190,7 @@ function PartHistory({ part, features, material, active }: { part: string; featu
   const override = localOverride || docColor;
   const fam = materialLook(material).family;
   return (
-    <div className={`part ${active ? 'is-active' : ''}`}>
+    <div id={partAnchor(part)} className={`part ${active ? 'is-active' : ''}`}>
       <div className="part-head-row">
         <button className="part-head" onClick={() => useStore.setState({ activePart: part })}>
           <Icon name="part" size={16} /><span className="part-id">{part}</span>
@@ -206,6 +206,7 @@ function PartHistory({ part, features, material, active }: { part: string; featu
         </span>
         <button className={`part-mat ${material ? '' : 'is-missing'}`} title={material ? `Material: ${material} (click to change)` : 'Material: click to change'} onClick={() => setPicking(!picking)}>{material ?? 'Set material'}</button>
       </div>
+      {Object.entries(partial).filter(([k]) => isPartWarning(k)).map(([k, w]) => <p key={k} className="part-note part-warn">{w.message}</p>)}
       {consumed && <p className="part-note">Used as a tool by {consumed.split('#')[0]} ({consumed.split('#')[1]}); shown as a ghost, still editable.</p>}
       {combining && <CombineMenu part={part} onClose={() => setCombining(false)} />}
       {picking && <Suspense fallback={null}><MaterialPicker part={part} current={material} onClose={() => setPicking(false)} /></Suspense>}
@@ -399,14 +400,18 @@ function WorkshopButton() {
 
 /** Steps that failed or built only partly, across every part (engine "errors" / "warnings" per feature). */
 export function stepProblems(meshes: Record<string, { errors?: Record<string, { message: string }>; warnings?: Record<string, { message: string }> } | undefined>) {
-  const out: { part: string; feature: string; kind: 'failed' | 'partial'; message: string }[] = [];
+  const out: { part: string; feature: string; kind: 'failed' | 'partial' | 'part'; message: string }[] = [];
   for (const [part, m] of Object.entries(meshes)) {
     for (const [feature, e] of Object.entries(m?.errors ?? {})) out.push({ part, feature, kind: 'failed', message: e.message });
-    for (const [feature, w] of Object.entries(m?.warnings ?? {})) if (!m?.errors?.[feature]) out.push({ part, feature, kind: 'partial', message: w.message });
+    for (const [feature, w] of Object.entries(m?.warnings ?? {})) if (!m?.errors?.[feature]) out.push({ part, feature, kind: isPartWarning(feature) ? 'part' : 'partial', message: w.message });
   }
-  return out.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'failed' ? -1 : 1));
+  const rank = { failed: 0, partial: 1, part: 2 };
+  return out.sort((a, b) => rank[a.kind] - rank[b.kind]);
 }
 const stepAnchor = (part: string, feature: string) => `step-${part}-${feature}`;
+const partAnchor = (part: string) => `part-${part}`;
+/** A warning on the whole part, not on one step: keyed "_name" (contract r95: "_slivers", faces under 0.001 mm2). */
+const isPartWarning = (key: string) => key.startsWith('_');
 
 /**
  * A summary beside the heading, always in view: in a 48-part project a failed or partial step far down the list was
@@ -416,12 +421,15 @@ function StepProblems() {
   const meshes = useStore((s) => s.meshes); // the stored object itself: a selector returning a new array loops (React #185)
   const problems = useMemo(() => stepProblems(meshes as any), [meshes]);
   if (!problems.length) return null;
-  const failed = problems.filter((p) => p.kind === 'failed').length, partial = problems.length - failed;
-  const text = [failed && `${failed} ${failed === 1 ? 'step failed' : 'steps failed'}`, partial && `${partial} built only partly`].filter(Boolean).join(', ');
+  const n = (k: string) => problems.filter((p) => p.kind === k).length;
+  const failed = n('failed'), partial = n('partial'), part = n('part');
+  const text = [failed && `${failed} ${failed === 1 ? 'step failed' : 'steps failed'}`, partial && `${partial} built only partly`,
+    part && `${part} ${part === 1 ? 'part warning' : 'part warnings'}`].filter(Boolean).join(', ');
   const go = () => {
     const first = problems[0];
     useStore.setState({ activePart: first.part });
-    requestAnimationFrame(() => document.getElementById(stepAnchor(first.part, first.feature))?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    const id = first.kind === 'part' ? partAnchor(first.part) : stepAnchor(first.part, first.feature);
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
   };
   return (
     <button className={`step-problems ${failed ? 'is-failed' : 'is-partial'}`} onClick={go}

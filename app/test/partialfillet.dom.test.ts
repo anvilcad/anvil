@@ -67,6 +67,36 @@ describe('the step summary beside the heading (always in view)', () => {
   });
 });
 
+describe('a warning on the whole part (contract r95 "_slivers")', () => {
+  it('shows under the part, counts as a part warning, and the summary scrolls to the part', async () => {
+    const msg = '2 sliver face(s) under 0.001 mm2: e8.side.0 (0.0002 mm2), e8.top (0.0001 mm2). Usually a feature tangent to another face';
+    expect(stepProblems({ a: { errors: {}, warnings: { _slivers: { message: msg }, f1: { message: 'skipped 4' } } } } as any)
+      .map((x) => `${x.feature}:${x.kind}`)).toEqual(['f1:partial', '_slivers:part']);
+    useStore.setState({
+      project: { contract_version: 0, name: 'sole', parameters: {}, regions: {}, studies: [], parts: [
+        { id: 'p0', material: 'al-6061-t6', features: [{ id: 's1', op: 'sketch', plane: 'XY', shapes: [] }] },
+        { id: 'sole', material: 'al-6061-t6', features: [{ id: 's1', op: 'sketch', plane: 'XY', shapes: [] }, { id: 'e8', op: 'extrude', sketch: 's1', distance: '8 mm' }] }] } as any,
+      activePart: 'p0',
+      meshes: { sole: { part: 'sole', unit: 'm', positions: [], normals: [], indices: [], face_ids: [], edges: [], bbox: null, errors: {},
+        warnings: { _slivers: { kind: 'sliver_faces', faces: ['e8.side.0', 'e8.top'], message: msg } } } as any },
+    } as any);
+    const host = document.createElement('div'); document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => { root.render(createElement(ModelPanel)); });
+    expect(host.querySelector('#part-sole .part-warn')?.textContent).toBe(msg);
+    expect(host.querySelector('.feat.is-partial')).toBeNull(); // no step is blamed for it
+    const badge = host.querySelector('.step-problems') as HTMLButtonElement;
+    expect(badge.textContent).toBe('1 part warning');
+    const scrolled: string[] = [];
+    (Element.prototype as any).scrollIntoView = function () { scrolled.push((this as Element).id); };
+    await act(async () => { badge.click(); });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(useStore.getState().activePart).toBe('sole');
+    expect(scrolled).toContain('part-sole');
+    await act(async () => root.unmount()); host.remove();
+  });
+});
+
 describe('showing a partial fillet\'s skipped edges', () => {
   it('names each solid edge with geometry.pick_edge and marks the ones the warning skipped', async () => {
     // edges 0..4 (segments repeat ids; -1 is a sketch profile); the warning skipped 1 and 3, plus one name with no edge left
