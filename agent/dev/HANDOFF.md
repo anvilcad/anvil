@@ -1,20 +1,46 @@
-# anvil agent layer: handoff (anvil-ba, 2026-11-26 01:05)
+# anvil agent layer: handoff (anvil-ba, 2026-11-27, usage hold)
 
 ## State
 
-- main is green: 148 passed, 6 skipped (`uv run --extra dev pytest -q` in agent/).
-- Ask prompt: v9 is merged (c64dc98), hash c59c65bfe6d9. Research and advise
-  prompts changed tonight too (below); they are not part of the ask eval.
-- Eval cases: v17, 39 cases. Five are research cases (v16, v17), each run
-  once and passing; the ask cases were last run in full as v9.
-- Dev service: NOT running. The box rebooted at 23:45 on 11-25 and killed the
-  tmux session `anvil-serve`. If you need it, run it from agent/:
-  `anvil --url ws://127.0.0.1:17878 serve --port 17879`, in tmux, with the PID
-  in dev/data/serve.pid. Ports 7878/7879 belong to the INSTALLED anvil
-  (exo-trial): never use them for dev.
-- Work in a private worktree, not the shared checkout /mnt/anvil/anvil.
-  Teammates run engines from the shared one, so uncommitted edits there leak.
-  Mine was /mnt/anvil/ba-work (detached, clean, safe to remove).
+- Paused on manager-18's usage hold (2026-11-27, after Bogdan paused trial2 for usage). Nothing of
+  mine is running: no engines in my range 17910-17919, no jobs on the builders' lock.
+- main is green at bcd013d: 243 passed, 13 skipped (agent suite through dev/push.sh).
+- Eval cases: v18, 41 cases. The two v18 capability cases (organic-bracket: topology;
+  bracket-modes: eigen) passed once each at 6286869. The ask cases were last run in full as v9.
+- Fixtures: 50 real replies at engine 05292b0 / anvil-motion b09a924 (dev/record_fixtures.py).
+- Work happens in my worktree /mnt/anvil/ba-r2 (branch ba-rerec2, rebased on main, clean).
+  Push only via dev/push.sh from there. Heavy jobs (anything solving): `systemd-run --user --pipe
+  --wait --collect --same-dir -E PATH="$PATH" -p MemoryMax=3G -p MemorySwapMax=0 flock
+  /mnt/anvil/.heavy.lock CMD`, with START/END lines in /mnt/anvil/heavy-jobs.log and a measured
+  peak in the DONE message.
+
+## Landed 2026-11-26 to 11-27
+
+| Area | Commits |
+|---|---|
+| Ask/advise know anvil's capabilities (contract index, topology/eigen steering), study.eval exposed, v18 cases | 6286869 |
+| Contract r84 (elastic contact), flipped to shipped with f8/contact | 79839d6, 518db4c |
+| Solve wait: stall-based, not a wall cap; `anvil study status` | 18b22f0 |
+| Status lines: "shipped ... Not shipped:" reads as partly shipped, wrapped paragraphs | 0259fc9, 0675960 |
+| Topology result lines: islands, verified surface, mass-search probes, verification, memory refusals | bb2372b, 176d2ee, ed51b94 |
+| study kinds prints blocks and interfaces; the solve queue in study status | 6aedde0, b7eef8c |
+| part list, materials list | b8f3973 |
+| Memory gates in convergence lines (r92, r93) | 442fdd2, 3b9035e |
+| Face refs: named stable, face:3 positional; fixtures at 05292b0 | 3954b5b |
+| study result marks a previous run's result; --wait; idle websocket fix (max_queue) | 2e6ca82 |
+| Motion: no client step cap, progress-based run wait, refusals verbatim, run.start 240 s | eba9b8a, 1971f06 |
+| part edges (and geometry.edges/edge_near/pick_edge for Ask) | f484870, bcd013d |
+
+## Next steps (in order, when the hold lifts)
+
+1. Re-record fixtures at the current main with geometry.edges / geometry.edge_near added to
+   dev/record_fixtures.py (a lofted part, as in tests/test_cli.py::test_part_edges_on_a_real_loft).
+2. When anvil-f8 adds run_id / started_at / finished_at (manager-18 asked): make
+   client.newer_run / result_now match on them instead of engine.busy, and say the previous
+   result's time.
+3. v10 eval items: offer `study result --wait` over MCP; the MCP bom costs; the memory and
+   solve-duration estimate lines; measure the new edge tools.
+4. A direct-check fixture from anvil-f8's thin-plate model when it exists.
 
 ## Landed 2026-11-25 evening to 11-26 01:00
 
