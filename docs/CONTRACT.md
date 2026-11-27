@@ -675,7 +675,7 @@ surface finish, k by temperature).
   indexes into the part's edge list in the order the segments are emitted.
 - `geometry.pick_edge {part, edge_index}` →
   `{part, edge_index, ref, curve: "line|circle|other", length, faces: [faceRefA, faceRefB], line?: {origin, dir}, circle?: {center, normal, radius}}`.
-- **Finding edges on any part (r96).** Status (r96): agreed, not shipped. trial2 could not find an edge on a lofted
+- **Finding edges on any part (r96).** Status (r96): shipped in engine f26a87c. trial2 could not find an edge on a lofted
   part (curve "other", no position, no edge list).
   - `pick_edge` adds, for every curve: `start, end, midpoint, bbox [x0,y0,z0,x1,y1,z1], length_m` (m, part
     frame); `curve` names `ellipse`, `bspline` and `bezier` too.
@@ -685,7 +685,7 @@ surface finish, k by temperature).
     edges, nearest first, each with `distance_m` and pick_edge's core fields; with `face`, only edges bordering it.
   - `geometry.faces`: a B-spline, Bezier or unclassified face reports `type: bspline|bezier|other` with
     `centroid, normal` (outward, at the centroid) and `bbox`, beside its area.
-- **Skipped fillet edges on the built part (r96).** Status (r96): agreed, not shipped. A `fillet_skipped` warning
+- **Skipped fillet edges on the built part (r96).** Status (r96): shipped in engine f26a87c. A `fillet_skipped` warning
   carries `skipped_edge_indices`: each skipped edge's index on the BUILT body (pick_edge / tessellate.edge_ids),
   matched by identity, else as the longest built edge lying on it (a neighbouring fillet trims it); `null` when
   none matches, never a guess, with `unmatched_edges` counting them and the message saying so. The names in
@@ -697,7 +697,7 @@ surface finish, k by temperature).
   - An edge ref survives a rebuild exactly as long as both faces do, the
     same rule as face refs.
   - Edge refs are accepted in `fillet`/`chamfer` `edges: [...]`.
-- **Sliver faces and mesh quality (r95).** Status (r95): agreed, not shipped. A face under 0.001 mm2 is a part
+- **Sliver faces and mesh quality (r95).** Status (r95): shipped in engine f26a87c. A face under 0.001 mm2 is a part
   warning (`_slivers`, the refs and areas). It is exact geometry, usually a feature tangent to another face, and the
   engine does not move faces to remove it. A solve whose mesh's worst element is under quality 1e-3 (6 sqrt(2) V /
   l_max^3, 1 = regular) warns with the face it is next to, and names the sliver faces when they are within three
@@ -871,8 +871,8 @@ refusal now names the budget's real make-up, not "ANVIL_MEM_BUDGET". The pre-mes
 budget (was 1.5x): its element count is a volume estimate 1.3-1.4x high, and the post-mesh gate re-checks on the
 real count (trial2's 4 mm half-sole: 49,531 estimated, 36,735 meshed).
 
-- **Iterative elastic and topology solves correct the rigid-body modes exactly (r95).** Status (r95): agreed, not
-  shipped. Where the rigid-body modes are given (vector elasticity, symmetric), CG is preconditioned by the AMG V-cycle
+- **Iterative elastic and topology solves correct the rigid-body modes exactly (r95).** Status (r95): shipped in engine f26a87c.
+  Where the rigid-body modes are given (vector elasticity, symmetric), CG is preconditioned by the AMG V-cycle
   plus an exact correction on those six modes (Q = B (B'AB)^-1 B', in the symmetric balancing form). A body held
   only by soft (Robin/spring) supports stalled or diverged without it (a slab: elastic 3.0e-4 after 501 iterations,
   topology 5.5e12 x its start; with it, 7.4e-8 and 172-199 iterations); a fixed support is unchanged. A topology
@@ -1661,7 +1661,7 @@ the whole argument of `div()`):
 - **Geometry op `mesh_solid {file}`.** A binary STL in mm, relative to the project file, becomes a
   solid: sewn triangles with coplanar facets merged into faces. Faces are referenced per face index.
   Fillets and booleans on such a part may fail; editing the shape means re-running the design.
-- **Import checks and extraction clean-up (r95).** Status (r95): agreed, not shipped.
+- **Import checks and extraction clean-up (r95).** Status (r95): shipped in engine f26a87c.
   - `mesh_solid` checks the surface before sewing. Errors, by name: holes (edges of one triangle), non-manifold
     edges, flipped triangles, overlapping shells, a shell inside another facing the same way. T-junctions (a seam
     split on one side only: closed, but the edges do not pair) are repaired first. Part warnings: several separate
