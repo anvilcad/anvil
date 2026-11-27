@@ -436,3 +436,34 @@ def test_part_edges_pieces() -> None:
     s = summarize("geometry.edges", many)
     assert len(s["edges"]) == EDGES_SHOWN and s["edge_count"] == EDGES_SHOWN + 5 and "edge_near" in s["note"]
     assert summarize("geometry.edges", {"part": "p", "edges": [e]})["edges"] == [e]
+
+
+@pytest.mark.skipif(not os.environ.get("ANVIL_LIVE_URL"), reason="needs ANVIL_LIVE_URL (a private engine)")
+def test_part_edges_on_a_real_loft(capsys) -> None:  # type: ignore[no-untyped-def]
+    """trial2's case: a loft's B-spline edges, found by listing, by point and by face, then filleted."""
+    from anvil_agent.cli import main
+
+    u = ["--url", os.environ["ANVIL_LIVE_URL"]]
+    assert main([*u, "project", "new", "--name", "loftcheck"]) == 0
+    assert main([*u, "part", "add", "duct"]) == 0
+    for f in ({"op": "sketch", "id": "s1", "plane": "XY", "shapes": [{"type": "rect", "w": "40 mm", "h": "20 mm"}]},
+              {"op": "sketch", "id": "s2", "plane": {"origin": [0, 0, 0.03], "x_dir": [1, 0, 0], "normal": [0, 0, 1]},
+               "shapes": [{"type": "circle", "r": "8 mm"}]},
+              {"op": "loft", "id": "l1", "profiles": ["s1.profile[0]", "s2.profile[0]"]}):
+        assert main([*u, "feature", "add", "duct", json.dumps(f)]) == 0
+    capsys.readouterr()
+    assert main([*u, "part", "edges", "duct", "--json"]) == 0
+    edges = json.loads(capsys.readouterr().out)
+    assert len(edges) == 15 and sum(e["curve"] == "bspline" for e in edges) == 5
+    assert main([*u, "part", "edges", "duct", "--near", "14,0,15", "-n", "1", "--json"]) == 0
+    near = json.loads(capsys.readouterr().out)
+    assert near[0]["curve"] == "bspline" and near[0]["distance_m"] < 1e-6
+    assert main([*u, "part", "edges", "duct", "--face", "l1.end", "--json"]) == 0
+    assert {e["curve"] for e in json.loads(capsys.readouterr().out)} == {"circle"}
+    ref = next(e["ref"] for e in edges if e["curve"] == "bspline" and "l1.side.1" in e["faces"]
+               and "l1.side.2" in e["faces"])
+    assert main([*u, "feature", "add", "duct",
+                 json.dumps({"op": "fillet", "id": "f1", "edges": [ref], "r": "2 mm"})]) == 0
+    capsys.readouterr()
+    assert main([*u, "part", "edges", "duct", "--json"]) == 0
+    assert len(json.loads(capsys.readouterr().out)) == 17      # the fillet added its edges

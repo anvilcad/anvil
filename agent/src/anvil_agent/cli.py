@@ -412,8 +412,11 @@ def _build_parser() -> argparse.ArgumentParser:
         description="A part's edges, to find the ref a fillet needs (geometry.edges), in mm. With "
                     "--near X,Y,Z the nearest ones first, with their distance (geometry.edge_near); "
                     "--face REF keeps only edges bordering that face.",
-        epilog="examples:\n  anvil part edges cuff\n  anvil part edges cuff --near 12,0,40 --face l1.side.0\n"
-               "  (--near is in mm; add m for metres: --near 0.012,0,0.04m)",
+        epilog="usage, with your part's id and a face ref from the list:\n  anvil part edges PART\n"
+               "  anvil part edges PART --near 14,0,15 --face FACE\n"
+               "  (--near is in mm; add m for metres: --near 0.014,0,0.015m)\n"
+               "then fillet one by its ref:\n"
+               "  anvil feature add PART '{\"op\":\"fillet\",\"id\":\"f1\",\"edges\":[\"REF\"],\"r\":\"2 mm\"}'",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     pe_.add_argument("part")
     pe_.add_argument("--near", metavar="X,Y,Z", help="a point, in mm (or end with m for metres)")
@@ -654,7 +657,9 @@ def edges_table(edges: list[dict[str, Any]], near: bool) -> str:
     if not edges:
         return "no edges"
     def mm(v: Any) -> str:
-        return f"{v * 1e3:.4g}" if isinstance(v, (int, float)) else "-"
+        if not isinstance(v, (int, float)):
+            return "-"
+        return "0" if abs(v) < 1e-9 else f"{v * 1e3:.4g}"   # float noise (9.8e-16 m) reads as 0
     rows = [{"#": str(e.get("index", "")), "ref": str(e.get("ref", "")),
              "faces": " & ".join(map(str, e.get("faces") or [])), "curve": str(e.get("curve", "")),
              "length": mm(e.get("length_m")),
