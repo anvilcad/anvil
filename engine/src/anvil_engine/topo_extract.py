@@ -156,11 +156,49 @@ def threshold_surface(mesh, tets: np.ndarray, density: np.ndarray, thr: float = 
     A = coo_matrix((np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), shape=(nv, nv)).tocsr()
     deg = np.asarray(A.sum(axis=1)).ravel()
     deg[deg == 0] = 1
+    P_raw = P.copy()
     for _ in range(smooth):
         for f in (lam, mu):
             L = (A @ P) / deg[:, None] - P
             P[~fixed] += f * L[~fixed]
+    P, threshold_surface.unfolded = unfold(P, P_raw, F, A)
     return P, F, keep
+
+
+def unfold(P: np.ndarray, P_raw: np.ndarray, F: np.ndarray, A=None, rounds: int = 8):
+    """(P, report): smoothed vertices pulled back toward the unsmoothed surface P_raw wherever smoothing made the
+    surface cross itself. P_raw is the boundary of a manifold set of conforming tetrahedra, so it cannot cross itself:
+    each round puts the crossing triangles' vertices and their neighbours halfway back, then fully back, and as a
+    last resort every vertex goes back. Taubin smoothing folded a thin member of trial2's cuff (2026-11-27) and
+    gmsh refused the surface ("PLC Error: A segment and a facet intersect")."""
+    bad, cut = self_intersections(P, F)
+    rep = {"crossing_triangles_smoothed": len(bad), "vertices_restored": 0, "rounds": 0, "check_incomplete": cut}
+    if not bad:
+        return P, rep
+    P = P.copy()
+    if A is None:
+        from scipy.sparse import coo_matrix
+        e = np.unique(np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0)
+        A = coo_matrix((np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])),
+                       shape=(len(P), len(P))).tocsr()
+    touched = np.zeros(len(P), dtype=bool)
+    for k in range(rounds):
+        v = np.zeros(len(P), dtype=bool)
+        v[np.unique(F[sorted(bad)])] = True
+        v |= (A @ v.astype(float)) > 0  # and their one-ring
+        w = 0.5 if k < rounds // 2 else 1.0
+        P[v] = P[v] + w * (P_raw[v] - P[v])
+        touched |= v
+        rep["rounds"] = k + 1
+        bad, _ = self_intersections(P, F)
+        if not bad:
+            break
+    if bad:
+        P = P_raw.copy()
+        touched[:] = True
+        rep["all_restored"] = True
+    rep["vertices_restored"] = int(touched.sum())
+    return P, rep
 
 
 def volume_of(P: np.ndarray, F: np.ndarray) -> float:
@@ -456,16 +494,22 @@ def repair_t_junctions(P: np.ndarray, F: np.ndarray, tol: float = 1e-7, rounds: 
     return F, n_split
 
 
-def self_intersecting(P: np.ndarray, F: np.ndarray, max_self_tests: int = 2_000_000) -> int:
-    """How many triangles cross another triangle of the surface (pairs sharing a vertex never count)."""
+def self_intersections(P: np.ndarray, F: np.ndarray, max_pairs: int = 20_000_000) -> tuple[set, bool]:
+    """(triangles that cross another triangle of the surface, whether the candidate pairs were cut at max_pairs).
+    Pairs sharing no vertex: any edge of one through the other's interior. Pairs sharing ONE vertex: the edge of each
+    opposite the shared vertex, through the other (a Taubin fold, one fan triangle passing through its neighbour;
+    the old test skipped every vertex-sharing pair, and gmsh's boundary recovery then refused trial2's cuff with
+    "PLC Error: A segment and a facet intersect", 2026-11-27). Pairs sharing an EDGE: folded flat onto each other
+    (normals opposite within 1e-3 and the two far vertices on the same side of the shared edge)."""
+    F = np.asarray(F, dtype=np.int64)
     A, B, C = P[F[:, 0]], P[F[:, 1]], P[F[:, 2]]
     lo, hi = np.minimum(np.minimum(A, B), C), np.maximum(np.maximum(A, B), C)
     # candidate pairs: overlapping bounding boxes, by sweep and prune on x (a long thin triangle stays cheap,
-    # unlike a radius search), then drop pairs sharing a vertex
+    # unlike a radius search)
     order = np.argsort(lo[:, 0])
     los, his = lo[order], hi[order]
     ends = np.searchsorted(los[:, 0], his[:, 0], side="right")
-    chunks, total = [], 0
+    chunks, total, cut = [], 0, False
     for i in range(len(order)):
         js = np.arange(i + 1, ends[i])
         if not len(js):
@@ -474,23 +518,67 @@ def self_intersecting(P: np.ndarray, F: np.ndarray, max_self_tests: int = 2_000_
         if ov.any():
             chunks.append(np.column_stack([np.full(int(ov.sum()), order[i]), order[js[ov]]]))
             total += int(ov.sum())
-            if total > max_self_tests:
+            if total > max_pairs:
+                cut = True
                 break
-    pairs = np.concatenate(chunks) if chunks else np.zeros((0, 2), np.int64)
-    if len(pairs):
-        share = (F[pairs[:, 0]][:, :, None] == F[pairs[:, 1]][:, None, :]).any(axis=(1, 2))
-        pairs = pairs[~share][:max_self_tests]
-    bad_t = set()
-    for x, y in ((0, 1), (1, 2), (2, 0)):
-        for i_, j_ in ((0, 1), (1, 0)):
-            a_, b_ = pairs[:, i_], pairs[:, j_]
-            hit = _seg_tri_hits(P[F[a_, x]], P[F[a_, y]], A[b_], B[b_], C[b_])
-            bad_t.update(a_[hit].tolist())
-            bad_t.update(b_[hit].tolist())
-    return len(bad_t)
+    pairs = np.concatenate(chunks)[:max_pairs] if chunks else np.zeros((0, 2), np.int64)
+    bad_t: set = set()
+    step = 1_000_000
+    for c0 in range(0, len(pairs), step):
+        pr = pairs[c0:c0 + step]
+        eq = F[pr[:, 0]][:, :, None] == F[pr[:, 1]][:, None, :]  # (m, 3, 3): vertex i of t0 == vertex j of t1
+        ns = eq.sum(axis=(1, 2))
+        # no shared vertex: every edge both ways
+        p0 = pr[ns == 0]
+        for x, y in ((0, 1), (1, 2), (2, 0)):
+            for i_, j_ in ((0, 1), (1, 0)):
+                a_, b_ = p0[:, i_], p0[:, j_]
+                hit = _seg_tri_hits(P[F[a_, x]], P[F[a_, y]], A[b_], B[b_], C[b_])
+                bad_t.update(a_[hit].tolist())
+                bad_t.update(b_[hit].tolist())
+        # one shared vertex: the opposite edge of each through the other
+        m1 = ns == 1
+        p1, e1 = pr[m1], eq[m1]
+        if len(p1):
+            sa = e1.any(axis=2).argmax(axis=1)  # local index of the shared vertex in t0
+            sb = e1.any(axis=1).argmax(axis=1)  # ... in t1
+            for t_, s_, o_ in ((p1[:, 0], sa, p1[:, 1]), (p1[:, 1], sb, p1[:, 0])):
+                u = F[t_, (s_ + 1) % 3]
+                w = F[t_, (s_ + 2) % 3]
+                hit = _seg_tri_hits(P[u], P[w], A[o_], B[o_], C[o_])
+                bad_t.update(t_[hit].tolist())
+                bad_t.update(o_[hit].tolist())
+        # one shared edge: folded flat
+        m2 = ns == 2
+        p2, e2 = pr[m2], eq[m2]
+        if len(p2):
+            fa = (~e2.any(axis=2)).argmax(axis=1)  # local index of t0's far vertex
+            fb = (~e2.any(axis=1)).argmax(axis=1)
+            sh = e2.any(axis=2)  # t0's shared vertices
+            ia = np.argsort(~sh, axis=1, kind="stable")[:, :2]
+            t0, t1 = p2[:, 0], p2[:, 1]
+            q0, q1 = P[F[t0, ia[:, 0]]], P[F[t0, ia[:, 1]]]
+            ra, rb = P[F[t0, fa]], P[F[t1, fb]]
+            n0 = np.cross(B[t0] - A[t0], C[t0] - A[t0])
+            n1 = np.cross(B[t1] - A[t1], C[t1] - A[t1])
+            l0, l1 = np.linalg.norm(n0, axis=1), np.linalg.norm(n1, axis=1)
+            ok = (l0 > 0) & (l1 > 0)
+            cosn = np.einsum("ij,ij->i", n0, n1) / np.where(ok, l0 * l1, 1.0)
+            ev = q1 - q0
+            sa_ = np.einsum("ij,ij->i", np.cross(ev, ra - q0), n0)
+            sb_ = np.einsum("ij,ij->i", np.cross(ev, rb - q0), n0)
+            hit = ok & (cosn < -1 + 1e-3) & (sa_ * sb_ > 0)
+            bad_t.update(t0[hit].tolist())
+            bad_t.update(t1[hit].tolist())
+    return bad_t, cut
 
 
-def check_closed_mesh(P: np.ndarray, F: np.ndarray, max_self_tests: int = 2_000_000) -> tuple[list[str], list[str]]:
+def self_intersecting(P: np.ndarray, F: np.ndarray, max_pairs: int = 20_000_000) -> int:
+    """How many triangles cross another triangle of the surface (see self_intersections)."""
+    return len(self_intersections(P, F, max_pairs)[0])
+
+
+def check_closed_mesh(P: np.ndarray, F: np.ndarray, max_self_tests: int = 20_000_000) -> tuple[list[str], list[str]]:
     """(errors, warnings) for a triangle surface as a solid, in words. Errors: holes, non-manifold edges, flipped
     triangles, overlapping or same-facing nested shells. Warnings: self-intersection, several separate bodies. trial2's cuff (2026-11-26): an STL that was not one
     closed manifold shell imported, then failed at solve as "gmsh produced no tetrahedra"; overlapping shells
@@ -545,7 +633,11 @@ def check_closed_mesh(P: np.ndarray, F: np.ndarray, max_self_tests: int = 2_000_
                 "and a body without its own support makes a solve singular; import one per part if they are "
                 "separate pieces")
     if not (open_e or nm_e):
-        n_si = self_intersecting(P, F, max_self_tests)
+        bad_, cut_ = self_intersections(P, F, max_self_tests)
+        n_si = len(bad_)
+        if cut_:
+            warn.append(f"self-intersection check incomplete: more than {max_self_tests} candidate triangle pairs; "
+                        "only the first were tested")
         if n_si:
             # a WARNING, not an error: topology's own extracted surface had 2 crossing triangles after decimation on
             # trial2's cuff (2026-11-27; decimate now rejects such a reduction); refusing it stopped a verification

@@ -3204,6 +3204,12 @@ class StudyRun:
                     "elements the optimiser did not design); the design is not reliable there: raise filter_radius "
                     "or iterations")
             Pp, Fp, keep = TX.threshold_surface(vm.mesh, q["tets"], dens_x, 0.5)
+            uf = getattr(TX.threshold_surface, "unfolded", None) or {}
+            if uf.get("crossing_triangles_smoothed"):
+                rep.setdefault("warnings", []).append(
+                    f"smoothing folded the extracted surface through itself at {uf['crossing_triangles_smoothed']} "
+                    f"triangle(s); {uf['vertices_restored']} vertices were moved back toward the unsmoothed surface "
+                    + ("(all of them: the surface is unsmoothed)" if uf.get("all_restored") else "there"))
             # quadric decimation, error bound a quarter of the filter radius (the minimum member size)
             pf = np.unique(np.concatenate([region_facets(n_) for n_ in keep_names + bc_names] or [np.zeros(0, int)]))
             prot = None
@@ -3276,7 +3282,8 @@ class StudyRun:
                                   np.isin(q["tets"], keep)].sum()),
                               "threshold": 0.5, "surface_pieces": TX.components(Fp),
                               "manifold_repair_elements": int(getattr(TX.threshold_surface, "repaired", 0)),
-                              "manifold_repair_narrow": int(getattr(TX.threshold_surface, "repaired_narrow", 0))}
+                              "manifold_repair_narrow": int(getattr(TX.threshold_surface, "repaired_narrow", 0)),
+                              "unfold": getattr(TX.threshold_surface, "unfolded", None)}
         except Exception as err:
             rep["surface"] = {"error": f"surface extraction failed: {err}"}
             # a verification that could not run is never silent (manager-18: trial2's "0.500 not_run" probe):
@@ -4422,6 +4429,11 @@ class StudyRun:
                 for w_ in t_.get("warnings") or []:
                     res.setdefault("warnings", []).append({"where": f"equations.{t_['equation']}.topology",
                                                            "message": w_})
+                ve_ = (t_.get("verified") or {}).get("error")
+                if ve_:  # a design that verification could not check is never presented as checked (manager-18)
+                    res.setdefault("warnings", []).append({"where": f"equations.{t_['equation']}.topology.verified",
+                                                           "kind": "topology_unverified",
+                                                           "message": f"topology design unverified: {ve_}"})
             for i in run["pde"]:
                 if i.get("topology_stl"):
                     self._topology_stl = i["topology_stl"]
