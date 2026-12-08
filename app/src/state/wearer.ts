@@ -95,7 +95,8 @@ export async function chooseWearer(profile: string | null, opts: { fit?: boolean
     // the session's live poses of the old body mean nothing for the new one
     useMotion.setState((s) => ({ live: Object.fromEntries(Object.entries(s.live).filter(([k]) => !isWearer(k))) }));
     if (!profile) { useWearer.setState({ chosen: null, body: null, rest: {}, angles: {}, atLimit: [], timing: { set: setMs } }); return; }
-    const key = JSON.stringify([profile, suit]);
+    // the project's wearer revision too: a suit edited in the project (wearer.changed) has new meshes under the same id
+    const key = JSON.stringify([profile, suit, useMotion.getState().projectWearer?.revision ?? null]);
     const same = fetchedKey === key && !!useWearer.getState().body;
     t = performance.now();
     const body = same ? useWearer.getState().body! : await mrpc<WearerBody>('wearer.get', { profile, ...(suit ? { suit } : {}) });
@@ -113,7 +114,8 @@ export async function chooseWearer(profile: string | null, opts: { fit?: boolean
 onMotionLoaded(async () => {
   if (!useWearer.getState().profiles.length) await loadProfiles();
   if (!useWearer.getState().clips.length) await loadClips();
-  if (!useWearer.getState().suits.length) await loadSuits();
+  // every reload: the project's suits come and go with its edits (contract 57)
+  await loadSuits();
   // the project's active suit is what the body wears unless the user picked something this session
   const active = useMotion.getState().projectWearer?.active_suit;
   if (active && useWearer.getState().suit === null) useWearer.setState({ suit: active });
