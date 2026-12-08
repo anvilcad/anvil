@@ -322,6 +322,21 @@ METHODS: tuple[Method, ...] = (
             Arg("instance_b"), Arg("faces_b", "json", "face refs on instance_b, a JSON list"),
             Arg("kind", help="bonded | welded (omit to remove the bond)", required=False)),
            mcp=False),
+    # Section 57 (r99): the wearer and suits, and the dangling-reference report. CLI only, like
+    # bond_set: offering them to Ask changes the agent's tools, which the eval measures. The
+    # refusing deletes' remove_references is the app's retry, not an Ask argument.
+    Method("wearer.set_profile", "Set the wearer's body profile: a name like ansur2-male-p50, or "
+           "{id, base?, sex?, mass?, mm?}; null clears it",
+           (Arg("profile", "json", "a profile name (JSON string) or object, or null"),), mcp=False),
+    Method("wearer.suit_set", "Add a suit, or replace the suit with the same id: {id, label, origin, "
+           "parts: [{id, instance | part, carrier, ...}]}",
+           (Arg("suit", "json", "the suit object"),), mcp=False),
+    Method("wearer.suit_delete", "Remove a suit", (Arg("id", help="suit id"),), mcp=False),
+    Method("wearer.set_active", "Choose the active suit (omit id for none)",
+           (Arg("id", help="suit id", required=False),), mcp=False),
+    Method("project.validate", "Dangling references in the assembly and the suits: instances of "
+           "deleted parts, bonds and surfaces on missing instances, suit parts naming either",
+           mcp=False),
     Method("history.list", "Edit history: entries {revision, label, source} and cursor"),
     Method("history.undo", "Undo the last edit", mcp=False),
     Method("history.redo", "Redo the last undone edit", mcp=False),

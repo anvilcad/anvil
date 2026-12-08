@@ -123,7 +123,12 @@ def get(project) -> dict:
     parts = {p["id"] for p in project.doc.get("parts", [])}
     warn = [f"instance {it['id']!r} places part {it['part']!r}, which no longer exists (undo restores it, "
             "or delete the instance)" for it in a.get("instances", []) if it.get("part") not in parts]
-    return {"assembly": a, **({"warnings": warn} if warn else {})}
+    from . import wearer as W
+
+    # section 57: the reply carries the wearer block, and its dangling references join the warnings
+    warn += [x["message"] for x in W.problems(project.doc) if not x["where"].startswith("assembly.instances.")]
+    wr = copy.deepcopy(project.doc.get("wearer") or {"revision": 0, "profile": None, "suits": [], "active_suit": None})
+    return {"assembly": a, "wearer": wr, **({"warnings": warn} if warn else {})}
 
 
 def instance_add(project, part: str, pose: dict | None = None, grounded: bool | None = None,

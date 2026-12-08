@@ -209,7 +209,7 @@ Status (r80): shipped in engine 469e5c0.
 | `project.new` / `project.open {path}` / `project.save` / `project.get` | lifecycle and full document |
 | `param.set {name, value}` | change a parameter, rebuild |
 | `feature.add {part, feature}` / `feature.update` / `feature.delete` | history edits |
-| `part.add {id, material}` / `part.delete` | parts |
+| `part.add {id, material}` / `part.delete {part, remove_references?}` | parts; a referenced part is refused (section 57.3) |
 | `part.set_material {id, material}` | change a part's material; one history entry |
 | `region.set {name, part, select}` / `region.list` | named regions |
 | `geometry.tessellate {part}` | display mesh for the viewport |
@@ -2014,7 +2014,7 @@ A new top-level `assembly` in the project document:
   cached by M per assembly revision. A stored seat could go stale silently; a
   derived one cannot.
 - Methods (E): `assembly.get`, `assembly.instance_add {part, pose, grounded?}`,
-  `assembly.instance_set_pose {id, pose}`, `assembly.instance_delete {id}`,
+  `assembly.instance_set_pose {id, pose}`, `assembly.instance_delete {id, remove_references?}` (section 57.3),
   `assembly.set_grounded {id, grounded}`, `assembly.surface_set {instance, faces,
   condition | record}`, `assembly.bond_set {instance_a, faces_a, instance_b, faces_b,
   kind}` (r79). Each is one history entry, so Ctrl+Z undoes a placement.
@@ -2747,6 +2747,73 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - **Measured basis (lighter-flange, quiet archserver, 2026-11-24):** a point is 18.1-18.3 s with
   mesh_convergence; the refined re-solve is about 50 % of it.
 
+## 57. Wearer and suits in the project (r99)
+
+Status (r99): shipped in engine with this entry (branch f8/wearer; the main sha is in the landing report). Agreed by
+manager-18 with anvil-motion-e2 (the shape) and anvil-d6 (the app's delete flow).
+
+The engine stores the wearer and the suits; anvil-motion reads them and owns what they mean; the app edits them.
+
+### 57.1 The block
+
+```
+"wearer": {"profile": "ansur2-male-p50" | {id, base?, sex?, mass?, mm?: {ANSUR column: mm}},
+  "suits": [{"id", "label", "origin": "kjc_l",
+    "parts": [{"id", "instance" | "part": "<assembly instance or project part id>",
+      "carrier": "bushing:<segment>" | "pin:<suit part>" | "segment:<segment>",
+      "follow"?, "axis"?, "stiffness"?: "low" | "high" | {trans, rot}, "damping_ratio"?, "mass"?, "mass_source"?}]}],
+  "active_suit"?, "revision"}
+```
+
+- The engine checks TYPES only, and refuses an op that breaks them:
+  - profile: a non-empty string, or {id: str, base?: str, sex?: str, mass?: number > 0 (kg), mm?: {str: number}};
+  - suit and suit-part ids are plain names, unique within their list;
+  - a suit part has exactly one of `instance` (an assembly instance) or `part` (a project part);
+  - `carrier`, `origin`, `label`, `follow`, `axis`, `mass_source` are strings; `stiffness` is "low", "high" or
+    {trans, rot} numbers; `damping_ratio` and `mass` are numbers.
+- Values are never interpreted (motion owns carrier, follow, axis and stiffness), and unknown extra keys are kept.
+- References are project ids, never paths. `wearer.suit_set` refuses a suit part whose instance or part does not
+  exist at the time, as `assembly.instance_add` refuses a missing part.
+- A personal profile (someone's measured mm) is ordinary project data and stays local, like the rest of the project.
+
+### 57.2 Ops
+
+- `wearer.set_profile {profile | null}`
+- `wearer.suit_set {suit}`: adds, or replaces the suit with that id (`replaced` says which).
+- `wearer.suit_delete {id}`: deleting the active suit clears `active_suit` (`active_cleared`).
+- `wearer.set_active {id | null}`
+- Each is one history entry, bumps `wearer.revision` (never reused after an undo, like `assembly.revision`) and
+  sends `wearer.changed {revision}`. Undo and redo of a wearer op send it too.
+- `assembly.get`'s reply carries `"wearer"` (there is no wearer.get), and its `warnings` include the wearer's
+  dangling references.
+
+### 57.3 Dangling references (assembly and wearer)
+
+trial2 (struct-cuffv4pc): deleting a part an assembly placed left a dangling reference that surfaced only in motion,
+as "no part 'yoke'".
+
+- `part.delete {part}` refuses while the part is referenced:
+  - assembly instances placing it, and the bonds and surface conditions on those instances;
+  - suit parts naming the part, or an instance of it.
+- The refusal is a JSON-RPC error of kind `referenced`:
+  - `error.message` names every reference in a sentence;
+  - `error.data.references` lists `{kind: instance | surface | bond | suit_part, ..., text}`.
+- `part.delete {part, remove_references: true}` removes them in the same history entry, and the reply lists them
+  as `removed` (same shape). `assembly.changed` and/or `wearer.changed` follow.
+- `assembly.instance_delete {id}` refuses the same way while a suit part rides on the instance.
+  `remove_references: true` removes those suit parts too. The instance's surface conditions and bonds always go
+  with it, and the reply lists them in `removed`. Before r99 the surfaces were dropped silently and the bonds were
+  left dangling.
+- `project.validate {}` -> `{problems: [{kind: "dangling_reference", where, message}]}` reports references broken
+  some other way (an undo, a hand-edited file, a link update):
+  - an instance whose part is missing;
+  - a bond or surface condition on a missing instance;
+  - a suit part naming a missing part or instance;
+  - an `active_suit` that names no suit.
+- There are no stored joints to check: joints come from geometry (section 51).
+- Agent: the wearer ops and `project.validate` are CLI only (offering them to Ask changes the tools the eval
+  measures). The refusing deletes' retry is the app's ("used by ... [Remove them too] [Cancel]").
+
 ## Change log
 
 - v0 (2026-11-23): first draft.
@@ -2854,3 +2921,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r96 (2026-11-27): section 18, finding edges on any part (pick_edge core fields for every curve, geometry.edges, geometry.edge_near, B-spline face centroid/normal/bbox) and skipped fillet edges as built-body indices. Status: agreed, not shipped.
 - v0 r97 (2026-12-08): section 39, smoothing folds undone on the extracted surface (`surface.unfold`, a topology warning); the self-intersection check counts vertex-sharing and flat-folded pairs; a topology design whose verification failed carries a top-level result warning of kind `topology_unverified` (where `equations.<id>.topology.verified`), and topology's own warnings reach `results.warnings` (they were dropped). Status: shipped in engine with this entry (branch f8/surface; the main sha is in the landing report).
 - v0 r98 (2026-12-08): section 39, `mesh_solid` makes one solid per separate body (nested shells stay voids); an extracted design with a separate piece no longer fails verification with "gmsh produced no tetrahedra"; `surface.unfold` reports `moved` and `max_move_m`. Status: shipped in engine with this entry (branch f8/cuff-sew; the main sha is in the landing report).
+- v0 r99 (2026-12-08): section 57, the wearer and suits in the project (wearer.set_profile, suit_set, suit_delete, set_active, wearer.changed; assembly.get carries the block) and dangling references: part.delete and assembly.instance_delete refuse referenced items (kind referenced, remove_references to opt in), project.validate reports dangling references. Status: shipped in engine with this entry (branch f8/wearer; the main sha is in the landing report).

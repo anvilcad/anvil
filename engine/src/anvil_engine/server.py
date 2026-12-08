@@ -188,10 +188,35 @@ class Engine:
         self.changed("part", [part])
         return r
 
-    def m_part_delete(self, part: str):
+    def m_part_delete(self, part: str, remove_references: bool = False):
+        """Section 57.3: a part still placed in the assembly or named by a suit is refused, naming every reference
+        (error.data.references); remove_references: true removes them in the same history entry."""
+        from . import wearer as W
+
+        refs = W.references_to_part(self.p.doc, part)
+        if refs and not remove_references:
+            raise RpcError(f"part {part!r} is used by: {W.describe(refs)}. Delete with remove_references: true to "
+                           "remove them too", "referenced", data={"references": W.with_text(refs)})
         r = self.p.part_delete(part)
+        if refs:
+            with self.p.lock:
+                W.remove_references(self.p, refs)
+            r = {**r, "removed": W.with_text(refs)}
+            self._refs_changed(refs)
         self.changed("part", [part])
         return r
+
+    def _refs_changed(self, refs: list[dict]):
+        if any(x["kind"] != "suit_part" for x in refs):
+            self.notify("assembly.changed", {"revision": self.p.doc["assembly"]["revision"]})
+        if any(x["kind"] == "suit_part" for x in refs):
+            self.notify("wearer.changed", {"revision": self.p.doc["wearer"]["revision"]})
+
+    def m_project_validate(self):
+        """Section 57.3: dangling references in the assembly and wearer blocks."""
+        from . import wearer as W
+
+        return {"problems": W.problems(self.p.doc)}
 
     def m_part_set_color(self, part: str, color=None):
         r = self.p.part_set_color(part, color)
@@ -267,10 +292,50 @@ class Engine:
 
         return self._asm_changed(A.instance_set_pose(self.p, id, pose))
 
-    def m_assembly_instance_delete(self, id: str):
+    def m_assembly_instance_delete(self, id: str, remove_references: bool = False):
+        """Section 57.3: refused while a suit part rides on the instance (remove_references: true removes those
+        too); the instance's surface conditions and bonds go with it, and the reply lists them."""
         from . import assembly as A
+        from . import wearer as W
 
-        return self._asm_changed(A.instance_delete(self.p, id))
+        refs = W.references_to_instance(self.p.doc, id)
+        suits = [x for x in refs if x["kind"] == "suit_part"]
+        if suits and not remove_references:
+            raise RpcError(f"instance {id!r} is used by: {W.describe(suits)}. Delete with remove_references: true "
+                           "to remove them too", "referenced", data={"references": W.with_text(suits)})
+        r = A.instance_delete(self.p, id)
+        if refs:
+            with self.p.lock:
+                W.remove_references(self.p, refs)
+            r = {**r, "removed": W.with_text(refs), "revision": self.p.doc["assembly"]["revision"]}
+            if suits:
+                self.notify("wearer.changed", {"revision": self.p.doc["wearer"]["revision"]})
+        return self._asm_changed(r)
+
+    # section 57: the wearer and the suits (one history entry per op; wearer.changed tells anvil-motion to reload)
+    def _wearer_changed(self, r: dict) -> dict:
+        self.notify("wearer.changed", {"revision": r["revision"]})
+        return r
+
+    def m_wearer_set_profile(self, profile=None):
+        from . import wearer as W
+
+        return self._wearer_changed(W.set_profile(self.p, profile))
+
+    def m_wearer_suit_set(self, suit: dict):
+        from . import wearer as W
+
+        return self._wearer_changed(W.suit_set(self.p, suit))
+
+    def m_wearer_suit_delete(self, id: str):
+        from . import wearer as W
+
+        return self._wearer_changed(W.suit_delete(self.p, id))
+
+    def m_wearer_set_active(self, id: str | None = None):
+        from . import wearer as W
+
+        return self._wearer_changed(W.set_active(self.p, id))
 
     def m_assembly_set_grounded(self, id: str, grounded: bool):
         from . import assembly as A
@@ -890,20 +955,28 @@ class Engine:
     # history (contract section 15)
     def m_history_undo(self):
         rev0 = (self.p.doc.get("assembly") or {}).get("revision")
+        w0 = (self.p.doc.get("wearer") or {}).get("revision")
         r = self.p.undo()
         self.changed("history")
         rev1 = (self.p.doc.get("assembly") or {}).get("revision")
         if rev1 != rev0:  # an assembly op was undone/redone: anvil-motion must reload, as after the op itself
             self.notify("assembly.changed", {"revision": rev1 or 0})
+        w1 = (self.p.doc.get("wearer") or {}).get("revision")
+        if w1 != w0:  # the same for the wearer block (section 57)
+            self.notify("wearer.changed", {"revision": w1 or 0})
         return r
 
     def m_history_redo(self):
         rev0 = (self.p.doc.get("assembly") or {}).get("revision")
+        w0 = (self.p.doc.get("wearer") or {}).get("revision")
         r = self.p.redo()
         self.changed("history")
         rev1 = (self.p.doc.get("assembly") or {}).get("revision")
         if rev1 != rev0:  # an assembly op was undone/redone: anvil-motion must reload, as after the op itself
             self.notify("assembly.changed", {"revision": rev1 or 0})
+        w1 = (self.p.doc.get("wearer") or {}).get("revision")
+        if w1 != w0:  # the same for the wearer block (section 57)
+            self.notify("wearer.changed", {"revision": w1 or 0})
         return r
 
     def m_history_list(self):
@@ -968,7 +1041,8 @@ MUTATING = {"project.new", "project.open", "project.save", "param.set", "param.d
             "project.set_bom", "part.set_bom",
             "param.set_label", "link.put", "link.update", "link.delete", "link.reset_override",
             "topology.make_part", "assembly.instance_add", "assembly.instance_set_pose",
-            "assembly.instance_delete", "assembly.set_grounded", "assembly.surface_set", "assembly.bond_set"}
+            "assembly.instance_delete", "assembly.set_grounded", "assembly.surface_set", "assembly.bond_set",
+            "wearer.set_profile", "wearer.suit_set", "wearer.suit_delete", "wearer.set_active"}
 
 
 def lock_targets(method: str, p: dict) -> list[str]:
@@ -1057,6 +1131,12 @@ def _label(method: str, params: dict, res) -> str:
                 "assembly.set_grounded": f"{'Ground' if p.get('grounded') else 'Unground'} {rid}",
                 "assembly.surface_set": f"Surface of {rid}: {p.get('condition') or p.get('record')}"}.get(
                     method, method)
+    if method.startswith("wearer."):
+        suit = p.get("suit") if isinstance(p.get("suit"), dict) else {}
+        sid = p.get("id") or suit.get("id")
+        return {"wearer.set_profile": "Wearer profile", "wearer.suit_set": f"Suit {sid}",
+                "wearer.suit_delete": f"Remove suit {sid}",
+                "wearer.set_active": f"Active suit {p.get('id') or 'none'}"}.get(method, method)
     if method in ("link.put", "link.delete", "link.reset_override"):
         return f"{method.split('.', 1)[1].replace('_', ' ').capitalize()} link {p.get('id') or (p.get('link') or {}).get('id')}"
     f = p.get("feature") or {}

@@ -5253,3 +5253,102 @@ def test_mesh_solid_separate_bodies_are_separate_solids_and_mesh(tmp_path):
     vm = M.mesh_part(b, size=0.003)
     x = vm.mesh.p[0, vm.mesh.t].mean(axis=0)
     assert (x < 0.01).sum() > 0 and (x > 0.03).sum() > 0, (int((x < 0.01).sum()), int((x > 0.03).sum()))
+def _suit(sid="knee", **part):
+    return {"id": sid, "label": "Knee brace", "origin": "kjc_l",
+            "parts": [{"id": "shell", "carrier": "segment:thigh_l", "stiffness": "low", **part}]}
+
+
+def test_wearer_ops_history_notifications_and_types(tmp_path):
+    """Contract section 57 (r99, manager-18 with anvil-motion-e2): the wearer block is stored, its TYPES and
+    references are checked (motion owns what carrier/follow/stiffness mean), every op is one history entry and
+    sends wearer.changed, undo sends it too, revisions are never reused, and assembly.get carries the block."""
+    p, call, sent = _asm_engine(tmp_path)
+    call("assembly.instance_add", part="bar")
+    assert call("wearer.set_profile", profile="ansur2-male-p50")["profile"] == "ansur2-male-p50"
+    me = {"id": "me", "base": "ansur2-male-p50", "sex": "male", "mass": 78.5, "mm": {"stature": 1791}}
+    call("wearer.set_profile", profile=me)
+    for bad in ({"base": "x"}, {"id": "me", "mass": -1}, {"id": "me", "mm": {"stature": "tall"}}, 7):
+        assert "message" in call("wearer.set_profile", profile=bad), bad
+    r = call("wearer.suit_set", suit=_suit(instance="bar", follow="thigh", axis="x", damping_ratio=0.2,
+                                          mass=0.31, mass_source="part", extra_key={"kept": True}))
+    assert r["replaced"] is False
+    assert "no assembly instance 'nope'" in call("wearer.suit_set", suit=_suit(instance="nope"))["message"]
+    assert "never a path" in call("wearer.suit_set", suit=_suit(part="/tmp/bar.stl"))["message"]
+    assert "exactly one of" in call("wearer.suit_set", suit=_suit(instance="bar", part="bar"))["message"]
+    assert "stiffness" in call("wearer.suit_set", suit=_suit(part="bar", stiffness="medium"))["message"]
+    assert "stiffness" not in call("wearer.suit_set", suit=_suit(part="bar", stiffness={"trans": 1e4, "rot": 50}))
+    two = _suit(part="bar"); two["parts"].append(dict(two["parts"][0]))
+    assert "used twice" in call("wearer.suit_set", suit=two)["message"]
+    assert call("wearer.suit_set", suit=_suit(instance="bar", extra_key={"kept": True}))["replaced"] is True
+    assert "no suit 'x'" in call("wearer.set_active", id="x")["message"]
+    call("wearer.set_active", id="knee")
+    w = call("assembly.get")["wearer"]
+    assert w["profile"] == me and w["active_suit"] == "knee" and w["suits"][0]["parts"][0]["extra_key"] == {"kept": True}
+    labels = [e["label"] for e in p.history_list()["entries"]]
+    assert labels[-6:] == ["Wearer profile", "Wearer profile"] + ["Suit knee"] * 3 + ["Active suit knee"], labels
+    assert len([m for m, _ in sent if m == "wearer.changed"]) == 6  # refused ops change nothing and send nothing
+    rev = w["revision"]
+    call("history.undo")
+    assert sent[-1] == ("wearer.changed", {"revision": rev - 1}) and call("assembly.get")["wearer"]["active_suit"] is None
+    d = call("wearer.suit_delete", id="knee")
+    assert d["revision"] == rev + 1 and d["active_cleared"] is False
+    call("history.undo")
+    call("wearer.set_active", id="knee")
+    assert call("wearer.suit_delete", id="knee")["active_cleared"] is True
+    assert call("assembly.get")["wearer"]["active_suit"] is None
+
+
+def test_deletes_refuse_dangling_references_and_validate_reports_them(tmp_path):
+    """Section 57.3 (trial2: deleting a part an assembly placed left "no part 'yoke'" for motion to find).
+    part.delete and assembly.instance_delete refuse, naming every reference in words and as data; with
+    remove_references they remove them in the same history entry and list them; project.validate reports
+    references broken any other way (here a hand edit)."""
+    p, call, sent = _asm_engine(tmp_path)
+    shaft = {"op": "sketch", "id": "s9", "plane": "XY", "shapes": [{"type": "circle", "r": "3 mm"}]}
+    call("part.add", part="pin")
+    call("feature.add", part="pin", feature=shaft)
+    call("feature.add", part="pin", feature={"op": "extrude", "id": "e9", "sketch": "s9", "distance": "20 mm"})
+    call("assembly.instance_add", part="bar")
+    call("assembly.instance_add", part="pin")
+    call("assembly.surface_set", instance="pin", faces=["e9.top"], condition="greased")
+    call("assembly.bond_set", instance_a="bar", faces_a=["e1.top"], instance_b="pin", faces_b=["e9.bottom"],
+         kind="bonded")
+    call("wearer.suit_set", suit={"id": "knee", "parts": [{"id": "a", "instance": "pin", "carrier": "pin:b"},
+                                                          {"id": "b", "part": "pin", "carrier": "segment:shank_l"},
+                                                          {"id": "c", "instance": "bar", "carrier": "segment:x"}]})
+    assert call("project.validate") == {"problems": []}
+    n_hist = len(p.history_list()["entries"])
+    e = call("part.delete", part="pin")
+    assert e["data"]["kind"] == "referenced", e
+    kinds = sorted(r["kind"] for r in e["data"]["references"])
+    assert kinds == ["bond", "instance", "suit_part", "suit_part", "surface"], kinds
+    assert all(r["text"] for r in e["data"]["references"])
+    for words in ("assembly instance pin", "surface condition on pin face e9.top", "bonded bond bar-pin",
+                  "suit knee part a", "suit knee part b", "remove_references: true"):
+        assert words in e["message"], (words, e["message"])
+    assert p.is_part("pin") and len(p.history_list()["entries"]) == n_hist
+    r = call("part.delete", part="pin", remove_references=True)
+    assert sorted(x["kind"] for x in r["removed"]) == kinds and not p.is_part("pin")
+    a = call("assembly.get")
+    assert [i["id"] for i in a["assembly"]["instances"]] == ["bar"] and a["assembly"]["bonds"] == []
+    assert a["assembly"]["surfaces"] == [] and [sp["id"] for sp in a["wearer"]["suits"][0]["parts"]] == ["c"]
+    assert call("project.validate") == {"problems": []} and "warnings" not in a
+    assert len(p.history_list()["entries"]) == n_hist + 1
+    assert {"assembly.changed", "wearer.changed"} <= {m for m, _ in sent[-4:]}
+    call("history.undo")
+    assert p.is_part("pin") and len(call("assembly.get")["wearer"]["suits"][0]["parts"]) == 3
+    # instance_delete: refused for the suit part riding on it; its surfaces and bonds go with it and are listed
+    e = call("assembly.instance_delete", id="pin")
+    assert e["data"]["kind"] == "referenced" and [x["kind"] for x in e["data"]["references"]] == ["suit_part"], e
+    r = call("assembly.instance_delete", id="pin", remove_references=True)
+    assert sorted(x["kind"] for x in r["removed"]) == ["bond", "suit_part", "surface"], r
+    assert call("project.validate") == {"problems": []}
+    call("history.undo")
+    # a reference broken by a hand edit (no delete ran) is reported, and assembly.get warns
+    p.doc["parts"] = [x for x in p.doc["parts"] if x["id"] != "pin"]
+    p.doc["wearer"]["active_suit"] = "gone"
+    probs = call("project.validate")["problems"]
+    wh = sorted(x["where"] for x in probs)
+    assert wh == ["assembly.instances.pin", "wearer.active_suit", "wearer.suits.knee.parts.b"], wh
+    assert all(x["kind"] == "dangling_reference" for x in probs)
+    assert any("names part 'pin'" in w for w in call("assembly.get")["warnings"])
