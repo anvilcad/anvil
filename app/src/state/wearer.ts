@@ -121,8 +121,12 @@ onMotionLoaded(async () => {
   // the project's active suit is what the body wears unless the user picked something this session
   const active = useMotion.getState().projectWearer?.active_suit;
   if (active && useWearer.getState().suit === null) useWearer.setState({ suit: active });
+  // the project's profile wins over this machine's last choice: it is what the project was tested with
+  const pp = projectProfileId(useMotion.getState().projectWearer);
+  if (pp !== undefined && pp !== useWearer.getState().chosen) useWearer.setState({ chosen: pp });
   const p = useWearer.getState().chosen;
   if (p) await chooseWearer(p, { fit: !useWearer.getState().body });
+  else if (useWearer.getState().body) useWearer.setState({ body: null, rest: {} });
 });
 
 /** Pull a point of a segment (grab, in the segment frame, metres) towards a world point; the body follows within its
@@ -233,4 +237,21 @@ export function clipRunLabel(study: unknown): string | null {
   if (!m?.clip) return null;
   const task = useWearer.getState().clips.find((c) => c.id === m.clip)?.task;
   return `${task ? `${task.replace(/_/g, ' ')}: ` : ''}${m.clip}${m.blend_with ? `, blended with ${m.blend_with}` : ''}`;
+}
+
+/** The p5/p50/p95 picker (manager-18, 2026-12-08): with a project open (an engine with the wearer block) the profile is
+ *  part of what was tested, so it is written to the project (wearer.set_profile, one undoable edit; motion follows
+ *  through wearer.changed). With no project it stays this session's choice. */
+export async function pickProfile(profile: string | null) {
+  if (useMotion.getState().projectWearer) {
+    try { await rpc('wearer.set_profile', { profile }); }
+    catch (e) { toast(`Could not set the project's wearer: ${(e as Error).message}`, 'error'); return; }
+  }
+  await chooseWearer(profile);
+}
+
+/** The project's profile when it names a preset id; a custom profile (an object) keeps the picker on none of them. */
+export function projectProfileId(w: { profile?: unknown } | null): string | null | undefined {
+  if (!w || !('profile' in w)) return undefined;
+  return typeof w.profile === 'string' ? w.profile : w.profile == null ? null : undefined;
 }

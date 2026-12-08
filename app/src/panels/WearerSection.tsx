@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useMotion } from '../state/motion';
-import { useWearer, loadProfiles, loadClips, loadSuits, chooseWearer, chooseSuit, standUp, startWalk, blendPartners, pullStillShown } from '../state/wearer';
+import { useWearer, loadProfiles, loadClips, loadSuits, pickProfile, chooseSuit, standUp, startWalk, blendPartners, pullStillShown } from '../state/wearer';
 import { fmtNum } from '../lib/format';
 
 /** Who wears it (CR-motion-4 5.1): a body from a profile, drawn in the view; pull a limb to pose it. */
@@ -27,10 +27,10 @@ export function WearerSection() {
     <section className="sheet-section wearer">
       <div className="section-row"><h2>Wearer</h2>{w.busy && <span className="muted">building…</span>}</div>
       <span className="seg seg-sm" role="group" aria-label="Wearer body">
-        <button className={!w.chosen ? 'is-on' : ''} disabled={status !== 'open' || w.busy} onClick={() => void chooseWearer(null)}>None</button>
+        <button className={!w.chosen ? 'is-on' : ''} disabled={status !== 'open' || w.busy} onClick={() => void pickProfile(null)}>None</button>
         {w.profiles.map((p) => (
           <button key={p.id} className={w.chosen === p.id ? 'is-on' : ''} disabled={status !== 'open' || w.busy} title={`${p.label}. ${p.source}`}
-            onClick={() => void chooseWearer(p.id)}>{p.id.match(/p\d+$/)?.[0] ?? p.id}</button>
+            onClick={() => void pickProfile(p.id)}>{p.id.match(/p\d+$/)?.[0] ?? p.id}</button>
         ))}
       </span>
       {w.body && w.suits.length > 0 && (
