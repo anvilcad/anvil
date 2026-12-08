@@ -108,3 +108,12 @@ export function peakTime(vals: SeriesValues | undefined, from = 0): number | und
   if (vals) for (let i = 0; i < vals.v.length; i++) if (vals.t[i] >= from && (!best || Math.abs(vals.v[i]) > best[0])) best = [Math.abs(vals.v[i]), vals.t[i]];
   return best?.[1];
 }
+
+/** Every series cut at `until` (the time a suit_interference check failed): extremes after a block are rattle, not fit
+ *  (e2 97d6416: -54, -8, -52 mm within 50 ms), so the smallest gap and the peaks freeze there (manager-18). */
+export function cutAt(values: Record<string, SeriesValues>, until: number): Record<string, SeriesValues> {
+  if (!Number.isFinite(until)) return values;
+  const out: Record<string, SeriesValues> = {};
+  for (const [k, v] of Object.entries(values)) { let n = v.t.length; while (n > 0 && v.t[n - 1] > until) n--; out[k] = n === v.t.length ? v : { t: v.t.slice(0, n), v: v.v.slice(0, n) }; }
+  return out;
+}

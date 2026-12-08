@@ -920,3 +920,5 @@ button.part-swatch { border: 0; padding: 0; }
 .ref-ask { max-width: 420px; }
 .ref-ask ul { margin: 6px 0 8px; padding-left: 18px; }
 .suit-clear caption { text-align: left; font-size: 11px; opacity: 0.75; padding-bottom: 2px; }
+/* after a suit_interference block the values now are rattle: greyed; the frozen extremes keep their colour */
+.suit-overlay.is-blocked .suit-clear td:nth-child(2), .suit-overlay.is-blocked .suit-gauge, .suit-overlay.is-blocked .suit-cuff-text, .suit-overlay.is-blocked .suit-mis { opacity: 0.45; }

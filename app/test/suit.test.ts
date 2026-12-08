@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { clearanceBand, clearances, bandEvents, cuffReading, misalignments, at, paPer, skinPressures } from '../src/state/suit';
+import { clearanceBand, clearances, bandEvents, cuffReading, misalignments, at, paPer, skinPressures, cutAt } from '../src/state/suit';
 
 const S = (t: number[], v: number[]) => ({ t, v });
 describe('the suit on the body (M3, motion 7acabe3)', () => {
@@ -41,5 +41,11 @@ describe('the suit on the body (M3, motion 7acabe3)', () => {
   });
   it('skin pressure streamed but not declared is still shown (motion fa17f75)', () => {
     expect(skinPressures([], { 'wearer.contact_pressure:cuff': S([0.6], [5000]) }, 0.6, 0.5)).toEqual([{ part: 'cuff', pa: 5000, peakPa: 5000, peakT: 0.6 }]);
+  });
+  it('after a block, extremes stop at the block time (manager-18 on the rattling squat)', () => {
+    const v = { 'wearer.clearance:cuff': S([1, 2.5, 2.6, 2.65], [-0.01, -0.03, -0.054, -0.008]) };
+    const cut = cutAt(v, 2.55);
+    expect(clearances([{ name: 'wearer.clearance:cuff' }], cut, 2.65, 0.5)[0].min).toBe(-0.03);
+    expect(cutAt(v, Infinity)).toBe(v);
   });
 });

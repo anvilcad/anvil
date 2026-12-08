@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useMotion, seekRun, type MotionCheck } from '../state/motion';
-import { clearances, bandEvents, cuffReading, misalignments, skinPressures, PRESSURE_SCREEN, BAND_WORDS, CLEARANCE, type Band } from '../state/suit';
+import { clearances, bandEvents, cuffReading, misalignments, skinPressures, cutAt, PRESSURE_SCREEN, BAND_WORDS, CLEARANCE, type Band } from '../state/suit';
 import { fmtNum } from '../lib/format';
 
 // manager-18 saw the squat's check say 61/68 mm deep while this table said -54/-76 mm: they are different measures.
@@ -14,30 +14,38 @@ const mm = (m: number) => `${m >= 0 ? '+' : ''}${fmtNum(m * 1000, 2)} mm`;
 export function SuitOverlay() {
   const run = useMotion((s) => s.run);
   const settle = run?.settle_s ?? 0;
-  const parts = useMemo(() => (run ? clearances(run.series, run.values, run.t, settle) : []), [run, settle]);
-  const units = run ? Object.fromEntries(run.series.map((x) => [x.name, x.unit])) : {};
-  const cuff = run ? cuffReading(run.values, run.t, units, settle) : null;
-  const mis = run ? misalignments(run.series, run.values, run.t, settle) : [];
-  const skin = run ? skinPressures(run.series, run.values, run.t, settle) : [];
   const interference = (() => {
     const c = run?.checks.find((x) => x.name === 'suit_interference' && x.status === 'fail') as (MotionCheck & { parts?: { t?: number }[] }) | undefined;
     if (!c) return null;
     const ts = (c.parts ?? []).map((p) => p.t).filter((t): t is number => typeof t === 'number');
     return { detail: c.detail, from: ts.length ? Math.min(...ts) : 0 };
   })();
+  // after a block the values are rattle: extremes freeze at its time, and the values now are greyed (manager-18)
+  const until = interference ? interference.from : Infinity;
+  const blocked = !!interference && !!run && run.t > until;
+  const ext = useMemo(() => (run ? cutAt(run.values, until) : {}), [run?.values, until]); // eslint-disable-line react-hooks/exhaustive-deps
+  const parts = useMemo(() => {
+    if (!run) return [];
+    const now = clearances(run.series, run.values, run.t, settle), lim = clearances(run.series, ext, run.t, settle);
+    return now.map((c, i) => ({ ...lim[i], now: c.now, band: c.band }));
+  }, [run, settle, ext]);
+  const units = run ? Object.fromEntries(run.series.map((x) => [x.name, x.unit])) : {};
+  const cuff = run ? (() => { const n = cuffReading(run.values, run.t, units, settle), l = cuffReading(ext, run.t, units, settle); return n && { ...n, peakPressure: l?.peakPressure }; })() : null;
+  const mis = run ? (() => { const n = misalignments(run.series, run.values, run.t, settle), l = misalignments(run.series, ext, run.t, settle); return n.map((m, i) => ({ ...m, peakMm: l[i]?.peakMm, peakT: l[i]?.peakT })); })() : [];
+  const skin = run ? (() => { const n = skinPressures(run.series, run.values, run.t, settle), l = skinPressures(run.series, ext, run.t, settle); return n.map((k, i) => ({ ...k, peakPa: l.find((x) => x.part === k.part)?.peakPa, peakT: l.find((x) => x.part === k.part)?.peakT })); })() : [];
   const seekable = (text: string, t: number) => <button className="link" title="Go to that moment" disabled={run?.state === 'running'} onClick={() => void seekRun(t)}>{text}</button>;
   const events = useMemo(() => (run ? run.series.filter((s) => s.name.startsWith(CLEARANCE)).flatMap((s) => bandEvents(s.name.slice(CLEARANCE.length), run.values[s.name])).sort((a, b) => a.t - b.t) : []), [run?.values, run?.series]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!run || (!parts.length && !cuff && !mis.length && !skin.length && !interference)) return null;
   const p = cuff?.pressure, scale = PRESSURE_SCREEN.hi * 1.15;
   return (
-    <div className="suit-overlay" aria-label="The suit on the body">
+    <div className={`suit-overlay${blocked ? ' is-blocked' : ''}`} aria-label="The suit on the body">
       <h3>The suit on the body</h3>
       {interference && run.t >= interference.from && (
         // motion f4b89cd: suit_interference fails when a part goes deeper than the tissue under it after settling.
         // Checks arrive with motion.done, so on a replay the line appears from the moment it happened, not from t = 0.
         <p className="asm-warn suit-interference" role="alert" title="Depth into the tissue at the contact points, the check's own measure; not the gap column below"><b>suit_interference FAILED</b>{interference.detail ? `: ${interference.detail}` : ''} <span className="muted">(depth at contact points, not the gap below)</span></p>
       )}
-      {interference && run.t >= interference.from && <p className="muted suit-blocked-note">Once blocked the parts rattle between samples: past the block neither the gap nor the depth is a fit result.</p>}
+      {interference && run.t >= interference.from && <p className="muted suit-blocked-note">After the suit was blocked (from {fmtNum(interference.from, 3)} s) the values now are not meaningful: the parts rattle between samples. Smallest gaps and peaks stop at the block.</p>}
       {parts.length > 0 && (
         <table className="suit-clear" title={CLEARANCE_MEANING}><caption>Gap to the skin (minus: inside it)</caption><thead><tr><th>part</th><th>now</th><th>smallest so far{settle ? ` (after ${fmtNum(settle, 2)} s settling)` : ''}</th></tr></thead>
           <tbody>{parts.map((c) => (
