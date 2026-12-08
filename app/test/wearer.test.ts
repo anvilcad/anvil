@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { EngineClient } from '../src/rpc/client';
+import { canPull } from '../src/viewport/WearerLayer';
 import { restOf, bodyBoxMm, wearerPose, walkStudy, isMomentSeries, blendPartners, SPEED_CONTROL, BLEND_CONTROL, type WearerBody } from '../src/state/wearer';
 
 const seg = (id: string, origin: [number, number, number], half: number) => ({ id, parent: null, origin, mass: 1,
@@ -24,6 +25,16 @@ describe('the wearer, drawn (CR-motion-4 5.1)', () => {
     const live = { 'wearer.pelvis': { pos: [0, 0, 0.9] as [number, number, number], quat: [1, 0, 0, 0] as [number, number, number, number] } };
     expect(wearerPose('wearer.pelvis', live, rest)!.pos[2]).toBe(0.9);
     expect(wearerPose('wearer.pelvis', {}, rest)!.pos[2]).toBe(1);
+  });
+});
+
+describe('when a limb can be pulled', () => {
+  it('with no run; on a paused run only when motion ships wearer.grab_paused (0adca61)', () => {
+    expect(canPull(null)).toBe(true);
+    expect(canPull({ state: 'paused' })).toBe(false);
+    expect(canPull({ state: 'paused' }, ['wearer.grab_paused'])).toBe(true);
+    expect(canPull({ state: 'running' }, ['wearer.grab_paused'])).toBe(false);
+    expect(canPull({ state: 'done' }, ['wearer.grab_paused'])).toBe(false);
   });
 });
 

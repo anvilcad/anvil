@@ -63,7 +63,7 @@ wss.on('connection', (ws) => {
     return out;
   };
   const methods = {
-    'motion.hello': () => ({ version: 'mock-0', mujoco: 'none (mock)', anvil_lang: 'none (mock)' }),
+    'motion.hello': () => ({ version: 'mock-0', mujoco: 'none (mock)', anvil_lang: 'none (mock)', features: ['wearer', 'wearer.clips', 'wearer.motion', 'wearer.grab_paused'] }),
     'assembly.load': async () => { const got = await engineCall('assembly.get', {}); sess.asm = got.assembly ?? got; return { revision: sess.asm.revision, seats: seatsOf(sess.asm), warnings: ['MOCK motion service: seats and motion are fixtures, not physics'] }; },
     'seats.list': () => seatsOf(need()),
     'surfaces.list': () => SURFACES,

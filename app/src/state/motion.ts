@@ -39,10 +39,12 @@ interface MotionState {
     status?: string;
     /** a sweep point re-run for viewing: play it back when it is done */
     autoplay?: boolean } | null;
+  /** motion.hello's features: what this motiond ships (e.g. "wearer.grab_paused") */
+  features: string[];
   /** playback speed for run.play: 1 = true time, 0.01 = 100x slow motion, 0 = auto (a short run stretched to about 4 s) */
   speed: number;
 }
-export const useMotion = create<MotionState>(() => ({ status: 'closed', assembly: null, seats: [], surfaces: [], warnings: [], selected: null, live: {}, ghost: null, run: null, speed: 0 }));
+export const useMotion = create<MotionState>(() => ({ status: 'closed', assembly: null, seats: [], surfaces: [], warnings: [], selected: null, live: {}, ghost: null, run: null, speed: 0, features: [] }));
 
 let url = 'ws://127.0.0.1:7881';
 let client: EngineClient | null = null;
@@ -120,7 +122,8 @@ export async function loadAssembly() {
   } catch (e) { useMotion.setState({ assembly: null }); toast(`The engine has no assembly yet: ${(e as Error).message}`, 'error'); await runAfterLoad(); return; }
   if (!client || client.status !== 'open') return;
   try {
-    await mrpc('motion.hello', { client: 'ui' }).catch(() => {});
+    const hello = await mrpc<{ features?: string[] }>('motion.hello', { client: 'ui' }).catch(() => null);
+    useMotion.setState({ features: hello?.features ?? [] });
     const r = await mrpc<{ revision: number; seats: Seat[]; warnings?: string[] }>('assembly.load', { engine: useStore.getState().client?.url });
     const surfaces = await mrpc<Surface[]>('surfaces.list', {}).catch(() => [] as Surface[]);
     useMotion.setState({ seats: r.seats ?? [], warnings: r.warnings ?? [], surfaces });

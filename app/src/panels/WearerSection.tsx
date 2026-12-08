@@ -7,6 +7,7 @@ import { fmtNum } from '../lib/format';
 export function WearerSection() {
   const status = useMotion((s) => s.status);
   const run = useMotion((s) => s.run);
+  const features = useMotion((s) => s.features);
   const w = useWearer();
   useEffect(() => { if (status === 'open' && !w.profiles.length) void loadProfiles(); if (status === 'open' && !w.clips.length) void loadClips(); }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
   const clip = w.clips.find((c) => c.id === w.clip);
@@ -33,7 +34,7 @@ export function WearerSection() {
       </span>
       {cur && <p className="muted wearer-sum">{fmtNum(cur.stature * 1000, 4)} mm tall, {fmtNum(cur.mass, 3)} kg: {cur.label}.</p>}
       {w.body && (run
-        ? <p className="muted">The run moves the body. Back to rest to pull it by hand.</p>
+        ? <p className="muted">{run.state === 'paused' && features.includes('wearer.grab_paused') ? 'Paused: drag a limb to move the body in this run. Resume carries on from there (a clip takes the body back over half a second).' : run.state === 'running' ? 'The run moves the body. Pause to pull a limb.' : 'The run moves the body. Back to rest to pull it by hand.'}</p>
         : <p className="muted">Drag any part of the body to pose it: it bends only within its joint ranges. <button className="link" onClick={() => void standUp()}>Stand up</button></p>)}
       {w.body && w.clips.length > 0 && (
         <div className="wearer-clip">

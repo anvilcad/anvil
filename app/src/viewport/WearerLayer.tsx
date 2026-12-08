@@ -34,8 +34,9 @@ export function WearerLayer() {
   );
 }
 
-/** a pull is allowed with no run, or a finished run sent back to rest: during a run the frames own the poses */
-export const canPull = (run: { state: string } | null) => !run;
+/** A pull acts on the session's body with no run, or on a paused run's own state at the frame on screen when motion
+ *  ships "wearer.grab_paused" (0adca61). A running or finished run's frames own the poses. */
+export const canPull = (run: { state: string } | null, features: string[] = []) => !run || (run.state === 'paused' && features.includes('wearer.grab_paused'));
 
 function Segment({ seg, pose }: { seg: WearerSegment; pose: Pose }) {
   const geom = useMemo(() => {
@@ -50,10 +51,11 @@ function Segment({ seg, pose }: { seg: WearerSegment; pose: Pose }) {
   const { camera } = useThree();
   const start = useRef<{ grab: [number, number, number] } | null>(null);
   const begin = useHandleDrag((hit) => {
-    if (start.current) pullSegment({ instance: seg.id, grab: start.current.grab, to: hit.clone().divideScalar(M2MM).toArray() as [number, number, number] });
+    if (start.current) pullSegment({ instance: seg.id, runId: useMotion.getState().run?.state === 'paused' ? useMotion.getState().run!.id : undefined, grab: start.current.grab, to: hit.clone().divideScalar(M2MM).toArray() as [number, number, number] });
   }, () => { start.current = null; endPull(); });
   const down = (e: ThreeEvent<PointerEvent>) => {
-    if (e.button !== 0 || !canPull(useMotion.getState().run)) return;
+    const m = useMotion.getState();
+    if (e.button !== 0 || !canPull(m.run, m.features)) return;
     // the grab point in the segment frame (metres): where the pointer met the skin, with the pose taken off
     const p = e.point.clone().divideScalar(M2MM).sub(new THREE.Vector3(...pose.pos)).applyQuaternion(toThreeQuat(pose.quat).invert());
     start.current = { grab: p.toArray() as [number, number, number] };

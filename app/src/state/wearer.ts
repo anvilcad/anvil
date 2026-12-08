@@ -103,9 +103,10 @@ onMotionLoaded(async () => {
 /** Pull a point of a segment (grab, in the segment frame, metres) towards a world point; the body follows within its
  *  joint limits. Position only: a quat would also turn the segment, which a hand pulling on a shin does not. */
 export const pullSegment = latestOnly(
-  (a: { instance: string; grab: [number, number, number]; to: [number, number, number] }) => {
+  // runId: a paused run's id (motion 0adca61): the pull acts on that run's state, and Resume carries on from it
+  (a: { instance: string; grab: [number, number, number]; to: [number, number, number]; runId?: string }) => {
     const t = performance.now();
-    return mrpc<{ poses: Record<string, Pose>; joint_angles?: Record<string, number>; at_limit?: string[]; stale?: boolean }>('drag', { instance: a.instance, grab: a.grab, target_pose: { pos: a.to }, revision: useMotion.getState().assembly?.revision })
+    return mrpc<{ poses: Record<string, Pose>; joint_angles?: Record<string, number>; at_limit?: string[]; stale?: boolean }>('drag', { instance: a.instance, grab: a.grab, target_pose: { pos: a.to }, revision: useMotion.getState().assembly?.revision, ...(a.runId ? { run_id: a.runId } : {}) })
       .then((r) => ({ ...r, ms: performance.now() - t }));
   },
   (r) => {
@@ -117,7 +118,9 @@ export const pullSegment = latestOnly(
 
 /** End of a pull: the body stays where it was left (motion keeps it there too), so it becomes the rest pose. */
 export function endPull() {
-  const live = useMotion.getState().live;
+  const { live, run } = useMotion.getState();
+  // a pull on a paused run moved that run, not the session's body: the rest pose stays as it was
+  if (run) { useWearer.setState({ grabbed: null }); return; }
   useWearer.setState((w) => ({ grabbed: null, rest: { ...w.rest, ...Object.fromEntries(Object.entries(live).filter(([k]) => isWearer(k))) } }));
 }
 
