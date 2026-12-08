@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useMotion } from '../state/motion';
-import { useWearer, loadProfiles, loadClips, chooseWearer, standUp, startWalk } from '../state/wearer';
+import { useWearer, loadProfiles, loadClips, chooseWearer, standUp, startWalk, blendPartners } from '../state/wearer';
 import { fmtNum } from '../lib/format';
 
 /** Who wears it (CR-motion-4 5.1): a body from a profile, drawn in the view; pull a limb to pose it. */
@@ -10,6 +10,7 @@ export function WearerSection() {
   const w = useWearer();
   useEffect(() => { if (status === 'open' && !w.profiles.length) void loadProfiles(); if (status === 'open' && !w.clips.length) void loadClips(); }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
   const clip = w.clips.find((c) => c.id === w.clip);
+  const partners = blendPartners(w.clips, w.clip);
   const cur = w.profiles.find((p) => p.id === w.chosen);
   const deg = (r: number) => `${fmtNum((r * 180) / Math.PI, 3)}°`;
   // joint_angles also carries the knee's coupled slides (metres, following flexion: anvil-motion-e2): hinges only,
@@ -37,12 +38,21 @@ export function WearerSection() {
       {w.body && w.clips.length > 0 && (
         <div className="wearer-clip">
           <div className="cond-row">
-            <select value={w.clip ?? ''} aria-label="Motion clip" onChange={(e) => useWearer.setState({ clip: e.target.value })}
+            <select value={w.clip ?? ''} aria-label="Motion clip" onChange={(e) => useWearer.setState({ clip: e.target.value, blendWith: null })}
               title={clip ? `${clip.dataset}, ${clip.licence}${clip.subject ? `, subject ${clip.subject}` : ''}${clip.has_grf ? ', with force plates' : ''}` : ''}>
               {w.clips.map((c) => <option key={c.id} value={c.id}>{c.task}: {c.id} ({fmtNum(c.duration_s, 3)} s)</option>)}
             </select>
-            {!run && <button className="solid-btn" disabled={status !== 'open' || !w.clip} onClick={() => void startWalk()} title="Play the clip on this body, looping, until Stop (up to a minute). Its speed is a live control you can bind to a stick.">Walk</button>}
+            {!run && <button className="solid-btn" disabled={status !== 'open' || !w.clip} onClick={() => void startWalk()} title="Play the clip on this body, looping, until Stop (up to a minute). Its speed (and the blend) are live controls you can bind to a stick.">{clip?.task === 'walk' || !clip ? 'Walk' : 'Play'}</button>}
           </div>
+          {partners.length > 0 && (
+            <div className="cond-row">
+              <select value={w.blendWith ?? ''} aria-label="Blend with" disabled={!!run} onChange={(e) => useWearer.setState({ blendWith: e.target.value || null })}
+                title="A second clip of the same task, phase-aligned by heel strikes: the blend between them is a live control (0 = the first clip)">
+                <option value="">no blend</option>
+                {partners.map((c) => <option key={c.id} value={c.id}>blend with {c.id}</option>)}
+              </select>
+            </div>
+          )}
           <label className="live-toggle" title="Off: walks in place, as on a treadmill. On: moves forward at the belt speed."><input type="checkbox" checked={w.travel} disabled={!!run} onChange={(e) => useWearer.setState({ travel: e.target.checked })} /> Walk over the floor</label>
         </div>
       )}

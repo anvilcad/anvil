@@ -33,13 +33,15 @@ interface WearerState {
   clip: string | null;
   /** the walk moves over the floor at belt speed instead of in place */
   travel: boolean;
+  /** a second clip of the same task to blend towards, live (motion 9bcffa0); null = the clip alone */
+  blendWith: string | null;
 }
 
 const KEY = 'anvil.wearer';
 const saved = (): string | null => { try { return globalThis.localStorage?.getItem(KEY) || null; } catch { return null; } };
 const save = (id: string | null) => { try { if (id) globalThis.localStorage?.setItem(KEY, id); else globalThis.localStorage?.removeItem(KEY); } catch { /* storage blocked: lasts this session */ } };
 
-export const useWearer = create<WearerState>(() => ({ profiles: [], chosen: saved(), body: null, rest: {}, angles: {}, atLimit: [], grabbed: null, busy: false, timing: {}, clips: [], clip: null, travel: false }));
+export const useWearer = create<WearerState>(() => ({ profiles: [], chosen: saved(), body: null, rest: {}, angles: {}, atLimit: [], grabbed: null, busy: false, timing: {}, clips: [], clip: null, travel: false, blendWith: null }));
 
 export const isWearer = (id: string) => id.startsWith('wearer.');
 
@@ -130,17 +132,29 @@ export async function loadClips() {
 /** The study control that sets the clip's speed (1 = as recorded): a slider in Live, bindable to a stick (55.4). */
 export const SPEED_CONTROL = { name: 'speed', label: 'Walking speed (1 = as recorded)', unit: '1', range: [0, 2] as [number, number], default: 1 };
 
-/** The study a walk runs: the chosen body plays the clip, looping, its speed on a live control (CR-motion-4 5.1). */
-export function walkStudy(profile: string, clip: string, travel: boolean): Record<string, unknown> {
-  return { id: `walk-${clip}`, kind: 'motion', time: { end: LIVE_END }, controls: [SPEED_CONTROL],
-    wearer: { profile, motion: { clip, speed: `control:${SPEED_CONTROL.name}`, loop: true, travel } } };
+/** How far towards the second clip (0 = the first): a live control, eased by motion over about 0.3 s. */
+export const BLEND_CONTROL = { name: 'blend', label: 'Blend towards the second clip (0 = first)', unit: '1', range: [0, 1] as [number, number], default: 0.5 };
+
+/** Clips that can blend with `clip`: the same task, not itself. Motion refuses a pair without heel-strike events
+ *  (stairs, sit-stand, CMU), with a message: that stays motion's call, not a list kept here. */
+export function blendPartners(clips: WearerClip[], clip: string | null): WearerClip[] {
+  const a = clips.find((c) => c.id === clip);
+  // the same subject first: e2's best pair is one person at two speeds (AB01 0.8 and 1.2 m/s)
+  return a ? clips.filter((c) => c.id !== a.id && c.task === a.task).sort((x, y) => Number(y.subject === a.subject) - Number(x.subject === a.subject)) : [];
+}
+
+/** The study a walk runs: the chosen body plays the clip looping, its speed (and the blend) on live controls. */
+export function walkStudy(profile: string, clip: string, travel: boolean, blendWith: string | null = null): Record<string, unknown> {
+  return { id: `walk-${clip}`, kind: 'motion', time: { end: LIVE_END }, controls: blendWith ? [SPEED_CONTROL, BLEND_CONTROL] : [SPEED_CONTROL],
+    wearer: { profile, motion: { clip, speed: `control:${SPEED_CONTROL.name}`, loop: true, travel, ...(blendWith ? { blend_with: blendWith, blend: `control:${BLEND_CONTROL.name}` } : {}) } } };
 }
 
 /** Walk: an interactive run (Stop ends it, up to a minute) so the speed control is live from the first frame. */
 export async function startWalk() {
-  const { chosen, clip, travel } = useWearer.getState();
+  const { chosen, clip, travel, blendWith, clips } = useWearer.getState();
   if (!chosen || !clip) return;
-  await startRun(walkStudy(chosen, clip, travel), 60, { interactive: true });
+  const partner = blendPartners(clips, clip).some((c) => c.id === blendWith) ? blendWith : null;
+  await startRun(walkStudy(chosen, clip, travel, partner), 60, { interactive: true });
 }
 
 /** Series a run with a playing wearer adds: one drive moment per hinge, folded away from the main plots. */

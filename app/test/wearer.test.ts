@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { EngineClient } from '../src/rpc/client';
-import { restOf, bodyBoxMm, wearerPose, walkStudy, isMomentSeries, SPEED_CONTROL, type WearerBody } from '../src/state/wearer';
+import { restOf, bodyBoxMm, wearerPose, walkStudy, isMomentSeries, blendPartners, SPEED_CONTROL, BLEND_CONTROL, type WearerBody } from '../src/state/wearer';
 
 const seg = (id: string, origin: [number, number, number], half: number) => ({ id, parent: null, origin, mass: 1,
   mesh: { vertices: [[-half, -half, -half], [half, half, half]] as [number, number, number][], triangles: [] } });
@@ -33,6 +33,15 @@ describe('a walk (CR-motion-4 M2, 00aeb0b)', () => {
     expect(st.wearer).toEqual({ profile: 'ansur2-male-p95', motion: { clip: 'reznick-AB01-walk-1x2', speed: 'control:speed', loop: true, travel: false } });
     expect(st.controls).toEqual([SPEED_CONTROL]);
     expect(st.kind).toBe('motion');
+  });
+  it('blends with a second clip of the same task on a second live control (9bcffa0)', () => {
+    const st = walkStudy('ansur2-male-p50', 'reznick-AB01-walk-0x8', true, 'reznick-AB01-walk-1x2') as any;
+    expect(st.wearer.motion).toEqual({ clip: 'reznick-AB01-walk-0x8', speed: 'control:speed', loop: true, travel: true, blend_with: 'reznick-AB01-walk-1x2', blend: 'control:blend' });
+    expect(st.controls).toEqual([SPEED_CONTROL, BLEND_CONTROL]);
+    const clips = [{ id: 'w08', task: 'walk' }, { id: 'w12', task: 'walk' }, { id: 'up', task: 'stairs_up' }] as any;
+    expect(blendPartners(clips, 'w08').map((c) => c.id)).toEqual(['w12']);
+    expect(blendPartners(clips, 'up')).toEqual([]);
+    expect(blendPartners(clips, null)).toEqual([]);
   });
   it('folds the per-joint moments', () => {
     expect(['wearer.moment:knee_flex_r', 'wearer.support_force_z', 'wearer.clip_t'].filter(isMomentSeries)).toEqual(['wearer.moment:knee_flex_r']);
