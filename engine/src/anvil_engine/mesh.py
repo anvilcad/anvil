@@ -36,6 +36,7 @@ class VolMesh:
     geometry_offset: tuple | None = None  # (max node distance to the B-rep in m, "part 'x' face i ref")
     note: str = ""  # how the mesh was made when it differs from the default (curvature sizing off)
     quality: dict | None = None  # worst element: see element_quality
+    bands: list = field(default_factory=list)  # local refinement as meshed: see mesh_parts(bands=)
 
 
     def contact_facets(self) -> np.ndarray:
@@ -106,8 +107,8 @@ def element_quality(vm: "VolMesh") -> dict | None:
             "part": vm.parts[int(vm.tet_part[w])] if vm.tet_part is not None and len(vm.parts) else None}
 
 
-def mesh_part(built: Built, size: float | None = None, refine: float = 1.0) -> VolMesh:
-    return mesh_parts([built], size, refine)
+def mesh_part(built: Built, size: float | None = None, refine: float = 1.0, bands=None) -> VolMesh:
+    return mesh_parts([built], size, refine, bands)
 
 
 # exo-trial M23 (2026-11-25): with curvature sizing on, gmsh placed some surface nodes OUTSIDE the face they
@@ -118,11 +119,14 @@ def mesh_part(built: Built, size: float | None = None, refine: float = 1.0) -> V
 OFFSET_TOL_FRACTION = 1e-3  # of the mesh size: interior surface nodes lie on the CAD surface (gmsh: parametric)
 
 
-def mesh_parts(builts: list[Built], size: float | None = None, refine: float = 1.0) -> VolMesh:
+def mesh_parts(builts: list[Built], size: float | None = None, refine: float = 1.0, bands=None) -> VolMesh:
+    """bands (contract r89, solver.refine): [{"faces": [(part, face index), ...], "size": m, "within": m}, ...].
+    Within `within` of a band's faces elements are about `size`, growing linearly to the mesh size at 2 x within;
+    where bands overlap the smallest size wins. refine scales every size, bands included."""
     first_err = None
     for curvature in (16, 0):
         try:
-            vm = _mesh_parts_once(builts, size, refine, curvature)
+            vm = _mesh_parts_once(builts, size, refine, curvature, bands)
         except RuntimeError as err:
             if "matches none of its faces" not in str(err) or curvature == 0:
                 raise
@@ -144,7 +148,7 @@ def mesh_parts(builts: list[Built], size: float | None = None, refine: float = 1
         retry_from = bad
         vm2 = None
         try:
-            vm2 = _mesh_parts_once(builts, size, refine, 0)
+            vm2 = _mesh_parts_once(builts, size, refine, 0, bands)
         except RuntimeError as err:
             raise RuntimeError(f"{err} (retried without curvature sizing after nodes lay {bad[0] * 1e3:.3g} mm off "
                                f"{bad[1]})") from err
@@ -183,7 +187,7 @@ def _geometry_offset(builts: list[Built], surf) -> tuple[float, str] | None:
     return worst
 
 
-def _mesh_parts_once(builts: list[Built], size: float | None, refine: float, curvature: int) -> VolMesh:
+def _mesh_parts_once(builts: list[Built], size: float | None, refine: float, curvature: int, bands=None) -> VolMesh:
     import gmsh
     from build123d import Compound
 
@@ -232,7 +236,8 @@ def _mesh_parts_once(builts: list[Built], size: float | None, refine: float, cur
             # ones; scaling only MeshSizeMax barely refines curved parts (a
             # "1.6x refine" of the torch nozzle went 24k -> 28k tets)
             gmsh.option.setNumber("Mesh.MeshSizeMax", h0)
-            gmsh.option.setNumber("Mesh.MeshSizeMin", h0 / 20)
+            gmsh.option.setNumber("Mesh.MeshSizeMin", min([h0 / 20] + [b_["size"] / 4 for b_ in bands or []]))
+            band_rep = _band_fields(builts, vol_part, bands, h0) if bands else []
             gmsh.option.setNumber("Mesh.MeshSizeFactor", 1.0 / refine)
             gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", curvature)
             gmsh.option.setNumber("Mesh.Optimize", 1)
@@ -318,8 +323,119 @@ def _mesh_parts_once(builts: list[Built], size: float | None, refine: float, cur
     part_tets = {n: np.nonzero(tet_part == k)[0] for k, n in enumerate(names)}
     vm_ = VolMesh(m, names, part_tets, ext, inter, h0 / refine, tet_part)
     vm_.geometry_offset = offset
+    if bands:
+        vm_.bands = _band_elements(vm_, bands, band_rep)
     vm_.quality = element_quality(vm_)
     return vm_
+
+
+def _surface_owner_faces(builts: list[Built], vol_part: dict, h0: float) -> dict[int, list[tuple[str, int]]]:
+    """gmsh surface tag -> [(part, face index)] BEFORE meshing, so size fields can be put on a part's faces. Points
+    are sampled on a 7 x 7 parametric grid and kept where gmsh says they are inside the (trimmed) surface; the
+    majority face of those wins, the centre of mass when none is inside. A face split by a multi-part fragment is
+    several gmsh surfaces, each found here."""
+    import gmsh
+
+    out: dict[int, list[tuple[str, int]]] = {}
+    for _, st in gmsh.model.getEntities(2):
+        up, _ = gmsh.model.getAdjacencies(2, st)
+        parts = sorted({vol_part[int(v)] for v in up if int(v) in vol_part})
+        pts = []
+        try:
+            lo, hi = gmsh.model.getParametrizationBounds(2, st)
+            g = np.linspace(0.05, 0.95, 7)
+            uv = np.array([[lo[0] + a * (hi[0] - lo[0]), lo[1] + b * (hi[1] - lo[1])] for a in g for b in g])
+            ins = gmsh.model.isInside(2, st, uv.ravel().tolist(), parametric=True)
+            ok = np.asarray(ins if isinstance(ins, (list, tuple, np.ndarray)) else [ins] * len(uv)).astype(bool)
+            if ok.shape[0] == len(uv) and ok.any():
+                xyz = np.asarray(gmsh.model.getValue(2, st, uv[ok].ravel().tolist())).reshape(-1, 3)
+                pts = [Vector(*q) for q in xyz]
+        except Exception:  # noqa: BLE001 - no parametrisation: fall back to the centre of mass below
+            pts = []
+        own = []
+        for pi in parts:
+            votes: dict[int, int] = {}
+            for q in pts:
+                fi = _face_containing(builts[pi], q, h0, tol=max(1e-7, OFFSET_TOL_FRACTION * h0))
+                if fi is not None:
+                    votes[fi] = votes.get(fi, 0) + 1
+            if votes:
+                own.append((builts[pi].part, max(votes, key=votes.get)))
+                continue
+            c = gmsh.model.occ.getCenterOfMass(2, st)
+            fi = _face_containing(builts[pi], Vector(*c), h0)
+            if fi is not None:
+                own.append((builts[pi].part, fi))
+        out[int(st)] = own
+    return out
+
+
+def _band_fields(builts: list[Built], vol_part: dict, bands: list, h0: float) -> list[dict]:
+    """gmsh Distance -> Threshold per band on its faces' surfaces, Min of them as the background field (contract r89).
+    Returns per band {"surfaces": n, "unmatched": [(part, face)...]}. The Distance field samples each surface on a
+    grid fine enough for the band's size (capped), so the distance is not a coarse polygon of the face."""
+    import gmsh
+
+    owners = _surface_owner_faces(builts, vol_part, h0)
+    F = gmsh.model.mesh.field
+    ths, rep = [], []
+    for b_ in bands:
+        want = {(p_, int(f_)) for p_, f_ in b_["faces"]}
+        tags = sorted(t for t, own in owners.items() if want & set(own))
+        found = {k for own in owners.values() for k in own}
+        rep.append({"surfaces": len(tags), "unmatched": sorted(want - found)})
+        if not tags:
+            continue
+        ext = 0.0
+        for t in tags:
+            x0, y0, z0, x1, y1, z1 = gmsh.model.getBoundingBox(2, t)
+            ext = max(ext, x1 - x0, y1 - y0, z1 - z0)
+        d = F.add("Distance")
+        F.setNumbers(d, "SurfacesList", tags)
+        F.setNumber(d, "Sampling", int(min(400, max(20, 2 * ext / b_["size"]))))
+        t_ = F.add("Threshold")
+        F.setNumber(t_, "InField", d)
+        F.setNumber(t_, "SizeMin", b_["size"])
+        F.setNumber(t_, "SizeMax", h0)
+        F.setNumber(t_, "DistMin", b_["within"])
+        F.setNumber(t_, "DistMax", 2 * b_["within"])
+        ths.append(t_)
+    if ths:
+        mn = F.add("Min")
+        F.setNumbers(mn, "FieldsList", ths)
+        F.setAsBackgroundMesh(mn)
+    return rep
+
+
+def _band_elements(vm: VolMesh, bands: list, band_rep: list) -> list[dict]:
+    """Per band, as meshed: elements whose centroid lies within `within` of the band's faces (measured to points
+    sampled on their mesh facets: vertices, edge midpoints and centroids, so about a quarter facet off at most),
+    and the mean edge length of those elements."""
+    from scipy.spatial import cKDTree
+
+    m = vm.mesh
+    cen = m.p[:, m.t].mean(axis=1).T
+    out = []
+    for b_, r_ in zip(bands, band_rep):
+        keys = {(p_, int(f_)) for p_, f_ in b_["faces"]}
+        fids = [v for k, v in vm.ext.items() if k in keys]
+        fids += [v for k, v in vm.inter.items() if keys & set(k)]
+        row = {"surfaces": r_["surfaces"], "elements": 0, "mean_edge_m": None}
+        if r_["unmatched"]:
+            row["unmatched_faces"] = [f"{p_} face {f_}" for p_, f_ in r_["unmatched"]]
+        if fids:
+            fac = m.facets[:, np.unique(np.concatenate(fids))]
+            a, b, c = (m.p[:, fac[k]].T for k in range(3))
+            pts = np.vstack([a, b, c, (a + b) / 2, (b + c) / 2, (c + a) / 2, (a + b + c) / 3])
+            dist, _ = cKDTree(pts).query(cen, distance_upper_bound=b_["within"] * 1.0001)
+            inb = np.isfinite(dist)
+            row["elements"] = int(inb.sum())
+            if inb.any():
+                T = m.t[:, inb]
+                e = [np.linalg.norm(m.p[:, T[i]] - m.p[:, T[j]], axis=0) for i in range(4) for j in range(i + 1, 4)]
+                row["mean_edge_m"] = float(np.mean(e))
+        out.append(row)
+    return out
 
 
 def _face_of_surface(built: Built, inner: np.ndarray, centroid: Vector, h: float) -> int | None:

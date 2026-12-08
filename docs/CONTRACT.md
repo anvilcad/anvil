@@ -432,7 +432,7 @@ geometry. `outputs` are scalar names or `"max(FIELD)"`; default all.
 ## 12. Engine extensions adopted (from the engine builder, 2026-11-23)
 
 - Quantity `"shape": "scalar" | "vector"` (default scalar).
-- Study `"solver": {"mesh_size", "order", "theta"}`, all optional; the engine
+- Study `"solver": {"mesh_size", "order", "theta", "refine"}`, all optional (`refine`: section 23.7); the engine
   picks defaults and reports what it used in the result.
 - Boundary `type`: `dirichlet | flux | natural`, with aliases `value`/`fixed`
   → dirichlet, `neumann`/`traction`/`robin` → flux, `insulated` → natural; `foundation` (r105, section 39.2) is a
@@ -994,6 +994,53 @@ Project-level `locks`: `[{target: "part:<id>" | "feature:<part>#<id>" | "param:<
 overridable by `ANVIL_CLAUDE_MODEL` or `--model`. Every run and eval report
 records the model the `init` event reports. Earlier measurements used
 `claude-fable-5-2`, the unpinned default, and must be re-baselined.
+
+### 23.7 Local mesh refinement (r89)
+
+Status (r89): shipped in engine with this entry (branch f8/refine; the main sha is in the landing report).
+
+- **`solver.refine`: a list of bands, each `{near, size, within}`.**
+  - `near`: the faces the band follows, one or a list of: a region name, a part name (every face of that part),
+    or `{part, select}` with a face selector. Topology users name their keep and load/support faces.
+  - `size`: the element size in the band. `within`: the band's thickness from those faces.
+  - Elements within `within` of the faces are about `size`; from `within` to 2 x `within` the size grows
+    linearly to `mesh_size`; beyond that, `mesh_size`. Where bands overlap the smallest size wins.
+  - How: a gmsh Distance -> Threshold field per band on the gmsh surfaces of its faces, combined by Min as the
+    background field. A gmsh surface belongs to a face when points sampled inside it (a 7 x 7 parametric grid,
+    kept where gmsh says inside) lie on that face, so a face split by a multi-part fragment is found too, and an
+    annulus is not lost to its centre of mass. The Distance field samples each surface finely enough for the
+    band's size (up to 400 points per direction).
+  - `mesh_convergence`'s refine factor scales every size, bands included (gmsh's MeshSizeFactor).
+- **validate.**
+  - Errors: a `near` that names no face or an empty region; `size` or `within` not a positive length; a band
+    with other keys; `refine` not a list.
+  - Warnings: `size` at or above `mesh_size` ("it refines nothing"); a band covering more than half of its
+    parts' VOLUME ("the band near X covers 74 % of P by volume: close to refining it all"). Volume, not surface
+    share, because volume drives the element count (anvil-ba, manager-18).
+  - The element and memory estimate includes the bands: each band's volume (face area x `within`) at `size`,
+    its transition (the next `within`) at the mean of `size` and `mesh_size`, the rest at `mesh_size` with the
+    thin-wall factor. Overlapping bands are counted twice (the estimate errs high).
+  - A budget refusal (section 23.1) names each contributor, largest first: "largest: the band near X at 2 mm
+    is N elements, M GiB of the estimate; the interior at mesh_size 6 mm is ...". After meshing, the refusal
+    uses the bands as meshed and "the rest at mesh_size". So an agent shrinks the right thing; coarsening the
+    interior visibly cannot fix a band that alone exceeds the budget (anvil-ba).
+  - The topology filter warning (r86) keeps checking `filter_radius` against `mesh_size`, the COARSEST element
+    in the free design region: the filter enforces the minimum member only where filter_radius >= 1.5 x the
+    local element size, so in a graded mesh the interior binds, not the smallest band (manager-18).
+- **Reported.** `resources.refine [{near, size_m, within_m, faces, elements, mean_edge_m, unmatched_faces?}]`:
+  `size_m` after the refine factor; `elements` are those whose centroid lies within `within` of the band's faces
+  (measured to points sampled on their mesh facets, so up to about a quarter facet off); `mean_edge_m` is their
+  mean edge length. A face of the band that matched no gmsh surface is listed and warned ("not refined there").
+- **Measured** (40 x 20 x 10 mm box, `mesh_size` 5 mm, a 1 mm band 2 mm deep on the top face): 628 elements
+  without the band, 10,621 with it, 7,448 in the band at a mean edge of 1.31 mm; validate estimated 11,317.
+- **Limits.**
+  - Faces only: no ball or box band yet.
+  - Anisotropy is not controlled: tets in the band are isotropic, so a 4 mm skin at 2 mm has two layers.
+  - Curvature sizing still acts: a band on a curved face can refine further, and the M23 off-B-rep check runs.
+  - gmsh puts mean edges about 1.3 x the target size in a thin band (above).
+  - Topology verification meshes the extracted part without the bands (its faces are not the design's).
+  - Combined with `keep_depth` (r88, not shipped): a band alone keeps one element under a kept face, so with
+    size 2 mm the kept skin is 2 mm thick.
 
 ## 24. Vector literals (2026-11-23)
 
@@ -3170,3 +3217,4 @@ as "no part 'yoke'".
 - v0 r104 (2026-12-08): section 39.1, the OC move limit is per element (halved on a reversal, x1.2 otherwise, 0.02-0.2; was a fixed 0.2, `ANVIL_TOPO_MOVE_ADAPT=0` restores it); `grey {...}` splits grey into the cut layer and the interior, with a crossing rate and the expected band grey, and "settled" is interior < 0.02 and crossings < 0.5 % (was total grey < 0.05); `flat_objective {ratio_to_solid, n}` with a warning when n < 0.3 and the design did not settle; a negative verified f.u fails verification (`solve_suspect`). Status: shipped in engine with this entry (branch f8/topo-move; the main sha is in the landing report).
 - v0 r105 (2026-12-08): section 39.2, boundary type `foundation` (a Winkler foundation from a wearer export's patch), equation key `structural_report` and `results.structural[]` (rigid motion with named points, deformation, p99 stress, foundation state with d/h, law stiffening and tension-area warnings); topology `verified` gains the same and judges displacement on the deformation when nothing fixes the part (was the raw displacement), flags a stress peak at a pinched join, and reports `grey.cut_layer_churn`. Status: shipped in engine with this entry (branch f8/support-a; the main sha is in the landing report).
 - v0 r106 (2026-12-08): section 39.3, boundary type `strap` (a tension-only strap around a wearer limb at a height, anchored on the part's end faces or named regions; one tension per strap, Woodbury on one factorisation, an active set), `results.structural[].straps[]` with anchor area against the band end face (warned under 50 %: add the anchors to topology keep), `foundation[].force_N`; overhang, wrong-frame and topology refusals; the BLOCKS_DOC key docs are zipped strictly (a key without a doc fails at import). Status: shipped in engine with this entry (branch f8/straps; the main sha is in the landing report).
+- v0 r89 (2026-12-08; numbered when approved on 2026-11-26): section 23.7, local mesh refinement: `solver.refine [{near, size, within}]` as gmsh distance bands on named faces; validate errors and warnings, a per-band element and memory estimate, budget refusals that name the largest contributor first; `resources.refine`. Status: shipped in engine with this entry (branch f8/refine; the main sha is in the landing report).

@@ -5878,3 +5878,105 @@ def test_strap_warns_when_the_anchor_patch_was_hollowed(tmp_path):
     ratios = sorted(a["anchor_area_ratio"] for a in sp_["anchors"])
     assert ratios[0] < 0.5 < ratios[1], sp_["anchors"]
     assert any("anchor patch mostly removed" in w["message"] for w in res["warnings"]), res["warnings"]
+
+
+def _refine_box(tmp_path):
+    from helpers import box_project
+    from test_analytic import ELASTIC
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="10 mm")
+    s = {"id": "el", "parameters": {"t_top": "[0, 0, -1e6] Pa"},
+         "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+         "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": ELASTIC}],
+         "boundary_conditions": [{"equation": "el", "on": "bar.bottom", "type": "dirichlet", "expr": "0"},
+                                 {"equation": "el", "on": "bar.top", "type": "traction", "expr": "t_top"}],
+         "solver": {"mesh_size": "5 mm", "refine": [{"near": "bar.top", "size": "1 mm", "within": "2 mm"}]}}
+    return p, s
+
+
+def test_refine_band_meshes_finer_near_its_faces(tmp_path):
+    """Contract r89: solver.refine [{near, size, within}]. A 40 x 20 x 10 mm box at mesh_size 5 mm with a 1 mm band
+    2 mm deep under its top face: measured 628 elements without the band, 10,621 with it, 7,448 of them in the band
+    at a mean edge of 1.31 mm. validate's estimate splits the count by band; the result reports each band as
+    meshed; mesh_convergence's refine factor scales the band too."""
+    import copy
+    from anvil_engine.mesh import mesh_parts
+    from anvil_engine.study import StudyRun
+    p, s = _refine_box(tmp_path)
+    v = StudyRun(p, copy.deepcopy(s)).validate()
+    assert v["valid"], v["errors"]
+    est = v["memory"]["equations"][0]["elements"]
+    r = StudyRun(p, copy.deepcopy(s))
+    res = r.solve()
+    assert res["status"] == "ok", res.get("error")
+    band, = res["resources"]["refine"]
+    assert band["near"] == ["bar.top"] and band["size_m"] == 0.001 and band["within_m"] == 0.002 and band["faces"] == 1
+    n = res["resources"]["elements"]
+    assert 0.7 < est / n < 1.4, (est, n)  # the per-band estimate, not the uniform 5 mm count (~640)
+    assert band["elements"] > 0.5 * n and 0.8e-3 < band["mean_edge_m"] < 1.6e-3, band
+    b = p.built("bar")
+    bands = [{"faces": [("bar", f) for f in p.region_faces("bar.top")], "size": 1e-3, "within": 2e-3}]
+    plain = mesh_parts([b], 5e-3, 1.0)
+    twice = mesh_parts([b], 5e-3, 2.0, bands)
+    assert plain.mesh.nelements * 8 < n and not plain.bands
+    ratio = twice.bands[0]["mean_edge_m"] / band["mean_edge_m"]
+    assert 0.4 < ratio < 0.6, ratio  # refine 2 halves the band's size too
+
+
+def test_refine_band_validation(tmp_path):
+    """r89 validate: a near that names no face is an error; size and within are positive lengths; unknown band
+    keys are refused; size at or above mesh_size and a band covering over half the part (by volume) warn."""
+    import copy
+    from anvil_engine.study import StudyRun
+    p, s = _refine_box(tmp_path)
+
+    def check(bands):
+        s2 = copy.deepcopy(s)
+        s2["solver"]["refine"] = bands
+        v = StudyRun(p, s2).validate()
+        return v["valid"], " | ".join(e["message"] for e in v["errors"]), " | ".join(w["message"] for w in v["warnings"])
+    ok, err, _ = check([{"near": "nope", "size": "1 mm", "within": "2 mm"}])
+    assert not ok and "'nope' names no faces" in err
+    ok, err, _ = check([{"near": "bar.top", "size": "1 mm", "within": "0 mm"}])
+    assert not ok and "within must be > 0" in err
+    ok, err, _ = check([{"near": "bar.top", "size": "1 mm", "within": "1 mm", "depth": 1}])
+    assert not ok and "a refinement band is {near, size, within}" in err
+    ok, err, _ = check({"near": "bar.top"})
+    assert not ok and "solver.refine is a list" in err
+    ok, _, warn = check([{"near": "bar.top", "size": "6 mm", "within": "2 mm"}])
+    assert ok and "not below mesh_size 5 mm: it refines nothing" in warn
+    ok, _, warn = check([{"near": "bar", "size": "2 mm", "within": "8 mm"}])
+    assert ok and "the band near bar covers 100 % of bar by volume" in warn
+    ok, err, warn = check([{"near": {"part": "bar", "select": "faces_of:e1.top"}, "size": "1 mm", "within": "1 mm"}])
+    assert ok and "covers" not in warn, (err, warn)
+
+
+def test_refine_budget_refusal_names_the_largest_band_first(tmp_path):
+    """r89: over the budget, the refusal splits the estimate: each band at its size and the interior at mesh_size,
+    largest first, so an agent shrinks the band that is too big rather than coarsening the interior (anvil-ba)."""
+    import copy
+    from anvil_engine.study import StudyRun
+    p, s = _refine_box(tmp_path)
+    s["solver"]["refine"] = [{"near": "bar.top", "size": "0.4 mm", "within": "2 mm"}]
+    from anvil_engine.study import StudyError
+    with pytest.raises(StudyError) as ei:
+        StudyRun(p, copy.deepcopy(s)).solve()  # ~167k elements, ~9.5 GiB: refused before meshing
+    msg = str(ei.value)
+    assert "largest: the band near bar.top at 0.4 mm is" in msg, msg
+    assert msg.index("the band near bar.top") < msg.index("the interior at mesh_size 5 mm"), msg
+
+
+def test_refine_post_mesh_refusal_counts_the_band_as_meshed(tmp_path, monkeypatch):
+    """r89: when the real element count is over the budget, the refusal splits it by band as meshed (elements whose
+    centroid lies in the band) and the rest, largest first."""
+    import copy
+    from anvil_engine import solver as LS
+    from anvil_engine.study import StudyError, StudyRun
+    p, s = _refine_box(tmp_path)
+    est = StudyRun(p, copy.deepcopy(s)).validate()["memory"]["equations"][0]["memory_bytes"]
+    monkeypatch.setattr(LS, "budget", lambda: int(0.6 * est))  # under 2x: meshed, then refused on the real count
+    monkeypatch.setattr(LS, "_rlimited", lambda: False)
+    with pytest.raises(StudyError) as ei:
+        StudyRun(p, copy.deepcopy(s)).solve()
+    msg = str(ei.value)
+    assert "the mesh has" in msg and "largest: the band near bar.top at 1 mm is" in msg, msg
+    assert msg.index("the band near bar.top") < msg.index("the rest at mesh_size 5 mm"), msg

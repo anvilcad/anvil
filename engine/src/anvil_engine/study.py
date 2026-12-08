@@ -2095,6 +2095,7 @@ class StudyRun:
 
             if m_ not in _LS.METHODS:
                 I.err("solver.method", f"solver.method is {', '.join(_LS.METHODS)}, not {m_!r}")
+            self._refine_bands(I)
         ts = sc.get("time_scheme")
         if ts is not None and ts not in ("be", "bdf2"):
             I.err("solver.time_scheme", f"time_scheme must be be or bdf2, not {ts!r}")
@@ -2331,6 +2332,13 @@ class StudyRun:
             "wall_s": res["solve_seconds"], "per_equation": per}
         if getattr(self, "_refined_resources", None):
             res["resources"]["refined"] = self._refined_resources
+        bands_ = [{"near": r_["near"], "size_m": r_["size_m"], "within_m": r_["within_m"], "faces": r_["faces"],
+                   "elements": r_["elements"], "mean_edge_m": r_["mean_edge_m"],
+                   **({"unmatched_faces": r_["unmatched_faces"]} if r_.get("unmatched_faces") else {})}
+                  for vm_ in {id(i["vm"]): i["vm"] for i in base["pde"] if i.get("vm") is not None}.values()
+                  for r_ in getattr(vm_, "bands", []) or []]
+        if bands_:
+            res["resources"]["refine"] = bands_
         prog(1.0, status)
         return res
 
@@ -2383,7 +2391,17 @@ class StudyRun:
             if size is None:
                 size = self._default_mesh_size(parts)["h"]
             try:
-                self._meshes[key] = mesh_parts([self.project.built(p_) for p_ in parts], size, refine)
+                bands = [dict(b_, faces=[f_ for f_ in b_["faces"] if f_[0] in parts])
+                         for b_ in self._refine_bands()]
+                bands = [b_ for b_ in bands if b_["faces"]]
+                self._meshes[key] = mesh_parts([self.project.built(p_) for p_ in parts], size, refine, bands or None)
+                for b_, r_ in zip(bands, self._meshes[key].bands):
+                    r_.update(near=b_["near"], size_m=b_["size"] / refine, within_m=b_["within"],
+                              faces=len(b_["faces"]))
+                    if r_.get("unmatched_faces"):
+                        self.issues.warn(f"solver.refine[{b_['index']}]",
+                                         f"the band near {b_['label']} found no mesh surface for "
+                                         f"{', '.join(r_['unmatched_faces'])}: not refined there")
                 if getattr(self._meshes[key], "note", ""):
                     # how the mesh had to be made (M23: curvature sizing off) reaches the user, once per mesh
                     self.issues.warn(f"mesh {', '.join(parts)}", self._meshes[key].note)
@@ -2392,6 +2410,142 @@ class StudyRun:
             except Exception as err:
                 raise StudyError(f"meshing {', '.join(parts)} failed: {err}", "solver") from err
         return self._meshes[key]
+
+    def _refine_bands(self, I=None) -> list[dict]:
+        """solver.refine (contract r89) resolved: [{index, near: [names], label, faces: [(part, face)], size, within}].
+        near is a region name, a part name (every face of it) or {part, select}; one or a list. With an Issues
+        object the problems are reported (validate); without, bands that do not resolve are simply left out."""
+        raw = (self.study.get("solver", {}) or {}).get("refine")
+        if raw is None:
+            return []
+        if not isinstance(raw, list):
+            if I is not None:
+                I.err("solver.refine", "solver.refine is a list of bands {near, size, within}")
+            return []
+        out = []
+        for k, b in enumerate(raw):
+            w = f"solver.refine[{k}]"
+            if not isinstance(b, dict) or set(b) - {"near", "size", "within"} or not {"near", "size", "within"} <= set(b):
+                if I is not None:
+                    I.err(w, "a refinement band is {near, size, within}: near names faces (a region, a part, or "
+                             "{part, select}), size is the element size there, within the band's thickness")
+                continue
+            try:
+                size = si(b["size"], expect="m")
+                within = si(b["within"], expect="m")
+            except Exception as err:
+                if I is not None:
+                    I.err(w, f"size and within are lengths: {err}")
+                continue
+            bad = False
+            if not size > 0:
+                bad = True
+                if I is not None:
+                    I.err(f"{w}.size", f"size must be > 0, not {b['size']!r}")
+            if not within > 0:
+                bad = True
+                if I is not None:
+                    I.err(f"{w}.within", f"within must be > 0, not {b['within']!r}")
+            near = b["near"] if isinstance(b["near"], list) else [b["near"]]
+            faces, names = [], []
+            for n in near:
+                try:
+                    if isinstance(n, dict):
+                        pt, sel = n.get("part"), n.get("select")
+                        if not (isinstance(pt, str) and isinstance(sel, str)):
+                            raise StudyError("a {part, select} reference needs both, as strings")
+                        from . import geometry as G
+                        idx = G.select_faces(self.project.built(pt), sel)
+                        nm = f"{pt}:{sel}"
+                    else:
+                        pt = self.project.region_part(str(n))
+                        idx = self.project.region_faces(str(n))
+                        nm = str(n)
+                except NameError:
+                    raise
+                except Exception as err:
+                    bad = True
+                    if I is not None:
+                        I.err(f"{w}.near", f"{n!r} names no faces: {err}")
+                    continue
+                if not idx:
+                    bad = True
+                    if I is not None:
+                        I.err(f"{w}.near", f"{n!r} selects no face (an empty region cannot be refined)")
+                    continue
+                names.append(nm)
+                faces += [(pt, int(i)) for i in idx]
+            if bad or not faces:
+                continue
+            out.append({"index": k, "near": names, "label": ", ".join(names),
+                        "faces": sorted(set(faces)), "size": float(size), "within": float(within)})
+        if I is not None:
+            self._band_checks(I, out)
+        return out
+
+    def _band_volumes(self, band: dict, parts) -> dict:
+        """Estimated volumes of a band on `parts` (m3): the band (face area x within) and its transition (the next
+        `within`, at the mean of size and mesh size), each capped by what is left of the parts' volume."""
+        area, vol = 0.0, 0.0
+        for p_ in parts:
+            b = self.project.built(p_)
+            if b.shape is None:
+                continue
+            vol += float(b.shape.volume)
+            area += sum(float(b.faces[f_].area) for pt, f_ in band["faces"] if pt == p_ and f_ < len(b.faces))
+        v_band = min(area * band["within"], vol)
+        v_tr = min(area * band["within"], vol - v_band)
+        return {"band": v_band, "transition": v_tr, "volume": vol}
+
+    def _band_checks(self, I, bands):
+        """validate's warnings on bands: size not below mesh_size; a band covering more than half its parts'
+        volume (by volume, which drives the element count, not by surface share: anvil-ba, manager-18)."""
+        sc = self.study.get("solver", {}) or {}
+        try:
+            h = si(sc["mesh_size"], expect="m") if sc.get("mesh_size") else None
+        except Exception:
+            h = None
+        for b_ in bands:
+            w = f"solver.refine[{b_['index']}]"
+            if h is not None and b_["size"] >= h:
+                I.warn(f"{w}.size", f"the band near {b_['label']} has size {b_['size'] * 1e3:.3g} mm, not below "
+                                    f"mesh_size {h * 1e3:.3g} mm: it refines nothing")
+            parts = sorted({pt for pt, _ in b_["faces"]})
+            try:
+                v = self._band_volumes(b_, parts)
+            except NameError:
+                raise
+            except Exception:
+                continue
+            if v["volume"] > 0 and v["band"] / v["volume"] > 0.5:
+                I.warn(w, f"the band near {b_['label']} covers {100 * v['band'] / v['volume']:.0f} % of "
+                          f"{', '.join(parts)} by volume: close to refining it all (a smaller mesh_size does "
+                          "the same more simply)")
+
+    def _band_split(self, parts, h: float, thin: float | None) -> list[dict]:
+        """The pre-mesh element estimate split into its contributors: each band at its size, its transition at
+        the mean size, and the interior at mesh_size (with the thin-wall factor), largest first."""
+        rows, used = [], 0.0
+        vol = None
+        for b_ in self._refine_bands():
+            ps = [p_ for p_ in parts if any(pt == p_ for pt, _ in b_["faces"])]
+            if not ps:
+                continue
+            v = self._band_volumes(dict(b_, faces=[f_ for f_ in b_["faces"] if f_[0] in parts]), list(parts))
+            vol = v["volume"]
+            hm = (b_["size"] + h) / 2
+            rows.append({"what": f"the band near {b_['label']} at {b_['size'] * 1e3:.3g} mm",
+                         "elements": v["band"] / (self._TET_PER_H3 * b_["size"] ** 3)
+                         + v["transition"] / (self._TET_PER_H3 * hm ** 3)})
+            used += v["band"] + v["transition"]
+        if not rows:
+            return []
+        if vol is None:
+            return []
+        rest = max(vol - used, 0.0)
+        n_int = rest / (self._TET_PER_H3 * h ** 3) * (h / thin if thin and thin < h else 1.0)
+        rows.append({"what": f"the interior at mesh_size {h * 1e3:.3g} mm", "elements": n_int})
+        return sorted(rows, key=lambda r: -r["elements"])
 
     # elements per unit of V/h^3 for gmsh tets (measured: 6972 tets for 68676 mm3 at h = 4 mm -> 0.154)
     _TET_PER_H3 = 0.15
@@ -2516,6 +2670,8 @@ class StudyRun:
                 p_ = 0.5 if cost.get("thin") else 1 / 3
                 fit = (f"; a mesh_size of {h * (max(mem - LS.PEAK_FIXED, 1) / room) ** p_ * 1.05 * 1e3:.3g} mm "
                        "or coarser would fit") if h else ""
+                if cost.get("split"):
+                    fit = "; " + _split_text(cost["split"])
                 raise StudyError(f"{e.id}: this mesh needs ~{mem / 2**30:.2f} GiB ({nel // 1000}k elements, "
                                  f"{cost['unknowns'] // 1000}k unknowns; {LS.PEAK_NOTE}), over the memory "
                                  f"{LS.budget_text()}{fit} (or set ANVIL_MEM_BUDGET)",
@@ -2553,6 +2709,14 @@ class StudyRun:
             room = max(budget - LS.PEAK_FIXED, 0.05 * budget)
             fit = (f"; a mesh_size of {h * ((pk['bytes'] - LS.PEAK_FIXED) / room) ** p_ * 1.05 * 1e3:.3g} mm "
                    "or coarser would fit") if h else ""
+            if getattr(vm, "bands", None):  # as meshed: each band's own elements, the rest is the interior
+                rows = [{"what": f"the band near {', '.join(r_['near'])} at {r_['size_m'] * 1e3:.3g} mm",
+                         "elements": r_["elements"]} for r_ in vm.bands]
+                rows.append({"what": f"the rest at mesh_size {h * 1e3:.3g} mm" if h else "the rest",
+                             "elements": max(nel - sum(r_["elements"] for r_ in rows), 0)})
+                for r_ in rows:
+                    r_["memory_bytes"] = int(pk["bytes"] * r_["elements"] / max(nel, 1))
+                fit = "; " + _split_text(sorted(rows, key=lambda r: -r["elements"]))
             raise StudyError(f"{e.id}: the mesh has {nel // 1000}k elements and needs ~{pk['bytes'] / 2**30:.2f} "
                              f"GiB ({LS.PEAK_NOTE}), over the memory {LS.budget_text()}{fit} "
                              "(or set ANVIL_MEM_BUDGET)", "budget")
@@ -2584,6 +2748,9 @@ class StudyRun:
                 # a wall thinner than the mesh size: the tets flatten to it, so the count grows with h/t
                 # (trial2's 3.5 mm greave at 8 mm: 3,702 estimated, 6,565 meshed; with h/t, 8,460)
                 nel *= h / thin
+            split = self._band_split(tuple(e.parts), h, thin)
+            if split:  # local refinement (r89): the bands at their sizes, the rest at mesh_size
+                nel = sum(r_["elements"] for r_ in split)
             vec = self.base.get(e.unknown) is not None and self.base[e.unknown].shape == (3,)
             order = int(sol_cfg.get("order", 2 if vec else 1))
             hc = getattr(self.base.get(e.unknown), "space", "h1") == "hcurl"
@@ -2599,7 +2766,12 @@ class StudyRun:
             solid = LS.peak_estimate(int(nel / thin_f), order, vec, plastic, hcurl=hc,
                                      topology=_is_topology(e))["bytes"]
             mult = 4.1 if "mesh_convergence" in checks else 1.0
+            if split:
+                for r_ in split:
+                    r_["elements"] = int(r_["elements"])
+                    r_["memory_bytes"] = int(mem * r_["elements"] / max(nel, 1))
             e.cost = {"elements": int(nel), "unknowns": int(dofs), "memory_bytes": int(mem), "convergence_x": mult,
+                      **({"split": split} if split else {}),
                       "mesh_size_m": float(h), "thin": bool(thin and thin < h), "order": order, "vector": vec,
                       "hcurl": hc, "solid_memory_bytes": int(solid), "note": LS.PEAK_NOTE}
             tb = (getattr(e, "plast", None) or {}).get("block") if getattr(e, "plast", None) else None
@@ -5339,7 +5511,14 @@ BLOCKS_DOC = {
 STUDY_KINDS_NOTE = ("kind is optional: without it the engine runs whatever the equations say (fields, "
                     "lumped scalars, eigen, reactors).")
 
-SOLVER_KEYS = {"mesh_size", "order", "theta", "time_scheme", "newton", "picard", "method"}
+SOLVER_KEYS = {"mesh_size", "order", "theta", "time_scheme", "newton", "picard", "method", "refine"}
+
+
+def _split_text(rows: list[dict]) -> str:
+    """The budget message's breakdown (contract r89): largest contributor first, so an agent shrinks the right
+    thing; coarsening the interior visibly cannot fix a band that alone is over the budget (anvil-ba)."""
+    return ("largest: " + "; ".join(f"{r['what']} is {r['elements']:,} elements, {r['memory_bytes'] / 2 ** 30:.2f} GiB "
+                                    "of the estimate" for r in rows))
 
 
 def _time_pairs(tb) -> list[tuple[float, float]]:
