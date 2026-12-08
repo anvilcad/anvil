@@ -13,11 +13,12 @@ export const BAND_WORDS: Record<Band, string> = { interference: 'inside the skin
 export const PRESSURE_SCREEN = { lo: 16000, hi: 34000, source: 'Kermavnar 2020, about 16-34 kPa sustained discomfort (not yet verified at source)' };
 
 /** Series a suit run streams: the patterns a walk asks for when motion ships the suit. */
-export const SUIT_STREAM = ['wearer.cuff_*', 'wearer.clearance:*', 'wearer.misalign:*'];
+export const SUIT_STREAM = ['wearer.cuff_*', 'wearer.clearance:*', 'wearer.misalign:*', 'wearer.contact_pressure:*'];
 
 export const CLEARANCE = 'wearer.clearance:';
 export const MISALIGN = 'wearer.misalign:';
-export const isSuitSeries = (name: string) => name.startsWith(CLEARANCE) || name.startsWith(MISALIGN) || name.startsWith('wearer.cuff_');
+export const CONTACT_P = 'wearer.contact_pressure:';
+export const isSuitSeries = (name: string) => name.startsWith(CLEARANCE) || name.startsWith(MISALIGN) || name.startsWith(CONTACT_P) || name.startsWith('wearer.cuff_');
 
 export interface SeriesValues { t: number[]; v: number[] }
 const last = (s: SeriesValues | undefined) => (s && s.v.length ? s.v[s.v.length - 1] : undefined);
@@ -78,11 +79,29 @@ export function cuffReading(values: Record<string, SeriesValues>, t: number, uni
     peakPressure: pk === undefined ? undefined : pk * k };
 }
 
-export function misalignments(series: { name: string }[], values: Record<string, SeriesValues>, t: number, settle = 0): { part: string; mm?: number; peakMm?: number }[] {
+export function misalignments(series: { name: string }[], values: Record<string, SeriesValues>, t: number, settle = 0): { part: string; mm?: number; peakMm?: number; peakT?: number }[] {
   return series.filter((s) => s.name.startsWith(MISALIGN)).map((s) => {
     const vals = values[s.name], pk = peakFrom(vals, settle);
-    return { part: s.name.slice(MISALIGN.length), mm: at(vals, t) !== undefined ? at(vals, t)! * 1000 : undefined, peakMm: pk === undefined ? undefined : pk * 1000 };
+    return { part: s.name.slice(MISALIGN.length), mm: at(vals, t) !== undefined ? at(vals, t)! * 1000 : undefined, peakMm: pk === undefined ? undefined : pk * 1000, peakT: peakTime(vals, settle) };
   });
 }
 
 export { last as lastValue };
+
+/** Peak local skin pressure per suit part (wearer.contact_pressure:<part>, motion fa17f75): where a shell edge meets the
+ *  skin, from the tissue law. This, not the strap's mean over the pad, is what the discomfort screen is for. */
+export interface SkinPressure { part: string; pa?: number; peakPa?: number; peakT?: number }
+export function skinPressures(series: { name: string; unit?: string }[], values: Record<string, SeriesValues>, t: number, settle = 0): SkinPressure[] {
+  return series.filter((s) => s.name.startsWith(CONTACT_P)).map((s) => {
+    const vals = values[s.name], k = paPer(s.unit), now = at(vals, t);
+    let peak: [number, number] | undefined;
+    if (vals) for (let i = 0; i < vals.v.length; i++) if (vals.t[i] >= settle && (!peak || Math.abs(vals.v[i]) > peak[0])) peak = [Math.abs(vals.v[i]), vals.t[i]];
+    return { part: s.name.slice(CONTACT_P.length), pa: now === undefined ? undefined : now * k, peakPa: peak ? peak[0] * k : undefined, peakT: peak?.[1] };
+  });
+}
+/** When a misalignment peaked (for a report, and to seek to it). */
+export function peakTime(vals: SeriesValues | undefined, from = 0): number | undefined {
+  let best: [number, number] | undefined;
+  if (vals) for (let i = 0; i < vals.v.length; i++) if (vals.t[i] >= from && (!best || Math.abs(vals.v[i]) > best[0])) best = [Math.abs(vals.v[i]), vals.t[i]];
+  return best?.[1];
+}

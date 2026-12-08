@@ -193,9 +193,12 @@ export function blendPartners(clips: WearerClip[], clip: string | null): WearerC
 }
 
 /** The study a walk runs: the chosen body plays the clip looping, its speed (and the blend) on live controls. */
-export function walkStudy(profile: string, clip: string, travel: boolean, blendWith: string | null = null): Record<string, unknown> {
+/** Walking loops; a one-shot clip (stairs, sit-stand, squat, kneel) plays once: looped, the stairs dropped 0.55 m in
+ *  0.3 s at the wrap (e2, fafa9e1). */
+export const loops = (task: string | undefined) => task === undefined || task === 'walk';
+export function walkStudy(profile: string, clip: string, travel: boolean, blendWith: string | null = null, task?: string): Record<string, unknown> {
   return { id: `walk-${clip}`, kind: 'motion', time: { end: LIVE_END }, controls: blendWith ? [SPEED_CONTROL, BLEND_CONTROL] : [SPEED_CONTROL],
-    wearer: { profile, motion: { clip, speed: `control:${SPEED_CONTROL.name}`, loop: true, travel, ...(blendWith ? { blend_with: blendWith, blend: `control:${BLEND_CONTROL.name}` } : {}) } } };
+    wearer: { profile, motion: { clip, speed: `control:${SPEED_CONTROL.name}`, loop: loops(task), travel, ...(blendWith ? { blend_with: blendWith, blend: `control:${BLEND_CONTROL.name}` } : {}) } } };
 }
 
 /** Walk: an interactive run (Stop ends it, up to a minute) so the speed control is live from the first frame. */
@@ -207,7 +210,7 @@ export async function startWalk() {
   useWearer.setState({ angles: {}, atLimit: [] });
   // a suit's series too when motion has suits (7acabe3); with no suit on, the patterns match nothing
   const stream = useMotion.getState().features.includes('wearer.suit') ? [...WALK_STREAM, ...SUIT_STREAM] : WALK_STREAM;
-  await startRun(walkStudy(chosen, clip, travel, partner), 60, { interactive: true, stream });
+  await startRun(walkStudy(chosen, clip, travel, partner, clips.find((c) => c.id === clip)?.task), 60, { interactive: true, stream });
 }
 
 /** Moments streamed live during a walk (motion cce2c87 streams clip_t and support force by default, the 37 moments

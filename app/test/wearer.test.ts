@@ -79,6 +79,8 @@ describe('a walk (CR-motion-4 M2, 00aeb0b)', () => {
     expect(st.wearer).toEqual({ profile: 'ansur2-male-p95', motion: { clip: 'reznick-AB01-walk-1x2', speed: 'control:speed', loop: true, travel: false } });
     expect(st.controls).toEqual([SPEED_CONTROL]);
     expect(st.kind).toBe('motion');
+    // a one-shot clip plays once (e2 fafa9e1: looped stairs dropped 0.55 m at the wrap)
+    expect((walkStudy('p', 'reznick-AB01-stairs25-up-1', false, null, 'stairs_up') as any).wearer.motion.loop).toBe(false);
   });
   it('blends with a second clip of the same task on a second live control (9bcffa0)', () => {
     const st = walkStudy('ansur2-male-p50', 'reznick-AB01-walk-0x8', true, 'reznick-AB01-walk-1x2') as any;

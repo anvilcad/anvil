@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useMotion, seekRun } from '../state/motion';
-import { clearances, bandEvents, cuffReading, misalignments, PRESSURE_SCREEN, BAND_WORDS, CLEARANCE, type Band } from '../state/suit';
+import { clearances, bandEvents, cuffReading, misalignments, skinPressures, PRESSURE_SCREEN, BAND_WORDS, CLEARANCE, type Band } from '../state/suit';
 import { fmtNum } from '../lib/format';
 
 const BAND_CLASS: Record<Band, string> = { interference: 'band-bad', touching: 'band-warn', clear: 'band-ok' };
@@ -15,8 +15,10 @@ export function SuitOverlay() {
   const units = run ? Object.fromEntries(run.series.map((x) => [x.name, x.unit])) : {};
   const cuff = run ? cuffReading(run.values, run.t, units, settle) : null;
   const mis = run ? misalignments(run.series, run.values, run.t, settle) : [];
+  const skin = run ? skinPressures(run.series, run.values, run.t, settle) : [];
+  const seekable = (text: string, t: number) => <button className="link" title="Go to that moment" disabled={run?.state === 'running'} onClick={() => void seekRun(t)}>{text}</button>;
   const events = useMemo(() => (run ? run.series.filter((s) => s.name.startsWith(CLEARANCE)).flatMap((s) => bandEvents(s.name.slice(CLEARANCE.length), run.values[s.name])).sort((a, b) => a.t - b.t) : []), [run?.values, run?.series]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!run || (!parts.length && !cuff && !mis.length)) return null;
+  if (!run || (!parts.length && !cuff && !mis.length && !skin.length)) return null;
   const p = cuff?.pressure, scale = PRESSURE_SCREEN.hi * 1.15;
   return (
     <div className="suit-overlay" aria-label="The suit on the body">
@@ -31,16 +33,18 @@ export function SuitOverlay() {
             </tr>))}</tbody>
         </table>
       )}
-      {cuff && (
-        <div className="suit-cuff">
-          <div className="suit-gauge" role="meter" aria-valuenow={p ?? 0} aria-valuemax={scale} title={PRESSURE_SCREEN.source}>
-            <span className={`suit-gauge-fill ${p !== undefined && p >= PRESSURE_SCREEN.lo ? 'band-bad' : 'band-ok'}`} style={{ width: `${Math.min(100, ((p ?? 0) / scale) * 100)}%` }} />
+      {skin.map((k) => (
+        // the discomfort screen applies to local skin pressure, not to the strap's mean (e2, fa17f75)
+        <div key={k.part} className="suit-cuff">
+          <div className="suit-gauge" role="meter" aria-label={`Skin pressure under ${k.part}`} aria-valuenow={k.pa ?? 0} aria-valuemax={scale} title={PRESSURE_SCREEN.source}>
+            <span className={`suit-gauge-fill ${k.pa !== undefined && k.pa >= PRESSURE_SCREEN.lo ? 'band-bad' : 'band-ok'}`} style={{ width: `${Math.min(100, ((k.pa ?? 0) / scale) * 100)}%` }} />
             <span className="suit-gauge-screen" style={{ left: `${(PRESSURE_SCREEN.lo / scale) * 100}%`, width: `${((PRESSURE_SCREEN.hi - PRESSURE_SCREEN.lo) / scale) * 100}%` }} />
           </div>
-          <p className="suit-cuff-text">Cuff pressure {p !== undefined ? `${fmtNum(p / 1000, 2)} kPa` : '–'}{cuff.peakPressure !== undefined ? ` (peak ${fmtNum(cuff.peakPressure / 1000, 2)})` : ''} against the 16-34 kPa discomfort screen; force {cuff.force !== undefined ? `${fmtNum(cuff.force, 3)} N` : '–'}{cuff.radial !== undefined ? ` (${fmtNum(cuff.radial, 3)} N radial)` : ''}, torque {cuff.torque !== undefined ? `${fmtNum(cuff.torque, 2)} N·m` : '–'}.</p>
+          <p className="suit-cuff-text">Skin pressure under {k.part}, peak spot: {k.pa !== undefined ? `${fmtNum(k.pa / 1000, 2)} kPa` : '–'}{k.peakPa !== undefined ? <> (highest {seekable(`${fmtNum(k.peakPa / 1000, 2)} kPa at ${fmtNum(k.peakT!, 3)} s`, k.peakT!)})</> : null}, against the 16-34 kPa sustained-discomfort range.</p>
         </div>
-      )}
-      {mis.length > 0 && <p className="suit-mis">Misalignment: {mis.map((m) => `${m.part} ${m.mm !== undefined ? `${fmtNum(m.mm, 2)} mm` : '–'}${m.peakMm !== undefined ? ` (peak ${fmtNum(m.peakMm, 2)})` : ''}`).join(', ')}.</p>}
+      ))}
+      {cuff && <p className="suit-cuff-text muted">Strap load, mean over the pad: {p !== undefined ? `${fmtNum(p / 1000, 2)} kPa` : '–'}; force {cuff.force !== undefined ? `${fmtNum(cuff.force, 3)} N` : '–'}{cuff.radial !== undefined ? ` (${fmtNum(cuff.radial, 3)} N radial)` : ''}, torque {cuff.torque !== undefined ? `${fmtNum(cuff.torque, 2)} N·m` : '–'}.</p>}
+      {mis.length > 0 && <p className="suit-mis">Misalignment with the knee: {mis.map((m, i) => <span key={m.part}>{i ? ', ' : ''}{m.part} {m.mm !== undefined ? `${fmtNum(m.mm, 2)} mm` : '–'}{m.peakMm !== undefined && m.peakT !== undefined ? <> (peak {seekable(`${fmtNum(m.peakMm, 2)} mm at ${fmtNum(m.peakT, 3)} s`, m.peakT)})</> : null}</span>)}.</p>}
       {events.length > 0 && (
         <details className="suit-events"><summary>{events.length === 1 ? '1 band change' : `${events.length} band changes`} (derived from the clearance)</summary>
           <ul>{events.slice(-50).map((e, i) => <li key={i} className={BAND_CLASS[e.to]}>{e.text}</li>)}</ul>

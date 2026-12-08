@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { clearanceBand, clearances, bandEvents, cuffReading, misalignments, at, paPer } from '../src/state/suit';
+import { clearanceBand, clearances, bandEvents, cuffReading, misalignments, at, paPer, skinPressures } from '../src/state/suit';
 
 const S = (t: number[], v: number[]) => ({ t, v });
 describe('the suit on the body (M3, motion 7acabe3)', () => {
@@ -22,16 +22,21 @@ describe('the suit on the body (M3, motion 7acabe3)', () => {
     expect(cuffReading({}, 0)).toBeNull();
     const r = cuffReading({ 'wearer.cuff_force': S([0], [12]), 'wearer.cuff_pressure': S([0, 1], [300, -400]) }, 1)!;
     expect(r.force).toBe(12); expect(r.pressure).toBe(-400); expect(r.peakPressure).toBe(400);
-    expect(misalignments([{ name: 'wearer.misalign:pack' }], { 'wearer.misalign:pack': S([0, 1], [0.002, -0.003]) }, 0)).toEqual([{ part: 'pack', mm: 2, peakMm: 3 }]);
+    expect(misalignments([{ name: 'wearer.misalign:pack' }], { 'wearer.misalign:pack': S([0, 1], [0.002, -0.003]) }, 0)).toEqual([{ part: 'pack', mm: 2, peakMm: 3, peakT: 1 }]);
   });
   it('keeps start-up settling out of the extremes, and shows it apart (manager-18 on -19 mm at 0.001 s)', () => {
     const v = { 'wearer.clearance:cuff': S([0.001, 0.1, 0.5, 1], [-0.019, -0.009, -0.006, -0.008]), 'wearer.misalign:pack': S([0.001, 0.5], [0.034, 0.012]) };
     const c = clearances([{ name: 'wearer.clearance:cuff' }], v, 1, 0.2)[0];
     expect([c.min, c.minT, c.settling]).toEqual([-0.008, 1, -0.019]);
     expect(misalignments([{ name: 'wearer.misalign:pack' }], v, 1, 0.2)[0].peakMm).toBe(12);
+    expect(misalignments([{ name: 'wearer.misalign:pack' }], v, 1, 0.2)[0].peakT).toBe(0.5);
   });
   it('reads pressure in its declared unit', () => {
     expect([paPer('Pa'), paPer('kPa'), paPer(undefined)]).toEqual([1, 1000, 1]);
     expect(cuffReading({ 'wearer.cuff_pressure': S([0], [3.4]) }, 0, { 'wearer.cuff_pressure': 'kPa' })!.pressure).toBe(3400);
+  });
+  it('skin pressure per part, peak after settling with its time (fa17f75)', () => {
+    const r = skinPressures([{ name: 'wearer.contact_pressure:cuff', unit: 'Pa' }], { 'wearer.contact_pressure:cuff': S([0.1, 0.6, 1.2], [30000, 9000, 4000]) }, 1.2, 0.5);
+    expect(r).toEqual([{ part: 'cuff', pa: 4000, peakPa: 9000, peakT: 0.6 }]);
   });
 });
