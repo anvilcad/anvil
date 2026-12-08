@@ -331,11 +331,16 @@ class _CGStop(Exception):
         self.why, self.x = why, x
 
 
-def _cg_watch(history):
+def _cg_watch(history, accept_abs: float | None = None):
     """A per-iteration callback for CG; history() returns every residual so far (across restarts: pyamg's own CG
-    resets its residuals list on each call). Raises _CGStop("diverging" | "stalled")."""
+    resets its residuals list on each call). Raises _CGStop("converged" | "diverging" | "stalled"). "converged"
+    once the residual is at accept_abs: after a restart CG otherwise kept iterating toward its own preconditioned
+    tolerance with the answer already accepted, until the stall rule cut it and called it stalled (trial2's cuff,
+    2026-12-08: 1626 iterations, 6.9e-8, "stalled"; 1288 were enough)."""
     def watch(xk):
         res = history()
+        if accept_abs is not None and res and res[-1] <= accept_abs:
+            raise _CGStop("converged", np.array(xk, copy=True))
         if len(res) < 3:
             return
         if not np.isfinite(res[-1]) or res[-1] > ITER_DIVERGE * res[0]:
@@ -563,6 +568,8 @@ class Factor:
             x = self.x0
             part: list = []
             restarts = 0
+            # only the restarts stop at the acceptance: the first pass keeps CG's own, tighter tolerance (1e-10),
+            # which most solves reach (the suite's residuals, and the direct comparisons, are measured on it)
             watch = _cg_watch(lambda: res + part)
             while True:
                 part = []
@@ -580,9 +587,12 @@ class Factor:
                 if float(np.linalg.norm(b - self.A @ x)) / bn <= ITER_ACCEPT or restarts >= 3:
                     break  # converged, or restarts that do not get there: the acceptance check below reports it
                 restarts += 1
+                watch = _cg_watch(lambda: res + part, ITER_ACCEPT * bn)
         else:
             x = self.ml.solve(b, x0=self.x0, tol=ITER_TOL, accel=self.accel, maxiter=500, residuals=res)
         rel = float(np.linalg.norm(b - self.A @ x)) / bn
+        if stop == "stalled" and rel <= ITER_ACCEPT:
+            stop = "converged"  # the answer is accepted: a stall below the acceptance is not a failure
         if stop == "converged" and rel > ITER_ACCEPT and len(res) >= (ITER_MAX if self.accel == "cg" else 500):
             stop = "cap"
         trend = _trend(res, bn, rel, stop)

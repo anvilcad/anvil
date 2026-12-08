@@ -896,6 +896,8 @@ real count (trial2's 4 mm half-sole: 49,531 estimated, 36,735 meshed).
     start, peak, final, stop: converged | cap | stalled | diverging, restarts?}` (the longest solve) and
     `iterations_total`.
   - Not changed: GMRES (non-symmetric systems) keeps its 500 cap; topology keeps its own 3000-iteration path.
+  - A restart stops as soon as the true residual reaches the acceptance, and an accepted answer is never labelled
+    `stalled` (r101; trial2's cuff ran 1626 iterations to 6.9e-8 labelled "stalled", where 1288 were enough).
 ### 23.2 Requirements and locks (agent constraints)
 
 Project-level `requirements`:
@@ -2940,3 +2942,4 @@ as "no part 'yoke'".
 - v0 r98 (2026-12-08): section 39, `mesh_solid` makes one solid per separate body (nested shells stay voids); an extracted design with a separate piece no longer fails verification with "gmsh produced no tetrahedra"; `surface.unfold` reports `moved` and `max_move_m`. Status: shipped in engine with this entry (branch f8/cuff-sew; the main sha is in the landing report).
 - v0 r99 (2026-12-08): section 57, the wearer and suits in the project (wearer.set_profile, suit_set, suit_delete, set_active, wearer.changed; assembly.get carries the block) and dangling references: part.delete and assembly.instance_delete refuse referenced items (kind referenced, remove_references to opt in), project.validate reports dangling references. Status: shipped in engine with this entry (branch f8/wearer; the main sha is in the landing report).
 - v0 r100 (2026-12-08): section 23.1, the elastic CG runs to a 3000-iteration ceiling, stops early when diverging or stalled with a message that says which, restarts when its own norm is met but the true residual is not, and reports every solve's iteration trend (`iteration_trend`, `iterations_total`). trial2's cuff verification converges in 1288 iterations where it was refused at 500. Status: shipped in engine with this entry (branch f8/iter-cap; the main sha is in the landing report).
+- v0 r101 (2026-12-08): section 23.1, an elastic CG restart stops at the acceptance and an accepted answer is reported as converged, not stalled. Status: shipped in engine with this entry (branch f8/iter-fix; the main sha is in the landing report).

@@ -5416,3 +5416,9 @@ def test_iterative_solve_runs_past_500_and_stops_honestly(monkeypatch):
     res = [1.0] + [96.0 * 0.995 ** k for k in range(600)]
     watch = LS._cg_watch(lambda: res)
     watch(None)
+    # after a restart CG stops as CONVERGED at the acceptance (the cuff ran 1626 iterations to 6.9e-8 and was
+    # labelled "stalled": the restart kept chasing CG's own 1e-10 until the stall rule cut it)
+    res2 = [1.0, 1e-6, 9e-8]
+    with pytest.raises(LS._CGStop) as st:
+        LS._cg_watch(lambda: res2, 1e-7)(np.zeros(3))
+    assert st.value.why == "converged"
