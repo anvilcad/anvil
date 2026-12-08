@@ -9,7 +9,7 @@ import { ConditionsSection, ConditionChips, SweepSection } from './MotionConditi
 import { fmtNum, fmtUnit } from '../lib/format';
 import { Icon } from './Icon';
 import { WearerSection } from './WearerSection';
-import { isMomentSeries } from '../state/wearer';
+import { isMomentSeries, useWearer } from '../state/wearer';
 const Plot = lazyPart(() => import('./Plot').then((m) => ({ default: m.Plot })), 'Plot');
 
 /** Assembly (CR-motion-1, section 7): put parts in or around each other, grease them, press Play. No joint tool. */
@@ -21,6 +21,8 @@ export function AssemblySheet() {
   const surfaces = useMotion((s) => s.surfaces);
   const warnings = useMotion((s) => s.warnings);
   const selected = useMotion((s) => s.selected);
+  // motion says an empty assembly has nothing to move; with a wearer in, the body is what moves
+  const hasWearer = useWearer((w) => !!w.body);
   const parts = useStore((s) => s.project?.parts ?? NO_PARTS);
   const [adding, setAdding] = useState(false);
   // a seat with no face refs (a service that does not name them) keeps its condition under "*" for the instance
@@ -30,7 +32,7 @@ export function AssemblySheet() {
       <header className="sheet-head"><h1>Assembly</h1>
         <span className={`conn-mini conn-${status}`} title={motionUrl()}>{status === 'open' ? 'motion ready' : status === 'connecting' ? 'connecting…' : 'motion not running'}</span>
       </header>
-      {warnings.map((w) => <p key={w} className="asm-warn">{w}</p>)}
+      {warnings.filter((w) => !(hasWearer && NO_INSTANCES.test(w))).map((w) => <p key={w} className="asm-warn">{w}</p>)}
       <section className="sheet-section">
         <div className="section-row"><h2>Parts in the assembly</h2><button className="ghost-btn" onClick={() => setAdding(!adding)}><Icon name="plus" size={14} />Place</button></div>
         {adding && (
@@ -85,6 +87,7 @@ export function AssemblySheet() {
   );
 }
 const NO_PARTS: { id: string }[] = [];
+const NO_INSTANCES = /no instances yet/i;
 
 function RunSection() {
   const run = useMotion((s) => s.run);

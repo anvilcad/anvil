@@ -35,13 +35,15 @@ interface WearerState {
   travel: boolean;
   /** a second clip of the same task to blend towards, live (motion 9bcffa0); null = the clip alone */
   blendWith: string | null;
+  /** during a run the camera and the floor grid follow the pelvis (a clip walks the body away from the origin) */
+  follow: boolean;
 }
 
 const KEY = 'anvil.wearer';
 const saved = (): string | null => { try { return globalThis.localStorage?.getItem(KEY) || null; } catch { return null; } };
 const save = (id: string | null) => { try { if (id) globalThis.localStorage?.setItem(KEY, id); else globalThis.localStorage?.removeItem(KEY); } catch { /* storage blocked: lasts this session */ } };
 
-export const useWearer = create<WearerState>(() => ({ profiles: [], chosen: saved(), body: null, rest: {}, angles: {}, atLimit: [], grabbed: null, busy: false, timing: {}, clips: [], clip: null, travel: false, blendWith: null }));
+export const useWearer = create<WearerState>(() => ({ profiles: [], chosen: saved(), body: null, rest: {}, angles: {}, atLimit: [], grabbed: null, busy: false, timing: {}, clips: [], clip: null, travel: false, blendWith: null, follow: true }));
 
 export const isWearer = (id: string) => id.startsWith('wearer.');
 
@@ -164,3 +166,10 @@ export async function startWalk() {
 
 /** Series a run with a playing wearer adds: one drive moment per hinge, folded away from the main plots. */
 export const isMomentSeries = (name: string) => name.startsWith('wearer.moment:');
+
+/** Where the floor grid sits under a body: the pelvis's x, y snapped to the 100 mm grid lines (mm), so the lines stay
+ *  put under the feet as it walks instead of sliding with it. */
+export function floorUnder(pelvis: [number, number, number] | undefined): [number, number] {
+  if (!pelvis) return [0, 0];
+  return [Math.round(pelvis[0] * 10) * 100, Math.round(pelvis[1] * 10) * 100];
+}

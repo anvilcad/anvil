@@ -1,8 +1,9 @@
 import { useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { useThree, type ThreeEvent } from '@react-three/fiber';
+import { useThree, useFrame, type ThreeEvent } from '@react-three/fiber';
 import { useMotion, type Pose } from '../state/motion';
-import { useWearer, wearerPose, pullSegment, endPull, type WearerSegment } from '../state/wearer';
+import { useWearer, wearerPose, pullSegment, endPull, floorUnder, bodyBoxMm, type WearerSegment } from '../state/wearer';
+import { wishCamera } from '../state/store';
 import { useHandleDrag } from './AssemblyLayer';
 import { M2MM } from './meshes';
 import { palette } from '../theme';
@@ -26,6 +27,8 @@ export function WearerLayer() {
   if (!body) return null;
   return (
     <group>
+      <FollowPelvis />
+      <WearerFloor />
       {body.segments.map((s) => {
         const pose = wearerPose(s.id, live, rest);
         return s.mesh && pose ? <Segment key={s.id} seg={s} pose={pose} /> : null;
@@ -69,5 +72,39 @@ function Segment({ seg, pose }: { seg: WearerSegment; pose: Pose }) {
         <meshStandardMaterial color={SKIN} roughness={0.7} metalness={0} emissive={grabbed ? palette.accent : '#000'} emissiveIntensity={grabbed ? 0.25 : 0} />
       </mesh>
     </group>
+  );
+}
+
+/** During a run, move the camera (and its orbit target) by however far the pelvis moved in x, y: the user's view
+ *  angle and distance stay theirs, the body stays in frame. Off with the panel's "Follow the body". */
+function FollowPelvis() {
+  const { camera, controls } = useThree() as any;
+  const last = useRef<THREE.Vector3 | null>(null);
+  useFrame(() => {
+    const { run, live } = useMotion.getState();
+    const p = live['wearer.pelvis'];
+    if (!run || !p || !useWearer.getState().follow || !controls) {
+      // the run is over and the body is back standing at the origin: bring the view back to it
+      if (last.current && !run) { const b = useWearer.getState().body; const box = b && bodyBoxMm(b); if (box) wishCamera({ fitBox: box }); }
+      last.current = null; return;
+    }
+    const now = new THREE.Vector3(p.pos[0] * M2MM, p.pos[1] * M2MM, 0);
+    if (last.current) {
+      const d = now.clone().sub(last.current);
+      if (d.lengthSq() > 0) { camera.position.add(d); controls.target.add(d); controls.update?.(); }
+    }
+    last.current = now;
+  });
+  return null;
+}
+
+/** A body-sized floor (3 m, 100 mm squares) on z = 0 under the pelvis, snapped to its own lines. */
+function WearerFloor() {
+  const live = useMotion((s) => s.live['wearer.pelvis']);
+  const rest = useWearer((w) => w.rest['wearer.pelvis']);
+  const [x, y] = floorUnder((live ?? rest)?.pos);
+  return (
+    <gridHelper args={[3000, 30, palette.gridMajor, palette.grid]} position={[x, y, 0]} rotation={[Math.PI / 2, 0, 0]} raycast={() => null}
+      onUpdate={(g) => { const m = g.material as THREE.Material; m.transparent = true; m.opacity = 0.35; }} />
   );
 }

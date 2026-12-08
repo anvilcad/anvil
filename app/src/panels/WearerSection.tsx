@@ -54,6 +54,7 @@ export function WearerSection() {
               </select>
             </div>
           )}
+          <label className="live-toggle" title="During a run the view moves with the pelvis, so the body stays in frame and the floor under its feet"><input type="checkbox" checked={w.follow} onChange={(e) => useWearer.setState({ follow: e.target.checked })} /> Follow the body</label>
           <label className="live-toggle" title="Off: walks in place, as on a treadmill. On: moves forward at the belt speed."><input type="checkbox" checked={w.travel} disabled={!!run} onChange={(e) => useWearer.setState({ travel: e.target.checked })} /> Walk over the floor</label>
         </div>
       )}

@@ -19,6 +19,7 @@ import { useWorkspace } from '../state/workspace';
 import { BcGlyphs } from './BcGlyphs';
 import { AssemblyLayer } from './AssemblyLayer';
 import { WearerLayer } from './WearerLayer';
+import { useWearer } from '../state/wearer';
 import { palette } from '../theme';
 import { mark } from '../lib/timing';
 
@@ -59,6 +60,7 @@ function Scene() {
   const markTool = useMarkup((s) => !!s.tool);
   const inModel = useWorkspace((s) => s.active === 'model');
   const inAssembly = useWorkspace((s) => s.active === 'assembly');
+  const hasWearer = useWearer((w) => !!w.body);
   const loadsVisible = useView((v) => v.layers.loads.visible);
   // the field's region is a part id or a region name; that part is drawn as the heatmap instead
   // a field's region is a part, a named region, or a list of either (multi-part domains, contract r15)
@@ -76,7 +78,8 @@ function Scene() {
       <hemisphereLight args={['#dfe6f0', '#2a2f37', 0.9]} />
       <directionalLight position={[200, -150, 300]} intensity={1.6} />
       <directionalLight position={[-250, 200, 80]} intensity={0.45} />
-      <FloorGrid />
+      {/* with a wearer the floor is body-sized and follows it (WearerLayer) */}
+      {!(inAssembly && hasWearer) && <FloorGrid />}
       <FrameMarks />
       {/* Assembly draws placed instances instead of the model's parts (and no result overlay) */}
       {inAssembly && <WearerLayer />}

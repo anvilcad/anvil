@@ -4,7 +4,7 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { EngineClient } from '../src/rpc/client';
 import { canPull } from '../src/viewport/WearerLayer';
-import { restOf, bodyBoxMm, wearerPose, walkStudy, isMomentSeries, blendPartners, SPEED_CONTROL, BLEND_CONTROL, type WearerBody } from '../src/state/wearer';
+import { floorUnder, restOf, bodyBoxMm, wearerPose, walkStudy, isMomentSeries, blendPartners, SPEED_CONTROL, BLEND_CONTROL, type WearerBody } from '../src/state/wearer';
 
 const seg = (id: string, origin: [number, number, number], half: number) => ({ id, parent: null, origin, mass: 1,
   mesh: { vertices: [[-half, -half, -half], [half, half, half]] as [number, number, number][], triangles: [] } });
@@ -25,6 +25,13 @@ describe('the wearer, drawn (CR-motion-4 5.1)', () => {
     const live = { 'wearer.pelvis': { pos: [0, 0, 0.9] as [number, number, number], quat: [1, 0, 0, 0] as [number, number, number, number] } };
     expect(wearerPose('wearer.pelvis', live, rest)!.pos[2]).toBe(0.9);
     expect(wearerPose('wearer.pelvis', {}, rest)!.pos[2]).toBe(1);
+  });
+});
+
+describe('the floor under a walking body', () => {
+  it('sits under the pelvis, snapped to the 100 mm lines', () => {
+    expect(floorUnder([1.04, -0.36, 0.93])).toEqual([1000, -400]);
+    expect(floorUnder(undefined)).toEqual([0, 0]);
   });
 });
 
