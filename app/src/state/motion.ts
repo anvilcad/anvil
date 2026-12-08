@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { EngineClient } from '../rpc/client';
-import { deleteWithReferences } from './references';
+import { deleteWithReferences, referenceText, type Reference } from './references';
 import { rpc, toast, useStore } from './store';
 import { beginLive, liveFrame, liveSlow, useLive } from './live';
 import { currentConditions, onSweepDone, onSweepProgress } from './conditions';
@@ -152,8 +152,10 @@ export async function setPose(id: string, pose: Pose) {
 export async function deleteInstance(id: string) {
   try {
     // contract 57: refused while a suit part or a surface uses it; the user is asked, then it goes with remove_references
-    const r = await deleteWithReferences((m, p) => rpc(m, p), 'assembly.instance_delete', { id }, id);
+    const r = await deleteWithReferences((m, p) => rpc<{ removed?: Reference[] }>(m, p), 'assembly.instance_delete', { id }, id);
     if (r === null) return;
+    // its surfaces and bonds always go with it (contract 57), listed in removed: say so rather than lose them quietly
+    if (r?.removed?.length) toast(`Removed ${id}, and with it: ${r.removed.map(referenceText).join('; ')}. Undo restores all of it.`);
     useMotion.setState({ selected: null }); await loadAssembly();
   } catch (e) { toast(`Could not remove ${id}: ${(e as Error).message}`, 'error'); }
 }
