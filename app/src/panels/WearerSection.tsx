@@ -11,8 +11,9 @@ export function WearerSection() {
   useEffect(() => { if (status === 'open' && !w.profiles.length) void loadProfiles(); }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
   const cur = w.profiles.find((p) => p.id === w.chosen);
   const deg = (r: number) => `${fmtNum((r * 180) / Math.PI, 3)}°`;
-  // motion's joint_angles is the joint's first qpos: an angle for a hinge, a quaternion's w for a ball, so hinges only
-  const hinge = new Set((w.body?.joints ?? []).filter((j) => j.kind === 'hinge').map((j) => j.id));
+  // joint_angles also carries the knee's coupled slides (metres, following flexion: anvil-motion-e2): hinges only,
+  // and none that follows another joint
+  const hinge = new Set((w.body?.joints ?? []).filter((j) => j.kind === 'hinge' && !j.coupled_to).map((j) => j.id));
   const angles = Object.entries(w.angles).filter(([j]) => hinge.has(j));
   const limited = w.atLimit.map((j) => j.replace(/^wearer\./, '').replace(/_/g, ' '));
   if (status === 'open' && !w.profiles.length) return (
