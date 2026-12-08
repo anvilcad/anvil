@@ -4,7 +4,7 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { EngineClient } from '../src/rpc/client';
 import { canPull } from '../src/viewport/WearerLayer';
-import { pullStillShown, floorUnder, restOf, bodyBoxMm, wearerPose, walkStudy, isMomentSeries, blendPartners, SPEED_CONTROL, BLEND_CONTROL, type WearerBody } from '../src/state/wearer';
+import { clipRunLabel, pullStillShown, floorUnder, restOf, bodyBoxMm, wearerPose, walkStudy, isMomentSeries, blendPartners, SPEED_CONTROL, BLEND_CONTROL, type WearerBody } from '../src/state/wearer';
 
 const seg = (id: string, origin: [number, number, number], half: number) => ({ id, parent: null, origin, mass: 1,
   mesh: { vertices: [[-half, -half, -half], [half, half, half]] as [number, number, number][], triangles: [] } });
@@ -43,6 +43,14 @@ describe('the last pull\'s limits and angles', () => {
     expect(pullStillShown('run', { state: 'running' })).toBe(false);
     expect(pullStillShown('run', null)).toBe(false); // after Back to rest
     expect(pullStillShown(null, null)).toBe(false);
+  });
+});
+
+describe('the Play section during a clip run', () => {
+  it('names the clip instead of the scenario menu', () => {
+    expect(clipRunLabel(walkStudy('p', 'w08', false, 'w12'))).toBe('w08, blended with w12');
+    expect(clipRunLabel('swing')).toBeNull();
+    expect(clipRunLabel(undefined)).toBeNull();
   });
 });
 

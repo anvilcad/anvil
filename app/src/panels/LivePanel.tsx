@@ -34,7 +34,7 @@ export function LiveControls() {
     <div className="live-controls">
       {Object.entries(pads).map(([part, xy]) => <JoystickPad key={part} part={part} x={xy.find((i) => i.control === 'x')!} y={xy.find((i) => i.control === 'y')!} values={values} />)}
       {inputs.filter((i) => !(i.part && pads[i.part] && (i.control === 'x' || i.control === 'y'))).map((i) => (
-        <div key={i.key} className="live-row">
+        <div key={i.key} className={`live-row${i.kind === 'range' ? ' is-range' : ''}`}>
           <span className="live-label" title={i.key}>{i.label}</span>
           <InputWidget i={i} value={values[i.key]} />
           <button className={`live-bind${listening === i.key ? ' is-listening' : ''}`} title={bindings[i.key] ? 'Click to rebind; right-click to clear' : 'Bind a key or a gamepad stick or button'}

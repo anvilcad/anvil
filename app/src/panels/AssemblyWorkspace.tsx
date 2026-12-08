@@ -9,7 +9,7 @@ import { ConditionsSection, ConditionChips, SweepSection } from './MotionConditi
 import { fmtNum, fmtUnit } from '../lib/format';
 import { Icon } from './Icon';
 import { WearerSection } from './WearerSection';
-import { isMomentSeries, useWearer } from '../state/wearer';
+import { isMomentSeries, useWearer, clipRunLabel } from '../state/wearer';
 const Plot = lazyPart(() => import('./Plot').then((m) => ({ default: m.Plot })), 'Plot');
 
 /** Assembly (CR-motion-1, section 7): put parts in or around each other, grease them, press Play. No joint tool. */
@@ -107,6 +107,8 @@ function RunSection() {
     })();
   }, [list]);
   const playing = run?.state === 'running';
+  // a run the Wearer section started plays a clip: say which, not the scenario menu's "Just gravity"
+  const clipRun = clipRunLabel(run?.params?.study);
   const speed = useMotion((s) => s.speed);
   const wanted = useLive((s) => s.wanted);
   const liveOn = useLive((s) => s.on);
@@ -127,10 +129,11 @@ function RunSection() {
       <h2>Play</h2>
       {(
         <div className="run-controls">
+          {clipRun ? <span className="run-what" title="The wearer plays a recorded clip (Wearer section)">{clipRun}</span> : (
           <select value={study} onChange={(e) => setStudy(e.target.value)} aria-label="What to run" title="Just gravity: the parts move under gravity, contact and friction for 5 s. A motion study adds forces, motors or firmware.">
             <option value="">Just gravity (5 s)</option>
             {studies.map((s) => <option key={s} value={s}>{s}</option>)}
-          </select>
+          </select>)}
           {playing ? <button className="solid-btn" onClick={() => void pauseRun()}>Pause</button>
             : run?.state === 'paused' ? <button className="solid-btn" onClick={() => void resumeRun()}>Resume</button>
               : <button className="solid-btn" disabled={status !== 'open'} onClick={() => void startPlay(study)} title="Space">Play</button>}

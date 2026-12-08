@@ -186,3 +186,11 @@ export function floorUnder(pelvis: [number, number, number] | undefined): [numbe
 export function pullStillShown(pulledOn: 'rest' | 'run' | null, run: { state: string } | null): boolean {
   return pulledOn === 'rest' ? !run : pulledOn === 'run' ? run?.state === 'paused' : false;
 }
+
+/** "Walking reznick-AB01-walk-0x8, blended with ..." for a run whose study plays a wearer clip; null otherwise. */
+export function clipRunLabel(study: unknown): string | null {
+  const m = (study as { wearer?: { motion?: { clip?: string; blend_with?: string } } } | null)?.wearer?.motion;
+  if (!m?.clip) return null;
+  const task = useWearer.getState().clips.find((c) => c.id === m.clip)?.task;
+  return `${task ? `${task.replace(/_/g, ' ')}: ` : ''}${m.clip}${m.blend_with ? `, blended with ${m.blend_with}` : ''}`;
+}
