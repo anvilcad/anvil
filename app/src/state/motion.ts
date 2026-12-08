@@ -40,12 +40,14 @@ interface MotionState {
     status?: string;
     /** a sweep point re-run for viewing: play it back when it is done */
     autoplay?: boolean } | null;
+  /** the project's own wearer block (contract 57, engine f8/wearer): profile, suits, active_suit; null on older engines */
+  projectWearer: { profile?: unknown; suits?: { id: string; label?: string; parts?: unknown[] }[]; active_suit?: string | null; revision?: number } | null;
   /** motion.hello's features: what this motiond ships (e.g. "wearer.grab_paused") */
   features: string[];
   /** playback speed for run.play: 1 = true time, 0.01 = 100x slow motion, 0 = auto (a short run stretched to about 4 s) */
   speed: number;
 }
-export const useMotion = create<MotionState>(() => ({ status: 'closed', assembly: null, seats: [], surfaces: [], warnings: [], selected: null, live: {}, ghost: null, run: null, speed: 0, features: [] }));
+export const useMotion = create<MotionState>(() => ({ status: 'closed', assembly: null, seats: [], surfaces: [], warnings: [], selected: null, live: {}, ghost: null, run: null, speed: 0, features: [], projectWearer: null }));
 
 let url = 'ws://127.0.0.1:7881';
 let client: EngineClient | null = null;
@@ -112,6 +114,8 @@ export function connectMotion() {
   client.connect();
   // the engine says when the assembly changed (another client, undo): reload it and the seats
   useStore.getState().client?.on('assembly.changed', () => void loadAssembly());
+  // contract 57: the project's wearer and suits changed (an edit, undo or redo)
+  useStore.getState().client?.on('wearer.changed', () => void loadAssembly());
 }
 
 export async function loadAssembly() {
@@ -119,7 +123,7 @@ export async function loadAssembly() {
     // the engine (2facf67) answers {assembly: {...}}; the CR's examples show it bare: accept both
     const r0 = await rpc<any>('assembly.get', {});
     const a = (r0?.assembly ?? r0) as Assembly;
-    useMotion.setState({ assembly: { revision: a.revision ?? 0, instances: a.instances ?? [], surfaces: a.surfaces ?? [] }, live: {} });
+    useMotion.setState({ assembly: { revision: a.revision ?? 0, instances: a.instances ?? [], surfaces: a.surfaces ?? [] }, live: {}, projectWearer: (r0?.wearer ?? (a as any).wearer) ?? null });
   } catch (e) { useMotion.setState({ assembly: null }); toast(`The engine has no assembly yet: ${(e as Error).message}`, 'error'); await runAfterLoad(); return; }
   if (!client || client.status !== 'open') return;
   try {
