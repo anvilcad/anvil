@@ -4103,6 +4103,12 @@ def test_topology_surface_failure_is_a_counted_failure_with_its_reason(tmp_path,
     def full(*a, **k):
         raise OSError(28, "No space left on device")
     monkeypatch.setattr(TX, "write_stl", full)
+    real_unfold = TX.unfold
+
+    def folded(P, P_raw, F, A=None, rounds=8):  # as if smoothing had folded the surface (f8/surface)
+        P2, rep = real_unfold(P, P_raw, F, A, rounds)
+        return P2, dict(rep, crossing_triangles_smoothed=3, vertices_restored=15, rounds=1)
+    monkeypatch.setattr(TX, "unfold", folded)
     res = StudyRun(p, s).solve()
     tp = res["topology"][0]
     assert "No space left on device" in tp["surface"]["error"]
@@ -4110,6 +4116,12 @@ def test_topology_surface_failure_is_a_counted_failure_with_its_reason(tmp_path,
     assert ver["limits"]["overall"] == "not_run" and "surface extraction failed" in ver["error"], ver
     counted, reason = _probe_verdict(ver)
     assert counted == "unknown" and "No space left on device" in reason, reason
+    # a design verification could not check is flagged at the top level, by kind, not only inside the block
+    top = [w for w in res["warnings"] if w.get("kind") == "topology_unverified"]
+    assert len(top) == 1 and top[0]["where"] == "equations.el.topology.verified", res["warnings"]
+    assert "No space left on device" in top[0]["message"], top
+    assert any("folded the extracted surface through itself at 3 triangle(s); 15 vertices" in w["message"]
+               for w in res["warnings"] if w["where"] == "equations.el.topology"), res["warnings"]
 
 
 def _bracket(tmp_path):

@@ -1582,6 +1582,11 @@ the whole argument of `div()`):
     - `manifold_repair_elements`: elements added where the design touched only along an edge or at a
       vertex;
     - `surface_pieces`: edge-connected pieces;
+    - `unfold {crossing_triangles_smoothed, vertices_restored, rounds, check_incomplete, all_restored?}` (r97):
+      when smoothing makes the extracted surface cross itself, the crossing triangles' vertices and their
+      neighbours are moved back toward the unsmoothed surface (which cannot cross itself), all of them as a last
+      resort (`all_restored`), and `topology.warnings` says how many. trial2's cuff: gmsh refused a smoothed
+      surface with "PLC Error: A segment and a facet intersect";
     - `decimation {triangles_in, triangles_out, reduction, max_error_bound_m, error_m, note?,
       verified_on?, decimated_failed?}`. When the verification mesh of the decimated surface fails
       (overlapping facets are the usual cause), verification retries once on the surface as extracted:
@@ -1610,6 +1615,9 @@ the whole argument of `div()`):
     symmetric vertex-to-surface distance. When the library is absent or no reduction meets the bound,
     it is skipped and a note says so.
   - `verified`:
+    - when `verified.error` is set, `results.warnings` also holds `{where: "equations.<id>.topology.verified",
+      kind: "topology_unverified", message: "topology design unverified: <error>"}` (r97), so a design that was not
+      checked is never presented as checked;
     - `max_von_mises_Pa`, `max_displacement_m`, `compliance`, `elements`, `dofs`, `seconds`, `note`;
     - `regions_mapped {region: {faces, area_ratio}}`, `regions_unmapped`;
     - `warning` when a load/support region's area ratio is below 0.99;
@@ -1666,7 +1674,9 @@ the whole argument of `div()`):
     edges, flipped triangles, overlapping shells, a shell inside another facing the same way. T-junctions (a seam
     split on one side only: closed, but the edges do not pair) are repaired first. Part warnings: several separate
     bodies, with each body's volume (mass and volume include all of them); self-intersecting triangles (meshing
-    may fail there; a topology extraction's decimated surface can have a few).
+    may fail there; a topology extraction's decimated surface can have a few). From r97 the self-intersection
+    test also counts triangles crossing a neighbour that shares one vertex, and two triangles sharing an edge
+    folded flat onto each other; above 20,000,000 candidate pairs it warns that the check is incomplete.
   - Topology extraction drops surface pieces that touch no keep, load or support face (a piece joined to the
     design only at an edge or a vertex), with a warning carrying the dropped volume; they never reach verification.
   - Verification maps a region onto the extracted part when the extracted triangles' vertices lie on the region's
@@ -2837,3 +2847,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r94 (2026-11-26): section 18, fillets on cast parts: edge refs in either face order; failing edges named; skip_failing with part and study warnings; drafted straight-edged extrusions get planar sides (named refs unchanged, positional refs may move; validate warns); positional refs are current-build only. Status: shipped in engine 695b044.
 - v0 r95 (2026-11-26): section 39 mesh_solid import checks (T-junctions repaired, separate bodies warned), extraction drops unanchored surface pieces, curved-face verification remap; section 18 sliver-face warning and mesh-quality warning; section 51.2 exact plane extents and axial ranges; section 23.1 exact rigid-body correction in elastic/topology AMG-CG and the topology divergence stop with direct retry. Status: agreed, not shipped.
 - v0 r96 (2026-11-27): section 18, finding edges on any part (pick_edge core fields for every curve, geometry.edges, geometry.edge_near, B-spline face centroid/normal/bbox) and skipped fillet edges as built-body indices. Status: agreed, not shipped.
+- v0 r97 (2026-12-08): section 39, smoothing folds undone on the extracted surface (`surface.unfold`, a topology warning); the self-intersection check counts vertex-sharing and flat-folded pairs; a topology design whose verification failed carries a top-level result warning of kind `topology_unverified` (where `equations.<id>.topology.verified`), and topology's own warnings reach `results.warnings` (they were dropped). Status: shipped in engine with this entry (branch f8/surface; the main sha is in the landing report).

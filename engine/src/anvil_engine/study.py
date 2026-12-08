@@ -2224,7 +2224,9 @@ class StudyRun:
                             "message": "; ".join(x["message"] for x in pe)
                             + " (the fields and the other outputs are in this result)"}
             res["not_computed"] = [{"name": q, "reason": x["why"]} for x in pe for q in x["quantities"]]
-        res["warnings"] = list(v["warnings"]) + self._mesh_quality_warnings(base)
+        # keep what _results put there (topology's own warnings, topology_unverified): an assignment here dropped
+        # them from every result until 2026-12-08
+        res["warnings"] = list(v["warnings"]) + self._mesh_quality_warnings(base) + list(res.get("warnings") or [])
         res["solve_seconds"] = round(_time.time() - t0, 3)
         res["checks_version"] = CHECKS_VERSION
         res["engine_rev"] = engine_rev()
