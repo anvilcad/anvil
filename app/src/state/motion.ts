@@ -185,13 +185,15 @@ export async function commitLive() {
 
 // ---- runs ----
 /** With a motion study, run it; without one, plain Play: gravity, contact and default friction for a few seconds. */
-export async function startRun(study: string, duration = 5, extra: Record<string, unknown> = {}) {
+/** A study is an engine study id, or a document the app made itself (the wearer's walk: state/wearer.ts). */
+export type StudyRef = string | Record<string, unknown>;
+export async function startRun(study: StudyRef, duration = 5, extra: Record<string, unknown> = {}) {
   const { autoplay, ...sendExtra } = extra;
   const params: Record<string, unknown> = { ...(study ? { study } : { duration }), realtime: true, ...sendExtra };
   try {
     // motion on the engine path does not look studies up by id ("pass the document", e035515): send the engine's copy
     let doc: unknown = study;
-    if (study) { const g = await rpc<any>('study.get', { id: study }).catch(() => null); doc = g?.study ?? g ?? study; }
+    if (typeof study === 'string' && study) { const g = await rpc<any>('study.get', { id: study }).catch(() => null); doc = g?.study ?? g ?? study; }
     const r = await mrpc<{ run_id: string; series: Series[]; t_end?: number; board_inputs?: any[]; controls?: any[] }>('run.start', { ...params, ...(study ? { study: doc } : {}) });
     beginLive(r, !!params.interactive);
     useVideo.setState({ result: undefined, error: undefined, frame: undefined, of: undefined });
@@ -216,7 +218,7 @@ export function remedyParams(prev: Record<string, unknown>, runStart: Record<str
 }
 export async function applyRemedy(remedy: { run_start: Record<string, unknown> }) {
   const merged = remedyParams(useMotion.getState().run?.params ?? { realtime: true, duration: 5 }, remedy.run_start);
-  const { study, duration, ...extra } = merged as { study?: string; duration?: number } & Record<string, unknown>;
+  const { study, duration, ...extra } = merged as { study?: StudyRef; duration?: number } & Record<string, unknown>;
   await startRun(study ?? '', duration ?? 5, extra);
 }
 
@@ -256,7 +258,7 @@ export async function stepRun() {
 }
 function rerun(extra: Record<string, unknown> = {}) {
   const p = useMotion.getState().run?.params ?? { realtime: true, duration: 5 };
-  const { study, duration, ...rest } = { ...p, ...extra } as { study?: string; duration?: number } & Record<string, unknown>;
+  const { study, duration, ...rest } = { ...p, ...extra } as { study?: StudyRef; duration?: number } & Record<string, unknown>;
   delete rest.replay_inputs;
   return startRun(study ?? '', duration ?? 5, { ...rest, ...('replay_inputs' in extra ? { replay_inputs: extra.replay_inputs } : {}) });
 }

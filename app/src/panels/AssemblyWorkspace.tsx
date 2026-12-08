@@ -9,6 +9,7 @@ import { ConditionsSection, ConditionChips, SweepSection } from './MotionConditi
 import { fmtNum, fmtUnit } from '../lib/format';
 import { Icon } from './Icon';
 import { WearerSection } from './WearerSection';
+import { isMomentSeries } from '../state/wearer';
 const Plot = lazyPart(() => import('./Plot').then((m) => ({ default: m.Plot })), 'Plot');
 
 /** Assembly (CR-motion-1, section 7): put parts in or around each other, grease them, press Play. No joint tool. */
@@ -170,10 +171,19 @@ function RunSection() {
             <output>{run.state === 'paused' ? run.t.toFixed(3) : fmtNum(run.t, 3)} s{run.duration ? ` of ${fmtNum(run.duration, 3)} s` : ''}{run.state === 'running' && run.eta_s != null && run.eta_s > 1 ? `, ${Math.round(run.eta_s)} s left` : ''}</output>
           </div>
           <Suspense fallback={null}>
-            {run.series.map((s) => run.values[s.name] && (
+            {run.series.filter((s) => !isMomentSeries(s.name)).map((s) => run.values[s.name] && (
               <Plot key={s.name} title={s.label ?? s.name} unit={fmtUnit(s.unit)} width={284} height={90}
                 series={[{ name: s.label ?? s.name, color: '#9bbcff', times: run.values[s.name].t, values: run.values[s.name].v }]} cursor={run.t} />
             ))}
+            {run.series.some((s) => isMomentSeries(s.name)) && (
+              // one drive moment per hinge (20+ with a wearer): folded, so they do not push the rest out of sight
+              <details className="wearer-moments"><summary>Joint moments ({run.series.filter((s) => isMomentSeries(s.name)).length})</summary>
+                {run.series.filter((s) => isMomentSeries(s.name)).map((s) => run.values[s.name] && (
+                  <Plot key={s.name} title={s.name.replace(/^wearer\.moment:/, '').replace(/_/g, ' ')} unit={fmtUnit(s.unit)} width={284} height={70}
+                    series={[{ name: s.name, color: '#e0b07a', times: run.values[s.name].t, values: run.values[s.name].v }]} cursor={run.t} />
+                ))}
+              </details>
+            )}
           </Suspense>
           {run.checks.length > 0 && <ul className="asm-checks">{run.checks.map((c) => (
             <li key={c.name} className={`check-${c.status}`}><b>{c.name.replace(/_/g, ' ')}</b> {c.status === 'not_run' ? 'not run' : c.status}{c.detail ? `: ${c.detail}` : ''}

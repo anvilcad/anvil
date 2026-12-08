@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { toast, wishCamera } from './store';
-import { mrpc, useMotion, latestOnly, onMotionLoaded, type Pose } from './motion';
+import { mrpc, useMotion, latestOnly, onMotionLoaded, startRun, LIVE_END, type Pose } from './motion';
 
 // The wearer (CR-motion-4 5.1): a parametric human body that motion builds from a profile (ANSUR II p5/p50/p95).
 // Motion owns the body; the app draws its segment meshes at their poses and pulls on them with `drag`.
@@ -11,6 +11,8 @@ export interface WearerMesh { vertices: [number, number, number][]; triangles: [
 /** mesh vertices are in the segment frame (metres): world = pose applied to them */
 export interface WearerSegment { id: string; parent: string | null; origin: [number, number, number]; mass: number; com?: [number, number, number]; source?: string; mesh?: WearerMesh }
 export interface WearerJoint { id: string; segment: string; kind: string; axis?: [number, number, number]; range?: [number, number]; source?: string; coupled_to?: string }
+/** a recorded motion the body can play (wearer.clips, anvil-motion 00aeb0b) */
+export interface WearerClip { id: string; task: string; dataset: string; licence: string; subject?: string; duration_s: number; fps?: number; has_grf?: boolean }
 export interface WearerBody { profile: WearerProfile; mass: number; segments: WearerSegment[]; joints: WearerJoint[]; assumptions?: string[] }
 
 interface WearerState {
@@ -27,13 +29,17 @@ interface WearerState {
   busy: boolean;
   /** ms of the last wearer.set and wearer.get, and of the last drag reply (live checks report these) */
   timing: { set?: number; get?: number; drag?: number };
+  clips: WearerClip[];
+  clip: string | null;
+  /** the walk moves over the floor at belt speed instead of in place */
+  travel: boolean;
 }
 
 const KEY = 'anvil.wearer';
 const saved = (): string | null => { try { return globalThis.localStorage?.getItem(KEY) || null; } catch { return null; } };
 const save = (id: string | null) => { try { if (id) globalThis.localStorage?.setItem(KEY, id); else globalThis.localStorage?.removeItem(KEY); } catch { /* storage blocked: lasts this session */ } };
 
-export const useWearer = create<WearerState>(() => ({ profiles: [], chosen: saved(), body: null, rest: {}, angles: {}, atLimit: [], grabbed: null, busy: false, timing: {} }));
+export const useWearer = create<WearerState>(() => ({ profiles: [], chosen: saved(), body: null, rest: {}, angles: {}, atLimit: [], grabbed: null, busy: false, timing: {}, clips: [], clip: null, travel: false }));
 
 export const isWearer = (id: string) => id.startsWith('wearer.');
 
@@ -87,6 +93,7 @@ export async function chooseWearer(profile: string | null, opts: { fit?: boolean
 // put the chosen one back and take its standing poses. The camera stays where the user left it.
 onMotionLoaded(async () => {
   if (!useWearer.getState().profiles.length) await loadProfiles();
+  if (!useWearer.getState().clips.length) await loadClips();
   const p = useWearer.getState().chosen;
   if (p) await chooseWearer(p, { fit: !useWearer.getState().body });
 });
@@ -114,3 +121,27 @@ export function endPull() {
 
 /** Standing again: motion rebuilds the body from the profile. */
 export async function standUp() { const p = useWearer.getState().chosen; if (p) await chooseWearer(p, { fit: false }); }
+
+export async function loadClips() {
+  try { const clips = await mrpc<WearerClip[]>('wearer.clips', {}); useWearer.setState((w) => ({ clips, clip: w.clip && clips.some((c) => c.id === w.clip) ? w.clip : clips[0]?.id ?? null })); }
+  catch { useWearer.setState({ clips: [] }); /* a motion before 00aeb0b: no clips */ }
+}
+
+/** The study control that sets the clip's speed (1 = as recorded): a slider in Live, bindable to a stick (55.4). */
+export const SPEED_CONTROL = { name: 'speed', label: 'Walking speed (1 = as recorded)', unit: '1', range: [0, 2] as [number, number], default: 1 };
+
+/** The study a walk runs: the chosen body plays the clip, looping, its speed on a live control (CR-motion-4 5.1). */
+export function walkStudy(profile: string, clip: string, travel: boolean): Record<string, unknown> {
+  return { id: `walk-${clip}`, kind: 'motion', time: { end: LIVE_END }, controls: [SPEED_CONTROL],
+    wearer: { profile, motion: { clip, speed: `control:${SPEED_CONTROL.name}`, loop: true, travel } } };
+}
+
+/** Walk: an interactive run (Stop ends it, up to a minute) so the speed control is live from the first frame. */
+export async function startWalk() {
+  const { chosen, clip, travel } = useWearer.getState();
+  if (!chosen || !clip) return;
+  await startRun(walkStudy(chosen, clip, travel), 60, { interactive: true });
+}
+
+/** Series a run with a playing wearer adds: one drive moment per hinge, folded away from the main plots. */
+export const isMomentSeries = (name: string) => name.startsWith('wearer.moment:');

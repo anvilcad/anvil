@@ -85,6 +85,7 @@ wss.on('connection', (ws) => {
       sess.wposes = Object.fromEntries(b.segments.map((g) => [g.id, { pos: g.origin, quat: [1, 0, 0, 0] }]));
       return { revision: sess.asm?.revision ?? 0, seats: sess.asm ? seatsOf(sess.asm) : [], warnings: [], wearer: { profile: b.profile, mass: b.mass, segments: b.segments.map((g) => g.id), poses: sess.wposes } };
     },
+    'wearer.clips': () => [{ id: 'mock-walk-1', task: 'walk', dataset: 'MOCK (not Reznick)', licence: 'MOCK', subject: 'none', duration_s: 1.2, fps: 100, has_grf: false }],
     'drag': ({ instance, target_pose, revision, grab }) => {
       // MOCK wearer pull: the segment's origin moves by the grab point's offset to the target; no joints solved
       if (instance.startsWith('wearer.')) {
@@ -116,6 +117,27 @@ wss.on('connection', (ws) => {
     },
     'motion.study_validate': () => ({ issues: [{ severity: 'warn', message: 'MOCK: nothing validated' }] }),
     'run.start': ({ study, realtime = true }) => {
+      // MOCK clip playback (00aeb0b's shapes): the right thigh and shank swing; no body dynamics, no moments computed
+      const wm = study && typeof study === 'object' ? study.wearer?.motion : null;
+      if (wm) {
+        const b = mockBody(study.wearer.profile ?? sess.wearer ?? 'ansur2-male-p50');
+        const run_id = `mock-run-${++runs}`, dur = 4, dt = 1 / 30, frames = [];
+        const th = b.segments.find((g) => g.id === 'wearer.thigh_r'), sh = b.segments.find((g) => g.id === 'wearer.shank_r');
+        for (let k = 0, t = 0; t <= dur + 1e-9; k++, t = k * dt) {
+          const a = 0.4 * Math.sin(2 * Math.PI * t), q = [Math.cos(a / 2), 0, Math.sin(a / 2), 0], L = th.origin[2] - sh.origin[2];
+          frames.push({ run_id, frame: k + 1, t_sim: +t.toFixed(4), poses: { 'wearer.thigh_r': { pos: th.origin, quat: q }, 'wearer.shank_r': { pos: [th.origin[0] - L * Math.sin(a), sh.origin[1], th.origin[2] - L * Math.cos(a)], quat: q } },
+            values: { 'wearer.clip_t': t % 1.2, 'wearer.support_force_z': b.mass * 9.81 * (1 + 0.2 * Math.sin(4 * Math.PI * t)), 'wearer.moment:hip_flex_r': 20 * Math.sin(2 * Math.PI * t), 'wearer.moment:knee_flex_r': 10 * Math.cos(2 * Math.PI * t) } });
+        }
+        sess.recorded[run_id] = { study, frames, state: 'running' };
+        let k = 0; clearInterval(sess.timer);
+        sess.timer = setInterval(() => {
+          const r = sess.recorded[run_id];
+          if (r.state === 'paused') return;
+          if (r.state === 'stopped' || k >= frames.length) { clearInterval(sess.timer); r.state = 'done'; note('motion.done', { run_id, status: 'ok', checks: [], duration_s: dur, frames: frames.length }); return; }
+          note('motion.frame', { ...frames[k++] });
+        }, realtime ? dt * 1000 : 1);
+        return { run_id, controls: study.controls ?? [], board_inputs: [], series: [{ name: 'wearer.clip_t', unit: 's' }, { name: 'wearer.support_force_z', unit: 'N' }, { name: 'wearer.moment:hip_flex_r', unit: 'N*m' }, { name: 'wearer.moment:knee_flex_r', unit: 'N*m' }] };
+      }
       const a = need();
       const seat = seatsOf(a)[0];
       if (!seat) throw new RpcError('nothing can move: no seat (MOCK: put a part on another part\'s axis)', 'validation');

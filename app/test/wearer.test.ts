@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { EngineClient } from '../src/rpc/client';
-import { restOf, bodyBoxMm, wearerPose, type WearerBody } from '../src/state/wearer';
+import { restOf, bodyBoxMm, wearerPose, walkStudy, isMomentSeries, SPEED_CONTROL, type WearerBody } from '../src/state/wearer';
 
 const seg = (id: string, origin: [number, number, number], half: number) => ({ id, parent: null, origin, mass: 1,
   mesh: { vertices: [[-half, -half, -half], [half, half, half]] as [number, number, number][], triangles: [] } });
@@ -24,6 +24,18 @@ describe('the wearer, drawn (CR-motion-4 5.1)', () => {
     const live = { 'wearer.pelvis': { pos: [0, 0, 0.9] as [number, number, number], quat: [1, 0, 0, 0] as [number, number, number, number] } };
     expect(wearerPose('wearer.pelvis', live, rest)!.pos[2]).toBe(0.9);
     expect(wearerPose('wearer.pelvis', {}, rest)!.pos[2]).toBe(1);
+  });
+});
+
+describe('a walk (CR-motion-4 M2, 00aeb0b)', () => {
+  it('is a study whose body plays the clip looping, speed on a live control', () => {
+    const st = walkStudy('ansur2-male-p95', 'reznick-AB01-walk-1x2', false) as any;
+    expect(st.wearer).toEqual({ profile: 'ansur2-male-p95', motion: { clip: 'reznick-AB01-walk-1x2', speed: 'control:speed', loop: true, travel: false } });
+    expect(st.controls).toEqual([SPEED_CONTROL]);
+    expect(st.kind).toBe('motion');
+  });
+  it('folds the per-joint moments', () => {
+    expect(['wearer.moment:knee_flex_r', 'wearer.support_force_z', 'wearer.clip_t'].filter(isMomentSeries)).toEqual(['wearer.moment:knee_flex_r']);
   });
 });
 
@@ -49,5 +61,10 @@ describe('wearer RPCs on the mock motion service', () => {
     const d = await mot.call<any>('drag', { instance: 'wearer.shank_r', grab: [0, 0, 0], target_pose: { pos: [0.2, -0.09, 0.6] } });
     expect(d.poses['wearer.shank_r'].pos).toEqual([0.2, -0.09, 0.6]);
     await expect(mot.call('wearer.set', { profile: 'nobody' })).rejects.toThrow(/no profile/);
+    const clips = await mot.call<any[]>('wearer.clips', {});
+    const r = await mot.call<any>('run.start', { study: walkStudy('ansur2-male-p50', clips[0].id, false), interactive: true });
+    expect(r.controls.map((c: any) => c.name)).toEqual(['speed']);
+    expect(r.series.map((x: any) => x.name)).toContain('wearer.support_force_z');
+    await mot.call('run.stop', { run_id: r.run_id });
   });
 });
