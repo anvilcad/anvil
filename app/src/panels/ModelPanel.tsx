@@ -399,19 +399,23 @@ function WorkshopButton() {
 }
 
 /** Steps that failed or built only partly, across every part (engine "errors" / "warnings" per feature). */
-export function stepProblems(meshes: Record<string, { errors?: Record<string, { message: string }>; warnings?: Record<string, { message: string }> } | undefined>) {
-  const out: { part: string; feature: string; kind: 'failed' | 'partial' | 'part'; message: string }[] = [];
+export function stepProblems(meshes: Record<string, { errors?: Record<string, { message: string }>; warnings?: Record<string, { message: string; kind?: string }> } | undefined>) {
+  const out: { part: string; feature: string; kind: 'failed' | 'partial' | 'step' | 'part'; message: string }[] = [];
   for (const [part, m] of Object.entries(meshes)) {
     for (const [feature, e] of Object.entries(m?.errors ?? {})) out.push({ part, feature, kind: 'failed', message: e.message });
-    for (const [feature, w] of Object.entries(m?.warnings ?? {})) if (!m?.errors?.[feature]) out.push({ part, feature, kind: isPartWarning(feature) ? 'part' : 'partial', message: w.message });
+    for (const [feature, w] of Object.entries(m?.warnings ?? {})) if (!m?.errors?.[feature]) out.push({ part, feature, kind: isPartWarning(feature) ? 'part' : isPartialBuild(w) ? 'partial' : 'step', message: w.message });
   }
-  const rank = { failed: 0, partial: 1, part: 2 };
+  const rank = { failed: 0, partial: 1, step: 2, part: 3 };
   return out.sort((a, b) => rank[a.kind] - rank[b.kind]);
 }
 const stepAnchor = (part: string, feature: string) => `step-${part}-${feature}`;
 const partAnchor = (part: string) => `part-${part}`;
 /** A warning on the whole part, not on one step: keyed "_name" (contract r95: "_slivers", faces under 0.001 mm2). */
 const isPartWarning = (key: string) => key.startsWith('_');
+/** A fillet that skipped edges built only partly. Other kinds (r95's mesh_bodies, "2 separate bodies in one file")
+ *  describe a step that built whole: plain step warnings. No kind at all: an engine from before kinds, whose only
+ *  step warning was the skipped fillet. */
+const isPartialBuild = (w: { kind?: string }) => w.kind === undefined || w.kind === 'fillet_skipped';
 
 /**
  * A summary beside the heading, always in view: in a 48-part project a failed or partial step far down the list was
@@ -422,8 +426,9 @@ function StepProblems() {
   const problems = useMemo(() => stepProblems(meshes as any), [meshes]);
   if (!problems.length) return null;
   const n = (k: string) => problems.filter((p) => p.kind === k).length;
-  const failed = n('failed'), partial = n('partial'), part = n('part');
+  const failed = n('failed'), partial = n('partial'), step = n('step'), part = n('part');
   const text = [failed && `${failed} ${failed === 1 ? 'step failed' : 'steps failed'}`, partial && `${partial} built only partly`,
+    step && `${step} ${step === 1 ? 'step warning' : 'step warnings'}`,
     part && `${part} ${part === 1 ? 'part warning' : 'part warnings'}`].filter(Boolean).join(', ');
   const go = () => {
     const first = problems[0];

@@ -40,6 +40,11 @@ describe('the step summary beside the heading (always in view)', () => {
     } as any);
     expect(p.map((x) => `${x.part}.${x.feature}:${x.kind}`)).toEqual(['a.e2:failed', 'b.f1:partial']);
   });
+  it('a step that built whole with a warning (r95 mesh_bodies) is a step warning, not "built only partly"', () => {
+    const p = stepProblems({ cuff: { errors: {}, warnings: { m6: { kind: 'mesh_bodies', message: 'm6: cuff.stl: 2 separate bodies in one file' } } },
+      sole: { errors: {}, warnings: { fr5: { kind: 'fillet_skipped', message: 'fr5: 70 skipped' } } } } as any);
+    expect(p.map((x) => `${x.feature}:${x.kind}`)).toEqual(['fr5:partial', 'm6:step']);
+  });
   it('shows in the real panel when the problem is on a part far down a long project', async () => {
     const parts = Array.from({ length: 48 }, (_, i) => ({ id: `p${i}`, material: 'al-6061-t6', features: [{ id: 's1', op: 'sketch', plane: 'XY', shapes: [] }] }));
     parts[47].features.push({ id: 'fr5', op: 'fillet', edges: 'all', r: '5 mm', skip_failing: true } as any);
