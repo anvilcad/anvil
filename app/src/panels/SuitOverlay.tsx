@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useMotion, seekRun } from '../state/motion';
+import { useMotion, seekRun, type MotionCheck } from '../state/motion';
 import { clearances, bandEvents, cuffReading, misalignments, skinPressures, PRESSURE_SCREEN, BAND_WORDS, CLEARANCE, type Band } from '../state/suit';
 import { fmtNum } from '../lib/format';
 
@@ -16,13 +16,24 @@ export function SuitOverlay() {
   const cuff = run ? cuffReading(run.values, run.t, units, settle) : null;
   const mis = run ? misalignments(run.series, run.values, run.t, settle) : [];
   const skin = run ? skinPressures(run.series, run.values, run.t, settle) : [];
+  const interference = (() => {
+    const c = run?.checks.find((x) => x.name === 'suit_interference' && x.status === 'fail') as (MotionCheck & { parts?: { t?: number }[] }) | undefined;
+    if (!c) return null;
+    const ts = (c.parts ?? []).map((p) => p.t).filter((t): t is number => typeof t === 'number');
+    return { detail: c.detail, from: ts.length ? Math.min(...ts) : 0 };
+  })();
   const seekable = (text: string, t: number) => <button className="link" title="Go to that moment" disabled={run?.state === 'running'} onClick={() => void seekRun(t)}>{text}</button>;
   const events = useMemo(() => (run ? run.series.filter((s) => s.name.startsWith(CLEARANCE)).flatMap((s) => bandEvents(s.name.slice(CLEARANCE.length), run.values[s.name])).sort((a, b) => a.t - b.t) : []), [run?.values, run?.series]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!run || (!parts.length && !cuff && !mis.length && !skin.length)) return null;
+  if (!run || (!parts.length && !cuff && !mis.length && !skin.length && !interference)) return null;
   const p = cuff?.pressure, scale = PRESSURE_SCREEN.hi * 1.15;
   return (
     <div className="suit-overlay" aria-label="The suit on the body">
       <h3>The suit on the body</h3>
+      {interference && run.t >= interference.from && (
+        // motion f4b89cd: suit_interference fails when a part goes deeper than the tissue under it after settling.
+        // Checks arrive with motion.done, so on a replay the line appears from the moment it happened, not from t = 0.
+        <p className="asm-warn suit-interference" role="alert"><b>suit_interference FAILED</b>{interference.detail ? `: ${interference.detail}` : ''}</p>
+      )}
       {parts.length > 0 && (
         <table className="suit-clear"><thead><tr><th>part</th><th>now</th><th>closest so far{settle ? ` (after ${fmtNum(settle, 2)} s settling)` : ''}</th></tr></thead>
           <tbody>{parts.map((c) => (
