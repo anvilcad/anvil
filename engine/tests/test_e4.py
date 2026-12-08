@@ -5105,3 +5105,95 @@ def test_decimation_never_returns_a_self_intersecting_surface(monkeypatch):
     Pd, Fd, rep = TX.decimate(P, F, 1e-3, reductions=(0.95, 0.0))
     assert calls[0] == 0.95 and {"reduction": 0.95, "self_intersecting_triangles": rep["rejected"][0]["self_intersecting_triangles"]} == rep["rejected"][0], rep
     assert rep["rejected"][0]["self_intersecting_triangles"] > 0 and TX.self_intersecting(Pd, Fd) == 0, rep
+
+
+def _crossing_disjoint_pairs_only(P, F):
+    """The check before f8/surface: only triangle pairs sharing no vertex, every edge both ways (brute force)."""
+    from anvil_engine import topo_extract as TX
+    A, B, C = P[F[:, 0]], P[F[:, 1]], P[F[:, 2]]
+    i, j = np.triu_indices(len(F), 1)
+    shared = (F[i][:, :, None] == F[j][:, None, :]).any(axis=(1, 2))
+    i, j = i[~shared], j[~shared]
+    bad = set()
+    for x, y in ((0, 1), (1, 2), (2, 0)):
+        for a, b in ((i, j), (j, i)):
+            hit = TX._seg_tri_hits(P[F[a, x]], P[F[a, y]], A[b], B[b], C[b])
+            bad.update(a[hit].tolist())
+            bad.update(b[hit].tolist())
+    return bad
+
+
+def test_self_intersection_check_flags_the_real_cuff_folds():
+    """trial2's cuff (2026-11-27): Taubin smoothing folded the extracted surface and gmsh's boundary recovery refused
+    it ("PLC Error: A segment and a facet intersect"); the old check skipped every pair of triangles sharing a vertex
+    and counted 2 of the 6 crossing triangles. Two 14 mm crops of that smoothed surface (tests/data): in crop a the
+    fold passes only through a vertex-sharing neighbour, so the old check sees nothing; in crop b it saw half.
+    unfold() moves the crossing vertices back toward the unsmoothed surface (which does not cross itself) and the
+    crop is clean again."""
+    from anvil_engine import topo_extract as TX
+    z = np.load(pathlib.Path(__file__).with_name("data") / "cuff_fold_crops.npz")
+    for name, n_new, n_old in (("a", 2, 0), ("b", 4, 2)):
+        P, Praw, F = z[f"{name}_P"], z[f"{name}_Praw"], z[f"{name}_F"].astype(np.int64)
+        bad, cut = TX.self_intersections(P, F)
+        assert not cut and len(bad) == n_new, (name, sorted(bad))
+        assert len(_crossing_disjoint_pairs_only(P, F)) == n_old, name
+        assert TX.self_intersecting(Praw, F) == 0, name
+        P2, rep = TX.unfold(P, Praw, F)
+        assert TX.self_intersecting(P2, F) == 0 and rep["crossing_triangles_smoothed"] == n_new, (name, rep)
+        assert not rep.get("all_restored") and 0 < rep["vertices_restored"] < len(P), (name, rep)
+        moved = np.linalg.norm(P2 - P, axis=1) > 0
+        assert moved.sum() <= rep["vertices_restored"], (name, rep)  # only the restored vertices moved
+
+
+def _gmsh_meshes_closed_stl(path, size):
+    """gmsh's own verdict on a closed triangle surface: merge the STL, close it into a volume, mesh in 3D. Its boundary
+    recovery is TetGen's code, which is what refused trial2's cuff. Returns (ok, message or tet count)."""
+    import gmsh
+    gmsh.initialize()
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.merge(str(path))
+        loop = gmsh.model.geo.addSurfaceLoop([t for _, t in gmsh.model.getEntities(2)])
+        gmsh.model.geo.addVolume([loop])
+        gmsh.model.geo.synchronize()
+        gmsh.option.setNumber("Mesh.MeshSizeMax", size)
+        try:
+            gmsh.model.mesh.generate(3)
+        except Exception as err:
+            return False, str(err)
+        return True, len(gmsh.model.mesh.getElementsByType(4)[0])
+    finally:
+        gmsh.finalize()
+
+
+def test_taubin_fold_is_unfolded_into_a_surface_gmsh_meshes(tmp_path, monkeypatch):
+    """A synthetic Taubin fold with gmsh as the oracle. A one-element-thick tube cut through an unstructured gmsh box
+    mesh (h = 0.08, frozen in tests/data: 1 of 40 unstructured cases folded at the default 10 smoothing rounds, none
+    of 30 on jittered structured grids, so the case is kept rather than regenerated). Smoothed, the surface crosses
+    itself and gmsh refuses it with the cuff's error ("PLC Error: A segment and a facet intersect"); threshold_surface
+    unfolds it, reports how, and gmsh meshes the result."""
+    from skfem import MeshTet
+    from anvil_engine import topo_extract as TX
+    z = np.load(pathlib.Path(__file__).with_name("data") / "fold_tube_mesh.npz")
+    m = MeshTet(z["p"].T.copy(), z["t"].T.astype(np.int64).copy())
+    c = m.p[:, m.t].mean(axis=1)
+    dens = np.where(np.abs(np.hypot(c[1] - .5, c[2] - .5) - 0.3) < 0.6 * 0.08, 1.0, 0.0)
+    seen = {}
+    real = TX.unfold
+
+    def spy(P, P_raw, F, A=None, rounds=8):
+        seen["smoothed"], seen["raw"] = P.copy(), P_raw.copy()
+        return real(P, P_raw, F, A, rounds)
+    monkeypatch.setattr(TX, "unfold", spy)
+    P, F, _ = TX.threshold_surface(m, np.arange(m.t.shape[1]), dens, 0.5)
+    rep = TX.threshold_surface.unfolded
+    assert rep["crossing_triangles_smoothed"] > 0 and not rep.get("all_restored"), rep
+    assert 0 < rep["vertices_restored"] < len(P) // 10, rep  # local: the rest keeps its smoothing
+    assert TX.self_intersecting(P, F) == 0 and TX.is_closed(F)
+    assert TX.self_intersecting(seen["raw"], F) == 0
+    TX.write_stl(tmp_path / "smoothed.stl", seen["smoothed"], F)
+    TX.write_stl(tmp_path / "unfolded.stl", P, F)
+    ok, why = _gmsh_meshes_closed_stl(tmp_path / "smoothed.stl", 80.0)
+    assert not ok and "PLC Error" in why, why  # the oracle agrees the smoothed surface is broken
+    ok, n = _gmsh_meshes_closed_stl(tmp_path / "unfolded.stl", 80.0)
+    assert ok and n > 0, n

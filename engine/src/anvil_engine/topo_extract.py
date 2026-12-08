@@ -522,6 +522,7 @@ def self_intersections(P: np.ndarray, F: np.ndarray, max_pairs: int = 20_000_000
                 cut = True
                 break
     pairs = np.concatenate(chunks)[:max_pairs] if chunks else np.zeros((0, 2), np.int64)
+    area_eps = 1e-12 * float(np.sum((P.max(axis=0) - P.min(axis=0)) ** 2)) if len(P) else 0.0
     bad_t: set = set()
     step = 1_000_000
     for c0 in range(0, len(pairs), step):
@@ -562,7 +563,9 @@ def self_intersections(P: np.ndarray, F: np.ndarray, max_pairs: int = 20_000_000
             n0 = np.cross(B[t0] - A[t0], C[t0] - A[t0])
             n1 = np.cross(B[t1] - A[t1], C[t1] - A[t1])
             l0, l1 = np.linalg.norm(n0, axis=1), np.linalg.norm(n1, axis=1)
-            ok = (l0 > 0) & (l1 > 0)
+            # a triangle smoothing collapsed to a point has a noise normal: it is not a fold (a 1-element tube at
+            # 60 Taubin rounds, 2026-12-08: 3 such pairs at area 2e-32 read as "opposite normals")
+            ok = (l0 > area_eps) & (l1 > area_eps)
             cosn = np.einsum("ij,ij->i", n0, n1) / np.where(ok, l0 * l1, 1.0)
             ev = q1 - q0
             sa_ = np.einsum("ij,ij->i", np.cross(ev, ra - q0), n0)
