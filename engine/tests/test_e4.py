@@ -4107,7 +4107,7 @@ def test_topology_surface_failure_is_a_counted_failure_with_its_reason(tmp_path,
 
     def folded(P, P_raw, F, A=None, rounds=8):  # as if smoothing had folded the surface (f8/surface)
         P2, rep = real_unfold(P, P_raw, F, A, rounds)
-        return P2, dict(rep, crossing_triangles_smoothed=3, vertices_restored=15, rounds=1)
+        return P2, dict(rep, crossing_triangles_smoothed=3, vertices_restored=15, moved=12, max_move_m=0.0021, rounds=1)
     monkeypatch.setattr(TX, "unfold", folded)
     res = StudyRun(p, s).solve()
     tp = res["topology"][0]
@@ -4120,7 +4120,8 @@ def test_topology_surface_failure_is_a_counted_failure_with_its_reason(tmp_path,
     top = [w for w in res["warnings"] if w.get("kind") == "topology_unverified"]
     assert len(top) == 1 and top[0]["where"] == "equations.el.topology.verified", res["warnings"]
     assert "No space left on device" in top[0]["message"], top
-    assert any("folded the extracted surface through itself at 3 triangle(s); 15 vertices" in w["message"]
+    assert any("folded the extracted surface through itself at 3 triangle(s); 12 vertices were moved back toward "
+               "the unsmoothed surface, by up to 2.1 mm" in w["message"]
                for w in res["warnings"] if w["where"] == "equations.el.topology"), res["warnings"]
 
 
@@ -5155,6 +5156,7 @@ def test_self_intersection_check_flags_the_real_cuff_folds():
         assert not rep.get("all_restored") and 0 < rep["vertices_restored"] < len(P), (name, rep)
         moved = np.linalg.norm(P2 - P, axis=1) > 0
         assert moved.sum() <= rep["vertices_restored"], (name, rep)  # only the restored vertices moved
+        assert rep["moved"] == moved.sum() and rep["max_move_m"] == np.linalg.norm(P2 - P, axis=1).max() > 0, rep
 
 
 def _gmsh_meshes_closed_stl(path, size):
@@ -5209,3 +5211,45 @@ def test_taubin_fold_is_unfolded_into_a_surface_gmsh_meshes(tmp_path, monkeypatc
     assert not ok and "PLC Error" in why, why  # the oracle agrees the smoothed surface is broken
     ok, n = _gmsh_meshes_closed_stl(tmp_path / "unfolded.stl", 80.0)
     assert ok and n > 0, n
+
+
+def test_mesh_solid_separate_bodies_are_separate_solids_and_mesh(tmp_path):
+    """trial2's cuff verification (2026-12-08, anvil-16): the extracted design had a 0.04 cm3 sliver 4.5 mm beside it,
+    and solid_from_triangles put both shells into ONE solid; OCC called it invalid and gmsh meshed it into no
+    tetrahedra at all. Now each separate body is its own solid; a shell inside another stays a void."""
+    import numpy as np
+    from anvil_engine import geometry as G
+    from anvil_engine import mesh as M
+    from anvil_engine import topo_extract as TX
+
+    def box(o=(0, 0, 0), s=1.0, inward=False):
+        c = np.array([[x, y, z] for x in (0, s) for y in (0, s) for z in (0, s)], float) + np.asarray(o, float)
+        f = np.array([[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4],
+                      [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]])
+        return c, (f if inward else f[:, ::-1]).copy()
+
+    def join(*bs):
+        P, F, n = [], [], 0
+        for c, f in bs:
+            P.append(c); F.append(f + n); n += len(c)
+        return np.vstack(P), np.vstack(F)
+
+    side = join(box(s=0.01), box((0.03, 0, 0), 0.005))
+    sh = TX.solid_from_triangles(*side)
+    assert sh.is_valid and len(sh.solids()) == 2, (sh.is_valid, len(sh.solids()))
+    assert abs(sh.volume - 1.125e-6) < 1e-12, sh.volume
+    hollow = join(box(s=0.01), box((0.0025, 0.0025, 0.0025), 0.005, inward=True))
+    sh = TX.solid_from_triangles(*hollow)
+    assert sh.is_valid and len(sh.solids()) == 1 and abs(sh.volume - 0.875e-6) < 1e-12, (len(sh.solids()), sh.volume)
+    # a body, a void inside it, and an island inside the void: two solids (the island is a body of its own)
+    island = join(box(s=0.01), box((0.002, 0.002, 0.002), 0.006, inward=True), box((0.004, 0.004, 0.004), 0.002))
+    sh = TX.solid_from_triangles(*island)
+    assert sh.is_valid and len(sh.solids()) == 2 and abs(sh.volume - (1 - 0.216 + 0.008) * 1e-6) < 1e-12, sh.volume
+    # the regression itself: the two-body part meshes, both bodies get tetrahedra
+    f = tmp_path / "two.stl"
+    TX.write_stl(str(f), *side)
+    G._MESH_SOLIDS.clear()
+    b = G.build_all({"parts": [{"id": "m", "features": [{"op": "mesh_solid", "id": "k", "file": str(f)}]}]}, {})["m"]
+    vm = M.mesh_part(b, size=0.003)
+    x = vm.mesh.p[0, vm.mesh.t].mean(axis=0)
+    assert (x < 0.01).sum() > 0 and (x > 0.03).sum() > 0, (int((x < 0.01).sum()), int((x > 0.03).sum()))

@@ -1582,7 +1582,9 @@ the whole argument of `div()`):
     - `manifold_repair_elements`: elements added where the design touched only along an edge or at a
       vertex;
     - `surface_pieces`: edge-connected pieces;
-    - `unfold {crossing_triangles_smoothed, vertices_restored, rounds, check_incomplete, all_restored?}` (r97):
+    - `unfold {crossing_triangles_smoothed, vertices_restored, moved, max_move_m, rounds, check_incomplete,
+      all_restored?}` (r97; `moved` and `max_move_m` r98: `vertices_restored` counts the vertices considered,
+      `moved` those that changed and `max_move_m` the largest move):
       when smoothing makes the extracted surface cross itself, the crossing triangles' vertices and their
       neighbours are moved back toward the unsmoothed surface (which cannot cross itself), all of them as a last
       resort (`all_restored`), and `topology.warnings` says how many. trial2's cuff: gmsh refused a smoothed
@@ -1673,7 +1675,10 @@ the whole argument of `div()`):
   - `mesh_solid` checks the surface before sewing. Errors, by name: holes (edges of one triangle), non-manifold
     edges, flipped triangles, overlapping shells, a shell inside another facing the same way. T-junctions (a seam
     split on one side only: closed, but the edges do not pair) are repaired first. Part warnings: several separate
-    bodies, with each body's volume (mass and volume include all of them); self-intersecting triangles (meshing
+    bodies, with each body's volume (mass and volume include all of them); from r98 each separate body becomes
+    its own solid (a shell inside another is a void of the smallest shell around it), where before r98 every
+    shell went into one solid and side-by-side bodies made an invalid solid that gmsh meshed into no tetrahedra
+    (trial2's cuff verification: a 0.04 cm3 sliver beside the design); self-intersecting triangles (meshing
     may fail there; a topology extraction's decimated surface can have a few). From r97 the self-intersection
     test also counts triangles crossing a neighbour that shares one vertex, and two triangles sharing an edge
     folded flat onto each other; above 20,000,000 candidate pairs it warns that the check is incomplete.
@@ -2848,3 +2853,4 @@ The engine runs a sweep as one request. The agent plans the points and writes th
 - v0 r95 (2026-11-26): section 39 mesh_solid import checks (T-junctions repaired, separate bodies warned), extraction drops unanchored surface pieces, curved-face verification remap; section 18 sliver-face warning and mesh-quality warning; section 51.2 exact plane extents and axial ranges; section 23.1 exact rigid-body correction in elastic/topology AMG-CG and the topology divergence stop with direct retry. Status: agreed, not shipped.
 - v0 r96 (2026-11-27): section 18, finding edges on any part (pick_edge core fields for every curve, geometry.edges, geometry.edge_near, B-spline face centroid/normal/bbox) and skipped fillet edges as built-body indices. Status: agreed, not shipped.
 - v0 r97 (2026-12-08): section 39, smoothing folds undone on the extracted surface (`surface.unfold`, a topology warning); the self-intersection check counts vertex-sharing and flat-folded pairs; a topology design whose verification failed carries a top-level result warning of kind `topology_unverified` (where `equations.<id>.topology.verified`), and topology's own warnings reach `results.warnings` (they were dropped). Status: shipped in engine with this entry (branch f8/surface; the main sha is in the landing report).
+- v0 r98 (2026-12-08): section 39, `mesh_solid` makes one solid per separate body (nested shells stay voids); an extracted design with a separate piece no longer fails verification with "gmsh produced no tetrahedra"; `surface.unfold` reports `moved` and `max_move_m`. Status: shipped in engine with this entry (branch f8/cuff-sew; the main sha is in the landing report).

@@ -3210,7 +3210,8 @@ class StudyRun:
             if uf.get("crossing_triangles_smoothed"):
                 rep.setdefault("warnings", []).append(
                     f"smoothing folded the extracted surface through itself at {uf['crossing_triangles_smoothed']} "
-                    f"triangle(s); {uf['vertices_restored']} vertices were moved back toward the unsmoothed surface "
+                    f"triangle(s); {uf.get('moved', uf['vertices_restored'])} vertices were moved back toward the "
+                    f"unsmoothed surface, by up to {uf.get('max_move_m', 0.0) * 1e3:.2g} mm "
                     + ("(all of them: the surface is unsmoothed)" if uf.get("all_restored") else "there"))
             # quadric decimation, error bound a quarter of the filter radius (the minimum member size)
             pf = np.unique(np.concatenate([region_facets(n_) for n_ in keep_names + bc_names] or [np.zeros(0, int)]))

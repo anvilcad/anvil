@@ -172,10 +172,11 @@ def unfold(P: np.ndarray, P_raw: np.ndarray, F: np.ndarray, A=None, rounds: int 
     last resort every vertex goes back. Taubin smoothing folded a thin member of trial2's cuff (2026-11-27) and
     gmsh refused the surface ("PLC Error: A segment and a facet intersect")."""
     bad, cut = self_intersections(P, F)
-    rep = {"crossing_triangles_smoothed": len(bad), "vertices_restored": 0, "rounds": 0, "check_incomplete": cut}
+    rep = {"crossing_triangles_smoothed": len(bad), "vertices_restored": 0, "moved": 0, "max_move_m": 0.0,
+           "rounds": 0, "check_incomplete": cut}
     if not bad:
         return P, rep
-    P = P.copy()
+    P0, P = P, P.copy()
     if A is None:
         from scipy.sparse import coo_matrix
         e = np.unique(np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0)
@@ -197,7 +198,12 @@ def unfold(P: np.ndarray, P_raw: np.ndarray, F: np.ndarray, A=None, rounds: int 
         P = P_raw.copy()
         touched[:] = True
         rep["all_restored"] = True
+    # restored counts the vertices considered; moved and max_move_m what actually changed (a vertex already on the
+    # unsmoothed surface is considered but does not move)
     rep["vertices_restored"] = int(touched.sum())
+    d = np.linalg.norm(P - P0, axis=1)
+    rep["moved"] = int((d > 0).sum())
+    rep["max_move_m"] = float(d.max()) if len(d) else 0.0
     return P, rep
 
 
@@ -650,8 +656,60 @@ def check_closed_mesh(P: np.ndarray, F: np.ndarray, max_self_tests: int = 20_000
     return out, warn
 
 
+def _winding(Q: np.ndarray, P: np.ndarray, F: np.ndarray) -> np.ndarray:
+    """Generalized winding number of points Q (n, 3) about the closed triangle surface (P, F): +-1 inside, 0 outside."""
+    out = np.zeros(len(Q))
+    for i in range(0, len(Q), 64):
+        q = Q[i:i + 64]
+        a, b, c = (P[F[:, k]][None] - q[:, None] for k in range(3))
+        la, lb, lc = (np.linalg.norm(x, axis=2) for x in (a, b, c))
+        num = np.einsum("qtk,qtk->qt", a, np.cross(b, c))
+        den = (la * lb * lc + np.einsum("qtk,qtk->qt", a, b) * lc + np.einsum("qtk,qtk->qt", b, c) * la
+               + np.einsum("qtk,qtk->qt", c, a) * lb)
+        out[i:i + 64] = (2 * np.arctan2(num, den)).sum(axis=1) / (4 * np.pi)
+    return out
+
+
 def solid_from_triangles(P: np.ndarray, F: np.ndarray):
-    """Sewn triangles -> an OCC solid (build123d Solid)."""
+    """Sewn triangles -> an OCC solid (build123d Solid), or a Compound of solids when the surface has several
+    separate bodies. A shell nested inside another is a void of the smallest shell around it; shells side by side
+    are separate solids. Putting every shell into ONE solid (before 2026-12-08) made side-by-side bodies an
+    invalid solid that gmsh meshed into no tetrahedra at all (trial2's cuff: a 0.04 cm3 sliver beside the design)."""
+    from build123d import Compound
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    F = np.asarray(F, dtype=np.int64)
+    n = int(F.max()) + 1
+    e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    k, lab = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)), directed=False)
+    flab = lab[F[:, 0]]
+    comps = [F[flab == c] for c in np.unique(flab)]
+    if len(comps) == 1:
+        return _solid_from_shells(P, comps)
+    # depth = how many other pieces enclose this one (tested at one vertex: pieces do not cross); even = a body
+    inside = np.zeros((len(comps), len(comps)), dtype=bool)
+    for i, Fi in enumerate(comps):
+        q = P[Fi[0, 0]][None]
+        for j, Fj in enumerate(comps):
+            if i != j:
+                inside[i, j] = abs(_winding(q, P, Fj)[0]) > 0.5
+    depth = inside.sum(axis=1)
+    vol = np.array([abs(volume_of(P, Fi)) for Fi in comps])
+    groups: dict[int, list[int]] = {i: [i] for i in range(len(comps)) if depth[i] % 2 == 0}
+    for i in range(len(comps)):
+        if depth[i] % 2 == 1:
+            enc = [j for j in np.flatnonzero(inside[i]) if depth[j] == depth[i] - 1]
+            groups[min(enc, key=lambda j: vol[j])].append(i)
+    solids = [_solid_from_shells(P, [comps[i] for i in g]) for g in groups.values()]
+    if len(solids) == 1:
+        return solids[0]
+    return Compound(children=solids)
+
+
+def _solid_from_shells(P: np.ndarray, comps: list):
+    """One OCC solid from an outer triangle shell and the shells of its voids."""
+    F = np.concatenate(comps)
     from build123d import Solid
     from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeFace,
                                     BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing)
