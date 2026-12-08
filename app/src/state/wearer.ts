@@ -14,7 +14,11 @@ export interface WearerSegment { id: string; parent: string | null; origin: [num
 export interface WearerJoint { id: string; segment: string; kind: string; axis?: [number, number, number]; range?: [number, number]; source?: string; coupled_to?: string }
 /** a recorded motion the body can play (wearer.clips, anvil-motion 00aeb0b) */
 export interface WearerClip { id: string; task: string; dataset: string; licence: string; subject?: string; duration_s: number; fps?: number; has_grf?: boolean }
-export interface WearerBody { profile: WearerProfile; mass: number; segments: WearerSegment[]; joints: WearerJoint[]; assumptions?: string[] }
+/** a suit part from wearer.get {suit} (motion ff3537b): mesh in the part's own frame, the frame suit.<id> poses use */
+export interface SuitPart { id: string; carrier?: string; follow?: string; mesh?: WearerMesh }
+/** a suit motion knows by name (wearer.suits); preset ones are demos, the project is the real source (manager-18) */
+export interface SuitPreset { id: string; label: string; source?: string; note?: string; parts?: unknown; preset?: boolean }
+export interface WearerBody { profile: WearerProfile; mass: number; segments: WearerSegment[]; joints: WearerJoint[]; assumptions?: string[]; suit?: SuitPart[] }
 
 interface WearerState {
   profiles: WearerProfile[];
@@ -40,18 +44,19 @@ interface WearerState {
   follow: boolean;
   /** what the last pull's angles and limits describe: the session's body ('rest') or a paused run ('run') */
   pulledOn: 'rest' | 'run' | null;
-  /** the suit motion puts on the body (wearer.suit, 7acabe3), sent with wearer.set so every run carries it. Its source
-   *  is to be the open project (manager-18, 2026-12-08); until that schema lands, only a harness sets it. */
-  suit: Record<string, unknown> | null;
+  /** the suit motion puts on the body (wearer.suit): a wearer.suits id or a config, sent with wearer.set so every run
+   *  carries it. Its real source is to be the open project (manager-18, 2026-12-08); today motion's presets. */
+  suit: string | Record<string, unknown> | null;
+  suits: SuitPreset[];
 }
 
 const KEY = 'anvil.wearer';
 const saved = (): string | null => { try { return globalThis.localStorage?.getItem(KEY) || null; } catch { return null; } };
 const save = (id: string | null) => { try { if (id) globalThis.localStorage?.setItem(KEY, id); else globalThis.localStorage?.removeItem(KEY); } catch { /* storage blocked: lasts this session */ } };
 
-export const useWearer = create<WearerState>(() => ({ profiles: [], chosen: saved(), body: null, rest: {}, angles: {}, atLimit: [], grabbed: null, busy: false, timing: {}, clips: [], clip: null, travel: false, blendWith: null, follow: true, pulledOn: null, suit: null }));
+export const useWearer = create<WearerState>(() => ({ profiles: [], chosen: saved(), body: null, rest: {}, angles: {}, atLimit: [], grabbed: null, busy: false, timing: {}, clips: [], clip: null, travel: false, blendWith: null, follow: true, pulledOn: null, suit: null, suits: [] }));
 
-export const isWearer = (id: string) => id.startsWith('wearer.');
+export const isWearer = (id: string) => id.startsWith('wearer.') || id.startsWith('suit.');
 
 /** Rest poses from a body: segment frames are world-aligned at standing, so each sits at its origin, unturned. */
 export function restOf(body: Pick<WearerBody, 'segments'>): Record<string, Pose> {
@@ -78,6 +83,7 @@ export async function loadProfiles() {
 }
 
 /** Put a wearer into the motion session (or take it out with null), then fetch its meshes. */
+let fetchedKey = '';
 export async function chooseWearer(profile: string | null, opts: { fit?: boolean } = {}) {
   useWearer.setState({ busy: true });
   try {
@@ -89,9 +95,11 @@ export async function chooseWearer(profile: string | null, opts: { fit?: boolean
     // the session's live poses of the old body mean nothing for the new one
     useMotion.setState((s) => ({ live: Object.fromEntries(Object.entries(s.live).filter(([k]) => !isWearer(k))) }));
     if (!profile) { useWearer.setState({ chosen: null, body: null, rest: {}, angles: {}, atLimit: [], timing: { set: setMs } }); return; }
-    const same = useWearer.getState().body?.profile.id === profile;
+    const key = JSON.stringify([profile, suit]);
+    const same = fetchedKey === key && !!useWearer.getState().body;
     t = performance.now();
-    const body = same ? useWearer.getState().body! : await mrpc<WearerBody>('wearer.get', { profile });
+    const body = same ? useWearer.getState().body! : await mrpc<WearerBody>('wearer.get', { profile, ...(suit ? { suit } : {}) });
+    fetchedKey = key;
     const getMs = same ? undefined : performance.now() - t;
     useWearer.setState({ chosen: profile, body, rest: { ...restOf(body), ...(r.wearer?.poses ?? {}) }, angles: {}, atLimit: [], timing: { set: setMs, get: getMs } });
     const box = bodyBoxMm(body);
@@ -105,6 +113,7 @@ export async function chooseWearer(profile: string | null, opts: { fit?: boolean
 onMotionLoaded(async () => {
   if (!useWearer.getState().profiles.length) await loadProfiles();
   if (!useWearer.getState().clips.length) await loadClips();
+  if (!useWearer.getState().suits.length) await loadSuits();
   const p = useWearer.getState().chosen;
   if (p) await chooseWearer(p, { fit: !useWearer.getState().body });
 });
@@ -135,6 +144,16 @@ export function endPull() {
 
 /** Standing again: motion rebuilds the body from the profile. */
 export async function standUp() { const p = useWearer.getState().chosen; if (p) await chooseWearer(p, { fit: false }); }
+
+export async function loadSuits() {
+  try { useWearer.setState({ suits: await mrpc<SuitPreset[]>('wearer.suits', {}) }); } catch { useWearer.setState({ suits: [] }); /* before ff3537b */ }
+}
+/** Put a suit on the current body (null takes it off): wearer.set again with it, and its meshes. */
+export async function chooseSuit(suit: string | null) {
+  useWearer.setState({ suit });
+  const p = useWearer.getState().chosen;
+  if (p) await chooseWearer(p, { fit: false });
+}
 
 export async function loadClips() {
   try { const clips = await mrpc<WearerClip[]>('wearer.clips', {}); useWearer.setState((w) => ({ clips, clip: w.clip && clips.some((c) => c.id === w.clip) ? w.clip : (clips.find((c) => c.task === 'walk') ?? clips[0])?.id ?? null })); }

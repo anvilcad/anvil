@@ -2,7 +2,8 @@ import { useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useThree, useFrame, type ThreeEvent } from '@react-three/fiber';
 import { useMotion, type Pose } from '../state/motion';
-import { useWearer, wearerPose, pullSegment, endPull, floorUnder, bodyBoxMm, type WearerSegment } from '../state/wearer';
+import { useWearer, wearerPose, pullSegment, endPull, floorUnder, bodyBoxMm, type WearerSegment, type SuitPart } from '../state/wearer';
+import { at, clearanceBand, CLEARANCE, type Band } from '../state/suit';
 import { wishCamera } from '../state/store';
 import { useHandleDrag } from './AssemblyLayer';
 import { M2MM } from './meshes';
@@ -33,6 +34,7 @@ export function WearerLayer() {
         const pose = wearerPose(s.id, live, rest);
         return s.mesh && pose ? <Segment key={s.id} seg={s} pose={pose} /> : null;
       })}
+      {(body.suit ?? []).map((p) => { const pose = wearerPose(p.id, live, rest); return p.mesh && pose ? <SuitMesh key={p.id} part={p} pose={pose} /> : null; })}
     </group>
   );
 }
@@ -106,5 +108,27 @@ function WearerFloor() {
   return (
     <gridHelper args={[3000, 30, palette.gridMajor, palette.grid]} position={[x, y, 0]} rotation={[Math.PI / 2, 0, 0]} raycast={() => null}
       onUpdate={(g) => { const m = g.material as THREE.Material; m.transparent = true; m.opacity = 0.35; }} />
+  );
+}
+
+const SUIT = '#8fa3b8';
+const BAND_COLOR: Record<Band, string> = { interference: '#e5484d', touching: '#f0c36a', clear: '#4fbf72' };
+/** A suit part (motion ff3537b) at its pose, coloured by its clearance band at the cursor while a run streams it.
+ *  Not pullable: motion's drag moves the body; the suit follows through its carriers. */
+function SuitMesh({ part, pose }: { part: SuitPart; pose: Pose }) {
+  const geom = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(part.mesh!.vertices.flat().map((x) => x * M2MM), 3));
+    g.setIndex(part.mesh!.triangles.flat());
+    g.computeVertexNormals();
+    return g;
+  }, [part.mesh]);
+  const band = useMotion((s) => { const v = s.run && at(s.run.values[CLEARANCE + part.id.replace(/^suit\./, '')], s.run.t); return v === undefined || v === null ? null : clearanceBand(v); });
+  return (
+    <group position={pose.pos.map((x) => x * M2MM) as [number, number, number]} quaternion={toThreeQuat(pose.quat)}>
+      <mesh geometry={geom} name={part.id} raycast={() => null}>
+        <meshStandardMaterial color={band ? BAND_COLOR[band] : SUIT} roughness={0.45} metalness={0.2} side={THREE.DoubleSide} />
+      </mesh>
+    </group>
   );
 }

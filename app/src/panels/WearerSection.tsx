@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useMotion } from '../state/motion';
-import { useWearer, loadProfiles, loadClips, chooseWearer, standUp, startWalk, blendPartners, pullStillShown } from '../state/wearer';
+import { useWearer, loadProfiles, loadClips, loadSuits, chooseWearer, chooseSuit, standUp, startWalk, blendPartners, pullStillShown } from '../state/wearer';
 import { fmtNum } from '../lib/format';
 
 /** Who wears it (CR-motion-4 5.1): a body from a profile, drawn in the view; pull a limb to pose it. */
@@ -9,7 +9,7 @@ export function WearerSection() {
   const run = useMotion((s) => s.run);
   const features = useMotion((s) => s.features);
   const w = useWearer();
-  useEffect(() => { if (status === 'open' && !w.profiles.length) void loadProfiles(); if (status === 'open' && !w.clips.length) void loadClips(); }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (status === 'open' && !w.profiles.length) void loadProfiles(); if (status === 'open' && !w.clips.length) void loadClips(); if (status === 'open' && !w.suits.length) void loadSuits(); }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
   const clip = w.clips.find((c) => c.id === w.clip);
   const partners = blendPartners(w.clips, w.clip);
   const shown = pullStillShown(w.pulledOn, run);
@@ -33,6 +33,17 @@ export function WearerSection() {
             onClick={() => void chooseWearer(p.id)}>{p.id.match(/p\d+$/)?.[0] ?? p.id}</button>
         ))}
       </span>
+      {w.body && w.suits.length > 0 && (
+        <div className="cond-row wearer-suit">
+          <select value={typeof w.suit === 'string' ? w.suit : w.suit ? '__config' : ''} aria-label="Suit" disabled={!!run || w.busy}
+            title={(() => { const x = w.suits.find((p) => p.id === w.suit); return x ? `${x.label}. ${x.note ?? ''} ${x.source ?? ''}` : 'The suit on this body'; })()}
+            onChange={(e) => void chooseSuit(e.target.value || null)}>
+            <option value="">No suit</option>
+            {w.suit && typeof w.suit !== 'string' && <option value="__config" disabled>a suit config (set by a tool)</option>}
+            {w.suits.map((p) => <option key={p.id} value={p.id}>{p.label}{p.preset ? ' (demo preset)' : ''}</option>)}
+          </select>
+        </div>
+      )}
       {cur && <p className="muted wearer-sum">{fmtNum(cur.stature * 1000, 4)} mm tall, {fmtNum(cur.mass, 3)} kg: {cur.label}.</p>}
       {w.body && (run
         ? <p className="muted">{run.state === 'paused' && features.includes('wearer.grab_paused') ? 'Paused: drag a limb to move the body in this run. Resume carries on from there (a clip takes the body back over half a second).' : run.state === 'running' ? 'The run moves the body. Pause to pull a limb.' : 'The run moves the body. Back to rest to pull it by hand.'}</p>
