@@ -5422,3 +5422,52 @@ def test_iterative_solve_runs_past_500_and_stops_honestly(monkeypatch):
     with pytest.raises(LS._CGStop) as st:
         LS._cg_watch(lambda: res2, 1e-7)(np.zeros(3))
     assert st.value.why == "converged"
+
+
+def test_topology_reports_whether_the_design_settled_and_why_verification_failed(tmp_path):
+    """r102 (trial2's cuff, 2026-12-08): every topology run with projection ended "converged: false" at a max element
+    change of 0.200, the OC move limit, settled or not. converged now means the compliance settled at beta_max;
+    convergence {...} says how, a too-short budget says it ended the sharpening early, and the design warns before
+    extraction. A failed verification leads with one line (verified.why) naming the causes."""
+    from helpers import box_project
+    from anvil_engine.study import _verification_why
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="2 mm")
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        if abs(c.X + 0.02) < 1e-9:
+            p.doc["regions"]["bar.left"] = {"part": "bar", "select": f"face:{i}"}
+        if abs(c.X - 0.02) < 1e-9:
+            p.doc["regions"]["bar.right"] = {"part": "bar", "select": f"face:{i}"}
+    p._invalidate()
+
+    def study(its):
+        return {"id": f"t{its}", "parameters": {"Ey": "1 GPa", "tau": "1 MPa"},
+                "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+                "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": "0 = div(sig)", "solve_for": "u",
+                               "topology": {"stress": "sig", "E": "Ey", "nu": "0.3", "volume_fraction": 0.5,
+                                            "filter_radius": "3 mm", "iterations": its}}],
+                "boundary_conditions": [{"equation": "el", "on": "bar.left", "type": "dirichlet", "expr": "[0, 0, 0]"},
+                                        {"equation": "el", "on": "bar.right", "type": "traction", "expr": "[0, -tau, 0]"}],
+                "solver": {"mesh_size": "2 mm"}}
+    r, res = run(p, study(12))
+    tp = res["topology"][0]
+    cv = tp["convergence"]
+    assert tp["converged"] is False and cv["budget_ended_schedule"] is True and cv["iterations_at_beta_max"] == 0, cv
+    assert "budget ended the sharpening at beta" in tp["settle_warning"], tp.get("settle_warning")
+    assert any("did not settle" in w["message"] for w in res["warnings"] if w["where"] == "equations.el.topology")
+    # no limits in this study: no fail, so no why line (it leads FAILED or unrun verifications only)
+    assert tp["verified"]["limits"]["overall"] == "no_limits" and "why" not in tp["verified"], tp["verified"]
+    assert tp["verified"]["max_von_mises_at_m"] and tp["verified"]["max_displacement_at_m"]
+    # the why line, from a report shaped like the cuff's
+    rep = {"converged": False, "grey_fraction": 0.244, "islands": {"pinched_joins": 57},
+           "convergence": {"budget_ended_schedule": False, "last_relative_changes": [0.004, 0.012]}}
+    v = {"limits": {"stress": "fail", "displacement": "fail", "overall": "fail"}, "max_von_mises_Pa": 4.37e10,
+         "max_von_mises_at_m": [0.0397, -0.0836, 0.0731], "over_stress_limit_volume_fraction": 0.37,
+         "max_displacement_m": 1.8, "max_displacement_at_m": [-0.0194, -0.0988, -0.0134],
+         "regions_mapped": {"o.inner": {"area_ratio": 0.55}, "o.pin": {"area_ratio": 1.0}}}
+    why = _verification_why(rep, v)
+    for words in ("did not settle (grey 0.24, compliance still moving 1.2% per iteration)",
+                  "37% of the part is over the stress limit, worst 4.37e+04 MPa at (40, -84, 73) mm",
+                  "displacement 1.8e+03 mm at (-19, -99, -13) mm", "covers only 55% of o.inner",
+                  "57 join(s) touch only at an edge or a vertex"):
+        assert words in why, (words, why)

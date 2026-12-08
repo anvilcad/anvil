@@ -1585,7 +1585,9 @@ the whole argument of `div()`):
 
 - **Block keys.**
   - `crisp` (default true): a Heaviside projection with beta continuation (eta 0.5, beta 1 -> `beta_max`,
-    default 16, doubled every 20 iterations or on convergence).
+    default 16). From r102 beta doubles after at least 20 iterations at a beta AND once the compliance has
+    settled (relative change under 1 % over 5 iterations), and at 40 at the latest; before r102 it doubled every 20
+    iterations or when the max element change was under `tol`.
   - `bisection_steps` (mass objective, 1-10, default 5).
   - `keep_bc_regions` (default true): see the next bullet.
 - **Load and support regions are automatic keep-ins.** Every boundary-condition region of the equation
@@ -1596,6 +1598,24 @@ the whole argument of `div()`):
 - **results.topology additions.**
   - `grey_fraction` (share of elements with 0.1 < rho < 0.9), `grey_fraction_first`,
     `projection {crisp, beta_final}`; each history entry also carries `beta` and `grey`.
+  - `converged` CHANGED MEANING in r102, so compare results across it only with `convergence.criterion` in hand:
+    - from r102: the relative compliance change stayed under `tol` over the last 5 iterations at `beta_max` (with
+      `crisp` false: over the last 5), or the run stopped early. It is REPORTED, not a stop: the early stop keeps the
+      max element change (which ends only unprojected runs), because compliance flattens well before the densities
+      settle. Grey is reported separately, not part of it;
+    - before r102: the last max element density change was under `tol`. With projection on, the OC move limit
+      (0.2) pinned that change, so every run with projection ended `converged: false` (all 8 of trial2's
+      topology runs ended at change 0.200 or 1.000, settled soles and unsettled cuffs alike).
+  - `convergence {criterion, tol, iterations_at_beta_max, last_relative_changes, budget_ended_schedule}`:
+    `budget_ended_schedule` is true when `iterations` ran out before beta reached `beta_max`.
+  - `settle_warning` and a topology warning, BEFORE extraction, when the design did not settle (not converged, or
+    grey above 0.05): it says which ("the 100-iteration budget ended the sharpening at beta 8 of 16", "compliance
+    still moving", "grey 0.24: 24 % of the elements are neither solid nor void").
+  - `verified.why` (r102): a failed or unrun verification leads with one line naming the causes: the unsettled
+    design, the share of the part over the stress limit and where the worst point is, a displacement failure and
+    where, the load/support faces the design only partly covers, and the edge/vertex-only joins. A failed one adds
+    the line to the topology warnings ("topology design failed verification: ..."). `verified` also carries
+    `max_von_mises_at_m`, `max_displacement_at_m` and `over_stress_limit_volume_fraction`.
   - `surface`:
     - `triangles`, `closed`, `volume_m3`, `smoothed_volume_m3`, `thresholded_volume_m3`, `threshold`;
     - `manifold_repair_elements`: elements added where the design touched only along an edge or at a
@@ -2943,3 +2963,4 @@ as "no part 'yoke'".
 - v0 r99 (2026-12-08): section 57, the wearer and suits in the project (wearer.set_profile, suit_set, suit_delete, set_active, wearer.changed; assembly.get carries the block) and dangling references: part.delete and assembly.instance_delete refuse referenced items (kind referenced, remove_references to opt in), project.validate reports dangling references. Status: shipped in engine with this entry (branch f8/wearer; the main sha is in the landing report).
 - v0 r100 (2026-12-08): section 23.1, the elastic CG runs to a 3000-iteration ceiling, stops early when diverging or stalled with a message that says which, restarts when its own norm is met but the true residual is not, and reports every solve's iteration trend (`iteration_trend`, `iterations_total`). trial2's cuff verification converges in 1288 iterations where it was refused at 500. Status: shipped in engine with this entry (branch f8/iter-cap; the main sha is in the landing report).
 - v0 r101 (2026-12-08): section 23.1, an elastic CG restart stops at the acceptance and an accepted answer is reported as converged, not stalled. Status: shipped in engine with this entry (branch f8/iter-fix; the main sha is in the landing report).
+- v0 r102 (2026-12-08): section 39.1, topology `converged` means the compliance settled at beta_max (it was a max element change the move limit pinned, so never true with projection); beta steps once the design settles (20 to 40 iterations); `convergence {...}`, a settle warning before extraction, and `verified.why` with the over-limit share and locations. Status: shipped in engine with this entry (branch f8/topo-settle; the main sha is in the landing report).

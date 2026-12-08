@@ -163,6 +163,39 @@ def _is_plastic(e) -> bool:
     return bool(pl) and (pl or {}).get("key") != "topology"
 
 
+def _verification_why(rep: dict, v: dict) -> str:
+    """The causes of a failed or unrun topology verification in one line: whether the optimiser settled, where and
+    how much of the part is over the limits, the load/support faces the design only partly covers, and the joins
+    that touch at an edge or a vertex."""
+    out = []
+    if not rep.get("converged") or (rep.get("grey_fraction") or 0) > 0.05:
+        cv = rep.get("convergence") or {}
+        bits = [f"grey {rep.get('grey_fraction', 0):.2f}"]
+        if cv.get("budget_ended_schedule"):
+            bits.append("the iteration budget ended the sharpening early")
+        elif not rep.get("converged") and cv.get("last_relative_changes"):
+            bits.append(f"compliance still moving {max(cv['last_relative_changes']):.1%} per iteration")
+        out.append("the optimiser's design did not settle (" + ", ".join(bits) + ")")
+    if v.get("over_stress_limit_volume_fraction") is not None and (v.get("limits") or {}).get("stress") == "fail":
+        at = ", ".join(f"{c * 1e3:.0f}" for c in v.get("max_von_mises_at_m") or [])
+        out.append(f"{v['over_stress_limit_volume_fraction']:.0%} of the part is over the stress limit, worst "
+                   f"{v.get('max_von_mises_Pa', 0) / 1e6:.3g} MPa at ({at}) mm")
+    if (v.get("limits") or {}).get("displacement") == "fail":
+        at = ", ".join(f"{c * 1e3:.0f}" for c in v.get("max_displacement_at_m") or [])
+        out.append(f"displacement {v.get('max_displacement_m', 0) * 1e3:.3g} mm at ({at}) mm")
+    part = {rn: m.get("area_ratio") for rn, m in (v.get("regions_mapped") or {}).items()
+            if m.get("area_ratio") is not None and m["area_ratio"] < 0.99}
+    if part:
+        out.append("the design covers only " + ", ".join(f"{r_:.0%} of {rn}" for rn, r_ in part.items())
+                   + " (put load and support faces in keep)")
+    pj = (rep.get("islands") or {}).get("pinched_joins")
+    if pj:
+        out.append(f"{pj} join(s) touch only at an edge or a vertex")
+    if v.get("error"):
+        out.append(v["error"])
+    return "; ".join(out)
+
+
 def _verify_failure(err) -> str:
     """One exact reason for a verification that could not run (manager-18, 2026-11-26: a budget refusal was
     reported as "extracted surface not meshable", which sent users after meshing bugs). One of:
@@ -3190,6 +3223,9 @@ class StudyRun:
                             "ndofs": int(vm.mesh.nvertices), "nelem": vm.mesh.nelements, "derived": key})
         info["derived_infos"] = derived
         info["element_density"] = q["density"]
+        if rep.get("settle_warning"):
+            # before extraction (manager-18): the user sees an unsettled design without reading verification
+            rep.setdefault("warnings", []).append(rep["settle_warning"])
         # stage 2: the thresholded design as a closed, smoothed surface (STL bytes kept as a result blob;
         # topology.make_part turns it into a part, outside the solve)
         try:
@@ -3293,6 +3329,15 @@ class StudyRun:
             # the reason travels with the verdict
             rep.setdefault("verified", {"error": f"not run: surface extraction failed: {type(err).__name__}: {err}",
                                         "limits": {"overall": "not_run"}})
+        v_ = rep.get("verified") or {}
+        if (v_.get("limits") or {}).get("overall") in ("fail", "not_run"):
+            why = _verification_why(rep, v_)
+            if why:
+                # one line at the top of a failed verification (manager-18, trial2's cuff 2026-12-08: "43.7 GPa
+                # FAIL" said nothing of the unsettled design, the half-covered support or where it failed)
+                rep["verified"] = {"why": why, **v_}
+                if (v_.get("limits") or {}).get("overall") == "fail":
+                    rep.setdefault("warnings", []).append("topology design failed verification: " + why)
         return info
 
     SUPPORT_MIN = 0.5  # a support region below this area ratio on the verified part disqualifies a probe (r86)
@@ -3382,7 +3427,14 @@ class StudyRun:
         energy = float(((sig * eps).sum(axis=(0, 1)) * np.asarray(basis.dx)).sum())
         Un = np.asarray(uh.value)  # (3, nel, nqp)
         umax = float(np.sqrt((Un ** 2).sum(axis=0)).max())  # at quadrature points, so slightly below nodal
+        Xq = np.asarray(basis.global_coordinates().value)
+        dxq = np.asarray(basis.dx)
+        ie_, iq_ = np.unravel_index(int(np.argmax(vmis)), vmis.shape)
+        umag_ = np.sqrt((Un ** 2).sum(axis=0))
+        je_, jq_ = np.unravel_index(int(np.argmax(umag_)), umag_.shape)
         out = {"max_von_mises_Pa": float(vmis.max()), "max_displacement_m": umax, "compliance": energy,
+               "max_von_mises_at_m": [float(v) for v in Xq[:, ie_, iq_]],
+               "max_displacement_at_m": [float(v) for v in Xq[:, je_, jq_]],
                "elements": int(info["nelem"]), "dofs": int(info["ndofs"]), "regions_mapped": mapped,
                "regions_unmapped": unmapped, "seconds": round(_time.time() - t0, 1),
                "note": "linear elastic solve on the extracted part (solid material, no density); "
@@ -3395,6 +3447,7 @@ class StudyRun:
         if lim.get("stress"):
             sl = float(quantity(lim["stress"]).to("Pa").magnitude)
             verdict["stress"] = "pass" if vmis.max() <= sl else "fail"
+            out["over_stress_limit_volume_fraction"] = float((dxq * (vmis > sl)).sum() / dxq.sum())
         verdict["overall"] = ("fail" if "fail" in verdict.values() else "pass") if verdict else "no_limits"
         partial = {rn: m["area_ratio"] for rn, m in mapped.items()
                    if rn in used and m["area_ratio"] is not None and m["area_ratio"] < 0.99}

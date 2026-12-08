@@ -1921,6 +1921,25 @@ class TopoSpec:
     beta_max: float = 16.0
 
 
+SETTLE_WINDOW = 5        # converged: the relative compliance change stayed under tol for this many iterations, at beta_max
+STEP_MIN, STEP_MAX = 20, 40  # beta steps after at least STEP_MIN iterations at a beta AND a settled compliance (1 %),
+STEP_SETTLE = 0.01           # and at STEP_MAX at the latest, so an oscillating design still reaches beta_max
+GREY_SETTLED = 0.05      # above this grey fraction the design "did not settle" (warned; not part of converged)
+# Why not the max element change (before r102): with projection the OC move limit (0.2) pins it, so every trial2 run
+# ended "converged: false" at change 0.200 whether its design had settled (soles, grey 0.03, verified pass) or not
+# (cuffs, grey 0.22-0.24, failed). Compliance settling is what the criterion is meant to say.
+
+
+def _rel_changes(hist: list, n: int) -> list:
+    c = [h["compliance"] for h in hist[-(n + 1):]]
+    return [abs(c[k] - c[k - 1]) / max(abs(c[k]), 1e-300) for k in range(1, len(c))]
+
+
+def _settled(hist: list, n: int, tol: float) -> bool:
+    r = _rel_changes(hist, n)
+    return len(r) >= n and max(r) < tol
+
+
 def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
     """SIMP compliance minimisation at a volume fraction (contract section 39).
 
@@ -2220,24 +2239,60 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
                 l2 = lm
         change = float(np.abs(xn[free_e] - x[free_e]).max()) if free_e.any() else 0.0
         x, xPhys = xn, xp_
-        if spec.crisp and state["beta"] < spec.beta_max and ((it + 1) % 20 == 0 or change < spec.tol):
-            state["beta"] = min(2.0 * state["beta"], spec.beta_max)  # continuation: sharpen, then settle
+        stepped = False
+        since = it + 1 - state.get("last_step", 0)
+        if spec.crisp and state["beta"] < spec.beta_max and since >= STEP_MIN and (
+                since >= STEP_MAX or _settled(hist + [{"compliance": c}], SETTLE_WINDOW, STEP_SETTLE)):
+            # continuation (r102): sharpen only a design that has settled at this beta, within STEP_MAX
+            state["beta"] = min(2.0 * state["beta"], spec.beta_max)
+            state["last_step"] = it + 1
             xPhys = filt(x)
-            change = 1.0  # not converged at a new beta
+            stepped = True
+            if state["beta"] >= spec.beta_max:
+                state["at_max_from"] = it + 1
         dt_ = time.time() - t0
         times_it.append(dt_)
         hist.append({"iteration": it + 1, "compliance": c, "volume_fraction": float(vol_e @ xPhys) / Vtot,
                      "change": change, "seconds": round(dt_, 3), "beta": state["beta"], "grey": grey(xPhys)})
+        at_max = (not spec.crisp) or state["beta"] >= spec.beta_max
         if history_cb:
             history_cb(hist[-1])
         prog(0.1 + 0.8 * (it + 1) / spec.iterations,
              f"topology iteration {it + 1}/{spec.iterations}: compliance {c:.4g}, change {change:.3g}"
              + _eta(topo_t0, it + 1, spec.iterations))
-        if change < spec.tol and it >= 2:
+        if change < spec.tol and it >= 2 and at_max and not stepped:
+            # the early stop keeps its pre-r102 rule (the max element change; with projection the move limit pins
+            # it, so it ends only unprojected runs). A compliance-settled stop ended SIMP runs while the design was
+            # still moving (compliance flattens well before the densities do)
+            state["converged"] = True
             break
+    if not state.get("converged"):
+        hm = hist[state.get("at_max_from", 0):] if spec.crisp else hist
+        state["converged"] = _settled(hm, SETTLE_WINDOW, spec.tol)
     c_final, _, U = comp_and_sens(xPhys)
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    report = {"objective": "compliance", "iterations": len(hist), "converged": hist[-1]["change"] < spec.tol,
+    at_max_its = (len(hist) - state["at_max_from"]) if "at_max_from" in state else (0 if spec.crisp else len(hist))
+    settle = {"criterion": ("max element change < tol (the run stopped early), or the relative compliance change "
+                            "< tol over the last %d iterations at beta_max" % SETTLE_WINDOW),
+              "tol": spec.tol, "iterations_at_beta_max": at_max_its,
+              "last_relative_changes": [float(v) for v in _rel_changes(hist, SETTLE_WINDOW)],
+              "budget_ended_schedule": bool(spec.crisp and state["beta"] < spec.beta_max)}
+    g_ = grey(xPhys)
+    warn_settle = None
+    if not state.get("converged") or g_ > GREY_SETTLED:
+        why = []
+        if settle["budget_ended_schedule"]:
+            why.append(f"the {spec.iterations}-iteration budget ended the sharpening at beta {state['beta']:g} of "
+                       f"{spec.beta_max:g}")
+        elif not state.get("converged"):
+            why.append(f"compliance still moving at the end ({max(settle['last_relative_changes'] or [0]):.2%} per "
+                       f"iteration; {at_max_its} iterations at beta {spec.beta_max:g})")
+        if g_ > GREY_SETTLED:
+            why.append(f"grey {g_:.2f}: {g_:.0%} of the elements are neither solid nor void")
+        warn_settle = ("the design did not settle: " + "; ".join(why) + ". The extracted part may not carry the "
+                       "loads the optimiser computed (verification will say); raise iterations")
+    report = {"objective": "compliance", "iterations": len(hist), "converged": bool(state.get("converged")),
+              "convergence": settle, **({"settle_warning": warn_settle} if warn_settle else {}),
               "compliance": c_final, "compliance_solid": c_solid, "ratio_to_solid": c_final / c_solid,
               "volume_fraction": float(vol_e @ xPhys) / Vtot, "target_volume_fraction": spec.volume_fraction,
               "history": hist, "seconds_per_iteration": float(np.mean(times_it)) if times_it else 0.0,
