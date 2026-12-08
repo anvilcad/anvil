@@ -30,10 +30,27 @@ const SURFACES = [
   { id: 'oiled', label: 'Oiled', mu_static: 0.12, mu_kinetic: 0.1, viscous: 0.002, source: 'MOCK value, not a cited record', verified: false },
 ];
 
+// MOCK wearer (CR-motion-4 M1's shapes, b440e39): three box segments standing on z = 0, no joints solved.
+const WEARER_PROFILES = [5, 50, 95].map((k, i) => ({ id: `ansur2-male-p${k}`, label: `MOCK male, ${k}th percentile`, source: 'MOCK: not ANSUR II', mass: [64.4, 84.6, 110.7][i], stature: [1.648, 1.755, 1.87][i], based_on: null }));
+const boxMesh = (sx, sy, sz) => {
+  const v = []; for (const x of [-sx, sx]) for (const y of [-sy, sy]) for (const z of [-sz, sz]) v.push([x, y, z]);
+  const q = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
+  return { vertices: v, triangles: q.flatMap(([a, b, c, d]) => [[a, b, c], [a, c, d]]) };
+};
+function mockBody(profile) {
+  const p = WEARER_PROFILES.find((x) => x.id === profile);
+  if (!p) throw new RpcError(`no profile ${JSON.stringify(profile)}; profiles: ${WEARER_PROFILES.map((x) => x.id).join(', ')}`, 'validation');
+  const h = p.stature;
+  const segs = [['pelvis', null, [0, 0, 0.53 * h], [0.15, 0.17, 0.08]], ['thigh_r', 'pelvis', [0, -0.09, 0.53 * h], [0.07, 0.07, 0.12 * h]], ['shank_r', 'thigh_r', [0, -0.09, 0.29 * h], [0.05, 0.05, 0.12 * h]]];
+  return { profile: p, mass: p.mass, segments: segs.map(([n, par, o, [x, y, z]]) => ({ id: `wearer.${n}`, parent: par && `wearer.${par}`, origin: o, mass: p.mass / 10, com: o, inertia: [0.01, 0.01, 0.01], source: 'MOCK', mesh: boxMesh(x, y, z) })),
+    joints: [{ id: 'wearer.hip_flex_r', segment: 'wearer.thigh_r', kind: 'hinge', axis: [0, 1, 0], range: [-0.5, 2.0], source: 'MOCK' }, { id: 'wearer.knee_r', segment: 'wearer.shank_r', kind: 'hinge', axis: [0, 1, 0], range: [0, 2.4], source: 'MOCK' }],
+    sites: [], assumptions: ['MOCK body: boxes, not a loft'], frame: 'x forward, y left, z up; metres' };
+}
+
 let runs = 0;
 const wss = new WebSocketServer({ port, host: '127.0.0.1' });
 wss.on('connection', (ws) => {
-  const sess = { asm: null, recorded: {}, timer: null };
+  const sess = { asm: null, recorded: {}, timer: null, wearer: null, wposes: {} };
   const note = (method, params) => ws.send(JSON.stringify({ jsonrpc: '2.0', method, params }));
   const seatsOf = (a) => {
     const out = [];
@@ -58,7 +75,25 @@ wss.on('connection', (ws) => {
       const snapped = { pos: [near.o.pose.pos[0], near.o.pose.pos[1], pose.pos[2]], quat: pose.quat };
       return { snapped_pose: snapped, seated_on: [{ instance: near.o.id, face: 'MOCK: no face' }], freedoms: [{ kind: 'rot', axis: [0, 0, 1], origin: near.o.pose.pos }], revision: a.revision, stale: revision !== undefined && revision < a.revision };
     },
-    'drag': ({ instance, target_pose, revision }) => {
+    'wearer.profiles': () => WEARER_PROFILES,
+    'wearer.get': ({ profile } = {}) => mockBody(profile ?? sess.wearer ?? 'ansur2-male-p50'),
+    'wearer.set': ({ profile = 'ansur2-male-p50' } = {}) => {
+      if (profile !== null) mockBody(profile);
+      sess.wearer = profile;
+      if (!profile) { sess.wposes = {}; return { revision: sess.asm?.revision ?? 0, seats: [], warnings: [] }; }
+      const b = mockBody(profile);
+      sess.wposes = Object.fromEntries(b.segments.map((g) => [g.id, { pos: g.origin, quat: [1, 0, 0, 0] }]));
+      return { revision: sess.asm?.revision ?? 0, seats: sess.asm ? seatsOf(sess.asm) : [], warnings: [], wearer: { profile: b.profile, mass: b.mass, segments: b.segments.map((g) => g.id), poses: sess.wposes } };
+    },
+    'drag': ({ instance, target_pose, revision, grab }) => {
+      // MOCK wearer pull: the segment's origin moves by the grab point's offset to the target; no joints solved
+      if (instance.startsWith('wearer.')) {
+        const cur = sess.wposes[instance];
+        if (!cur) throw new RpcError(`no instance ${JSON.stringify(instance)}`, 'validation');
+        const g = grab ?? [0, 0, 0];
+        sess.wposes[instance] = { pos: target_pose.pos.map((x, j) => x - g[j]), quat: cur.quat };
+        return { poses: { ...sess.wposes }, residual: 0, at_limit: [], joint_angles: { 'wearer.hip_flex_r': 0.1, 'wearer.knee_r': 0.2 }, revision: sess.asm?.revision ?? 0, stale: false };
+      }
       const a = need();
       const seat = seatsOf(a).find((s) => s.b === instance);
       const cur = a.instances.find((x) => x.id === instance);

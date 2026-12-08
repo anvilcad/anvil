@@ -117,7 +117,7 @@ export async function loadAssembly() {
     const r0 = await rpc<any>('assembly.get', {});
     const a = (r0?.assembly ?? r0) as Assembly;
     useMotion.setState({ assembly: { revision: a.revision ?? 0, instances: a.instances ?? [], surfaces: a.surfaces ?? [] }, live: {} });
-  } catch (e) { useMotion.setState({ assembly: null }); toast(`The engine has no assembly yet: ${(e as Error).message}`, 'error'); return; }
+  } catch (e) { useMotion.setState({ assembly: null }); toast(`The engine has no assembly yet: ${(e as Error).message}`, 'error'); await runAfterLoad(); return; }
   if (!client || client.status !== 'open') return;
   try {
     await mrpc('motion.hello', { client: 'ui' }).catch(() => {});
@@ -125,6 +125,15 @@ export async function loadAssembly() {
     const surfaces = await mrpc<Surface[]>('surfaces.list', {}).catch(() => [] as Surface[]);
     useMotion.setState({ seats: r.seats ?? [], warnings: r.warnings ?? [], surfaces });
   } catch (e) { toast(`The motion service could not load the assembly: ${(e as Error).message}`, 'error'); }
+  await runAfterLoad();
+}
+/** Hooks run after every (re)load of the motion session: motion's state is per connection, so whatever the app put
+ *  into it (the wearer) is put back here. Registered by those modules to keep motion.ts free of their imports. */
+const afterLoad: (() => Promise<void>)[] = [];
+export function onMotionLoaded(f: () => Promise<void>) { afterLoad.push(f); }
+async function runAfterLoad() {
+  if (!client || client.status !== 'open') return;
+  for (const f of afterLoad) await f().catch(() => {});
 }
 
 // ---- edits: the engine owns them (one history entry each) ----
@@ -144,7 +153,7 @@ export async function setSurface(instance: string, faces: string[], condition: s
 }
 
 // ---- preview and drag: one request in flight, the latest pose only ----
-function latestOnly<A, R>(f: (a: A) => Promise<R>, onResult: (r: R, a: A) => void) {
+export function latestOnly<A, R>(f: (a: A) => Promise<R>, onResult: (r: R, a: A) => void) {
   let busy = false; let next: A | null = null;
   const go = async (a: A) => {
     busy = true;

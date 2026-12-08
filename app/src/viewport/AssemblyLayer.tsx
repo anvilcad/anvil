@@ -56,7 +56,7 @@ function InstanceMesh({ inst, pose, selected, ghost }: { inst: Instance; pose: P
 }
 
 /** Pointer drag on a handle: projects the pointer onto `plane` and reports the hit each move; restores orbit controls. */
-function useHandleDrag(onMove: (hit: THREE.Vector3, start: THREE.Vector3) => void, onEnd: () => void) {
+export function useHandleDrag(onMove: (hit: THREE.Vector3, start: THREE.Vector3) => void, onEnd: () => void) {
   const { camera, gl, controls } = useThree() as any;
   const ray = useRef(new THREE.Raycaster());
   return (e: ThreeEvent<PointerEvent>, plane: THREE.Plane) => {

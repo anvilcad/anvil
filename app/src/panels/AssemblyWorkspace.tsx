@@ -8,6 +8,7 @@ import { LiveControls, LiveWatch } from './LivePanel';
 import { ConditionsSection, ConditionChips, SweepSection } from './MotionConditions';
 import { fmtNum, fmtUnit } from '../lib/format';
 import { Icon } from './Icon';
+import { WearerSection } from './WearerSection';
 const Plot = lazyPart(() => import('./Plot').then((m) => ({ default: m.Plot })), 'Plot');
 
 /** Assembly (CR-motion-1, section 7): put parts in or around each other, grease them, press Play. No joint tool. */
@@ -76,6 +77,7 @@ export function AssemblySheet() {
           );
         })}
       </section>
+      <WearerSection />
       <RunSection />
       <section className="sheet-section"><button className="ghost-btn" onClick={() => void loadAssembly()}>Reload</button></section>
     </aside>

@@ -18,6 +18,7 @@ import { useMarkup } from '../state/markup';
 import { useWorkspace } from '../state/workspace';
 import { BcGlyphs } from './BcGlyphs';
 import { AssemblyLayer } from './AssemblyLayer';
+import { WearerLayer } from './WearerLayer';
 import { palette } from '../theme';
 import { mark } from '../lib/timing';
 
@@ -78,6 +79,7 @@ function Scene() {
       <FloorGrid />
       <FrameMarks />
       {/* Assembly draws placed instances instead of the model's parts (and no result overlay) */}
+      {inAssembly && <WearerLayer />}
       {inAssembly ? <AssemblyLayer /> : Object.values(meshes).map((t) => <PartView key={t.part} tess={t} ghost={!!field && fieldParts.has(t.part)} />)}
       {field && !inAssembly && <Suspense fallback={null}><ResultView field={field} failed={failed} /></Suspense>}
       <SketchLayer />
