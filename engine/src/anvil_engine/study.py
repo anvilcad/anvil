@@ -3432,7 +3432,12 @@ class StudyRun:
         ie_, iq_ = np.unravel_index(int(np.argmax(vmis)), vmis.shape)
         umag_ = np.sqrt((Un ** 2).sum(axis=0))
         je_, jq_ = np.unravel_index(int(np.argmax(umag_)), umag_.shape)
-        out = {"max_von_mises_Pa": float(vmis.max()), "max_displacement_m": umax, "compliance": energy,
+        # compliance = the external work f.u, as the optimiser reports it. The strain energy in the part alone
+        # misses what an elastic support (a traction spring such as -k*u on a pad) stores: for the trial2 cuff,
+        # held only by a thigh-pad foundation, it said 215 J against 532 J for the whole solid domain.
+        work = float(-np.asarray(S.asm.load(S.times[-1])) @ np.asarray(S.U[-1]))
+        out = {"max_von_mises_Pa": float(vmis.max()), "max_displacement_m": umax, "compliance": work,
+               "strain_energy_in_part": energy,
                "max_von_mises_at_m": [float(v) for v in Xq[:, ie_, iq_]],
                "max_displacement_at_m": [float(v) for v in Xq[:, je_, jq_]],
                "elements": int(info["nelem"]), "dofs": int(info["ndofs"]), "regions_mapped": mapped,

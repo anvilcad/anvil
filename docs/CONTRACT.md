@@ -1616,6 +1616,11 @@ the whole argument of `div()`):
     where, the load/support faces the design only partly covers, and the edge/vertex-only joins. A failed one adds
     the line to the topology warnings ("topology design failed verification: ..."). `verified` also carries
     `max_von_mises_at_m`, `max_displacement_at_m` and `over_stress_limit_volume_fraction`.
+  - `verified.compliance` (r103) is the external work f.u on the extracted part, the same quantity as the
+    optimiser's `compliance`. Before r103 it was the strain energy in the part alone, which leaves out the
+    energy an elastic support (a spring traction or robin term, such as a pad foundation) stores. For a fixed
+    support the two are equal; for trial2's pad-supported cuff it read 215 J against 532 J for the whole
+    solid domain. The part's own energy is still reported as `verified.strain_energy_in_part`.
   - `surface`:
     - `triangles`, `closed`, `volume_m3`, `smoothed_volume_m3`, `thresholded_volume_m3`, `threshold`;
     - `manifold_repair_elements`: elements added where the design touched only along an edge or at a
@@ -2964,3 +2969,4 @@ as "no part 'yoke'".
 - v0 r100 (2026-12-08): section 23.1, the elastic CG runs to a 3000-iteration ceiling, stops early when diverging or stalled with a message that says which, restarts when its own norm is met but the true residual is not, and reports every solve's iteration trend (`iteration_trend`, `iterations_total`). trial2's cuff verification converges in 1288 iterations where it was refused at 500. Status: shipped in engine with this entry (branch f8/iter-cap; the main sha is in the landing report).
 - v0 r101 (2026-12-08): section 23.1, an elastic CG restart stops at the acceptance and an accepted answer is reported as converged, not stalled. Status: shipped in engine with this entry (branch f8/iter-fix; the main sha is in the landing report).
 - v0 r102 (2026-12-08): section 39.1, topology `converged` means the compliance settled at beta_max (it was a max element change the move limit pinned, so never true with projection); beta steps once the design settles (20 to 40 iterations); `convergence {...}`, a settle warning before extraction, and `verified.why` with the over-limit share and locations. Status: shipped in engine with this entry (branch f8/topo-settle; the main sha is in the landing report).
+- v0 r103 (2026-12-08): section 39.1, `verified.compliance` is the external work f.u (was the strain energy in the part, understated under an elastic support); `verified.strain_energy_in_part` added. Status: shipped in engine with this entry (branch f8/verify-work; the main sha is in the landing report).

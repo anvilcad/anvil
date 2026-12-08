@@ -1228,6 +1228,8 @@ def test_topology_surface_to_part_round_trip(tmp_path):
     assert ver["regions_mapped"]["bar.right"]["area_ratio"] > 0.99 and "warning" not in ver
     # the verified part is stiffer than its own grey-free density model can be worse than: same order
     assert 0.8 < ver["compliance"] / tp["compliance"] < 1.2
+    # fixed support: the external work and the strain energy in the part are the same number
+    assert abs(ver["compliance"] - ver["strain_energy_in_part"]) <= 0.01 * ver["compliance"], ver
     eng = Engine(p)
 
     class WS:
@@ -5473,3 +5475,34 @@ def test_topology_reports_whether_the_design_settled_and_why_verification_failed
                   "displacement 1.8e+03 mm at (-19, -99, -13) mm", "covers only 55% of o.inner",
                   "57 join(s) touch only at an edge or a vertex"):
         assert words in why, (words, why)
+
+
+def test_verified_compliance_counts_the_energy_in_an_elastic_support(tmp_path):
+    """trial2's cuff (2026-12-08): held only by a thigh-pad spring (robin), its verified "compliance" was the strain
+    energy in the part alone, 215 J, below the 532 J of the whole solid domain, which no part cut from it can be.
+    Verified compliance is now the external work f.u, as the optimiser's; the part's own energy is reported next
+    to it."""
+    from helpers import box_project
+    from anvil_engine.study import StudyRun
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="2 mm")
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        if abs(c.X + 0.02) < 1e-9:
+            p.doc["regions"]["bar.left"] = {"part": "bar", "select": f"face:{i}"}
+        if abs(c.X - 0.02) < 1e-9:
+            p.doc["regions"]["bar.right"] = {"part": "bar", "select": f"face:{i}"}
+    p._invalidate()
+    s = {"id": "t", "parameters": {"E": "1 GPa", "tau": "1 MPa", "kw": "1e9 Pa/m"},
+         "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+         "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": "0 = div(sig)", "solve_for": "u",
+                        "topology": {"stress": "sig", "E": "E", "nu": "0.3", "volume_fraction": 0.5,
+                                     "filter_radius": "3 mm", "iterations": 60}}],
+         "boundary_conditions": [{"equation": "el", "on": "bar.left", "type": "robin", "expr": "-kw*u"},
+                                 {"equation": "el", "on": "bar.right", "type": "traction", "expr": "[0, -tau, 0]"}],
+         "solver": {"mesh_size": "2 mm"}}
+    tp = StudyRun(p, s).solve()["topology"][0]
+    ver = tp["verified"]
+    assert "error" not in ver, ver
+    # the spring stores energy the part does not, and a part cut from the domain is no stiffer than the solid domain
+    assert ver["compliance"] > 1.05 * ver["strain_energy_in_part"], ver
+    assert ver["compliance"] >= 0.95 * tp["compliance_solid"], (ver["compliance"], tp["compliance_solid"])
