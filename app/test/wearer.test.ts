@@ -4,7 +4,7 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { EngineClient } from '../src/rpc/client';
 import { canPull } from '../src/viewport/WearerLayer';
-import { floorUnder, restOf, bodyBoxMm, wearerPose, walkStudy, isMomentSeries, blendPartners, SPEED_CONTROL, BLEND_CONTROL, type WearerBody } from '../src/state/wearer';
+import { pullStillShown, floorUnder, restOf, bodyBoxMm, wearerPose, walkStudy, isMomentSeries, blendPartners, SPEED_CONTROL, BLEND_CONTROL, type WearerBody } from '../src/state/wearer';
 
 const seg = (id: string, origin: [number, number, number], half: number) => ({ id, parent: null, origin, mass: 1,
   mesh: { vertices: [[-half, -half, -half], [half, half, half]] as [number, number, number][], triangles: [] } });
@@ -32,6 +32,17 @@ describe('the floor under a walking body', () => {
   it('sits under the pelvis, snapped to the 100 mm lines', () => {
     expect(floorUnder([1.04, -0.36, 0.93])).toEqual([1000, -400]);
     expect(floorUnder(undefined)).toEqual([0, 0]);
+  });
+});
+
+describe('the last pull\'s limits and angles', () => {
+  it('show only while they describe what is on screen', () => {
+    expect(pullStillShown('rest', null)).toBe(true);
+    expect(pullStillShown('rest', { state: 'running' })).toBe(false);
+    expect(pullStillShown('run', { state: 'paused' })).toBe(true);
+    expect(pullStillShown('run', { state: 'running' })).toBe(false);
+    expect(pullStillShown('run', null)).toBe(false); // after Back to rest
+    expect(pullStillShown(null, null)).toBe(false);
   });
 });
 

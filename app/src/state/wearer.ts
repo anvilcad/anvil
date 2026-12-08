@@ -37,13 +37,15 @@ interface WearerState {
   blendWith: string | null;
   /** during a run the camera and the floor grid follow the pelvis (a clip walks the body away from the origin) */
   follow: boolean;
+  /** what the last pull's angles and limits describe: the session's body ('rest') or a paused run ('run') */
+  pulledOn: 'rest' | 'run' | null;
 }
 
 const KEY = 'anvil.wearer';
 const saved = (): string | null => { try { return globalThis.localStorage?.getItem(KEY) || null; } catch { return null; } };
 const save = (id: string | null) => { try { if (id) globalThis.localStorage?.setItem(KEY, id); else globalThis.localStorage?.removeItem(KEY); } catch { /* storage blocked: lasts this session */ } };
 
-export const useWearer = create<WearerState>(() => ({ profiles: [], chosen: saved(), body: null, rest: {}, angles: {}, atLimit: [], grabbed: null, busy: false, timing: {}, clips: [], clip: null, travel: false, blendWith: null, follow: true }));
+export const useWearer = create<WearerState>(() => ({ profiles: [], chosen: saved(), body: null, rest: {}, angles: {}, atLimit: [], grabbed: null, busy: false, timing: {}, clips: [], clip: null, travel: false, blendWith: null, follow: true, pulledOn: null }));
 
 export const isWearer = (id: string) => id.startsWith('wearer.');
 
@@ -114,7 +116,7 @@ export const pullSegment = latestOnly(
   (r) => {
     if (r.stale) return;
     useMotion.setState((s) => ({ live: { ...s.live, ...r.poses } }));
-    useWearer.setState((w) => ({ angles: r.joint_angles ?? w.angles, atLimit: r.at_limit ?? [], timing: { ...w.timing, drag: r.ms } }));
+    useWearer.setState((w) => ({ angles: r.joint_angles ?? w.angles, atLimit: r.at_limit ?? [], pulledOn: useMotion.getState().run ? 'run' : 'rest', timing: { ...w.timing, drag: r.ms } }));
   },
 );
 
@@ -176,4 +178,11 @@ export const isMomentSeries = (name: string) => name.startsWith('wearer.moment:'
 export function floorUnder(pelvis: [number, number, number] | undefined): [number, number] {
   if (!pelvis) return [0, 0];
   return [Math.round(pelvis[0] * 10) * 100, Math.round(pelvis[1] * 10) * 100];
+}
+
+/** Show the last pull's angles and limits only while they still describe what is on screen: a pull on the standing
+ *  body with no run, or a pull on the run that is paused now (the live check saw a paused run's "knee at its limit"
+ *  linger after Back to rest). */
+export function pullStillShown(pulledOn: 'rest' | 'run' | null, run: { state: string } | null): boolean {
+  return pulledOn === 'rest' ? !run : pulledOn === 'run' ? run?.state === 'paused' : false;
 }

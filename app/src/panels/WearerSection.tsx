@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useMotion } from '../state/motion';
-import { useWearer, loadProfiles, loadClips, chooseWearer, standUp, startWalk, blendPartners } from '../state/wearer';
+import { useWearer, loadProfiles, loadClips, chooseWearer, standUp, startWalk, blendPartners, pullStillShown } from '../state/wearer';
 import { fmtNum } from '../lib/format';
 
 /** Who wears it (CR-motion-4 5.1): a body from a profile, drawn in the view; pull a limb to pose it. */
@@ -12,6 +12,7 @@ export function WearerSection() {
   useEffect(() => { if (status === 'open' && !w.profiles.length) void loadProfiles(); if (status === 'open' && !w.clips.length) void loadClips(); }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
   const clip = w.clips.find((c) => c.id === w.clip);
   const partners = blendPartners(w.clips, w.clip);
+  const shown = pullStillShown(w.pulledOn, run);
   const cur = w.profiles.find((p) => p.id === w.chosen);
   const deg = (r: number) => `${fmtNum((r * 180) / Math.PI, 3)}°`;
   // joint_angles also carries the knee's coupled slides (metres, following flexion: anvil-motion-e2): hinges only,
@@ -58,8 +59,8 @@ export function WearerSection() {
           <label className="live-toggle" title="Off: walks in place, as on a treadmill. On: moves forward at the belt speed."><input type="checkbox" checked={w.travel} disabled={!!run} onChange={(e) => useWearer.setState({ travel: e.target.checked })} /> Walk over the floor</label>
         </div>
       )}
-      {(!run || run.state === 'paused') && limited.length > 0 && <p className="asm-warn wearer-limit">At its limit: {limited.join(', ')}</p>}
-      {(!run || run.state === 'paused') && angles.length > 0 && (
+      {shown && limited.length > 0 && <p className="asm-warn wearer-limit">At its limit: {limited.join(', ')}</p>}
+      {shown && angles.length > 0 && (
         <details className="wearer-angles"><summary>Joint angles</summary>
           <ul>{angles.map(([j, a]) => <li key={j}><span>{j.replace(/^wearer\./, '').replace(/_/g, ' ')}</span> <output>{deg(a)}</output></li>)}</ul>
         </details>
