@@ -1227,6 +1227,7 @@ def test_topology_surface_to_part_round_trip(tmp_path):
     gs = tp["grey"]
     assert abs(gs["total"] - gs["cut_layer"] - gs["interior"]) < 1e-12 and gs["total"] == tp["grey_fraction"], gs
     assert gs["interface_area_m2"] > 0 and 0 < gs["expected_band_max"] <= 1, gs
+    assert 0 <= gs["cut_layer_churn"] <= 1 and all("cut_layer_churn" in h for h in tp["history"]), gs
     assert tp["flat_objective"]["n"] > 0.3 and "warning" not in tp["flat_objective"], tp["flat_objective"]
     ver = tp["verified"]
     assert "error" not in ver, ver
@@ -1299,6 +1300,9 @@ def test_topology_mass_objective_bisects_against_verified_limits(tmp_path):
     assert ms["volume_fraction"] == min(passed)
     assert tp["verified"]["limits"]["displacement"] == "pass"
     assert tp["verified"]["max_displacement_m"] <= 2e-3
+    # r105: clamped (dirichlet), so the limit is on the raw displacement, not the deformation: the best rigid fit
+    # of a cantilever takes out part of its real bending (this test passed a 2.09 mm tip against 2 mm when it did)
+    assert tp["verified"]["displacement_judged_on"].startswith("raw"), tp["verified"]["displacement_judged_on"]
 
 
 def test_topology_bc_regions_kept_automatically(tmp_path):
@@ -5480,6 +5484,17 @@ def test_topology_reports_whether_the_design_settled_and_why_verification_failed
                   "displacement 1.8e+03 mm at (-19, -99, -13) mm", "covers only 55% of o.inner",
                   "57 join(s) touch only at an edge or a vertex"):
         assert words in why, (words, why)
+    # r105: with p99, a peak at a pinched join (singular), the deformation on a part with no fixed support, and a
+    # foundation outside its valid range
+    v.update({"p99_von_mises_Pa": 2.28e8, "peak_at_pinched_join": True,
+              "displacement_judged_on": "deformation: no fixed support (springs or foundations only)",
+              "deformation": {"max_m": 0.031, "at_m": [0.054, 0.073, 0.114]},
+              "foundation": [{"on": "o.inner", "warnings": ["the foundation pulls on 40% of the patch (over 10%): x"]}]})
+    why = _verification_why(rep, v)
+    for words in ("37% of the part is over the stress limit, p99 228 MPa, worst 4.37e+04 MPa at (40, -84, 73) mm "
+                  "at a pinched join (singular)", "the part deforms 31 mm (rigid motion removed) at (54, 73, 114) mm",
+                  "o.inner: the foundation pulls on 40% of the patch"):
+        assert words in why, (words, why)
 
 
 def test_verified_compliance_counts_the_energy_in_an_elastic_support(tmp_path):
@@ -5594,3 +5609,124 @@ def test_verification_fails_a_negative_external_work(tmp_path):
     assert v["compliance"] < 0, v  # still the junk case this test is about
     assert v["limits"]["solve"] == "fail" and v["limits"]["overall"] == "fail", v["limits"]
     assert v["why"].startswith("the verification solve is not trustworthy: the external work f.u is negative"), v
+
+
+def test_rigid_fit_recovers_the_motion_and_weights_by_volume():
+    """r105: the rigid motion in a linear displacement is u = t + w x (x - c), fitted by least squares with each
+    vertex weighted by its lumped volume (manager-18: a locally refined region must not pull the fit)."""
+    from anvil_engine import structural as SR
+    rng = np.random.default_rng(0)
+    g = np.linspace(-0.05, 0.05, 8)  # a symmetric grid: a uniform stretch has no rotational part on it
+    X = np.array(np.meshgrid(g, g, g)).reshape(3, -1).T
+    t, om = np.array([1e-3, -2e-3, 0.5e-3]), np.array([0.0, 0.0, np.radians(3.0)])
+    c = X.mean(axis=0)
+    strain = np.zeros_like(X)
+    strain[:, 0] = 1e-3 * (X[:, 0] - c[0])  # a uniform stretch: no rigid part
+    U = t + np.cross(om, X - c) + strain
+    rm, de = SR.rigid_report(X, U, np.ones(len(X)), {"tip": np.array([0.05, 0.0, 0.0])})
+    assert abs(rm["rotation_deg"] - 3.0) < 1e-6 and abs(abs(rm["axis"][2]) - 1) < 1e-9, rm
+    assert abs(rm["centroid_translation_mm"] - np.linalg.norm(t) * 1e3) < 1e-6, rm
+    tip = np.linalg.norm(t + np.cross(om, np.array([0.05, 0, 0]) - c)) * 1e3
+    assert abs(rm["at_points"]["tip_mm"] - tip) < 1e-6 and rm["max_displacement_mm"] >= tip - 1e-9, rm
+    assert abs(de["max_m"] - np.abs(strain[:, 0]).max()) < 1e-9, de
+    # 400 extra points crowded in one corner, carrying the corner's volume between them, leave the fit alone;
+    # weighted per point they would pull it (a deformation that is not rigid gets fitted there)
+    Xc = rng.uniform(0.04, 0.05, (400, 3))
+    Uc = t + np.cross(om, Xc - c) + np.array([2e-3, 0, 0])
+    X2, U2 = np.vstack([X, Xc]), np.vstack([U, Uc])
+    vol = np.r_[np.ones(len(X)), np.full(len(Xc), 1e-3)]
+    by_vol = SR.rigid_fit(X2, U2, vol)
+    by_pt = SR.rigid_fit(X2, U2, np.ones(len(X2)))
+    assert np.linalg.norm(by_vol["translation"] - t) < 0.05 * np.linalg.norm(by_pt["translation"] - t), (by_vol, by_pt)
+
+
+def _foundation_slab(tmp_path, kw=5e9, topology=False, patch="pad"):
+    from helpers import box_project
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="2 mm")
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        if abs(c.X + 0.02) < 1e-9:
+            p.doc["regions"]["bar.left"] = {"part": "bar", "select": f"face:{i}"}
+        if abs(c.X - 0.02) < 1e-9:
+            p.doc["regions"]["bar.right"] = {"part": "bar", "select": f"face:{i}"}
+    p._invalidate()
+    p.path = tmp_path / "slab.anvil.json"
+    (tmp_path / "wearer").mkdir(exist_ok=True)
+    (tmp_path / "wearer" / "joints.json").write_text(json.dumps({"contact_foundation": {
+        "eps0": 0.3, "n": 2.0, "stiffen_max": 20.0,
+        "patches": {"pad": {"tissue_depth_to_bone_m": 0.038, "kw_Pa_per_m": {"low": kw / 2, "default": kw},
+                            "kt_Pa_per_m": {"low": kw / 10, "default": kw / 5}}}}}))
+    eq = {"id": "el", "kind": "pde", "region": "bar", "expr": "0 = div(sig)", "solve_for": "u"}
+    defs = [{"name": "sig", "expr": "Ey*0.3/((1+0.3)*(1-2*0.3))*tr(sym_grad(u))*I + Ey/(1+0.3)*sym_grad(u)"}]
+    pts = {"tip": ["20 mm", "0 mm", "0 mm"]}
+    if topology:
+        eq["topology"] = {"stress": "sig", "E": "Ey", "nu": "0.3", "volume_fraction": 0.5, "filter_radius": "3 mm",
+                          "iterations": 30, "limits": {"displacement": "1 mm", "stress": "1 GPa"}, "points": pts}
+        defs = []
+    else:
+        eq["structural_report"] = {"E": "Ey", "nu": "0.3", "limits": {"stress": "50 MPa", "displacement": "1 mm"},
+                                   "points": pts}
+    fdn = {"equation": "el", "on": "bar.left", "type": "foundation", "wearer": "wearer/joints.json", "patch": patch}
+    return p, {"id": "t", "parameters": {"Ey": "1 GPa", "tau": "0.2 MPa", "kw": f"{kw} Pa/m", "kt": f"{kw / 5} Pa/m"},
+               "definitions": defs,
+               "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+               "equations": [eq],
+               "boundary_conditions": [fdn, {"equation": "el", "on": "bar.right", "type": "traction",
+                                             "expr": "[0, -tau, 0]"}],
+               "solver": {"mesh_size": "2 mm"}}
+
+
+def test_foundation_from_a_wearer_export_and_the_structural_report(tmp_path):
+    """r105 (manager-18, trial2's cuff, 2026-12-08): a support from the wearer export's contact_foundation
+    (type foundation: wearer, patch, level) is the linear Winkler traction -kw (u.n) n - kt (u - (u.n) n), the
+    same as the spring trial2 writes by hand. structural_report on a displacement equation reports the rigid
+    motion (rotation, axis, centroid translation, the max over the part, named points) and the part's own
+    deformation, judges limits.displacement on the deformation (trial2-db's ruling), gives the p99 stress, and
+    each foundation's state: compression against the depth to bone, the tissue law's stiffening, and the share
+    of the patch the linear foundation pulls (warned over 10 %: skin glued to the part)."""
+    from anvil_engine.study import StudyRun
+    p, s = _foundation_slab(tmp_path)
+    res = StudyRun(p, s).solve()
+    man = json.loads(json.dumps(s))
+    man["boundary_conditions"][0] = {"equation": "el", "on": "bar.left", "type": "traction",
+                                     "expr": "-kw*dot(u, n)*n - kt*(u - dot(u, n)*n)"}
+    res2 = StudyRun(p, man).solve()
+    st, st2 = res["structural"][0], res2["structural"][0]
+    assert st["max_von_mises_Pa"] == pytest.approx(st2["max_von_mises_Pa"], rel=1e-9), (st, st2)
+    assert st["max_displacement_m"] == pytest.approx(st2["max_displacement_m"], rel=1e-9)
+    assert "foundation" not in st2  # a hand-written spring is not a foundation
+    fd = st["foundation"][0]
+    assert fd["kw_Pa_per_m"] == 5e9 and fd["kt_Pa_per_m"] == 1e9 and fd["level"] == "default", fd
+    assert fd["depth_to_bone_m"] == 0.038 and 0 < fd["d_over_h"] < 0.5 and fd["law_stiffening_at_max"] < 0.1, fd
+    # a bending slab pulls on about half of its supported face
+    assert fd["tension_area_fraction"] > 0.1 and "glued" in fd["warnings"][0], fd
+    assert any("foundation pulls on" in w["message"] for w in res["warnings"]), res["warnings"]
+    rm, de = st["rigid_motion"], st["deformation"]
+    assert rm["weighting"] == "lumped vertex volume" and rm["rotation_deg"] > 0 and len(rm["axis"]) == 3, rm
+    assert rm["max_displacement_mm"] >= rm["at_points"]["tip_mm"] > 0, rm
+    # the 1 mm limit holds on the deformation and would fail on the raw displacement
+    assert de["max_m"] < 1e-3 < st["max_displacement_m"], (de, st["max_displacement_m"])
+    assert st["limits"] == {"stress": "pass", "displacement": "pass", "overall": "pass"}, st["limits"]
+    assert st["displacement_judged_on"].startswith("deformation"), st["displacement_judged_on"]
+    assert 0 < st["p99_von_mises_Pa"] <= st["max_von_mises_Pa"] and st["over_stress_limit_volume_fraction"] == 0
+    # a patch the export does not have is a validation error naming the ones it has
+    p3, s3 = _foundation_slab(tmp_path / "x" if (tmp_path / "x").mkdir() is None else tmp_path, patch="calf")
+    with pytest.raises(Exception, match="no patch 'calf'"):
+        StudyRun(p3, s3).solve()
+
+
+def test_topology_verification_reports_rigid_motion_and_judges_deformation(tmp_path):
+    """r105: the topology verification runs the same structural report on the extracted part: rigid motion
+    (with the block's named points), deformation, p99 and the foundation; verified.limits.displacement is judged
+    on the deformation, verified.max_displacement_m stays the raw figure; a foundation warning is a topology
+    warning whatever the verdict."""
+    from anvil_engine.study import StudyRun
+    p, s = _foundation_slab(tmp_path, topology=True)
+    res = StudyRun(p, s).solve()
+    v = res["topology"][0]["verified"]
+    assert "error" not in v, v
+    assert v["rigid_motion"]["at_points"]["tip_mm"] > 0 and v["rigid_motion"]["rotation_deg"] > 0, v["rigid_motion"]
+    assert v["deformation"]["max_m"] < 1e-3 < v["max_displacement_m"], (v["deformation"], v["max_displacement_m"])
+    assert v["limits"]["displacement"] == "pass" and v["p99_von_mises_Pa"] <= v["max_von_mises_Pa"], v["limits"]
+    assert v["foundation"][0]["tension_area_fraction"] > 0.1 and "glued" in v["why"], v.get("why")
+    assert any("verification foundation:" in w["message"] for w in res["warnings"]), res["warnings"]

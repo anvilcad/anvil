@@ -7,6 +7,7 @@ study. Results whose checks fail are returned flagged (status failed_checks).
 from __future__ import annotations
 
 import math
+import pathlib
 import re
 import time as _time
 from dataclasses import dataclass, field
@@ -184,11 +185,20 @@ def _verification_why(rep: dict, v: dict) -> str:
         out.append("the optimiser's design did not settle (" + ", ".join(bits) + ")")
     if v.get("over_stress_limit_volume_fraction") is not None and (v.get("limits") or {}).get("stress") == "fail":
         at = ", ".join(f"{c * 1e3:.0f}" for c in v.get("max_von_mises_at_m") or [])
-        out.append(f"{v['over_stress_limit_volume_fraction']:.0%} of the part is over the stress limit, worst "
-                   f"{v.get('max_von_mises_Pa', 0) / 1e6:.3g} MPa at ({at}) mm")
+        p99 = f"p99 {v['p99_von_mises_Pa'] / 1e6:.3g} MPa, " if v.get("p99_von_mises_Pa") is not None else ""
+        worst = (f"worst {v.get('max_von_mises_Pa', 0) / 1e6:.3g} MPa at ({at}) mm"
+                 + (" at a pinched join (singular)" if v.get("peak_at_pinched_join") else ""))
+        out.append(f"{v['over_stress_limit_volume_fraction']:.0%} of the part is over the stress limit, {p99}{worst}")
     if (v.get("limits") or {}).get("displacement") == "fail":
-        at = ", ".join(f"{c * 1e3:.0f}" for c in v.get("max_displacement_at_m") or [])
-        out.append(f"displacement {v.get('max_displacement_m', 0) * 1e3:.3g} mm at ({at}) mm")
+        de = v.get("deformation") if str(v.get("displacement_judged_on", "")).startswith("deformation") else None
+        if de:
+            at = ", ".join(f"{c * 1e3:.0f}" for c in de.get("at_m") or [])
+            out.append(f"the part deforms {de['max_m'] * 1e3:.3g} mm (rigid motion removed) at ({at}) mm")
+        else:
+            at = ", ".join(f"{c * 1e3:.0f}" for c in v.get("max_displacement_at_m") or [])
+            out.append(f"displacement {v.get('max_displacement_m', 0) * 1e3:.3g} mm at ({at}) mm")
+    for f_ in v.get("foundation") or []:
+        out.extend(f"{f_.get('on')}: {w_}" for w_ in f_.get("warnings") or [])
     part = {rn: m.get("area_ratio") for rn, m in (v.get("regions_mapped") or {}).items()
             if m.get("area_ratio") is not None and m["area_ratio"] < 0.99}
     if part:
@@ -1525,7 +1535,32 @@ class StudyRun:
                 I.err(where, f"boundary conditions apply to pde equations; {eq.id!r} is {eq.kind}")
                 continue
             btype = b.get("type")
+            fdn = None
+            if btype == "foundation":
+                # r105: a Winkler foundation from a wearer export (contact_foundation.patches.<patch>), expanded to
+                # the linear traction -kw (u.n) n - kt (u - (u.n) n); its state is reported in results.structural
+                from . import structural as SR
+                src = b.get("wearer")
+                if not src:
+                    I.err(where, "a foundation needs wearer (the path to the wearer export, relative to the project)")
+                    continue
+                fp = pathlib.Path(src)
+                if not fp.is_absolute() and getattr(self.project, "path", None):
+                    fp = pathlib.Path(self.project.path).parent / fp
+                try:
+                    fdn = SR.wearer_patch(fp, str(b.get("patch", "")), str(b.get("level", "default")))
+                except (OSError, ValueError, KeyError) as err:
+                    I.err(where, f"foundation: {err}")
+                    continue
+                fdn.update({"patch": b.get("patch"), "level": str(b.get("level", "default")), "source": str(fp)})
+                # the unknown is assigned in _plan; it fills __U__ (see there)
+                # equations take no values with units: the export's kw and kt become named constants
+                kwn, ktn = f"kw__f{k}", f"kt__f{k}"
+                self.base[kwn] = Sym(kwn, "constant", "Pa/m", (), fdn["kw"], source=f"{fp} {b.get('patch')} kw")
+                self.base[ktn] = Sym(ktn, "constant", "Pa/m", (), fdn["kt"], source=f"{fp} {b.get('patch')} kt")
+                b = {**b, "expr": f"-{kwn}*dot(__U__, n)*n - {ktn}*(__U__ - dot(__U__, n)*n)"}
             alias = {"flux": "flux", "neumann": "flux", "traction": "flux", "robin": "flux", "rigid": "rigid",
+                     "foundation": "flux",
                      "dirichlet": "dirichlet", "value": "dirichlet", "fixed": "dirichlet", "tangential": "dirichlet",
                      "natural": "natural", "insulated": "natural", "symmetry_flux": "natural", "free": "natural"}
             if btype not in alias:
@@ -1565,7 +1600,7 @@ class StudyRun:
                       "to external faces (use interfaces for contact)")
                 continue
             entry = {"eq": eq, "type": alias[btype], "on": on, "faces": faces, "where": where, "doc": b,
-                     "part": bpart}
+                     "part": bpart, **({"foundation": fdn} if fdn else {})}
             if alias[btype] != "natural":
                 txt = b.get("expr", b.get("value"))
                 if txt is None:
@@ -1924,6 +1959,13 @@ class StudyRun:
                 I.err(f"quantities.{n}", f"quantity {n!r} is not determined by any equation (under-determined)")
         if I.errors:
             return
+        for b in self.bcs:
+            if b.get("foundation") and "__U__" in str(b.get("text", "")):
+                u_ = b["eq"].unknown
+                if not u_ or self.base.get(u_, Sym("", "", "")).shape == ():
+                    I.err(b["where"], "'foundation' applies to a vector displacement equation")
+                    return
+                b["text"] = b["text"].replace("__U__", u_)
         # dependency graph -> strongly connected components in solve order
         eqs = [e for e in self.eqs if e.unknown]
         deps = {e.id: set() for e in eqs}
@@ -3204,7 +3246,7 @@ class StudyRun:
             soft = [f"{b_.get('on')} ({b_.get('type')}: " + ", ".join(f"{k} {b_[k]}" for k in sorted(b_)
                                                                       if k not in ("equation", "on", "type")) + ")"
                     for b_ in self.study.get("boundary_conditions", [])
-                    if b_.get("equation") == e.id and (str(b_.get("type", "")).lower() in ("robin", "spring") or (
+                    if b_.get("equation") == e.id and (str(b_.get("type", "")).lower() in ("robin", "spring", "foundation") or (
                         str(b_.get("type", "")).lower() == "traction" and e.unknown
                         and re.search(rf"\b{re.escape(e.unknown)}\b", str(b_.get("expr", "")))))]
             # a traction depending on the unknown is a spring too (trial2 writes its pad as -kw*dot(u, n)*n - ...)
@@ -3338,7 +3380,17 @@ class StudyRun:
             rep.setdefault("verified", {"error": f"not run: surface extraction failed: {type(err).__name__}: {err}",
                                         "limits": {"overall": "not_run"}})
         v_ = rep.get("verified") or {}
-        if (v_.get("limits") or {}).get("overall") in ("fail", "not_run"):
+        pins_ = (rep.get("islands") or {}).get("pinched_at_m") or []
+        if pins_ and v_.get("max_von_mises_at_m"):
+            # r105: a stress peak at an edge- or vertex-only join is a singularity of the extracted mesh, not a
+            # stress the casting will see; the robust figure (p99) leads instead
+            dmin_ = float(np.min(np.linalg.norm(np.asarray(pins_) - np.asarray(v_["max_von_mises_at_m"]), axis=1)))
+            v_["peak_to_pinched_join_m"] = dmin_
+            v_["peak_at_pinched_join"] = bool(dmin_ <= spec.rmin)
+        fw_ = [f"{f_.get('on')}: {w_}" for f_ in v_.get("foundation") or [] for w_ in f_.get("warnings") or []]
+        for w_ in fw_:  # r105: a foundation outside its valid range is said whatever the verdict
+            rep.setdefault("warnings", []).append("verification foundation: " + w_)
+        if (v_.get("limits") or {}).get("overall") in ("fail", "not_run") or fw_:
             why = _verification_why(rep, v_)
             if why:
                 # one line at the top of a failed verification (manager-18, trial2's cuff 2026-12-08: "43.7 GPa
@@ -3349,6 +3401,126 @@ class StudyRun:
         return info
 
     SUPPORT_MIN = 0.5  # a support region below this area ratio on the verified part disqualifies a probe (r86)
+
+    def _const_of(self, e: Eq, txt, where: str) -> float:
+        """A constant (a number with units, a parameter or a material property of the equation's first part)."""
+        from .lower import Lowerer
+
+        pt = e.parts[0] if e.parts else None
+        st = self._symtab_with(e.symtabs[pt], {}) if pt in (e.symtabs or {}) else dict(e.symtab)
+        lw = Lowerer(st, e.unknown, where)
+        pk = self._parse(str(txt), where)
+        for n in pk.names:
+            if n not in lw.symtab and pt:
+                lw.symtab.update(self._material_overlay({n}, pt, where))
+        lf = lw.lower(pk.lhs)
+        if not lf.is_known:
+            raise StudyError(f"{where} must be a constant, not depend on the solution")
+        return float(lf.const[()])
+
+    def _structural(self, info: dict) -> dict | None:
+        """results.structural (r105): for a displacement equation with a structural_report block or a foundation
+        boundary condition, the rigid motion and the part's own deformation, the stress (max, p99, the share over
+        the limit), each foundation's state, and the limits judged on the deformation."""
+        from skfem import FacetBasis
+
+        from . import structural as SR
+
+        e = info["eq"]
+        sr = (e.doc or {}).get("structural_report")
+        fbs = [b for b in self.bcs if b["eq"].id == e.id and b.get("foundation")]
+        if not sr and not fbs:
+            return None
+        where = f"equations.{e.id}.structural_report"
+        sr = sr or {}
+        S = info["sol"]
+        basis = S.asm.basis
+        mesh = basis.mesh
+        U = np.asarray(S.U[-1])
+        out: dict = {"equation": e.id}
+        why: list = []
+        # rigid motion and deformation, on the vertices of the solved elements
+        tind = np.arange(mesh.t.shape[1]) if basis.tind is None else np.asarray(basis.tind)
+        t = np.asarray(mesh.t)[:, tind]
+        ids, w = SR.vertex_weights(np.asarray(mesh.p), t)
+        nd = np.asarray(basis.nodal_dofs)
+        X, Uv = np.asarray(mesh.p)[:, ids].T, U[nd[:, ids]].T
+        pts = {}
+        for k, v in (sr.get("points") or {}).items():
+            try:
+                pts[k] = SR.parse_point(v, quantity)
+            except (ValueError, TypeError) as err:
+                raise StudyError(f"{where}.points.{k}: {err}")
+        rm, de = SR.rigid_report(X, Uv, w, pts)
+        out["max_displacement_m"] = float(np.linalg.norm(Uv, axis=1).max())
+        out["deformation"], out["rigid_motion"] = de, rm
+        # a fixed support (dirichlet or rigid) defines the frame: the displacement is then all deformation, and
+        # removing a best fit would take out real bending (a clamped cantilever's tip). Only a part riding on
+        # springs alone moves as a body (trial2-db's ruling, the cuff on its thigh pad)
+        fixed = any(b["eq"].id == e.id and b["type"] in ("dirichlet", "rigid") for b in self.bcs)
+        out["displacement_judged_on"] = ("raw: a fixed support holds the part" if fixed else
+                                         "deformation: no fixed support (springs or foundations only)")
+        judged = out["max_displacement_m"] if fixed else de["max_m"]
+        # stress: isotropic elasticity from the report's E and nu
+        if sr.get("E") is not None and sr.get("nu") is not None:
+            E = self._const_of(e, sr["E"], f"{where}.E")
+            nu = self._const_of(e, sr["nu"], f"{where}.nu")
+            uh = basis.interpolate(U)
+            G_ = np.asarray(uh.grad)
+            eps = 0.5 * (G_ + G_.transpose(1, 0, 2, 3))
+            lam, mu = E * nu / ((1 + nu) * (1 - 2 * nu)), E / (2 * (1 + nu))
+            tr_ = eps[0, 0] + eps[1, 1] + eps[2, 2]
+            sig = 2 * mu * eps
+            for k in range(3):
+                sig[k, k] += lam * tr_
+            trs = (sig[0, 0] + sig[1, 1] + sig[2, 2]) / 3
+            for k in range(3):
+                sig[k, k] -= trs
+            vmis = np.sqrt(1.5 * (sig * sig).sum(axis=(0, 1)))
+            dxq = np.asarray(basis.dx)
+            Xq = np.asarray(basis.global_coordinates().value)
+            ie_, iq_ = np.unravel_index(int(np.argmax(vmis)), vmis.shape)
+            out["max_von_mises_Pa"] = float(vmis.max())
+            out["max_von_mises_at_m"] = [float(v) for v in Xq[:, ie_, iq_]]
+            out["p99_von_mises_Pa"] = SR.weighted_percentile(vmis, dxq, 0.99)
+            out["stress_note"] = ("p99: the volume-weighted 99th percentile over quadrature points, the robust "
+                                  "figure; the max is a single quadrature point, sensitive to corners and joins")
+        lim = sr.get("limits") or {}
+        verdict = {}
+        if lim.get("stress") and "max_von_mises_Pa" in out:
+            sl = float(quantity(lim["stress"]).to("Pa").magnitude)
+            verdict["stress"] = "pass" if out["max_von_mises_Pa"] <= sl else "fail"
+            out["over_stress_limit_volume_fraction"] = float((dxq * (vmis > sl)).sum() / dxq.sum())
+            if verdict["stress"] == "fail":
+                why.append(f"{out['over_stress_limit_volume_fraction']:.1%} of the part is over the stress limit; "
+                           f"p99 {out['p99_von_mises_Pa'] / 1e6:.3g} MPa, worst {out['max_von_mises_Pa'] / 1e6:.3g} "
+                           f"MPa at ({', '.join(f'{c * 1e3:.0f}' for c in out['max_von_mises_at_m'])}) mm")
+        if lim.get("displacement"):
+            dl = float(quantity(lim["displacement"]).to("m").magnitude)
+            verdict["displacement"] = "pass" if judged <= dl else "fail"
+            if verdict["displacement"] == "fail":
+                why.append(f"the part deforms {de['max_m'] * 1e3:.3g} mm (rigid motion removed) at "
+                           f"({', '.join(f'{c * 1e3:.0f}' for c in de['at_m'])}) mm" if not fixed else
+                           f"displacement {judged * 1e3:.3g} mm (a fixed support holds the part)")
+        if verdict:
+            verdict["overall"] = "fail" if "fail" in verdict.values() else "pass"
+            out["limits"] = verdict
+        # foundations
+        if fbs:
+            fl = []
+            for b in fbs:
+                fac = np.asarray(info["vm"].facets(b["part"], b["faces"], True), dtype=np.int64)
+                fb = FacetBasis(mesh, basis.elem, facets=fac, intorder=S.asm.intorder)
+                ub = fb.interpolate(U)
+                un = (np.asarray(ub.value) * np.asarray(fb.normals.value)).sum(axis=0)
+                fr = SR.foundation_report(b["foundation"], un, np.asarray(fb.dx))
+                fd = b["foundation"]
+                fl.append({"on": b["on"], "patch": fd["patch"], "level": fd["level"], "source": fd["source"], **fr})
+                why.extend(f"{b['on']}: {w_}" for w_ in fr.get("warnings", []))
+            out["foundation"] = fl
+        if why:
+            out["why"] = "; ".join(why)
+        return out
 
     def _verify_topology(self, e: Eq, pt: str, tb: dict, stl_path: str, E: float, nu: float) -> dict:
         """Contract section 39: a normal linear elasticity solve on the extracted design. A shadow project
@@ -3402,6 +3574,10 @@ class StudyRun:
         for eq in s2["equations"]:
             if eq.get("id") == e.id:
                 eq.pop("topology", None)
+                # r105: the same structural report an ordinary verification study gets (rigid motion, deformation,
+                # p99, foundations); the limits are judged below, as before, but displacement on the deformation
+                eq["structural_report"] = {"E": tb["E"], "nu": tb["nu"], **({"points": tb["points"]}
+                                                                            if tb.get("points") else {})}
         stress = tb["stress"]
         s2.setdefault("definitions", [])
         s2["definitions"] = [d for d in s2["definitions"] if d.get("name") != stress] + [
@@ -3452,11 +3628,21 @@ class StudyRun:
                "regions_unmapped": unmapped, "seconds": round(_time.time() - t0, 1),
                "note": "linear elastic solve on the extracted part (solid material, no density); "
                        "stress is the quadrature-point maximum, sensitive to faceted corners"}
+        st_ = next((x_ for x_ in vres.get("structural") or [] if x_.get("equation") == e.id), None)
+        if st_:
+            for k_ in ("deformation", "rigid_motion", "p99_von_mises_Pa", "foundation", "displacement_judged_on"):
+                if k_ in st_:
+                    out[k_] = st_[k_]
         lim = tb.get("limits") or {}
         verdict = {}
         if lim.get("displacement"):
+            # r105 (trial2-db's ruling): the limit is on what the part itself deforms, the rigid motion removed
+            # (a part on a soft foundation moves as a body: trial2's cuff showed 196 mm, mostly rigid);
+            # max_displacement_m stays the raw figure
             d = float(quantity(lim["displacement"]).to("m").magnitude)
-            verdict["displacement"] = "pass" if umax <= d else "fail"
+            dm_ = umax if (out.get("displacement_judged_on") or "raw").startswith("raw") else (
+                (out.get("deformation") or {}).get("max_m", umax))
+            verdict["displacement"] = "pass" if dm_ <= d else "fail"
         if lim.get("stress"):
             sl = float(quantity(lim["stress"]).to("Pa").magnitude)
             verdict["stress"] = "pass" if vmis.max() <= sl else "fail"
@@ -4499,6 +4685,17 @@ class StudyRun:
         pls = [{"equation": i["eq"].id, **i["plastic"]} for i in run["pde"] if i.get("plastic")]
         if pls:
             res["plasticity"] = pls
+        sts = [x_ for x_ in (self._structural(i) for i in run["pde"] if not i.get("derived") and not i.get("topology")) if x_]
+        if sts:
+            res["structural"] = sts
+            for x_ in sts:
+                for f_ in x_.get("foundation") or []:
+                    for w_ in f_.get("warnings") or []:
+                        res.setdefault("warnings", []).append({"where": f"equations.{x_['equation']}.foundation",
+                                                               "message": f"{f_['on']}: {w_}"})
+                if (x_.get("limits") or {}).get("overall") == "fail":
+                    res.setdefault("warnings", []).append({"where": f"equations.{x_['equation']}.structural_report",
+                                                           "message": "structural limits failed: " + x_.get("why", "")})
         tps = [{"equation": i["eq"].id, **i["topology"]} for i in run["pde"] if i.get("topology")]
         if tps:
             res["topology"] = tps
@@ -4942,7 +5139,7 @@ INTERFACES_DOC = {
 PLASTICITY_KEYS = ("stress", "E", "nu", "yield", "hardening", "eigenstrain", "increments", "outputs")
 TOPOLOGY_KEYS = ("stress", "E", "nu", "objective", "volume_fraction", "limits", "keep", "void", "filter_radius",
                  "penal", "iterations", "tol", "symmetry", "outputs", "crisp", "beta_max", "bisection_steps",
-                 "keep_bc_regions")
+                 "keep_bc_regions", "points")
 
 # engine.study_kinds "blocks" (anvil-ba, 2026-11-26: trial2 could not find topology optimisation). Keys are
 # the validator's own lists, so the doc cannot drift from what validate accepts.
@@ -4969,7 +5166,7 @@ BLOCKS_DOC = {
                 "re-solved shape meets the limits (objective mass, by bisection; not a true minimum mass). The "
                 "result is ALWAYS verified: the iso-surface becomes a part and a normal elasticity solve runs on "
                 "it. Contract section 39."),
-        "keys": {k: d for k, d in zip(TOPOLOGY_KEYS, (
+        "keys": {k: d for k, d in zip(TOPOLOGY_KEYS, (  # one doc per key, in order (zip drops a key without one)
             "the stress name used in div()", "Young's modulus", "Poisson's ratio",
             "compliance (default) or mass", "kept share of the design volume, 0-1", 
             "{displacement, stress}: checked on the verified part", "regions forced solid",
@@ -4978,7 +5175,9 @@ BLOCKS_DOC = {
             "{plane}: a mirror-symmetric design", "names for result fields, e.g. {\"density\": \"rho\"}",
             "Heaviside projection for a crisp 0/1 design (default true)", "final projection sharpness (default 16)",
             "mass objective: bisection steps, 1-10 (default 5)",
-            "boundary-condition regions kept solid (default true)"))},
+            "boundary-condition regions kept solid (default true)",
+            "named points {name: [x, y, z]} (m or unit strings): the verified part's rigid motion is reported at "
+            "each (verified.rigid_motion.at_points)"))},
         "limits": ["One load case per study; keep-outs only as void regions on the design part.",
                    "Quadratic elements only (solver.order 1 is refused); homogeneous supports.",
                    "No dt(), plasticity or contact in the same equation.",

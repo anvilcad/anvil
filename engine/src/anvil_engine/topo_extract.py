@@ -812,7 +812,7 @@ def drop_islands(mesh, tets: np.ndarray, density: np.ndarray, anchors: np.ndarra
                     continue
                 if key not in seen:
                     seen.add(key)
-                    if len(rep["pinched_at_m"]) < 20:
+                    if len(rep["pinched_at_m"]) < 500:  # r105: the singular-peak flag looks for the peak among these
                         rep["pinched_at_m"].append([round(float(c), 6) for c in mesh.p[:, v]])
         rep["pinched_joins"] = int(len(seen))
         rep["kept_layer_pinches"] = int(len(kept_seen - seen))

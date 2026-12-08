@@ -2317,7 +2317,10 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
         hist.append({"iteration": it + 1, "compliance": c, "volume_fraction": float(vol_e @ xPhys) / Vtot,
                      "change": change, "seconds": round(dt_, 3), "beta": state["beta"], "grey": float(g_now.mean()),
                      "grey_flips": float(((g_now != g_prev) & ~lay_now & ~lay_prev).mean()),
-                     "grey_flips_all": float((g_now != g_prev).mean())})
+                     "grey_flips_all": float((g_now != g_prev).mean()),
+                     # a surface that keeps sliding never shows in grey_flips (its elements are in the layer when
+                     # they flip): the share of the layer that is new to it (manager-18, info only)
+                     "cut_layer_churn": float((lay_now & ~lay_prev).sum() / max(int(lay_now.sum()), 1))})
         g_prev, lay_prev = g_now, lay_now
         at_max = (not spec.crisp) or state["beta"] >= spec.beta_max
         if history_cb:
@@ -2353,6 +2356,8 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
     flip_ = float(np.mean(flips)) if flips else 0.0
     flip_all = float(np.mean([h["grey_flips_all"] for k, h in enumerate(hist) if k >= len(hist) - SETTLE_WINDOW
                               and not (k > 0 and h["beta"] != hist[k - 1]["beta"])] or [0.0]))
+    churn = float(np.mean([h["cut_layer_churn"] for k, h in enumerate(hist) if k >= len(hist) - SETTLE_WINDOW
+                           and not (k > 0 and h["beta"] != hist[k - 1]["beta"])] or [0.0]))
     design_settled = g_int < INTERIOR_SETTLED and flip_ < FLIP_SETTLED
     # half-width of the grey band in FILTERED density (proj(0.5 + d) = 0.9); a cone filter's slope across an
     # interface is 1/r, so the band is 2 d r thick (0.137 r at beta 16)
@@ -2402,6 +2407,7 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
                        "design_settled": bool(design_settled), "interior_settled_below": INTERIOR_SETTLED,
                        "flip_settled_below": FLIP_SETTLED, "band_halfwidth_filtered": band_d,
                        "band_thickness_m": 2 * band_d * spec.rmin, "flip_fraction_all": flip_all,
+                       "cut_layer_churn": churn,
                        "interface_area_m2": iface_area, "expected_band_max": band_expected},
               "flat_objective": {"ratio_to_solid": ratio_, "n": n_flat, "threshold_n": FLAT_N,
                                  **({"warning": warn_flat} if warn_flat else {})},

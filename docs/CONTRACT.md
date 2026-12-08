@@ -435,7 +435,8 @@ geometry. `outputs` are scalar names or `"max(FIELD)"`; default all.
 - Study `"solver": {"mesh_size", "order", "theta"}`, all optional; the engine
   picks defaults and reports what it used in the result.
 - Boundary `type`: `dirichlet | flux | natural`, with aliases `value`/`fixed`
-  → dirichlet, `neumann`/`traction`/`robin` → flux, `insulated` → natural.
+  → dirichlet, `neumann`/`traction`/`robin` → flux, `insulated` → natural; `foundation` (r105, section 39.2) is a
+  flux built from a wearer export.
   Boundary expressions may use `n` (outward unit normal). Dirichlet BCs may
   constrain only some components: `"components": ["x", "z"]`.
 - **Flux sign and units.** A `flux` condition gives n·(|a| F) for the
@@ -1783,6 +1784,81 @@ the whole argument of `div()`):
   In v1, the only manufacturing constraints are the minimum member size (filter radius) and an
   optional symmetry plane.
 
+### 39.2 Foundations and the structural report (r105)
+
+For trial2's cuff, which sits on a thigh pad and is checked twice: once as a topology study, once as an ordinary
+"verification-only" elasticity study on the finished part. Both paths report the same fields.
+
+- **Boundary type `foundation`.**
+  - Written as `{"equation": "el", "on": "<region>", "type": "foundation", "wearer": "<path>", "patch": "thigh_band",
+    "level": "low|default|high"}`. `wearer` is the path to a wearer export (`joints.json`), relative to the
+    project file. `level` defaults to `default`.
+  - It reads `contact_foundation.patches.<patch>` (`kw_Pa_per_m`, `kt_Pa_per_m` at `level`,
+    `tissue_depth_to_bone_m`) and the law's `eps0`, `n` and `stiffen_max`.
+  - It is the linear Winkler traction `-kw (u.n) n - kt (u - (u.n) n)`, the same as the spring written by hand
+    (equal to 1e-9 in the test). kw and kt enter as constants `kw__f<k>` and `kt__f<k>`, where k is the BC's
+    index.
+  - It applies to a vector displacement equation. A missing file, patch or level is a validation error naming
+    what the export has.
+- **Equation key `structural_report`.** On a displacement equation in any study:
+  `{"E": ..., "nu": ..., "limits"?: {"stress"?, "displacement"?}, "points"?: {"<name>": [x, y, z]}}`.
+  - E and nu are constants, parameters or material properties; the engine cannot read them out of an arbitrary
+    `div(...)`.
+  - Point coordinates are numbers in metres or unit strings.
+  - An equation that has a `foundation` BC but no `structural_report` still gets the rigid motion, the
+    deformation and the foundation state, without the stress.
+- **`results.structural[]`**, one entry per such equation (not for a topology equation itself: its report is
+  `verified`, below):
+  - `max_displacement_m`: raw, for information.
+  - `deformation {max_m, at_m}`: the displacement minus the rigid motion, i.e. what the part itself deforms.
+  - `rigid_motion {rotation_deg, axis, centroid_m, centroid_translation_mm, centroid_translation_m,
+    max_displacement_mm, max_displacement_at_m, at_points {<name>_mm}, weighting, note}`:
+    - the rigid motion is first order, as linear elasticity represents it: u = t + w x (x - c), with c the
+      centroid, t its translation and |w| the rotation;
+    - it is fitted by least squares to the vertex displacements, each vertex weighted by its lumped volume (a
+      quarter of each adjacent tet), so a locally refined region does not pull the fit;
+    - `at_points.<name>_mm` is |t + w x (p - c)| at each named point;
+    - above about 10 deg, the linear model's "rotation" also stretches the part.
+  - Stress, when E and nu are given:
+    - `max_von_mises_Pa` and `max_von_mises_at_m`;
+    - `p99_von_mises_Pa`: the volume-weighted 99th percentile over the quadrature points. This is the robust
+      figure; the max is one quadrature point.
+    - `over_stress_limit_volume_fraction`.
+  - `limits {stress, displacement, overall}`:
+    - stress is judged on the max;
+    - displacement is judged on `deformation.max_m` when the equation has no fixed support (dirichlet or
+      rigid), i.e. a part riding on springs or foundations only (trial2-db's ruling);
+    - with a fixed support, displacement is judged on the raw displacement. A best rigid fit of a clamped
+      cantilever takes out part of its real bending: a 2.09 mm tip passed a 2 mm limit that way.
+    - `displacement_judged_on` says which.
+  - `foundation[] {on, patch, level, source, kw_Pa_per_m, kt_Pa_per_m, depth_to_bone_m, max_compression_m,
+    d_over_h, law_stiffening_at_max, tension_area_fraction, normal_force_N, warnings?}`:
+    - `max_compression_m` is the largest u.n into the tissue (outward from the part) over the patch;
+    - `law_stiffening_at_max` is the export law's factor (d/(eps0 h))^n at that point, capped at
+      `stiffen_max - 1`;
+    - `tension_area_fraction` is the share of the patch where u.n < 0: the linear foundation pulls there, which
+      tissue cannot.
+    - Warnings fire when d/h > 0.5 or the stiffening > 10 %; the linear foundation is then too soft, and these
+      are the triggers for a nonlinear foundation and a bone stop.
+    - A warning also fires when the tension area is > 10 %: skin glued to the part, so stress and displacement
+      there are not physical.
+  - `why`: one line made of the failed limits (p99 and the worst point for stress) and the foundation warnings.
+    A failed `overall`, and every foundation warning, also go into the result's `warnings`.
+- **Topology.**
+  - The verification sub-study runs the same report, using the block's E, nu and the new block key `points`.
+  - `verified` gains `deformation`, `rigid_motion`, `p99_von_mises_Pa`, `foundation` and
+    `displacement_judged_on`.
+  - `verified.limits.displacement` is judged as above: on the deformation when nothing fixes the part. This
+    CHANGED in r105: it was always the raw displacement. `verified.max_displacement_m` stays raw.
+  - `verified.peak_at_pinched_join` and `peak_to_pinched_join_m`: the stress peak lies within the filter radius
+    of an edge- or vertex-only join, so it is a singularity of the extracted mesh. `why` then says "at a pinched
+    join (singular)" next to the p99. Up to 500 join locations are kept (was 20).
+  - Foundation warnings are topology warnings ("verification foundation: ...") and go in `verified.why`,
+    whatever the verdict.
+  - `grey.cut_layer_churn` (info only): the share of the cut layer new to it per iteration, averaged over the
+    settle window. It catches a surface that keeps sliding, which `flip_fraction` cannot see. History entries
+    carry `cut_layer_churn`.
+
 ## 40. Links to external services (CR-circuits-1)
 
 Status (r53): shipped in engine 76c6516 and anvil-circuits 3e2afe7 (circuitsd link.plan/push/update/temperatures). Implemented by both: a citation is shipped only where both services reach r53.
@@ -3015,3 +3091,4 @@ as "no part 'yoke'".
 - v0 r102 (2026-12-08): section 39.1, topology `converged` means the compliance settled at beta_max (it was a max element change the move limit pinned, so never true with projection); beta steps once the design settles (20 to 40 iterations); `convergence {...}`, a settle warning before extraction, and `verified.why` with the over-limit share and locations. Status: shipped in engine with this entry (branch f8/topo-settle; the main sha is in the landing report).
 - v0 r103 (2026-12-08): section 39.1, `verified.compliance` is the external work f.u (was the strain energy in the part, understated under an elastic support); `verified.strain_energy_in_part` added. Status: shipped in engine with this entry (branch f8/verify-work; the main sha is in the landing report).
 - v0 r104 (2026-12-08): section 39.1, the OC move limit is per element (halved on a reversal, x1.2 otherwise, 0.02-0.2; was a fixed 0.2, `ANVIL_TOPO_MOVE_ADAPT=0` restores it); `grey {...}` splits grey into the cut layer and the interior, with a crossing rate and the expected band grey, and "settled" is interior < 0.02 and crossings < 0.5 % (was total grey < 0.05); `flat_objective {ratio_to_solid, n}` with a warning when n < 0.3 and the design did not settle; a negative verified f.u fails verification (`solve_suspect`). Status: shipped in engine with this entry (branch f8/topo-move; the main sha is in the landing report).
+- v0 r105 (2026-12-08): section 39.2, boundary type `foundation` (a Winkler foundation from a wearer export's patch), equation key `structural_report` and `results.structural[]` (rigid motion with named points, deformation, p99 stress, foundation state with d/h, law stiffening and tension-area warnings); topology `verified` gains the same and judges displacement on the deformation when nothing fixes the part (was the raw displacement), flags a stress peak at a pinched join, and reports `grey.cut_layer_churn`. Status: shipped in engine with this entry (branch f8/support-a; the main sha is in the landing report).
