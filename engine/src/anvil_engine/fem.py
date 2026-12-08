@@ -26,6 +26,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+import os
+
 import numpy as np
 import scipy.sparse.linalg as sla
 import sympy as sp
@@ -1922,9 +1924,29 @@ class TopoSpec:
 
 
 SETTLE_WINDOW = 5        # converged: the relative compliance change stayed under tol for this many iterations, at beta_max
+MOVE = 0.2  # OC move limit (the ceiling of the per-element move)
+# Per-element adaptive move limit ("halve", r104, the default): with projection at high beta a fixed move let the OC
+# update flip elements by the full 0.2 every iteration (trial2's cuff: a 2-cycle of 1.5% in compliance for 100
+# iterations at beta 16). An element whose step reverses shrinks its move x0.5, one that keeps going grows x1.2,
+# within [0.02, 0.2]. Bracket, 100 iterations: settled 0.001639 vs the fixed move's oscillating 0.001810; the cuff
+# at 200: 542.7 flat vs 683.6 <-> 693.7. ANVIL_TOPO_MOVE_ADAPT=0 reproduces the fixed move.
+MOVE_ADAPT = os.environ.get("ANVIL_TOPO_MOVE_ADAPT", "1") == "1"
+MOVE_SHRINK, MOVE_GROW, MOVE_MIN = 0.5, 1.2, 0.02
+OC_DAMP = float(os.environ.get("ANVIL_TOPO_OC_DAMP", "0.5"))  # OC exponent (0.5 = the classic sqrt)
 STEP_MIN, STEP_MAX = 20, 40  # beta steps after at least STEP_MIN iterations at a beta AND a settled compliance (1 %),
 STEP_SETTLE = 0.01           # and at STEP_MAX at the latest, so an oscillating design still reaches beta_max
-GREY_SETTLED = 0.05      # above this grey fraction the design "did not settle" (warned; not part of converged)
+# The design settled (r104): interior grey (grey elements away from the 0.5 iso-surface, see grey_split) under
+# INTERIOR_SETTLED, and under FLIP_SETTLED of the elements crossing 0.1/0.9 per iteration over the settle window.
+# Total grey is mostly the cut layer at a settled design (bracket, beta 16: 0.077 of 0.080; the cuff: up to
+# ~0.16 of its 0.26 at r 10.5 mm), so a total-grey bar (0.05 before r104) failed thin-walled parts that had settled.
+# Neither ever fails a run: verification is the only pass/fail.
+INTERIOR_SETTLED = 0.02
+FLIP_SETTLED = 0.005
+# Flat objective (r104): n = ln(C/C_solid) / ln(1/vf), the exponent in C/C_solid = (1/vf)^n. About 1 for the
+# bracket and 0.5-0.8 for trial2's settled soles; 0.02-0.22 for the cuffs held on a thigh-pad foundation, where the
+# support's compliance dominates and the layout is weakly determined. Warned only when the design also did not
+# settle (sole v2, n 0.002 at vf 0.84, settled and passed). The 0.3 is fitted on 11 records from 3 problems.
+FLAT_N = 0.3
 # Why not the max element change (before r102): with projection the OC move limit (0.2) pins it, so every trial2 run
 # ended "converged: false" at change 0.200 whether its design had settled (soles, grey 0.03, verified pass) or not
 # (cuffs, grey 0.22-0.24, failed). Compliance settling is what the criterion is meant to say.
@@ -2103,6 +2125,33 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
     def grey(xp):
         return float(((xp > 0.1) & (xp < 0.9)).mean())
 
+    # face neighbours among the design elements (for the grey split)
+    _ft = np.asarray(mesh.t2f)[:, tets].ravel()
+    _el = np.repeat(np.arange(nel)[None, :], 4, axis=0).ravel()
+    _o = np.argsort(_ft, kind="stable")
+    _fs, _es = _ft[_o], _el[_o]
+    _pair = np.flatnonzero(_fs[1:] == _fs[:-1])
+    _a, _b = _es[_pair], _es[_pair + 1]
+    ADJ = coo_matrix((np.ones(2 * len(_a)), (np.r_[_a, _b], np.r_[_b, _a])), shape=(nel, nel)).tocsr()
+    _fp = mesh.p[:, mesh.facets[:, _fs[_pair]]]  # (3 coords, 3 vertices, pairs)
+    _farea = 0.5 * np.linalg.norm(np.cross(_fp[:, 1] - _fp[:, 0], _fp[:, 2] - _fp[:, 0], axis=0), axis=0)
+
+    def grey_layer(xp):
+        """(grey mask, cut-layer mask): see grey_split."""
+        g = (xp > 0.1) & (xp < 0.9)
+        side = xp >= 0.5
+        n_in, n_out = ADJ @ side.astype(float), ADJ @ (~side).astype(float)
+        cut = (side & (n_out > 0)) | (~side & (n_in > 0))
+        both = ((ADJ @ (xp >= 0.9).astype(float)) > 0) & ((ADJ @ (xp <= 0.1).astype(float)) > 0)
+        return g, g & (cut | both)
+
+    def grey_split(xp):
+        """(total, cut layer, interior) grey fractions. The cut layer: grey elements with a face neighbour on the
+        other side of 0.5, or with both a solid (>= 0.9) and a void (<= 0.1) neighbour; the filter's band around
+        the iso-surface puts them there at any settled design. Interior grey is the rest: material undecided."""
+        g, layer = grey_layer(xp)
+        return float(g.mean()), float(layer.mean()), float((g & ~layer).mean())
+
     topo_log = {"path": None, "iterations": []}
     warm = {"x": None}
 
@@ -2214,6 +2263,9 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
     import resource
     peak0 = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     topo_t0 = time.time()  # the ETA counts optimiser iterations only (not the set-up before them)
+    mv = np.full(x.shape, MOVE)
+    last_d = np.zeros(x.shape)
+    g_prev, lay_prev = grey_layer(xPhys)
     for it in range(spec.iterations):
         t0 = time.time()
         c, dc, U = comp_and_sens(xPhys)
@@ -2226,11 +2278,12 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
             dc = 0.5 * (dc + dc[mirror])
             dv = 0.5 * (dv + dv[mirror])
         dc = np.minimum(dc, -1e-300)
-        l1, l2, move = 0.0, 1e12, 0.2
+        l1, l2 = 0.0, 1e12
+        move = mv if MOVE_ADAPT else MOVE
         target = spec.volume_fraction * Vtot
         while (l2 - l1) / (l1 + l2 + 1e-300) > 1e-4:
             lm = 0.5 * (l1 + l2)
-            xn = np.clip(x * np.sqrt(-dc / dv / lm), np.maximum(0.0, x - move), np.minimum(1.0, x + move))
+            xn = np.clip(x * (-dc / dv / lm) ** OC_DAMP, np.maximum(0.0, x - move), np.minimum(1.0, x + move))
             xn[fixed1], xn[fixed0] = 1.0, 0.0
             xp_ = filt(xn)
             if float(vol_e @ xp_) > target:
@@ -2238,6 +2291,12 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
             else:
                 l2 = lm
         change = float(np.abs(xn[free_e] - x[free_e]).max()) if free_e.any() else 0.0
+        if MOVE_ADAPT:
+            # an element whose step reverses direction is oscillating: shrink its move; one that keeps going grows back
+            d = xn - x
+            flip = d * last_d < 0
+            mv = np.clip(np.where(flip, mv * MOVE_SHRINK, mv * MOVE_GROW), MOVE_MIN, MOVE)
+            last_d = d
         x, xPhys = xn, xp_
         stepped = False
         since = it + 1 - state.get("last_step", 0)
@@ -2252,8 +2311,14 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
                 state["at_max_from"] = it + 1
         dt_ = time.time() - t0
         times_it.append(dt_)
+        g_now, lay_now = grey_layer(xPhys)
+        # crossings of 0.1/0.9 outside the cut layer (at this iteration and the one before): the layer's own elements jitter across 0.1/0.9 at a settled
+        # design (bracket, 100 iterations: 0.76% of all elements per iteration, interior grey 0.001, verified pass)
         hist.append({"iteration": it + 1, "compliance": c, "volume_fraction": float(vol_e @ xPhys) / Vtot,
-                     "change": change, "seconds": round(dt_, 3), "beta": state["beta"], "grey": grey(xPhys)})
+                     "change": change, "seconds": round(dt_, 3), "beta": state["beta"], "grey": float(g_now.mean()),
+                     "grey_flips": float(((g_now != g_prev) & ~lay_now & ~lay_prev).mean()),
+                     "grey_flips_all": float((g_now != g_prev).mean())})
+        g_prev, lay_prev = g_now, lay_now
         at_max = (not spec.crisp) or state["beta"] >= spec.beta_max
         if history_cb:
             history_cb(hist[-1])
@@ -2280,9 +2345,38 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
               "tol": spec.tol, "iterations_at_beta_max": at_max_its,
               "last_relative_changes": [float(v) for v in _rel_changes(hist, SETTLE_WINDOW)],
               "budget_ended_schedule": bool(spec.crisp and state["beta"] < spec.beta_max)}
-    g_ = grey(xPhys)
+    g_, g_layer, g_int = grey_split(xPhys)
+    # crossings per iteration over the settle window; a beta step re-projects every element at once, so an
+    # iteration that stepped is left out
+    flips = [h["grey_flips"] for k, h in enumerate(hist) if k >= len(hist) - SETTLE_WINDOW
+             and not (k > 0 and h["beta"] != hist[k - 1]["beta"])]
+    flip_ = float(np.mean(flips)) if flips else 0.0
+    flip_all = float(np.mean([h["grey_flips_all"] for k, h in enumerate(hist) if k >= len(hist) - SETTLE_WINDOW
+                              and not (k > 0 and h["beta"] != hist[k - 1]["beta"])] or [0.0]))
+    design_settled = g_int < INTERIOR_SETTLED and flip_ < FLIP_SETTLED
+    # half-width of the grey band in FILTERED density (proj(0.5 + d) = 0.9); a cone filter's slope across an
+    # interface is 1/r, so the band is 2 d r thick (0.137 r at beta 16)
+    lo_, hi_ = 0.0, 0.5
+    for _ in range(60):
+        mid_ = 0.5 * (lo_ + hi_)
+        lo_, hi_ = (mid_, hi_) if float(proj(np.array([0.5 + mid_]))[0]) < 0.9 else (lo_, mid_)
+    band_d = 0.5 * (lo_ + hi_)
+    # the grey the band leaves at a settled design: interface area x band thickness / design volume. The area is
+    # the element faces between the two sides of 0.5 (inside the domain only: no band on the domain boundary); a
+    # staircase, so it overstates a smooth surface's area and the figure is an upper bound
+    _sd = xPhys >= 0.5
+    iface_area = float(_farea[_sd[_a] != _sd[_b]].sum())
+    band_expected = min(1.0, iface_area * 2 * band_d * spec.rmin / float(Vtot))
+    vf_ = float(vol_e @ xPhys) / Vtot
+    ratio_ = c_final / c_solid
+    n_flat = (float(np.log(ratio_) / np.log(1.0 / vf_)) if (vf_ < 0.95 and c_final > c_solid) else None)
+    warn_flat = None
+    if n_flat is not None and n_flat < FLAT_N and not design_settled:
+        warn_flat = (f"the objective barely depends on the design (C only {ratio_ - 1:.1%} above the fully solid "
+                     f"domain at volume fraction {vf_:.2f}, n {n_flat:.2f} < {FLAT_N:g}): the support or foundation "
+                     "dominates, so the layout is weakly determined and the remaining grey will not resolve")
     warn_settle = None
-    if not state.get("converged") or g_ > GREY_SETTLED:
+    if not state.get("converged") or not design_settled:
         why = []
         if settle["budget_ended_schedule"]:
             why.append(f"the {spec.iterations}-iteration budget ended the sharpening at beta {state['beta']:g} of "
@@ -2290,8 +2384,10 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
         elif not state.get("converged"):
             why.append(f"compliance still moving at the end ({max(settle['last_relative_changes'] or [0]):.2%} per "
                        f"iteration; {at_max_its} iterations at beta {spec.beta_max:g})")
-        if g_ > GREY_SETTLED:
-            why.append(f"grey {g_:.2f}: {g_:.0%} of the elements are neither solid nor void")
+        if not design_settled:
+            why.append(("objective settled, design not settled: " if state.get("converged") else "")
+                       + f"{flip_:.1%} of elements away from the surface cross 0.1/0.9 each iteration, interior grey {g_int:.3f} "
+                       f"(total grey {g_:.2f}, {g_layer:.2f} of it the layer the 0.5 surface cuts)")
         warn_settle = ("the design did not settle: " + "; ".join(why) + ". The extracted part may not carry the "
                        "loads the optimiser computed (verification will say); raise iterations")
     report = {"objective": "compliance", "iterations": len(hist), "converged": bool(state.get("converged")),
@@ -2301,7 +2397,14 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
               "history": hist, "seconds_per_iteration": float(np.mean(times_it)) if times_it else 0.0,
               "peak_rss_GiB": round(peak / 2**20, 3), "peak_rss_growth_GiB": round((peak - peak0) / 2**20, 3),
               "elements": nel, "dofs": N, "filter_radius_m": spec.rmin, "penal": p,
-              "grey_fraction": grey(xPhys), "grey_fraction_first": hist[0]["grey"] if hist else None,
+              "grey_fraction": g_, "grey_fraction_first": hist[0]["grey"] if hist else None,
+              "grey": {"total": g_, "cut_layer": g_layer, "interior": g_int, "flip_fraction": flip_,
+                       "design_settled": bool(design_settled), "interior_settled_below": INTERIOR_SETTLED,
+                       "flip_settled_below": FLIP_SETTLED, "band_halfwidth_filtered": band_d,
+                       "band_thickness_m": 2 * band_d * spec.rmin, "flip_fraction_all": flip_all,
+                       "interface_area_m2": iface_area, "expected_band_max": band_expected},
+              "flat_objective": {"ratio_to_solid": ratio_, "n": n_flat, "threshold_n": FLAT_N,
+                                 **({"warning": warn_flat} if warn_flat else {})},
               "linear_solver": {"path": topo_log["path"], "cg_iterations": topo_log["iterations"] or None},
               "projection": {"crisp": spec.crisp, "beta_final": state["beta"]},
               "note": "the optimiser's own numbers on the density field; the verified answer is a normal "

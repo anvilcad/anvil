@@ -41,10 +41,13 @@ SHORT = {
     # (grey 0.57, was 0.43), so the optimiser's compliance is 0.002710 (was 0.002303); the verified part moved
     # 0.6 % (0.0015544, was 0.0015455) and still passes. The full 100-iteration study: optimiser 0.001810 (was
     # 0.001831), verified 0.001627 (was 0.001615), both pass.
+    # Re-pinned with r104's per-element move limit (anvil-16, 2026-12-08): optimiser 0.0027195 (was 0.0027105),
+    # verified 0.0015384 (was 0.0015544, 1.0 % stiffer), displacement 1.7623e-05 m (was 1.7700e-05). With
+    # ANVIL_TOPO_MOVE_ADAPT=0 (the fixed move) the r104 engine reproduces the old three exactly.
     "bracket-topology": ({"equations.0.topology.iterations": 40},
-                         {"topology.0.compliance": (0.002710490531857995, 1e-6),
-                          "topology.0.verified.compliance": (0.0015543552750705678, 1e-4),
-                          "topology.0.verified.max_displacement_m": (1.7700339232677024e-05, 1e-4)},
+                         {"topology.0.compliance": (0.002719479975420316, 1e-6),
+                          "topology.0.verified.compliance": (0.0015383575230135905, 1e-4),
+                          "topology.0.verified.max_displacement_m": (1.7623075841373845e-05, 1e-4)},
                          {"wall_s": 22.0, "peak_mib": 679}),
 }
 

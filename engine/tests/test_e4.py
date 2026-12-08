@@ -1223,6 +1223,11 @@ def test_topology_surface_to_part_round_trip(tmp_path):
     assert dec["error_m"] <= dec["max_error_bound_m"] and dec["triangles_out"] < dec["triangles_in"]
     assert abs(sf["volume_m3"] - sf["smoothed_volume_m3"]) <= 0.05 * sf["smoothed_volume_m3"]
     assert tp["grey_fraction"] < 0.2 and tp["projection"]["crisp"]
+    # r104: grey split into the layer the 0.5 surface cuts and the interior; a part-dominated slab is not flat
+    gs = tp["grey"]
+    assert abs(gs["total"] - gs["cut_layer"] - gs["interior"]) < 1e-12 and gs["total"] == tp["grey_fraction"], gs
+    assert gs["interface_area_m2"] > 0 and 0 < gs["expected_band_max"] <= 1, gs
+    assert tp["flat_objective"]["n"] > 0.3 and "warning" not in tp["flat_objective"], tp["flat_objective"]
     ver = tp["verified"]
     assert "error" not in ver, ver
     assert ver["regions_mapped"]["bar.right"]["area_ratio"] > 0.99 and "warning" not in ver
@@ -5500,9 +5505,92 @@ def test_verified_compliance_counts_the_energy_in_an_elastic_support(tmp_path):
          "boundary_conditions": [{"equation": "el", "on": "bar.left", "type": "robin", "expr": "-kw*u"},
                                  {"equation": "el", "on": "bar.right", "type": "traction", "expr": "[0, -tau, 0]"}],
          "solver": {"mesh_size": "2 mm"}}
-    tp = StudyRun(p, s).solve()["topology"][0]
+    res = StudyRun(p, s).solve()
+    tp = res["topology"][0]
     ver = tp["verified"]
     assert "error" not in ver, ver
     # the spring stores energy the part does not, and a part cut from the domain is no stiffer than the solid domain
     assert ver["compliance"] > 1.05 * ver["strain_energy_in_part"], ver
     assert ver["compliance"] >= 0.95 * tp["compliance_solid"], (ver["compliance"], tp["compliance_solid"])
+    # r104: the spring dominates (C/C_solid 1.02 at vf 0.5, n 0.03) and 60 iterations leave the design unsettled:
+    # the flat-objective warning says so (the trial2 cuff in miniature)
+    fo = tp["flat_objective"]
+    assert fo["n"] < 0.3 and not tp["grey"]["design_settled"], (fo, tp["grey"])
+    assert any("objective barely depends on the design" in w["message"] for w in res["warnings"]
+               if w["where"] == "equations.el.topology"), res["warnings"]
+
+
+def _spring_slab(tmp_path, its, vf=0.5):
+    from helpers import box_project
+    p = box_project(tmp_path, w="40 mm", h="20 mm", L="2 mm")
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        if abs(c.X + 0.02) < 1e-9:
+            p.doc["regions"]["bar.left"] = {"part": "bar", "select": f"face:{i}"}
+        if abs(c.X - 0.02) < 1e-9:
+            p.doc["regions"]["bar.right"] = {"part": "bar", "select": f"face:{i}"}
+    p._invalidate()
+    return p, {"id": "t", "parameters": {"E": "1 GPa", "tau": "1 MPa", "kw": "1e9 Pa/m"},
+               "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+               "equations": [{"id": "el", "kind": "pde", "region": "bar", "expr": "0 = div(sig)", "solve_for": "u",
+                              "topology": {"stress": "sig", "E": "E", "nu": "0.3", "volume_fraction": vf,
+                                           "filter_radius": "3 mm", "iterations": its}}],
+               "boundary_conditions": [{"equation": "el", "on": "bar.left", "type": "robin", "expr": "-kw*u"},
+                                       {"equation": "el", "on": "bar.right", "type": "traction",
+                                        "expr": "[0, -tau, 0]"}],
+               "solver": {"mesh_size": "2 mm"}}
+
+
+def test_topology_design_settled_is_interior_grey_and_crossings(tmp_path, monkeypatch):
+    """r104 (manager-18, 2026-12-08): "settled" was total grey < 0.05, which a settled thin-walled design cannot
+    reach: its grey is mostly the layer the 0.5 surface cuts (bracket: 0.077 of 0.080). The design settled when
+    interior grey < 0.02 and under 0.5% of the elements away from the surface cross 0.1/0.9 per iteration. A
+    flat objective (the support dominates) is warned only when the design also did not settle; neither ever
+    fails a run. converged keeps its meaning (the compliance settled), and when it did but the design did not,
+    the settle warning says exactly that."""
+    from anvil_engine import fem
+    from anvil_engine.study import StudyRun
+    p, s = _spring_slab(tmp_path, 150)
+    r = StudyRun(p, s)
+    r._no_verify = True
+    res = r.solve()
+    tp = res["topology"][0]
+    gs, fo = tp["grey"], tp["flat_objective"]
+    # flat (n 0.03) but settled: silent, like trial2's sole v2 (n 0.002 at vf 0.84, verified pass)
+    assert tp["converged"] and gs["design_settled"] and gs["interior"] < 0.02 and gs["flip_fraction"] < 0.005, gs
+    assert fo["n"] < 0.3 and "warning" not in fo and "settle_warning" not in tp, (fo, tp.get("settle_warning"))
+    assert gs["cut_layer"] > 5 * gs["interior"], gs  # what grey a settled design keeps is the cut layer
+    # the same run with a bar it cannot meet: converged, design not settled, and now the flat warning too
+    monkeypatch.setattr(fem, "INTERIOR_SETTLED", 0.0)
+    r = StudyRun(p, s)
+    r._no_verify = True
+    res = r.solve()
+    tp = res["topology"][0]
+    assert tp["converged"] and not tp["grey"]["design_settled"]
+    assert "objective settled, design not settled: " in tp["settle_warning"], tp["settle_warning"]
+    assert "cross 0.1/0.9 each iteration, interior grey" in tp["settle_warning"]
+    msgs = [w["message"] for w in res["warnings"] if w["where"] == "equations.el.topology"]
+    assert any("objective barely depends on the design" in m for m in msgs), msgs
+    monkeypatch.undo()
+    # near-solid volume fractions: ln(1/vf) is near 0 and n means nothing, so it is not computed (nor warned)
+    (tmp_path / "vf97").mkdir()
+    p, s = _spring_slab(tmp_path / "vf97", 30, vf=0.97)
+    r = StudyRun(p, s)
+    r._no_verify = True
+    tp = r.solve()["topology"][0]
+    assert tp["flat_objective"]["n"] is None and "warning" not in tp["flat_objective"], tp["flat_objective"]
+
+
+def test_verification_fails_a_negative_external_work(tmp_path):
+    """r104 (manager-18, 2026-12-08): the bracket after 3 iterations (grey 0.91) extracts a junk part whose
+    verification solve gave f.u = -3.3e9 and passed on to the limits as if it were a result. K is positive
+    semi-definite, so a negative external work means a near-mechanism or a failed solve: verification fails and
+    says so first."""
+    from anvil_engine.study import StudyRun
+    p, st = _bracket(tmp_path)
+    next(q["topology"] for q in st["equations"] if q.get("topology"))["iterations"] = 3
+    tp = StudyRun(p, st).solve()["topology"][0]
+    v = tp["verified"]
+    assert v["compliance"] < 0, v  # still the junk case this test is about
+    assert v["limits"]["solve"] == "fail" and v["limits"]["overall"] == "fail", v["limits"]
+    assert v["why"].startswith("the verification solve is not trustworthy: the external work f.u is negative"), v

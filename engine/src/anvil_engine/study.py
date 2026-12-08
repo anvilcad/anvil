@@ -168,9 +168,15 @@ def _verification_why(rep: dict, v: dict) -> str:
     how much of the part is over the limits, the load/support faces the design only partly covers, and the joins
     that touch at an edge or a vertex."""
     out = []
-    if not rep.get("converged") or (rep.get("grey_fraction") or 0) > 0.05:
+    if v.get("solve_suspect"):
+        out.append(v["solve_suspect"])
+    gs = rep.get("grey") or {}
+    unsettled = (not gs["design_settled"]) if "design_settled" in gs else (rep.get("grey_fraction") or 0) > 0.05
+    if not rep.get("converged") or unsettled:
         cv = rep.get("convergence") or {}
         bits = [f"grey {rep.get('grey_fraction', 0):.2f}"]
+        if "interior" in gs:
+            bits[0] += f", interior {gs['interior']:.3f}, {gs.get('flip_fraction', 0):.1%} crossing per iteration"
         if cv.get("budget_ended_schedule"):
             bits.append("the iteration budget ended the sharpening early")
         elif not rep.get("converged") and cv.get("last_relative_changes"):
@@ -3226,6 +3232,8 @@ class StudyRun:
         if rep.get("settle_warning"):
             # before extraction (manager-18): the user sees an unsettled design without reading verification
             rep.setdefault("warnings", []).append(rep["settle_warning"])
+        if (rep.get("flat_objective") or {}).get("warning"):
+            rep.setdefault("warnings", []).append(rep["flat_objective"]["warning"])
         # stage 2: the thresholded design as a closed, smoothed surface (STL bytes kept as a result blob;
         # topology.make_part turns it into a part, outside the solve)
         try:
@@ -3453,6 +3461,14 @@ class StudyRun:
             sl = float(quantity(lim["stress"]).to("Pa").magnitude)
             verdict["stress"] = "pass" if vmis.max() <= sl else "fail"
             out["over_stress_limit_volume_fraction"] = float((dxq * (vmis > sl)).sum() / dxq.sum())
+        if work < 0 and abs(work) > 1e-6 * abs(energy):
+            # K (plus any spring) is positive semi-definite, so f.u < 0 is impossible for a solve that converged:
+            # the part is a near-mechanism or the linear solve failed (bracket at 3 iterations: f.u = -3.3e9).
+            # Never a silent pass (manager-18, 2026-12-08)
+            out["solve_suspect"] = (f"the verification solve is not trustworthy: the external work f.u is negative "
+                                    f"({work:.3g}), so the extracted part is near a mechanism or the linear solve "
+                                    "failed; its stresses and displacements mean nothing")
+            verdict["solve"] = "fail"
         verdict["overall"] = ("fail" if "fail" in verdict.values() else "pass") if verdict else "no_limits"
         partial = {rn: m["area_ratio"] for rn, m in mapped.items()
                    if rn in used and m["area_ratio"] is not None and m["area_ratio"] < 0.99}

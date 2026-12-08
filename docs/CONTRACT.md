@@ -1589,6 +1589,14 @@ the whole argument of `div()`):
     settled (relative change under 1 % over 5 iterations), and at 40 at the latest; before r102 it doubled every 20
     iterations or when the max element change was under `tol`.
   - `bisection_steps` (mass objective, 1-10, default 5).
+  - The OC move limit (r104) is per element: an element whose step reverses direction has its move halved,
+    one that keeps going has it grown x1.2, within [0.02, 0.2]. Before r104 it was a fixed 0.2, which let
+    projected designs at beta 16 flip elements by the full move every iteration (trial2's cuff: compliance
+    683.6 <-> 693.7 for 100 iterations; with r104 542.7, flat to 5e-5). Bracket at 100 iterations: 0.001639
+    settled vs 0.001810 oscillating. `ANVIL_TOPO_MOVE_ADAPT=0` in the engine's environment restores the fixed
+    move, to reproduce older results. The default `iterations` stays 100 and `beta_max` 16: at 200 iterations
+    the bracket's verified compliance moved 0.1 % and the cuff's optimiser compliance 0.05 %; `beta_max` 32
+    cut the bracket's grey from 0.080 to 0.020 but its verified part came out 0.5 % softer.
   - `keep_bc_regions` (default true): see the next bullet.
 - **Load and support regions are automatic keep-ins.** Every boundary-condition region of the equation
   that lies on the design part is added to `keep` (the element layer under it stays solid), unless the
@@ -1608,9 +1616,40 @@ the whole argument of `div()`):
       topology runs ended at change 0.200 or 1.000, settled soles and unsettled cuffs alike).
   - `convergence {criterion, tol, iterations_at_beta_max, last_relative_changes, budget_ended_schedule}`:
     `budget_ended_schedule` is true when `iterations` ran out before beta reached `beta_max`.
-  - `settle_warning` and a topology warning, BEFORE extraction, when the design did not settle (not converged, or
-    grey above 0.05): it says which ("the 100-iteration budget ended the sharpening at beta 8 of 16", "compliance
-    still moving", "grey 0.24: 24 % of the elements are neither solid nor void").
+  - `grey {total, cut_layer, interior, flip_fraction, flip_fraction_all, design_settled, interior_settled_below,
+    flip_settled_below, band_halfwidth_filtered, band_thickness_m, interface_area_m2, expected_band_max}` (r104):
+    - `cut_layer`: grey elements with a face neighbour on the other side of 0.5, or with both a solid (>= 0.9)
+      and a void (<= 0.1) neighbour. The filter's band around the 0.5 surface leaves these grey at any settled
+      design. `interior` is the rest of the grey: material the optimiser has not decided. Bracket, beta 16:
+      total 0.080 = cut layer 0.077 + interior 0.003.
+    - `flip_fraction`: the share of elements, outside the cut layer at this iteration and the one before, that
+      cross 0.1/0.9 per iteration, averaged over the last 5 (an iteration where beta stepped is left out);
+      `flip_fraction_all` counts the cut layer too (the bracket's layer jitters at 0.76 % per iteration while
+      settled). History entries carry `grey_flips` and `grey_flips_all`.
+    - `design_settled`: interior < 0.02 and flip_fraction < 0.005. It never fails a run: verification is the
+      only pass/fail.
+    - `expected_band_max`: interface area (element faces between the two sides of 0.5, so domain-boundary faces
+      are not counted) x band thickness (2 x band_halfwidth_filtered x filter_radius; a cone filter's slope across
+      an interface is 1/r, and at beta 16 grey is a filtered density within +-0.069 of 0.5) / design volume. A
+      staircase area overstates a smooth surface, so this is an upper bound (bracket: 0.13 for a measured 0.080).
+      A thin-walled part's band grey alone can exceed 0.05 (trial2's cuff at a 7 mm mesh: up to 0.16 at
+      r 10.5 mm, 0.22 at 14 mm), which is why total grey is not the settled bar.
+  - `flat_objective {ratio_to_solid, n, threshold_n, warning?}` (r104): n = ln(C/C_solid) / ln(1/vf), the
+    exponent in C/C_solid = (1/vf)^n, always reported; null when vf >= 0.95 or C <= C_solid. When n < 0.3 AND
+    the design did not settle, a warning: "the objective barely depends on the design (C only N% above the fully
+    solid domain at volume fraction vf, n ...): the support or foundation dominates, so the layout is weakly
+    determined and the remaining grey will not resolve". A flat objective whose design settled is silent. The
+    0.3 is a guess fitted on 11 records from 3 problems (C/C_solid, n): bracket vf 0.4 (2.50, 1.00); trial2
+    soles c20k2 vf 0.2 (3.70, 0.81), c30f9 0.3 (2.48, 0.75), v4 0.25 (2.04, 0.51), v3 0.39 (1.61, 0.50),
+    c50 0.5 (1.12, 0.17), v2 0.84 (1.0004, 0.002, settled, verified pass); cuffs vf 0.3: trial2 stop-k9 (1.69,
+    0.43), base-200 (1.31, 0.22), d977d7c (1.24, 0.18), halve-200 (1.02, 0.02). A raw ratio bar (1.25) was
+    rejected: it depends on vf (v2 passes at 1.0004) and misses the base-200 cuff.
+  - `settle_warning` and a topology warning, BEFORE extraction, when the design did not settle (not converged,
+    or, from r104, not `grey.design_settled`; before r104, grey above 0.05): it says which ("the 100-iteration
+    budget ended the sharpening at beta 8 of 16", "compliance still moving", and from r104 "objective settled,
+    design not settled: 2.7% of elements away from the surface cross 0.1/0.9 each iteration, interior grey
+    0.100 (total grey 0.26, ...)" when the compliance settled but the design did not). `converged` keeps its
+    r102 meaning.
   - `verified.why` (r102): a failed or unrun verification leads with one line naming the causes: the unsettled
     design, the share of the part over the stress limit and where the worst point is, a displacement failure and
     where, the load/support faces the design only partly covers, and the edge/vertex-only joins. A failed one adds
@@ -1621,6 +1660,11 @@ the whole argument of `div()`):
     energy an elastic support (a spring traction or robin term, such as a pad foundation) stores. For a fixed
     support the two are equal; for trial2's pad-supported cuff it read 215 J against 532 J for the whole
     solid domain. The part's own energy is still reported as `verified.strain_energy_in_part`.
+  - `verified.solve_suspect` and `verified.limits.solve: "fail"` (r104): a negative external work (f.u < 0
+    beyond 1e-6 of the part's energy) is impossible for a converged solve (the stiffness, springs included, is
+    positive semi-definite), so the part is near a mechanism or the linear solve failed. Verification then
+    fails (also with no limits set) and `verified.why` leads with it. Bracket at 3 iterations (grey 0.91):
+    f.u = -3.3e9, which before r104 went on to the limits as a result.
   - `surface`:
     - `triangles`, `closed`, `volume_m3`, `smoothed_volume_m3`, `thresholded_volume_m3`, `threshold`;
     - `manifold_repair_elements`: elements added where the design touched only along an edge or at a
@@ -2970,3 +3014,4 @@ as "no part 'yoke'".
 - v0 r101 (2026-12-08): section 23.1, an elastic CG restart stops at the acceptance and an accepted answer is reported as converged, not stalled. Status: shipped in engine with this entry (branch f8/iter-fix; the main sha is in the landing report).
 - v0 r102 (2026-12-08): section 39.1, topology `converged` means the compliance settled at beta_max (it was a max element change the move limit pinned, so never true with projection); beta steps once the design settles (20 to 40 iterations); `convergence {...}`, a settle warning before extraction, and `verified.why` with the over-limit share and locations. Status: shipped in engine with this entry (branch f8/topo-settle; the main sha is in the landing report).
 - v0 r103 (2026-12-08): section 39.1, `verified.compliance` is the external work f.u (was the strain energy in the part, understated under an elastic support); `verified.strain_energy_in_part` added. Status: shipped in engine with this entry (branch f8/verify-work; the main sha is in the landing report).
+- v0 r104 (2026-12-08): section 39.1, the OC move limit is per element (halved on a reversal, x1.2 otherwise, 0.02-0.2; was a fixed 0.2, `ANVIL_TOPO_MOVE_ADAPT=0` restores it); `grey {...}` splits grey into the cut layer and the interior, with a crossing rate and the expected band grey, and "settled" is interior < 0.02 and crossings < 0.5 % (was total grey < 0.05); `flat_objective {ratio_to_solid, n}` with a warning when n < 0.3 and the design did not settle; a negative verified f.u fails verification (`solve_suspect`). Status: shipped in engine with this entry (branch f8/topo-move; the main sha is in the landing report).
