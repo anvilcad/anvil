@@ -5352,3 +5352,67 @@ def test_deletes_refuse_dangling_references_and_validate_reports_them(tmp_path):
     assert wh == ["assembly.instances.pin", "wearer.active_suit", "wearer.suits.knee.parts.b"], wh
     assert all(x["kind"] == "dangling_reference" for x in probs)
     assert any("names part 'pin'" in w for w in call("assembly.get")["warnings"])
+
+
+def test_iterative_solve_runs_past_500_and_stops_honestly(monkeypatch):
+    """trial2's cuff verification (2026-12-08, anvil-16): AMG-CG was at 1.70 at the 500-iteration cap and the
+    verification was refused as "did not converge"; given room it reached 1.2e-7 at 1288 iterations (74 s). The
+    elastic CG now runs to ITER_MAX (3000) as a ceiling, stops early when DIVERGING (1e6x its start) or STALLED (not
+    10x below the peak of its last 500 iterations), restarts when CG's own norm is met but the true residual is not,
+    and reports every solve's trend (iterations, start, peak, final, stop)."""
+    import numpy as np
+    import scipy.sparse as spa
+    import scipy.sparse.linalg as sla
+    from anvil_engine import solver as LS
+    monkeypatch.delenv("ANVIL_SOLVER", raising=False)
+    monkeypatch.setenv("ANVIL_DIRECT_MAX", "0")
+    n = 1500
+    A = spa.diags([-np.ones(n - 1), 2.0001 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1]).tocsr()
+    b = np.sin(np.linspace(0, 40, n)) + 1.0
+
+    class PlainCG:  # stands in for the AMG hierarchy: unpreconditioned CG, about n iterations here
+        def __init__(self, mode="cg"):
+            self.mode = mode
+
+        def solve(self, b_, x0=None, tol=1e-10, accel="cg", maxiter=500, residuals=None, callback=None):
+            x = np.zeros_like(b_) if x0 is None else x0.copy()
+            residuals[:] = [float(np.linalg.norm(b_ - A @ x))]
+            if self.mode == "cg":
+                def cb(xk):
+                    residuals.append(float(np.linalg.norm(b_ - A @ xk)))
+                    if callback:
+                        callback(xk)
+                x, _ = sla.cg(A, b_, x0=x, rtol=tol, atol=0.0, maxiter=maxiter, callback=cb)
+                return x
+            for k in range(maxiter):  # flat or growing: what a stuck or broken preconditioner looks like
+                residuals.append(residuals[0] * (1.0 if self.mode == "flat" else 1.05 ** (k + 1)))
+                if callback:
+                    callback(x)
+            return x
+
+    def factor(mode, method="iterative"):
+        f = LS.Factor(A, LS.SolveLog())
+        assert f.kind == "amg"
+        f.ml = PlainCG(mode)
+        f.B = None
+        return f
+    LS.METHOD = "iterative"
+    try:
+        f = factor("cg")
+        x = f.solve(b)
+        t = f.log.trends[-1]
+        assert np.linalg.norm(b - A @ x) / np.linalg.norm(b) <= LS.ITER_ACCEPT, t
+        assert 500 < t["iterations"] < LS.ITER_MAX and t["stop"] == "converged", t
+        d = f.log.as_dict()
+        assert d["iteration_trend"] == t and d["iterations_total"] == t["iterations"], d
+        with pytest.raises(Exception, match=r"did not converge \(stalled: the residual stayed at 1\.00e\+00 without "
+                                            r"falling 10x in 500 iterations \(iteration 50[0-9]\)"):
+            factor("flat").solve(b)
+        with pytest.raises(Exception, match=r"did not converge \(diverging: the residual rose to .*x its start"):
+            factor("grow").solve(b)
+    finally:
+        LS.METHOD = "auto"
+    # the cuff's shape: a climb to 96x, then convergence, is NOT a stall at 500 (its peak is in the window)
+    res = [1.0] + [96.0 * 0.995 ** k for k in range(600)]
+    watch = LS._cg_watch(lambda: res)
+    watch(None)

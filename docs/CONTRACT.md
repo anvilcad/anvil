@@ -879,6 +879,23 @@ real count (trial2's 4 mm half-sole: 49,531 estimated, 36,735 meshed).
   CG whose residual grows 1e3 x its start stops at once: in a solve child it retries direct when that fits under
   the cap; otherwise the error names the soft supports and why direct was not run, and the result keeps the CG log
   (`topology[].linear_solver.cg_failures`).
+- **The elastic CG runs to a ceiling of 3000 iterations and stops early only for a reason (r100).** Status (r100):
+  shipped in engine with this entry (branch f8/iter-cap; the main sha is in the landing report).
+  - trial2's cuff verification (84,630 dofs, an elastic foundation) was refused at the old 500-iteration cap with a
+    residual of 1.70, and reached 1.2e-7 at 1288 iterations (74 s) when given room. Before converging it first
+    climbed to 96x its start.
+  - CG stops early when DIVERGING (the residual is 1e6 x its start) or STALLED (the residual is not 10x below the
+    highest value of its last 500 iterations). The stall is measured against the window's peak, not 500 iterations
+    ago, so a climb-then-converge like the cuff's is not cut off.
+  - CG's tolerance is in the preconditioned norm; when it is met but the true residual is still above the accepted
+    1e-7, CG restarts from where it stopped (at most 3 times) within the same ceiling.
+  - A failure says which: "stopped at the 3000-iteration ceiling while still converging (residual R, down from a
+    peak of P)", "stalled: the residual stayed at R without falling 10x in 500 iterations", or "diverging: the
+    residual rose to P, Nx its start". The direct fallback and the budget line are unchanged.
+  - Every solve's trend is reported, not only failures: `resources.per_equation[].iteration_trend {iterations,
+    start, peak, final, stop: converged | cap | stalled | diverging, restarts?}` (the longest solve) and
+    `iterations_total`.
+  - Not changed: GMRES (non-symmetric systems) keeps its 500 cap; topology keeps its own 3000-iteration path.
 ### 23.2 Requirements and locks (agent constraints)
 
 Project-level `requirements`:
@@ -2922,3 +2939,4 @@ as "no part 'yoke'".
 - v0 r97 (2026-12-08): section 39, smoothing folds undone on the extracted surface (`surface.unfold`, a topology warning); the self-intersection check counts vertex-sharing and flat-folded pairs; a topology design whose verification failed carries a top-level result warning of kind `topology_unverified` (where `equations.<id>.topology.verified`), and topology's own warnings reach `results.warnings` (they were dropped). Status: shipped in engine with this entry (branch f8/surface; the main sha is in the landing report).
 - v0 r98 (2026-12-08): section 39, `mesh_solid` makes one solid per separate body (nested shells stay voids); an extracted design with a separate piece no longer fails verification with "gmsh produced no tetrahedra"; `surface.unfold` reports `moved` and `max_move_m`. Status: shipped in engine with this entry (branch f8/cuff-sew; the main sha is in the landing report).
 - v0 r99 (2026-12-08): section 57, the wearer and suits in the project (wearer.set_profile, suit_set, suit_delete, set_active, wearer.changed; assembly.get carries the block) and dangling references: part.delete and assembly.instance_delete refuse referenced items (kind referenced, remove_references to opt in), project.validate reports dangling references. Status: shipped in engine with this entry (branch f8/wearer; the main sha is in the landing report).
+- v0 r100 (2026-12-08): section 23.1, the elastic CG runs to a 3000-iteration ceiling, stops early when diverging or stalled with a message that says which, restarts when its own norm is met but the true residual is not, and reports every solve's iteration trend (`iteration_trend`, `iterations_total`). trial2's cuff verification converges in 1288 iterations where it was refused at 500. Status: shipped in engine with this entry (branch f8/iter-cap; the main sha is in the landing report).

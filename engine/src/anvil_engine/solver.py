@@ -40,6 +40,13 @@ ITER_ACCEPT = 1e-7    # the relative residual accepted as converged, stated in e
                       # thin-shell lock at 5.0e-8 matched direct to 4 decimals)
 CHECK_ITERS = 300     # a solve that needed this many iterations is badly conditioned: confirmed by direct
                       # where that fits, otherwise flagged
+ITER_MAX = 3000       # the CG ceiling, not the expected cost: trial2's cuff verification (84,630 dofs, soft foundation)
+                      # was 1.70 at the old 500 cap and 1.2e-7 at 1288 iterations (74 s, 2026-12-08)
+ITER_DIVERGE = 1e6    # stop when the residual is this x its start (that cuff peaked at 96x and then converged)
+ITER_STALL_WINDOW = 500   # ... or when it is not ITER_STALL_GAIN below the highest value of its last window:
+ITER_STALL_GAIN = 10.0    # measured against the window's PEAK, not its start, because CG on a soft support first
+                          # climbs (the cuff: 1 -> 96) and then converges; "10x below 500 iterations ago" would
+                          # have stopped it at iteration 500 (1.70 > 0.1 x 1.0)
 
 
 def direct_max() -> int:
@@ -318,6 +325,47 @@ def est_amg(n: int, nnz: int) -> float:
     return AMG_BYTES_PER_NZ * nnz + 64.0 * n
 
 
+class _CGStop(Exception):
+    def __init__(self, why: str, x):
+        super().__init__(why)
+        self.why, self.x = why, x
+
+
+def _cg_watch(history):
+    """A per-iteration callback for CG; history() returns every residual so far (across restarts: pyamg's own CG
+    resets its residuals list on each call). Raises _CGStop("diverging" | "stalled")."""
+    def watch(xk):
+        res = history()
+        if len(res) < 3:
+            return
+        if not np.isfinite(res[-1]) or res[-1] > ITER_DIVERGE * res[0]:
+            raise _CGStop("diverging", np.array(xk, copy=True))
+        if len(res) > ITER_STALL_WINDOW and res[-1] * ITER_STALL_GAIN > max(res[-ITER_STALL_WINDOW:]):
+            raise _CGStop("stalled", np.array(xk, copy=True))
+    return watch
+
+
+def _trend(res: list, bn: float, rel: float, stop: str) -> dict:
+    """What one iterative solve did, for results and calibration: iterations, its peak and final residual
+    (relative to the right-hand side) and why it stopped."""
+    r = [v / bn for v in res] if bn else []
+    return {"iterations": len(res), "start": float(r[0]) if r else None, "peak": float(max(r)) if r else None,
+            "final": float(rel), "stop": stop}
+
+
+def _trend_text(t: dict) -> str:
+    if t["stop"] == "diverging":
+        return (f"diverging: the residual rose to {t['peak']:.3g}, {t['peak'] / max(t['start'] or 1, 1e-300):.3g}x its "
+                f"start, by iteration {t['iterations']}")
+    if t["stop"] == "stalled":
+        return (f"stalled: the residual stayed at {t['final']:.2e} without falling {ITER_STALL_GAIN:g}x in "
+                f"{ITER_STALL_WINDOW} iterations (iteration {t['iterations']})")
+    if t["stop"] == "cap":
+        return (f"stopped at the {ITER_MAX}-iteration ceiling while still converging (residual {t['final']:.2e}, "
+                f"down from a peak of {t['peak']:.3g})")
+    return f"relative residual {t['final']:.2e} after {t['iterations']} iterations"
+
+
 @dataclass
 class SolveLog:
     """What the linear solves of one PDE did (reported in results.resources)."""
@@ -334,6 +382,7 @@ class SolveLog:
     per_solve: list = field(default_factory=list)
     direct_fill: dict | None = None                  # a stalled solve's direct fallback: measured L+U fill
     memory_gate: dict | None = None                  # the iterative path ran under the memory cap (r93)
+    trends: list = field(default_factory=list)       # per iterative solve: iterations, start, peak, final, stop
 
     def as_dict(self) -> dict:
         d = {"method": self.method, "dofs": self.dofs, "estimate_bytes": int(self.estimate)}
@@ -361,6 +410,11 @@ class SolveLog:
                 # what was reached, not only what was asked (trial2: "tol 1e-10" was reported for a solve that
                 # stopped at the 500-iteration cap, its residual unrecorded)
                 d["final_residual_max"] = float(max(self.residuals))
+            if self.trends:
+                # every solve, not only failures (manager-18: ETA and calibration need the iteration counts):
+                # the longest solve's trend, and the total
+                d["iteration_trend"] = max(self.trends, key=lambda t: t["iterations"])
+                d["iterations_total"] = int(sum(t["iterations"] for t in self.trends))
         if self.memory_gate:
             d["solver_memory_gate"] = self.memory_gate
         return d
@@ -501,11 +555,40 @@ class Factor:
         bn = float(np.linalg.norm(b))
         if bn == 0.0:
             return np.zeros_like(b)
+        stop, restarts = "converged", 0
         if self.accel == "cg":
-            x = amg_cg(self.A, self.ml, getattr(self, "B", None), b, self.x0, ITER_TOL, 500, res)
+            # up to ITER_MAX, stopped early when diverging or stalled (_cg_watch). CG measures its tolerance in
+            # the preconditioned norm, so it can end with the TRUE residual just above ITER_ACCEPT (the cuff:
+            # 1.18e-7 at 1288): it then restarts from where it stopped, within the same ceiling
+            x = self.x0
+            part: list = []
+            restarts = 0
+            watch = _cg_watch(lambda: res + part)
+            while True:
+                part = []
+                try:
+                    x = amg_cg(self.A, self.ml, getattr(self, "B", None), b, x, ITER_TOL, ITER_MAX - len(res), part,
+                               callback=watch)
+                except _CGStop as st:
+                    x, stop = st.x, st.why
+                    res += part
+                    break
+                res += part
+                if len(res) >= ITER_MAX:
+                    stop = "cap"
+                    break
+                if float(np.linalg.norm(b - self.A @ x)) / bn <= ITER_ACCEPT or restarts >= 3:
+                    break  # converged, or restarts that do not get there: the acceptance check below reports it
+                restarts += 1
         else:
             x = self.ml.solve(b, x0=self.x0, tol=ITER_TOL, accel=self.accel, maxiter=500, residuals=res)
         rel = float(np.linalg.norm(b - self.A @ x)) / bn
+        if stop == "converged" and rel > ITER_ACCEPT and len(res) >= (ITER_MAX if self.accel == "cg" else 500):
+            stop = "cap"
+        trend = _trend(res, bn, rel, stop)
+        if self.accel == "cg" and restarts:
+            trend["restarts"] = restarts
+        self.log.trends.append(trend)
         self.log.iterations.append(len(res))
         self.log.residuals.append(rel)
         audit = os.environ.get("ANVIL_RESIDUAL_AUDIT")
@@ -513,7 +596,7 @@ class Factor:
             _audit_solve(audit, self, b, x, rel, len(res))
         self.log.accept = ITER_ACCEPT
         if not np.isfinite(rel) or rel > ITER_ACCEPT:
-            stalled = f"relative residual {rel:.2e} after {len(res)} iterations, method {self.log.method}"
+            stalled = f"{_trend_text(trend)}, method {self.log.method}"
             # exo-trial M27: a small elastic plate stalled at 3.39e-06; under "auto", solve it directly when
             # the factorisation fits the memory budget (direct_max is a speed preference, not a limit)
             freed = 0
