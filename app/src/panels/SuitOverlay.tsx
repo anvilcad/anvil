@@ -115,7 +115,7 @@ function HeatControls() {
         <div className="suit-legend"><span className="suit-legend-bar" style={{ background: grad(pressureColor, 0, SCREEN.hi) }} />
           <span className="suit-legend-ticks"><span>0</span><span>{SCREEN.hi / 2000} kPa</span><span>{SCREEN.hi / 1000} kPa and up</span></span></div>
       )}
-      {shown && <p className="muted suit-heat-note">At {fmtNum(h.t!, 3)} s{h.ms !== undefined ? `, ${Math.round(h.ms)} ms` : ''}. The skin shows the nearest suit surface, often the shell's outer face, so it reads shallower than the suit. Moving the cursor clears it.</p>}
+      {shown && <p className="muted suit-heat-note">At {fmtNum(h.t!, 3)} s{h.ms !== undefined ? `, ${Math.round(h.ms)} ms` : ''}. Where the suit is in the skin, the skin shows the same depth and pressure as the suit point pressing there; elsewhere, its distance to the nearest suit point. Moving the cursor clears it.</p>}
     </div>
   );
 }
