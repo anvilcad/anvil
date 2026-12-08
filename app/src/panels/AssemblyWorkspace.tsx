@@ -9,6 +9,7 @@ import { ConditionsSection, ConditionChips, SweepSection } from './MotionConditi
 import { fmtNum, fmtUnit } from '../lib/format';
 import { Icon } from './Icon';
 import { WearerSection } from './WearerSection';
+import { SuitOverlay } from './SuitOverlay';
 import { isMomentSeries, useWearer, clipRunLabel } from '../state/wearer';
 const Plot = lazyPart(() => import('./Plot').then((m) => ({ default: m.Plot })), 'Plot');
 
@@ -171,6 +172,7 @@ function RunSection() {
             <div className="progress asm-progress" role="progressbar" aria-valuenow={Math.round(run.progress * 100)} title={run.eta_s != null ? `about ${Math.round(run.eta_s)} s left` : undefined}><span style={{ width: `${run.progress * 100}%` }} /></div>
           )}
           <ConditionChips />
+          <SuitOverlay />
           <div className="asm-scrub">
             <input type="range" min={0} max={run.duration ?? Math.max(run.t, 0.001)} step={0.001} value={run.t} disabled={run.state === 'running'} aria-label="Time"
               onChange={(e) => void seekRun(Number(e.target.value))} />

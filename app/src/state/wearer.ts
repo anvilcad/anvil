@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { toast, wishCamera } from './store';
+import { SUIT_STREAM } from './suit';
 import { mrpc, useMotion, latestOnly, onMotionLoaded, startRun, LIVE_END, type Pose } from './motion';
 
 // The wearer (CR-motion-4 5.1): a parametric human body that motion builds from a profile (ANSUR II p5/p50/p95).
@@ -39,13 +40,16 @@ interface WearerState {
   follow: boolean;
   /** what the last pull's angles and limits describe: the session's body ('rest') or a paused run ('run') */
   pulledOn: 'rest' | 'run' | null;
+  /** the suit motion puts on the body (wearer.suit, 7acabe3), sent with wearer.set so every run carries it. Its source
+   *  is to be the open project (manager-18, 2026-12-08); until that schema lands, only a harness sets it. */
+  suit: Record<string, unknown> | null;
 }
 
 const KEY = 'anvil.wearer';
 const saved = (): string | null => { try { return globalThis.localStorage?.getItem(KEY) || null; } catch { return null; } };
 const save = (id: string | null) => { try { if (id) globalThis.localStorage?.setItem(KEY, id); else globalThis.localStorage?.removeItem(KEY); } catch { /* storage blocked: lasts this session */ } };
 
-export const useWearer = create<WearerState>(() => ({ profiles: [], chosen: saved(), body: null, rest: {}, angles: {}, atLimit: [], grabbed: null, busy: false, timing: {}, clips: [], clip: null, travel: false, blendWith: null, follow: true, pulledOn: null }));
+export const useWearer = create<WearerState>(() => ({ profiles: [], chosen: saved(), body: null, rest: {}, angles: {}, atLimit: [], grabbed: null, busy: false, timing: {}, clips: [], clip: null, travel: false, blendWith: null, follow: true, pulledOn: null, suit: null }));
 
 export const isWearer = (id: string) => id.startsWith('wearer.');
 
@@ -78,7 +82,8 @@ export async function chooseWearer(profile: string | null, opts: { fit?: boolean
   useWearer.setState({ busy: true });
   try {
     let t = performance.now();
-    const r = await mrpc<{ wearer?: { poses?: Record<string, Pose> }; warnings?: string[] }>('wearer.set', { profile });
+    const suit = useWearer.getState().suit;
+    const r = await mrpc<{ wearer?: { poses?: Record<string, Pose> }; warnings?: string[] }>('wearer.set', { profile, ...(profile && suit ? { suit } : {}) });
     const setMs = performance.now() - t;
     save(profile);
     // the session's live poses of the old body mean nothing for the new one
@@ -163,7 +168,9 @@ export async function startWalk() {
   const partner = blendPartners(clips, clip).some((c) => c.id === blendWith) ? blendWith : null;
   // the last pull's angles and limits describe a pose the run is about to leave
   useWearer.setState({ angles: {}, atLimit: [] });
-  await startRun(walkStudy(chosen, clip, travel, partner), 60, { interactive: true, stream: WALK_STREAM });
+  // a suit's series too when motion has suits (7acabe3); with no suit on, the patterns match nothing
+  const stream = useMotion.getState().features.includes('wearer.suit') ? [...WALK_STREAM, ...SUIT_STREAM] : WALK_STREAM;
+  await startRun(walkStudy(chosen, clip, travel, partner), 60, { interactive: true, stream });
 }
 
 /** Moments streamed live during a walk (motion cce2c87 streams clip_t and support force by default, the 37 moments

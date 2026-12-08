@@ -902,3 +902,15 @@ button.part-swatch { border: 0; padding: 0; }
 .wearer-clip .cond-row { flex-wrap: nowrap; min-width: 0; }
 .wearer-clip select { flex: 1 1 auto; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
 .run-what { font-size: 12px; color: var(--text, #dde2e8); overflow-wrap: anywhere; flex: 1 1 auto; min-width: 0; }
+/* the suit on the body (M3): bands as motion defines them */
+.suit-overlay { margin: 8px 0; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 12px; }
+.suit-overlay h3 { font-size: 12px; margin: 0 0 6px; }
+.suit-clear { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.suit-clear th { text-align: left; font-weight: normal; opacity: 0.7; }
+.suit-clear td, .suit-clear th { padding: 2px 4px; }
+.band-ok { color: #6fcf8a; } .band-warn { color: #f0c36a; } .band-bad { color: #ff8a8d; }
+.suit-gauge { position: relative; height: 8px; border-radius: 4px; background: var(--bg); border: 1px solid var(--line); margin: 6px 0 4px; overflow: hidden; }
+.suit-gauge-fill { position: absolute; left: 0; top: 0; bottom: 0; background: currentColor; }
+.suit-gauge-screen { position: absolute; top: 0; bottom: 0; background: rgba(255, 138, 141, 0.25); }
+.suit-events ul { margin: 4px 0; padding-left: 16px; max-height: 140px; overflow: auto; }
+.suit-caveat { font-size: 11px; }
