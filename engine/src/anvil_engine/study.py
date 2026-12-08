@@ -1536,6 +1536,11 @@ class StudyRun:
                 continue
             btype = b.get("type")
             fdn = None
+            if btype == "strap":
+                ent = self._strap_entry(eq, b, where)
+                if ent:
+                    self.bcs.append(ent)
+                continue
             if btype == "foundation":
                 # r105: a Winkler foundation from a wearer export (contact_foundation.patches.<patch>), expanded to
                 # the linear traction -kw (u.n) n - kt (u - (u.n) n); its state is reported in results.structural
@@ -2136,7 +2141,7 @@ class StudyRun:
         u = self.base[e.unknown]
         divs = find_ops(e.parsed.residual, "div") + find_ops(e.parsed.residual, "laplacian")
         for b in [b for b in self.bcs if b["eq"] is e]:
-            if b["type"] in ("natural", "rigid"):
+            if b["type"] in ("natural", "rigid", "strap"):
                 continue
             where = b["where"]
             txt = b["text"]
@@ -2945,7 +2950,7 @@ class StudyRun:
         bcs = []
         rigid = any(b["type"] == "rigid" for b in self.bcs if b["eq"] is e)
         for b in [b for b in self.bcs if b["eq"] is e]:
-            if b["type"] in ("natural", "rigid"):
+            if b["type"] in ("natural", "rigid", "strap"):
                 continue
             facets = vm.facets(b["part"], b["faces"])
             if len(facets) == 0:
@@ -2992,6 +2997,10 @@ class StudyRun:
                         mesh_h=vm.size, space=getattr(self.base[e.unknown], "space", "h1"),
                         time_scheme=_time_scheme(sol_cfg),
                         times=getattr(self, "_tgrid", None) if steps else None)
+        straps = [self._strap_build(e, b_, vm) for b_ in self.bcs if b_["eq"] is e and b_["type"] == "strap"]
+        if straps:
+            P.straps = [{"ends": [(s_["facet_ids"][en["facets"]], en["direction"]) for en in s_["geo"]["ends"]],
+                         "k": s_["EA"] / s_["L0"], "T0": s_["T0"]} for s_ in straps]
         if build_only:
             return P, {"eq": e, "comp": comp, "vm": vm, "bcs": bcs}
         if getattr(e, "plast", None):
@@ -3013,7 +3022,7 @@ class StudyRun:
             raise StudyError(f"solver failed on {e.id!r}: {type(err).__name__}: {err}", "solver") from err
         return {"eq": e, "comp": comp, "vm": vm, "sol": S, "bcs": bcs,
                 "ndofs": S.asm.basis.N, "nelem": vm.mesh.nelements,
-                "newton": getattr(S.asm, "newton_log", None)}
+                "newton": getattr(S.asm, "newton_log", None), **({"straps": straps} if straps else {})}
 
     def _solve_plastic(self, e: Eq, P, comp, vm, bcs, prog) -> dict:
         from types import SimpleNamespace
@@ -3418,6 +3427,120 @@ class StudyRun:
             raise StudyError(f"{where} must be a constant, not depend on the solution")
         return float(lf.const[()])
 
+    STRAP_KEYS = ("type", "equation", "part", "z", "width", "EA", "pretension", "wearer", "segment", "length",
+                  "anchors", "end_thickness")
+
+    def _strap_entry(self, eq: "Eq", b: dict, where: str) -> dict | None:
+        """r106 (contract 39.3): a strap boundary condition, checked at validate; its numbers are evaluated at solve
+        (they may name study constants, so a study.sweep can vary them)."""
+        import json
+
+        from . import structural as SR
+
+        I = self.issues
+        bad = sorted(set(b) - set(self.STRAP_KEYS))
+        if bad:
+            I.err(where, f"strap: unknown keys {bad} (has {list(self.STRAP_KEYS)})")
+            return None
+        if (eq.doc or {}).get("topology"):
+            I.err(where, "straps are not supported inside a topology optimisation (the OC loop): run the topology "
+                  "with the anchor regions in keep, then verify the part with its straps in an ordinary study",
+                  kind="not_supported")
+            return None
+        for k_ in ("z", "width", "EA", "wearer"):
+            if b.get(k_) in (None, ""):
+                I.err(where, f"a strap needs {k_}")
+                return None
+        part = b.get("part") or (eq.parts[0] if eq.parts else None)
+        if part not in eq.parts:
+            I.err(where, f"strap part {part!r} is not a part of {eq.id!r} ({eq.parts})")
+            return None
+        fp = pathlib.Path(b["wearer"])
+        if not fp.is_absolute() and getattr(self.project, "path", None):
+            fp = pathlib.Path(self.project.path).parent / fp
+        seg = str(b.get("segment", "thigh"))
+        try:
+            doc = json.loads(fp.read_text())
+            fs = (doc.get("files") or {}).get(seg)
+            if not fs or not fs.get("stl"):
+                raise ValueError(f"no files.{seg}.stl (has {sorted(doc.get('files') or {})})")
+            scale = {"mm": 1e-3, "m": 1.0, "cm": 1e-2}.get(str(doc.get("units", "mm")))
+            if scale is None:
+                raise ValueError(f"units {doc.get('units')!r}: mm, cm or m")
+            limb = SR.load_stl(fp.parent / fs["stl"]) * scale
+        except (OSError, ValueError, KeyError) as err:
+            I.err(where, f"strap: wearer {fp}: {err}")
+            return None
+        anchors = b.get("anchors")
+        if anchors is not None:
+            if not (isinstance(anchors, list) and len(anchors) == 2 and all(isinstance(a_, str) for a_ in anchors)):
+                I.err(where, "strap anchors: two region names, one at each end of the free arc")
+                return None
+            for a_ in anchors:
+                try:
+                    if self.project.region_part(a_) != part:
+                        raise StudyError(f"anchor region {a_!r} is not on part {part!r}")
+                except StudyError as err:
+                    I.add(err, where)
+                    return None
+        return {"eq": eq, "type": "strap", "on": None, "faces": [], "where": where, "doc": b, "part": part,
+                "strap": {"limb": limb, "source": str(fp), "segment": seg, "anchors": anchors}}
+
+    def _strap_build(self, e: "Eq", b: dict, vm) -> dict:
+        """The strap's geometry on the meshed part, its numbers, and the facet ids of its anchors."""
+        from . import structural as SR
+
+        d, where = b["doc"], b["where"]
+
+        def num(v, unit, k_):
+            """A value with units ("110 mm"), a plain number (SI), or a constant's name or expression."""
+            if isinstance(v, (int, float)):
+                return float(v)
+            # only a string that starts like a number is a quantity: pint reads a bare name too ("EA" is an
+            # exa-ampere), and a name here is a study constant
+            q_ = quantity(str(v)) if re.match(r"\s*[-+.\d]", str(v)) else None
+            if q_ is not None:
+                try:
+                    return float(q_.to(unit).magnitude)
+                except Exception as err:
+                    raise StudyError(f"strap {k_}: {v!r} is not in {unit}", where=f"{where}.{k_}") from err
+            return self._const_of(e, v, f"{where}.{k_}")
+
+        z = num(d["z"], "m", "z")
+        width = num(d["width"], "m", "width")
+        EA = num(d["EA"], "N", "EA")
+        T0 = num(d.get("pretension", 0), "N", "pretension")
+        tk = num(d["end_thickness"], "m", "end_thickness") if d.get("end_thickness") else None
+        if width <= 0 or EA < 0 or T0 < 0:
+            raise StudyError("strap: width > 0, EA >= 0 and pretension >= 0", where=where)
+        part = b["part"]
+        F = np.unique(np.concatenate([v for (pt_, _f), v in vm.ext.items() if pt_ == part] or
+                                     [np.zeros(0, dtype=np.int64)])).astype(np.int64)
+        m = vm.mesh
+        V = np.asarray(m.p)[:, np.asarray(m.facets)[:, F]]  # (3, 3 vertices, n)
+        fc = V.mean(axis=1).T
+        nv = np.cross((V[:, 1] - V[:, 0]).T, (V[:, 2] - V[:, 0]).T)
+        fa = 0.5 * np.linalg.norm(nv, axis=1)
+        nv = nv / np.maximum(2 * fa, 1e-300)[:, None]
+        tc = np.asarray(m.p)[:, np.asarray(m.t)[:4, np.asarray(m.f2t)[0, F]]].mean(axis=1).T
+        nv = nv * np.sign(((fc - tc) * nv).sum(axis=1))[:, None]
+        masks = None
+        if b["strap"]["anchors"]:
+            masks = tuple(np.isin(F, vm.facets(part, self.project.region_faces(a_, part))) for a_ in
+                          b["strap"]["anchors"])
+        try:
+            geo = SR.strap_geometry(b["strap"]["limb"], z, width, fc, nv, fa, V.transpose(2, 1, 0), masks, tk)
+        except ValueError as err:
+            raise StudyError(f"strap at z {z * 1e3:.0f} mm: {err}", where=where) from err
+        if d.get("length") not in (None, ""):
+            L0, frm = num(d["length"], "m", "length"), "given"
+        else:
+            L0, frm = geo["L0_m"], f"wearer {b['strap']['segment']}: arc around the limb + the two run-ins"
+        if L0 <= 0:
+            raise StudyError("strap: the free length must be > 0", where=where)
+        return {"where": where, "z": z, "width": width, "EA": EA, "T0": T0, "L0": L0, "length_from": frm,
+                "geo": geo, "facet_ids": F}
+
     def _structural(self, info: dict) -> dict | None:
         """results.structural (r105): for a displacement equation with a structural_report block or a foundation
         boundary condition, the rigid motion and the part's own deformation, the stress (max, p99, the share over
@@ -3429,7 +3552,7 @@ class StudyRun:
         e = info["eq"]
         sr = (e.doc or {}).get("structural_report")
         fbs = [b for b in self.bcs if b["eq"].id == e.id and b.get("foundation")]
-        if not sr and not fbs:
+        if not sr and not fbs and not info.get("straps"):
             return None
         where = f"equations.{e.id}.structural_report"
         sr = sr or {}
@@ -3515,9 +3638,31 @@ class StudyRun:
                 un = (np.asarray(ub.value) * np.asarray(fb.normals.value)).sum(axis=0)
                 fr = SR.foundation_report(b["foundation"], un, np.asarray(fb.dx))
                 fd = b["foundation"]
+                nn_ = np.asarray(fb.normals.value)
+                uu_ = np.asarray(ub.value)
+                tr_ = -fd["kw"] * un * nn_ - fd["kt"] * (uu_ - un * nn_)
+                fr["force_N"] = [float(v) for v in (tr_ * np.asarray(fb.dx)).sum(axis=(1, 2))]
                 fl.append({"on": b["on"], "patch": fd["patch"], "level": fd["level"], "source": fd["source"], **fr})
                 why.extend(f"{b['on']}: {w_}" for w_ in fr.get("warnings", []))
             out["foundation"] = fl
+        if info.get("straps"):
+            lg = getattr(S.asm, "strap_log", None) or {}
+            sl_ = []
+            for i_, s_ in enumerate(info["straps"]):
+                for en in s_["geo"]["ends"]:
+                    fb = FacetBasis(mesh, basis.elem, facets=s_["facet_ids"][en["facets"]], intorder=S.asm.intorder)
+                    ub = np.asarray(fb.interpolate(U).value)
+                    dx_ = np.asarray(fb.dx)
+                    um = (ub * dx_).sum(axis=(1, 2)) / dx_.sum()
+                    en["u_along_mm"] = float(um @ en["direction"]) * 1e3
+                T_ = float(lg["tension_N"][i_]) if lg else 0.0
+                rep_ = SR.strap_report(s_["geo"], s_["z"], s_["width"], s_["EA"], s_["T0"], s_["L0"], T_,
+                                       bool(lg["active"][i_]) if lg else False,
+                                       -float(lg["g_dot_u"][i_]) if lg else 0.0, s_["length_from"])
+                sl_.append({"where": s_["where"], **rep_})
+                why.extend(rep_.get("warnings", []))
+            out["straps"] = sl_
+            out["strap_active_set_passes"] = int(lg.get("passes", 0)) if lg else 0
         if why:
             out["why"] = "; ".join(why)
         return out
@@ -4693,6 +4838,9 @@ class StudyRun:
                     for w_ in f_.get("warnings") or []:
                         res.setdefault("warnings", []).append({"where": f"equations.{x_['equation']}.foundation",
                                                                "message": f"{f_['on']}: {w_}"})
+                for s_ in x_.get("straps") or []:
+                    for w_ in s_.get("warnings") or []:
+                        res.setdefault("warnings", []).append({"where": s_["where"], "message": f"strap: {w_}"})
                 if (x_.get("limits") or {}).get("overall") == "fail":
                     res.setdefault("warnings", []).append({"where": f"equations.{x_['equation']}.structural_report",
                                                            "message": "structural limits failed: " + x_.get("why", "")})
@@ -5155,7 +5303,7 @@ BLOCKS_DOC = {
             "the stress name used in div()", "Young's modulus (expression)", "Poisson's ratio",
             "yield stress (required)", "hardening modulus H (default 0)", "eigenstrain tensor, e.g. thermal",
             "load increments, 1-1000 (default 10; with a time block the time steps)",
-            "names for result fields, e.g. {\"plastic_strain\": \"ep\"}"))},
+            "names for result fields, e.g. {\"plastic_strain\": \"ep\"}"), strict=True)},
         "limits": ["Small strain; no kinematic hardening; no contact in the same equation.",
                    "Long runs: rocket-wall-plastic (319 increments) takes about 30 minutes."],
         "example": "examples/rocket: studies/rocket-wall-plastic.json",
@@ -5166,10 +5314,11 @@ BLOCKS_DOC = {
                 "re-solved shape meets the limits (objective mass, by bisection; not a true minimum mass). The "
                 "result is ALWAYS verified: the iso-surface becomes a part and a normal elasticity solve runs on "
                 "it. Contract section 39."),
-        "keys": {k: d for k, d in zip(TOPOLOGY_KEYS, (  # one doc per key, in order (zip drops a key without one)
+        "keys": {k: d for k, d in zip(TOPOLOGY_KEYS, (  # strict below: a key without a doc fails at import
             "the stress name used in div()", "Young's modulus", "Poisson's ratio",
             "compliance (default) or mass", "kept share of the design volume, 0-1", 
-            "{displacement, stress}: checked on the verified part", "regions forced solid",
+            "{displacement, stress}: checked on the verified part",
+            "regions forced solid; list a strap's anchor regions here (straps are not in the OC loop, section 39.3)",
             "regions forced empty", "filter radius: the minimum member size",
             "SIMP penalty (default 3)", "optimiser iterations", "convergence on the density change",
             "{plane}: a mirror-symmetric design", "names for result fields, e.g. {\"density\": \"rho\"}",
@@ -5177,7 +5326,7 @@ BLOCKS_DOC = {
             "mass objective: bisection steps, 1-10 (default 5)",
             "boundary-condition regions kept solid (default true)",
             "named points {name: [x, y, z]} (m or unit strings): the verified part's rigid motion is reported at "
-            "each (verified.rigid_motion.at_points)"))},
+            "each (verified.rigid_motion.at_points)"), strict=True)},
         "limits": ["One load case per study; keep-outs only as void regions on the design part.",
                    "Quadratic elements only (solver.order 1 is refused); homogeneous supports.",
                    "No dt(), plasticity or contact in the same equation.",

@@ -5730,3 +5730,151 @@ def test_topology_verification_reports_rigid_motion_and_judges_deformation(tmp_p
     assert v["limits"]["displacement"] == "pass" and v["p99_von_mises_Pa"] <= v["max_von_mises_Pa"], v["limits"]
     assert v["foundation"][0]["tension_area_fraction"] > 0.1 and "glued" in v["why"], v.get("why")
     assert any("verification foundation:" in w["message"] for w in res["warnings"]), res["warnings"]
+
+
+def _cyl_stl(path, cx=-42.5, r=40.0, z0=-10.0, z1=70.0, n=96):
+    """A limb: an open cylinder about z through (cx, 0), in mm (ASCII STL)."""
+    a = np.linspace(0, 2 * np.pi, n + 1)
+    P = np.stack([cx + r * np.cos(a), r * np.sin(a)], 1)
+    out = ["solid limb"]
+    for i in range(n):
+        p0, p1 = P[i], P[i + 1]
+        for tri in (((p0[0], p0[1], z0), (p1[0], p1[1], z0), (p1[0], p1[1], z1)),
+                    ((p0[0], p0[1], z0), (p1[0], p1[1], z1), (p0[0], p0[1], z1))):
+            out += ["facet normal 0 0 0", "outer loop"] + [f"vertex {x} {y} {z}" for x, y, z in tri] + \
+                   ["endloop", "endfacet"]
+    out.append("endsolid limb")
+    pathlib.Path(path).write_text("\n".join(out))
+
+
+def _strap_slab(tmp_path, straps=(), load="[tau, 0, 0]", notch=False, limb_cx=-42.5, topology=False):
+    """A 5 x 40 x 60 mm plate (x thickness, y across, z up) riding on a foundation on its back face (x = -2.5 mm),
+    against a 40 mm radius limb whose surface touches that face; strap ends are the y = +-20 mm faces."""
+    from helpers import box_project
+    p = box_project(tmp_path, w="5 mm", h="40 mm", L="60 mm")
+    if notch:  # hollow the y = +20 mm end inside z 22-38 mm, 12 mm deep (the cut runs down from the sketch plane)
+        p.doc["parts"][0]["features"] += [
+            {"op": "sketch", "id": "sn", "plane": {"origin": ["0 mm", "0 mm", "38 mm"], "x_dir": [1, 0, 0], "normal": [0, 0, 1]},
+             "shapes": [{"type": "rect", "w": "10 mm", "h": "12 mm", "c": ["0 mm", "14 mm"]}]},
+            {"op": "extrude", "id": "en", "sketch": "sn", "distance": "16 mm", "mode": "cut"}]
+        p._invalidate()
+    for i, f in enumerate(p.built("bar").faces):
+        c = f.center()
+        for nm, ok in (("bar.back", abs(c.X + 0.0025) < 1e-9), ("bar.front", abs(c.X - 0.0025) < 1e-9),
+                       ("bar.yp", abs(c.Y - 0.02) < 1e-9), ("bar.ym", abs(c.Y + 0.02) < 1e-9)):
+            if ok:
+                sel = p.doc["regions"].get(nm, {}).get("select")
+                p.doc["regions"][nm] = {"part": "bar", "select": f"{sel}|face:{i}" if sel else f"face:{i}"}
+    p._invalidate()
+    p.path = tmp_path / "slab.anvil.json"
+    (tmp_path / "wearer").mkdir(exist_ok=True)
+    _cyl_stl(tmp_path / "wearer" / "thigh.stl", cx=limb_cx)
+    (tmp_path / "wearer" / "joints.json").write_text(json.dumps({"units": "mm", "files": {"thigh": {"stl": "thigh.stl"}},
+        "contact_foundation": {"eps0": 0.3, "n": 2.0, "stiffen_max": 20.0, "patches": {"pad": {
+            "tissue_depth_to_bone_m": 0.038, "kw_Pa_per_m": {"default": 5e7}, "kt_Pa_per_m": {"default": 1e7}}}}}))
+    eq = {"id": "el", "kind": "pde", "region": "bar", "expr": "0 = div(sig)", "solve_for": "u",
+          "structural_report": {"E": "Ey", "nu": "0.3"}}
+    if topology:
+        eq.pop("structural_report")
+        eq["topology"] = {"stress": "sig", "E": "Ey", "nu": "0.3", "volume_fraction": 0.5, "filter_radius": "6 mm",
+                          "iterations": 5}
+    return p, {"id": "t", "parameters": {"Ey": "1 GPa", "tau": "0.05 MPa", "EA": "30 kN", "T0": "0 N", "zc": "30 mm"},
+               "definitions": [] if topology else [{"name": "sig", "expr": "Ey*0.3/((1+0.3)*(1-2*0.3))*tr(sym_grad(u))*I"
+                                                                       " + Ey/(1+0.3)*sym_grad(u)"}],
+               "quantities": [{"name": "u", "kind": "field", "unit": "m", "region": "bar", "shape": "vector"}],
+               "equations": [eq],
+               "boundary_conditions": [{"equation": "el", "on": "bar.back", "type": "foundation",
+                                        "wearer": "wearer/joints.json", "patch": "pad"},
+                                       ] + ([{"equation": "el", "on": "bar.front", "type": "traction", "expr": load}]
+                                            if load else [])
+                                      + [{"equation": "el", "type": "strap", "width": "20 mm", "EA": "EA",
+                                          "pretension": "T0", "wearer": "wearer/joints.json", **s_} for s_ in straps],
+               "solver": {"mesh_size": "3 mm"}}
+
+
+def test_strap_tension_equilibrium_and_the_no_strap_limit(tmp_path):
+    """r106 (contract 39.3, trial2's cuff straps): a strap is one tension T = T0 - (EA/L0) g.u around the free arc
+    of the limb (the wearer export's STL), anchored on the part's end faces. EA = 0 with no pretension is exactly
+    no strap; T is EA/L0 times the stretch; the part is in equilibrium (applied load + foundation + strap forces);
+    a pretension alone loads the foundation with the strap's resultant; named anchor regions give the same strap
+    as the automatic end faces; EA from a study parameter (what study.sweep overrides) changes the tension."""
+    from anvil_engine.study import StudyRun
+    p, s0 = _strap_slab(tmp_path)
+    st0 = StudyRun(p, s0).solve()["structural"][0]
+    _, sz = _strap_slab(tmp_path, [{"z": "30 mm", "EA": "0 N", "pretension": "0 N"}])
+    stz = StudyRun(p, sz).solve()["structural"][0]
+    assert stz["max_displacement_m"] == pytest.approx(st0["max_displacement_m"], rel=1e-12), (stz, st0)
+    assert stz["straps"][0]["tension_N"] == 0 and not stz["straps"][0]["active"], stz["straps"]
+    _, s1 = _strap_slab(tmp_path, [{"z": "30 mm"}])
+    st1 = StudyRun(p, s1).solve()["structural"][0]
+    sp_ = st1["straps"][0]
+    assert sp_["active"] and sp_["tension_N"] > 0 and st1["max_displacement_m"] < st0["max_displacement_m"]
+    assert sp_["tension_N"] == pytest.approx(30e3 / sp_["L0_m"] * sp_["stretch_m"], rel=1e-9), sp_
+    # the stretch is the two anchors' motion against the strap direction
+    assert sp_["stretch_m"] * 1e3 == pytest.approx(-sum(a["displacement_along_strap_mm"] for a in sp_["anchors"]),
+                                                   rel=1e-6)
+    # wrap: the arc of a 40 mm circle outside the plate's angular span about the limb axis, plus the run-ins
+    span = 2 * np.arctan2(0.02, 0.040)  # the back corners (x = -2.5 mm) are the plate's angular edges
+    assert sp_["wrap"]["arc_m"] == pytest.approx(0.040 * (2 * np.pi - span), rel=0.01), sp_["wrap"]
+    assert sp_["L0_m"] == pytest.approx(sp_["wrap"]["arc_m"] + sp_["wrap"]["run_in_m"], rel=1e-12)
+    assert all(0.9 < a["anchor_area_ratio"] <= 1.0 for a in sp_["anchors"]), sp_["anchors"]
+    applied = 0.05e6 * 0.040 * 0.060
+    tot = np.array(st1["foundation"][0]["force_N"]) + np.array(sp_["force_on_part_N"]) + [applied, 0, 0]
+    assert np.abs(tot).max() < 1e-6 * applied, tot
+    # named anchors: the same strap
+    _, s2 = _strap_slab(tmp_path, [{"z": "30 mm", "anchors": ["bar.ym", "bar.yp"]}])
+    sp2 = StudyRun(p, s2).solve()["structural"][0]["straps"][0]
+    assert sp2["tension_N"] == pytest.approx(sp_["tension_N"], rel=1e-9), (sp2, sp_)
+    # a pretension alone: the foundation carries the strap's resultant
+    _, s3 = _strap_slab(tmp_path, [{"z": "30 mm"}], load=None)
+    s3["parameters"]["T0"] = "50 N"
+    st3 = StudyRun(p, s3).solve()["structural"][0]
+    f3, sp3 = np.array(st3["foundation"][0]["force_N"]), st3["straps"][0]
+    assert 0 < sp3["tension_N"] <= 50 and np.abs(f3 + sp3["force_on_part_N"]).max() < 1e-6 * 50, (f3, sp3)
+    # EA as a study parameter: what a study.sweep point overrides
+    s4 = json.loads(json.dumps(s1))
+    s4["parameters"]["EA"] = "10 kN"
+    sp4 = StudyRun(p, s4).solve()["structural"][0]["straps"][0]
+    assert sp4["EA_N"] == 10e3 and 0 < sp4["tension_N"] < sp_["tension_N"], (sp4, sp_)
+
+
+def test_strap_active_set_drops_a_slack_strap(tmp_path):
+    """r106: tension only. A moment presses the plate's lower half into the limb and lifts the upper half; the
+    lower strap would be compressed, so the active set drops it (tension 0) and the upper one carries."""
+    from anvil_engine.study import StudyRun
+    p, s = _strap_slab(tmp_path, [{"z": "15 mm"}, {"z": "45 mm"}], load="[tau*(z - zc)/zc, 0, 0]")
+    st = StudyRun(p, s).solve()["structural"][0]
+    lo, hi = st["straps"]
+    assert not lo["active"] and lo["tension_N"] == 0 and lo["stretch_m"] < 0, lo
+    assert hi["active"] and hi["tension_N"] > 0, hi
+    assert st["strap_active_set_passes"] >= 2, st["strap_active_set_passes"]
+
+
+def test_strap_refusals(tmp_path):
+    """r106: a band that overhangs the part's end is refused (never clipped); a limb more than 30 mm from an
+    anchor means the wearer frame is not the part's; straps inside a topology block are refused (the OC loop does
+    not carry them: keep the anchor regions, then verify with straps in an ordinary study)."""
+    from anvil_engine.study import StudyRun
+    p, s = _strap_slab(tmp_path, [{"z": "55 mm"}])
+    with pytest.raises(Exception, match="overhangs the part"):
+        StudyRun(p, s).solve()
+    (tmp_path / "f").mkdir()
+    p2, s2 = _strap_slab(tmp_path / "f", [{"z": "30 mm"}], limb_cx=-142.5)
+    with pytest.raises(Exception, match="not in the same frame"):
+        StudyRun(p2, s2).solve()
+    (tmp_path / "t").mkdir()
+    p3, s3 = _strap_slab(tmp_path / "t", [{"z": "30 mm"}], topology=True)
+    v = StudyRun(p3, s3).validate()
+    assert not v["valid"] and any("inside a topology" in e_["message"] for e_ in v["errors"]), v["errors"]
+
+
+def test_strap_warns_when_the_anchor_patch_was_hollowed(tmp_path):
+    """r106 (manager-18): a part whose anchor end was mostly removed (topology without the anchors in keep) still
+    solves, but the strap reports anchor_area_ratio against the band end face and warns under 50 %."""
+    from anvil_engine.study import StudyRun
+    p, s = _strap_slab(tmp_path, [{"z": "30 mm"}], notch=True)
+    res = StudyRun(p, s).solve()
+    sp_ = res["structural"][0]["straps"][0]
+    ratios = sorted(a["anchor_area_ratio"] for a in sp_["anchors"])
+    assert ratios[0] < 0.5 < ratios[1], sp_["anchors"]
+    assert any("anchor patch mostly removed" in w["message"] for w in res["warnings"]), res["warnings"]

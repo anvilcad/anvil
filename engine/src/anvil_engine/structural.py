@@ -139,3 +139,214 @@ def foundation_report(fd: dict, un: np.ndarray, dA: np.ndarray) -> dict:
     if warn:
         out["warnings"] = warn
     return out
+
+
+# ---------------------------------------------------------------- straps (contract section 39.3, r106)
+# A strap is a horizontal loop (z = const in the wearer frame, the limb's axis along z) whose two ends are anchored
+# on the part at the edges of the free arc the part leaves around the limb. The engine gives each strap one
+# tension T = T0 - (EA/L0) g.u: g spreads the strap direction at each anchor over the anchor patch (area mean),
+# so -g.u is the strap's stretch, and the part feels T g. Tension only (an active set).
+
+STRAP_STRAIN_WARN = 0.05   # past about 5 % a polyester webbing's EA is no longer the linear figure (rough)
+ANCHOR_AREA_WARN = 0.5     # the anchor patch under half the band end face: topology removed it
+FRAME_GUARD_M = 0.030      # an anchor this far from the limb surface: the part and wearer frames disagree
+END_NORMAL = 0.7           # an end-face facet's outward normal along -/+ e_theta at least this much
+END_SPREAD_DEG = 8.0       # end-face facets lie within this many degrees of the part's angular edge
+
+
+def load_stl(path: str | pathlib.Path) -> np.ndarray:
+    """Triangles (n, 3, 3) of a binary or ASCII STL, in the file's units."""
+    import struct
+
+    b = pathlib.Path(path).read_bytes()
+    if b[:5] == b"solid" and b"facet" in b[:512]:
+        v = [[float(x) for x in ln.split()[1:4]] for ln in b.decode(errors="replace").splitlines()
+             if ln.strip().startswith("vertex")]
+        return np.asarray(v, float).reshape(-1, 3, 3)
+    n = struct.unpack("<I", b[80:84])[0]
+    a = np.frombuffer(b[84:84 + 50 * n], dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]))
+    return a["v"].astype(float)
+
+
+def limb_section(tris: np.ndarray, z: float) -> np.ndarray:
+    """Segments (m, 2, 2) of the limb's cross-section at height z (xy)."""
+    d = tris[:, :, 2] - z
+    segs = []
+    for tri, dd in zip(tris, d, strict=True):
+        pts = []
+        for i in range(3):
+            a, b, da, db = tri[i], tri[(i + 1) % 3], dd[i], dd[(i + 1) % 3]
+            if (da < 0) != (db < 0):
+                pts.append((a + (b - a) * da / (da - db))[:2])
+        if len(pts) == 2:
+            segs.append(pts)
+    return np.asarray(segs, float).reshape(-1, 2, 2)
+
+
+def _ang(v: np.ndarray, c: np.ndarray) -> np.ndarray:
+    return np.arctan2(v[..., 1] - c[1], v[..., 0] - c[0])
+
+
+def _in_arc(a: np.ndarray, a0: float, a1: float) -> np.ndarray:
+    """Angles a inside the arc going counter-clockwise from a0 to a1."""
+    span = (a1 - a0) % (2 * np.pi)
+    return ((a - a0) % (2 * np.pi)) <= span
+
+
+def _end_width(fn: np.ndarray, fa: np.ndarray, fv: np.ndarray, zc: np.ndarray, dz: float) -> float:
+    ws = []
+    for z0 in np.arange(zc.min(), zc.max() + dz, dz):
+        m = (zc >= z0) & (zc < z0 + dz)
+        if not m.any():
+            continue
+        nm = (fn[m] * fa[m, None]).sum(axis=0)
+        sdir = np.array([-nm[1], nm[0]]) / max(float(np.hypot(nm[0], nm[1])), 1e-300)
+        r = fv[m, :, :2].reshape(-1, 2) @ sdir
+        ws.append(float(r.max() - r.min()))
+    return float(np.median(ws)) if ws else 0.0
+
+
+def strap_geometry(limb: np.ndarray, z: float, width: float, fc: np.ndarray, fn: np.ndarray, fa: np.ndarray,
+                   fv: np.ndarray, anchors: tuple[np.ndarray, np.ndarray] | None = None,
+                   end_thickness: float | None = None) -> dict:
+    """The strap's ends on the part and its free length around the limb.
+
+    limb: the limb's triangles (m); fc, fn, fa: the part's boundary facets (centroids (n, 3), outward unit normals
+    (n, 3), areas (n,)); fv: their vertices (n, 3, 3); anchors: optional facet masks (the two named
+    regions, either order). Raises ValueError with the reason when the strap cannot sit there."""
+    seg = limb_section(limb, z)
+    fz = np.stack([fv[:, :, 2].min(axis=1), fv[:, :, 2].max(axis=1)], axis=1)
+    if len(seg) < 8:
+        raise ValueError(f"the limb has no closed cross-section at z = {z * 1e3:.0f} mm (the strap is above or "
+                         "below it, or the wearer frame is not the part's)")
+    sl = np.linalg.norm(seg[:, 1] - seg[:, 0], axis=1)
+    sm = seg.mean(axis=1)
+    c = (sm * sl[:, None]).sum(axis=0) / sl.sum()
+    lo, hi = z - width / 2, z + width / 2
+    band = (fc[:, 2] >= lo) & (fc[:, 2] <= hi)
+    if not band.any():
+        raise ValueError(f"the part has no surface in the strap band z {lo * 1e3:.0f}-{hi * 1e3:.0f} mm")
+    # the free arc: the widest angular gap of the part's surface in the band
+    ab = np.sort(_ang(fc[band], c))
+    gaps = np.diff(np.concatenate([ab, ab[:1] + 2 * np.pi]))
+    k = int(np.argmax(gaps))
+    a0, a1 = float(ab[k]), float(ab[(k + 1) % len(ab)])   # the part ends at a0, the free arc runs ccw to a1
+    if gaps[k] < np.radians(20):
+        raise ValueError("the part closes around the limb at the strap (no free arc of 20 deg or more)")
+    af = _ang(fc, c)
+    et = np.stack([-np.sin(af), np.cos(af), np.zeros_like(af)], axis=1)
+    ndot = (fn * et).sum(axis=1)
+    spread = np.radians(END_SPREAD_DEG)
+    # end faces over the whole part height: the outward normal points into the free arc
+    near0 = ((a0 - af) % (2 * np.pi) <= spread) | ((af - a0) % (2 * np.pi) <= np.radians(1.0))
+    near1 = ((af - a1) % (2 * np.pi) <= spread) | ((a1 - af) % (2 * np.pi) <= np.radians(1.0))
+    end0, end1 = near0 & (ndot > END_NORMAL), near1 & (ndot < -END_NORMAL)
+    ends = []
+    for side, endf, sign, a_ in ((0, end0, 1.0, a0), (1, end1, -1.0, a1)):
+        if not endf.any():
+            raise ValueError(f"no end face at the part's edge {np.degrees(a_):.0f} deg (an outward normal along "
+                             "the strap within 8 deg of the edge); name the anchors as regions")
+        zmin, zmax = float(fz[endf, 0].min()), float(fz[endf, 1].max())
+        tol = 5e-4
+        if zmin > lo + tol or zmax < hi - tol:
+            raise ValueError(f"the strap band z {lo * 1e3:.1f}-{hi * 1e3:.1f} mm overhangs the part's end at "
+                             f"{np.degrees(a_):.0f} deg (its end face spans z {zmin * 1e3:.1f}-{zmax * 1e3:.1f} "
+                             "mm); move the strap line or narrow the band")
+        # the wall's width at the end, as the median over z slices of the end face's extent across the wall (its
+        # horizontal in-plane direction): a cuff's end twists and widens with height (trial2's sleeve: r 80 ->
+        # 100 mm), so one projection over the whole height reads 37 mm for a 10.7 mm wall; the median ignores a
+        # hollowed band as long as most of the end face's height is intact
+        t_full = float(end_thickness) if end_thickness else _end_width(fn[endf], fa[endf], fv[endf], fc[endf, 2],
+                                                                        max(width / 4, 2e-3))
+        ends.append({"edge_deg": float(np.degrees(a_)), "sign": sign, "end_face": endf, "thickness_m": t_full})
+    # anchor patches: the named regions (inside the band), else the end faces inside the band
+    if anchors is not None:
+        ma, mb = (np.asarray(m, bool) & band for m in anchors)
+        if not ma.any() or not mb.any():
+            raise ValueError("an anchor region has no surface inside the strap band")
+        # which named region sits at which edge: the nearer mean angle
+        da = abs(((_ang(fc[ma], c).mean() - a0 + np.pi) % (2 * np.pi)) - np.pi)
+        db = abs(((_ang(fc[mb], c).mean() - a0 + np.pi) % (2 * np.pi)) - np.pi)
+        pat = (ma, mb) if da <= db else (mb, ma)
+    else:
+        pat = (ends[0]["end_face"] & band, ends[1]["end_face"] & band)
+    lseg_a = _ang(sm, c)
+    free = _in_arc(lseg_a, a0, a1)
+    arc = float(sl[free].sum())
+    out_ends, runin = [], 0.0
+    for e_, m in zip(ends, pat, strict=True):
+        if not m.any():
+            raise ValueError(f"no anchor surface inside the strap band at the edge {e_['edge_deg']:.0f} deg")
+        A = float(fa[m].sum())
+        xc = (fc[m] * fa[m, None]).sum(axis=0) / A
+        dd = np.linalg.norm(sm - xc[:2], axis=1)
+        j = int(np.argmin(dd))
+        gap = float(np.min(np.linalg.norm(seg.reshape(-1, 2) - xc[:2], axis=1)))
+        gap = min(gap, float(dd[j]))
+        if gap > FRAME_GUARD_M:
+            raise ValueError(f"the anchor at {e_['edge_deg']:.0f} deg is {gap * 1e3:.0f} mm from the limb surface "
+                             f"(over {FRAME_GUARD_M * 1e3:.0f} mm): the part and the wearer export are not in the "
+                             "same frame")
+        tv = seg[j, 1] - seg[j, 0]
+        tv = tv / np.linalg.norm(tv)
+        ej = np.array([-np.sin(lseg_a[j]), np.cos(lseg_a[j])])
+        if np.dot(tv, ej) * e_["sign"] < 0:
+            tv = -tv
+        runin += gap
+        ref = width * e_["thickness_m"]
+        out_ends.append({"edge_deg": e_["edge_deg"], "facets": m, "direction": np.array([tv[0], tv[1], 0.0]),
+                         "anchor_area_m2": A, "band_end_face_area_m2": ref, "anchor_area_ratio": A / ref if ref > 0
+                         else None, "anchor_centroid_m": [float(v) for v in xc], "run_in_m": gap})
+    return {"ends": out_ends, "arc_m": arc, "run_in_m": runin, "L0_m": arc + runin,
+            "limb_perimeter_m": float(sl.sum()), "free_share": arc / float(sl.sum()), "limb_centre_m": [float(v) for v in c]}
+
+
+def strap_report(geo: dict, z: float, width: float, EA: float, T0: float, L0: float, T: float, active: bool,
+                 stretch: float, length_from: str) -> dict:
+    strain = T / EA if EA > 0 else 0.0
+    out = {"z_m": z, "width_m": width, "EA_N": EA, "pretension_N": T0, "L0_m": L0, "length_from": length_from,
+           "wrap": {"arc_m": geo["arc_m"], "run_in_m": geo["run_in_m"], "limb_perimeter_m": geo["limb_perimeter_m"],
+                    "free_share": geo["free_share"]},
+           "tension_N": T, "strain": strain, "active": active, "stretch_m": stretch,
+           "force_on_part_N": [float(v) for v in T * sum(e_["direction"] for e_ in geo["ends"])],
+           "anchors": [{"edge_deg": e_["edge_deg"], "anchor_area_m2": e_["anchor_area_m2"],
+                        "band_end_face_area_m2": e_["band_end_face_area_m2"],
+                        "anchor_area_ratio": e_["anchor_area_ratio"], "centroid_m": e_["anchor_centroid_m"],
+                        "direction": [float(v) for v in e_["direction"]],
+                        "displacement_along_strap_mm": e_.get("u_along_mm")} for e_ in geo["ends"]],
+           "note": ("the strap force is a uniform traction over each anchor patch: the real slot or rivet is not "
+                    "modelled, so the stress at the hardware is understated; frictionless on the skin, the tissue "
+                    "under the strap and the buckle are rigid, the strap direction is fixed (small displacement)")}
+    warn = []
+    if strain > STRAP_STRAIN_WARN:
+        warn.append(f"the strap at z {z * 1e3:.0f} mm is strained {strain:.1%} (over {STRAP_STRAIN_WARN:.0%}): "
+                    "outside a linear EA for webbing")
+    for e_ in geo["ends"]:
+        r = e_["anchor_area_ratio"]
+        if r is not None and r < ANCHOR_AREA_WARN:
+            warn.append(f"anchor patch mostly removed at z {z * 1e3:.0f} mm, edge {e_['edge_deg']:.0f} deg: "
+                        f"{r:.0%} of the band end face ({e_['anchor_area_m2'] * 1e6:.0f} of "
+                        f"{e_['band_end_face_area_m2'] * 1e6:.0f} mm2): add the anchor regions to topology keep")
+    if warn:
+        out["warnings"] = warn
+    return out
+
+
+def strap_active_set(solve_with, k: np.ndarray, T0: np.ndarray, max_passes: int = 10):
+    """Tension-only straps. solve_with(active mask) -> (u, gu) with gu[i] = g_i.u for every strap. T = T0 - k gu.
+    Drops a strap whose T < 0, re-adds a dropped one that would be stretched (T > 0). Returns
+    (u, T, active, passes); raises RuntimeError if the set does not settle in max_passes."""
+    active = np.ones(len(k), dtype=bool)
+    seen = set()
+    for p in range(1, max_passes + 1):
+        u, gu = solve_with(active)
+        T = T0 - k * gu
+        new = T > 0
+        if np.array_equal(new, active):
+            return u, np.where(active, T, 0.0), active, p
+        key = tuple(new)
+        if key in seen:
+            raise RuntimeError(f"the strap active set cycles ({p} passes): {new.tolist()}")
+        seen.add(tuple(active))
+        active = new
+    raise RuntimeError(f"the strap active set did not settle in {max_passes} passes")

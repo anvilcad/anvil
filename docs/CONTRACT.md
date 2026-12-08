@@ -436,7 +436,7 @@ geometry. `outputs` are scalar names or `"max(FIELD)"`; default all.
   picks defaults and reports what it used in the result.
 - Boundary `type`: `dirichlet | flux | natural`, with aliases `value`/`fixed`
   → dirichlet, `neumann`/`traction`/`robin` → flux, `insulated` → natural; `foundation` (r105, section 39.2) is a
-  flux built from a wearer export.
+  flux built from a wearer export; `strap` (r106, section 39.3) is a tension-only strap around a wearer limb.
   Boundary expressions may use `n` (outward unit normal). Dirichlet BCs may
   constrain only some components: `"components": ["x", "z"]`.
 - **Flux sign and units.** A `flux` condition gives n·(|a| F) for the
@@ -1859,6 +1859,83 @@ For trial2's cuff, which sits on a thigh pad and is checked twice: once as a top
     settle window. It catches a surface that keeps sliding, which `flip_fraction` cannot see. History entries
     carry `cut_layer_churn`.
 
+### 39.3 Straps (r106)
+
+For trial2's cuff, which is held on the thigh by webbing straps behind the leg. Straps are a verification feature:
+they run in an ordinary linear static elasticity study on a finished part, and the EA x pretension matrix is a
+`study.sweep` (section 56) over study parameters.
+
+- **Boundary type `strap`.**
+  - Written as `{"equation": "el", "type": "strap", "z": "110 mm", "width": "38 mm", "EA": "strap_EA",
+    "pretension": "strap_T0", "wearer": "<path to joints.json>", "segment"?: "thigh", "part"?: "<part>",
+    "anchors"?: ["<region at one edge>", "<region at the other>"], "length"?: ..., "end_thickness"?: ...}`.
+  - Each number is a value with units, a plain number in SI, or the name of a study parameter or constant (an
+    expression). Use a parameter for anything a sweep varies.
+  - The strap is a horizontal loop at height `z` in the wearer frame, with the limb's axis along z. The wearer
+    export's `files.<segment>.stl` (in its `units`, mm by default) gives the limb. The part must be in the same
+    frame.
+  - `part` defaults to the equation's first part. `pretension` defaults to 0.
+- **Geometry.**
+  - The free arc is the widest angular gap of the part's surface in the band z +- width/2, about the centroid of
+    the limb's cross-section at z. The arc must be at least 20 deg.
+  - The two end faces are the part's boundary facets within 8 deg of the gap's edges whose outward normal points
+    into the gap (`n.e_theta` > 0.7).
+  - The anchor patches are the end faces inside the band. With `anchors`, they are the named regions inside the
+    band, assigned to the nearer edge.
+  - `L0` = the limb's cross-section arc across the gap + the two run-ins (anchor centroid to the limb surface).
+    `length` overrides it.
+  - At each anchor, the strap direction is the limb contour's tangent at the nearest point, pointing into the
+    free arc.
+- **Refusals** (a solve error naming the strap):
+  - the band overhangs an end face, i.e. the end face's z range does not cover z +- width/2 within 0.5 mm. The
+    engine never clips the band.
+  - an anchor is more than 30 mm from the limb surface (the wearer frame is not the part's);
+  - the limb has no cross-section at z;
+  - no end face at an edge;
+  - straps on an equation with a `topology` block (validation, `not_supported`).
+  - straps in anything but a linear static solve: no time, nonlinearity, contact, `rigid` or complex fields.
+- **Model.**
+  - Each strap has one tension T = T0 - (EA/L0) g.u. g spreads the strap direction over each anchor patch (an
+    area mean), so -g.u is the strap's stretch, and the part carries T g: a uniform traction of T/A along the
+    strap at each anchor.
+  - The system is (K + sum_active (EA/L0) g g^T) u = f + sum_active T0 g. K is factored once. K^-1 f and
+    K^-1 g give every active set by Woodbury, with no refactor.
+  - Tension only: a strap whose T < 0 is dropped, and a dropped strap that would stretch is re-added. Up to 10
+    passes. A set that cycles or does not settle is a solver error.
+  - EA = 0 with no pretension is exactly no strap.
+- **Report: `results.structural[].straps[]`** (a strap alone makes the equation report, as a foundation does):
+  - `where`, `z_m`, `width_m`, `EA_N`, `pretension_N`, `L0_m`, `length_from`;
+  - `wrap {arc_m, run_in_m, limb_perimeter_m, free_share}`;
+  - `tension_N`, `strain` (T/EA), `active`, `stretch_m`, `force_on_part_N` (T times the sum of the two
+    directions);
+  - `anchors[] {edge_deg, anchor_area_m2, band_end_face_area_m2, anchor_area_ratio, centroid_m, direction,
+    displacement_along_strap_mm}`;
+  - `note`, `warnings?`.
+  - Also `strap_active_set_passes`. `foundation[]` entries gain `force_N`, the Winkler traction's resultant, so
+    that applied load + foundation + straps sum to zero.
+  - The rigid motion, the deformation and the stress (section 39.2) include the straps.
+- **Warnings** (in the result's `warnings`, as "strap: ...", and in `why`):
+  - strain over 5 %: outside a linear EA for webbing (rough);
+  - `anchor_area_ratio` under 50 %: "anchor patch mostly removed: add the anchor regions to topology keep".
+    - The reference area is width x the end wall's width. That wall width is the median, over z slices of
+      width/4 (at least 2 mm), of the end face's extent across the wall, so a hollowed band does not lower it
+      while most of the end's height is intact.
+    - `end_thickness` sets it.
+    - On trial2's intact sleeve domain the ratios read 0.91 and 0.99.
+  - A slack strap is reported (`active` false), not warned.
+- **Topology and straps.**
+  - Straps are not carried by the OC loop, so `keep_bc_regions` does not protect their anchors.
+  - **A topology run whose result will be verified with straps must list the anchor regions in `keep`.**
+    Otherwise the run can hollow the end walls the straps pull on, and the verification then anchors to what is
+    left (and warns) or refuses.
+- **Limits.**
+  - The strap is frictionless on the skin.
+  - The tissue under the strap, in series with it, and the buckle's compliance are not modelled.
+  - The strap direction is fixed at the undeformed geometry (small displacement).
+  - The anchor force is a uniform traction over the patch. A real slot or rivet is not modelled, so the stress
+    at the hardware is understated.
+  - The foundation `level` is a string, so kw low/high is two study copies, not a sweep.
+
 ## 40. Links to external services (CR-circuits-1)
 
 Status (r53): shipped in engine 76c6516 and anvil-circuits 3e2afe7 (circuitsd link.plan/push/update/temperatures). Implemented by both: a citation is shipped only where both services reach r53.
@@ -3092,3 +3169,4 @@ as "no part 'yoke'".
 - v0 r103 (2026-12-08): section 39.1, `verified.compliance` is the external work f.u (was the strain energy in the part, understated under an elastic support); `verified.strain_energy_in_part` added. Status: shipped in engine with this entry (branch f8/verify-work; the main sha is in the landing report).
 - v0 r104 (2026-12-08): section 39.1, the OC move limit is per element (halved on a reversal, x1.2 otherwise, 0.02-0.2; was a fixed 0.2, `ANVIL_TOPO_MOVE_ADAPT=0` restores it); `grey {...}` splits grey into the cut layer and the interior, with a crossing rate and the expected band grey, and "settled" is interior < 0.02 and crossings < 0.5 % (was total grey < 0.05); `flat_objective {ratio_to_solid, n}` with a warning when n < 0.3 and the design did not settle; a negative verified f.u fails verification (`solve_suspect`). Status: shipped in engine with this entry (branch f8/topo-move; the main sha is in the landing report).
 - v0 r105 (2026-12-08): section 39.2, boundary type `foundation` (a Winkler foundation from a wearer export's patch), equation key `structural_report` and `results.structural[]` (rigid motion with named points, deformation, p99 stress, foundation state with d/h, law stiffening and tension-area warnings); topology `verified` gains the same and judges displacement on the deformation when nothing fixes the part (was the raw displacement), flags a stress peak at a pinched join, and reports `grey.cut_layer_churn`. Status: shipped in engine with this entry (branch f8/support-a; the main sha is in the landing report).
+- v0 r106 (2026-12-08): section 39.3, boundary type `strap` (a tension-only strap around a wearer limb at a height, anchored on the part's end faces or named regions; one tension per strap, Woodbury on one factorisation, an active set), `results.structural[].straps[]` with anchor area against the band end face (warned under 50 %: add the anchors to topology keep), `foundation[].force_N`; overhang, wrong-frame and topology refusals; the BLOCKS_DOC key docs are zipped strictly (a key without a doc fails at import). Status: shipped in engine with this entry (branch f8/straps; the main sha is in the landing report).

@@ -288,6 +288,8 @@ class Problem:
     space: str = "h1"  # h1 | hcurl
     time_scheme: str = "be"  # be (theta scheme, theta=1 by default) | bdf2
     times: Any = None  # explicit time grid (segmented, section 35); default: uniform t_end/steps
+    # r106 straps (contract 39.3): [{"ends": [(facets, direction (3,)), ...], "k": EA/L0, "T0": pretension}]
+    straps: list = field(default_factory=list)
 
     @property
     def comp(self) -> Compiled:
@@ -850,11 +852,75 @@ def rigid_modes(asm: Assembler) -> np.ndarray:
     return R
 
 
+def strap_vectors(asm: Assembler) -> np.ndarray:
+    """(N, m): column i is g_i, the area mean of the strap direction over each anchor patch (summed over the two
+    ends), so g_i.u is minus strap i's stretch and the part feels T_i g_i."""
+    from skfem import LinearForm
+
+    cols = []
+    for st in asm.P.straps:
+        g = np.zeros(asm.basis.N)
+        for facets, d in st["ends"]:
+            fb = FacetBasis(asm.P.mesh, asm.elem, facets=np.asarray(facets, dtype=np.int64), intorder=asm.intorder)
+            A = float(np.asarray(fb.dx).sum())
+
+            @LinearForm
+            def lf(v, w, d=d):
+                return (d[0] * v[0] + d[1] * v[1] + d[2] * v[2]) / A
+
+            g += lf.assemble(fb)
+        cols.append(g)
+    return np.stack(cols, axis=1)
+
+
+def _steady_straps(asm: Assembler, K, L, D, xD) -> np.ndarray:
+    """Linear static with tension-only straps: (K + sum_active k g g^T) u = f + sum_active T0 g. K is factored once;
+    K^-1 f and K^-1 g_i give every active set by Woodbury (no refactor)."""
+    from . import structural as SR
+
+    N = asm.basis.N
+    Gm = strap_vectors(asm)
+    k = np.array([float(s_["k"]) for s_ in asm.P.straps])
+    T0 = np.array([float(s_["T0"]) for s_ in asm.P.straps])
+    I = np.setdiff1d(np.arange(N), D)
+    lu = _factor(asm, K[I][:, I], I)
+    rhs = -L[I] - K[I][:, D] @ xD
+    x0 = lu.solve(rhs)
+    GI = Gm[I]
+    Y = np.stack([lu.solve(GI[:, j]) for j in range(GI.shape[1])], axis=1)
+    gD = Gm[D].T @ xD if len(D) else np.zeros(len(k))  # a fixed dof's share of each g.u
+
+    def solve_with(act):
+        a = np.flatnonzero(act)
+        T0e = T0[a] - k[a] * gD[a]
+        xb = x0 + Y[:, a] @ T0e
+        if len(a):
+            C = np.diag(k[a])
+            M = np.eye(len(a)) + (GI[:, a].T @ Y[:, a]) @ C
+            xb = xb - Y[:, a] @ (C @ np.linalg.solve(M, GI[:, a].T @ xb))
+        u = np.zeros(N)
+        u[D] = xD
+        u[I] = xb
+        return u, Gm.T @ u
+
+    try:
+        U, T, act, passes = SR.strap_active_set(solve_with, k, T0)
+    except RuntimeError as err:
+        raise StudyError(f"straps: {err}", kind="solver") from err
+    asm.strap_log = {"tension_N": T, "active": act, "g_dot_u": Gm.T @ U, "passes": passes}
+    return U
+
+
 def _steady(asm: Assembler, t: float) -> np.ndarray:
     N = asm.basis.N
     K = asm.stiffness(t)
     L = asm.load(t)
     D, xD = asm.dirichlet(t)
+    if asm.P.straps:
+        U = _steady_straps(asm, K, L, D, xD)
+        if not np.all(np.isfinite(U)):
+            raise StudyError("linear solve with straps produced non-finite values (singular system)", kind="solver")
+        return U
     if asm.P.rigid:
         import scipy.sparse as spa
 
@@ -950,6 +1016,10 @@ def solve(P: Problem) -> Solution:
     prog = P.progress or (lambda f, m: None)
     if asm.dtype == np.complex128 and asm.nonlinear:
         raise NotSupported("a nonlinear complex (time-harmonic) problem")
+    if P.straps and (asm.nonlinear or P.comp.has_dt or P.rigid or P.contacts or asm.dtype == np.complex128
+                     or any(len(kf.times) > 1 for kf in P.known)):
+        raise NotSupported("straps in anything but a linear static solve (no time, nonlinearity, contact, "
+                           "'rigid' or complex fields)")
     if asm.nonlinear:
         asm.newton_log = []
         if not P.comp.has_dt:
