@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { toast, wishCamera } from './store';
+import { toast, wishCamera, rpc } from './store';
 import { SUIT_STREAM } from './suit';
 import { mrpc, useMotion, latestOnly, onMotionLoaded, startRun, LIVE_END, type Pose } from './motion';
 
@@ -114,6 +114,9 @@ onMotionLoaded(async () => {
   if (!useWearer.getState().profiles.length) await loadProfiles();
   if (!useWearer.getState().clips.length) await loadClips();
   if (!useWearer.getState().suits.length) await loadSuits();
+  // the project's active suit is what the body wears unless the user picked something this session
+  const active = useMotion.getState().projectWearer?.active_suit;
+  if (active && useWearer.getState().suit === null) useWearer.setState({ suit: active });
   const p = useWearer.getState().chosen;
   if (p) await chooseWearer(p, { fit: !useWearer.getState().body });
 });
@@ -150,6 +153,13 @@ export async function loadSuits() {
 }
 /** Put a suit on the current body (null takes it off): wearer.set again with it, and its meshes. */
 export async function chooseSuit(suit: string | null) {
+  // a project suit (wearer.suits source "project", contract 57) is chosen in the project: one undoable edit that
+  // motion follows through wearer.changed. "No suit" clears the project's active suit too. Presets stay session-only.
+  const proj = useMotion.getState().projectWearer;
+  const isProject = (id: string | null) => !!id && (useWearer.getState().suits.find((x) => x.id === id)?.preset === false || !!proj?.suits?.some((x) => x.id === id));
+  if (isProject(suit) || (!suit && proj?.active_suit)) {
+    try { await rpc('wearer.set_active', { id: suit }); } catch (e) { toast(`Could not choose the suit in the project: ${(e as Error).message}`, 'error'); return; }
+  }
   useWearer.setState({ suit });
   const p = useWearer.getState().chosen;
   if (p) await chooseWearer(p, { fit: false });

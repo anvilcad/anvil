@@ -40,7 +40,8 @@ export function WearerSection() {
             onChange={(e) => void chooseSuit(e.target.value || null)}>
             <option value="">No suit</option>
             {w.suit && typeof w.suit !== 'string' && <option value="__config" disabled>a suit config (set by a tool)</option>}
-            {w.suits.map((p) => <option key={p.id} value={p.id}>{p.label}{p.preset ? ' (demo preset)' : ''}</option>)}
+            {w.suits.some((p) => p.preset === false) && <optgroup label="In this project">{w.suits.filter((p) => p.preset === false).map((p) => <option key={p.id} value={p.id}>{p.label ?? p.id}</option>)}</optgroup>}
+            {w.suits.some((p) => p.preset !== false) && <optgroup label="Demo presets">{w.suits.filter((p) => p.preset !== false).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</optgroup>}
           </select>
         </div>
       )}
