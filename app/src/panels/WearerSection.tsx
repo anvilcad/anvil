@@ -57,8 +57,8 @@ export function WearerSection() {
           <label className="live-toggle" title="Off: walks in place, as on a treadmill. On: moves forward at the belt speed."><input type="checkbox" checked={w.travel} disabled={!!run} onChange={(e) => useWearer.setState({ travel: e.target.checked })} /> Walk over the floor</label>
         </div>
       )}
-      {limited.length > 0 && <p className="asm-warn wearer-limit">At its limit: {limited.join(', ')}</p>}
-      {angles.length > 0 && (
+      {(!run || run.state === 'paused') && limited.length > 0 && <p className="asm-warn wearer-limit">At its limit: {limited.join(', ')}</p>}
+      {(!run || run.state === 'paused') && angles.length > 0 && (
         <details className="wearer-angles"><summary>Joint angles</summary>
           <ul>{angles.map(([j, a]) => <li key={j}><span>{j.replace(/^wearer\./, '').replace(/_/g, ' ')}</span> <output>{deg(a)}</output></li>)}</ul>
         </details>

@@ -128,7 +128,7 @@ export function endPull() {
 export async function standUp() { const p = useWearer.getState().chosen; if (p) await chooseWearer(p, { fit: false }); }
 
 export async function loadClips() {
-  try { const clips = await mrpc<WearerClip[]>('wearer.clips', {}); useWearer.setState((w) => ({ clips, clip: w.clip && clips.some((c) => c.id === w.clip) ? w.clip : clips[0]?.id ?? null })); }
+  try { const clips = await mrpc<WearerClip[]>('wearer.clips', {}); useWearer.setState((w) => ({ clips, clip: w.clip && clips.some((c) => c.id === w.clip) ? w.clip : (clips.find((c) => c.task === 'walk') ?? clips[0])?.id ?? null })); }
   catch { useWearer.setState({ clips: [] }); /* a motion before 00aeb0b: no clips */ }
 }
 
@@ -157,6 +157,8 @@ export async function startWalk() {
   const { chosen, clip, travel, blendWith, clips } = useWearer.getState();
   if (!chosen || !clip) return;
   const partner = blendPartners(clips, clip).some((c) => c.id === blendWith) ? blendWith : null;
+  // the last pull's angles and limits describe a pose the run is about to leave
+  useWearer.setState({ angles: {}, atLimit: [] });
   await startRun(walkStudy(chosen, clip, travel, partner), 60, { interactive: true });
 }
 

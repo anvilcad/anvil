@@ -896,3 +896,6 @@ button.part-swatch { border: 0; padding: 0; }
 .part-warn { color: #f0c36a; } .feat-warn { color: #f0c36a; font-size: 11px; margin: 2px 0 0 28px; } .feat.is-partial .feat-op { color: #f0c36a; }
 .step-problems { display: block; white-space: nowrap; margin: 0 0 6px; font-size: 11px; padding: 1px 8px; border-radius: 10px; border: 1px solid currentColor; background: transparent; cursor: pointer; } .step-problems.is-failed { color: #ffb3b5; } .step-problems.is-partial { color: #f0c36a; }
 .feat-skipped { margin: 2px 0 6px 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .feat-skipped .ghost-btn { color: #f0c36a; font-size: 11px; }
+/* the wearer's clip and blend menus: long clip ids must not push past the sheet */
+.wearer-clip .cond-row { flex-wrap: nowrap; min-width: 0; }
+.wearer-clip select { flex: 1 1 auto; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
