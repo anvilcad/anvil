@@ -37,10 +37,14 @@ SHORT = {
                             {"wall_s": 31.0, "peak_mib": 1253}),
     # 40 of 100 iterations (measured 2480edd + f8/topo-example). Fewer than 40 leaves a design too grey to
     # mesh: at 20 the extracted surface gave gmsh no tetrahedra and verification did not run.
+    # Re-pinned with r102's settled-gated continuation (anvil-16, 2026-12-08): at 40 iterations beta reaches 2, not 4
+    # (grey 0.57, was 0.43), so the optimiser's compliance is 0.002710 (was 0.002303); the verified part moved
+    # 0.6 % (0.0015544, was 0.0015455) and still passes. The full 100-iteration study: optimiser 0.001810 (was
+    # 0.001831), verified 0.001627 (was 0.001615), both pass.
     "bracket-topology": ({"equations.0.topology.iterations": 40},
-                         {"topology.0.compliance": (0.0023032823462112635, 1e-6),
-                          "topology.0.verified.compliance": (0.0015455496536049469, 1e-4),
-                          "topology.0.verified.max_displacement_m": (1.7646205243994e-05, 1e-4)},
+                         {"topology.0.compliance": (0.002710490531857995, 1e-6),
+                          "topology.0.verified.compliance": (0.0015543552750705678, 1e-4),
+                          "topology.0.verified.max_displacement_m": (1.7700339232677024e-05, 1e-4)},
                          {"wall_s": 22.0, "peak_mib": 679}),
 }
 

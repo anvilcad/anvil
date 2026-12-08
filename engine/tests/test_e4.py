@@ -5454,6 +5454,8 @@ def test_topology_reports_whether_the_design_settled_and_why_verification_failed
     cv = tp["convergence"]
     assert tp["converged"] is False and cv["budget_ended_schedule"] is True and cv["iterations_at_beta_max"] == 0, cv
     assert "budget ended the sharpening at beta" in tp["settle_warning"], tp.get("settle_warning")
+    # flat compliance before beta_max is NOT converged (the bracket's 40-iteration variant said True at beta 2)
+    assert tp["projection"]["beta_final"] < 16 and tp["converged"] is False
     assert any("did not settle" in w["message"] for w in res["warnings"] if w["where"] == "equations.el.topology")
     # no limits in this study: no fail, so no why line (it leads FAILED or unrun verifications only)
     assert tp["verified"]["limits"]["overall"] == "no_limits" and "why" not in tp["verified"], tp["verified"]

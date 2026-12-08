@@ -2267,8 +2267,11 @@ def solve_topology(P: Problem, spec: TopoSpec, prog=None, history_cb=None):
             state["converged"] = True
             break
     if not state.get("converged"):
-        hm = hist[state.get("at_max_from", 0):] if spec.crisp else hist
-        state["converged"] = _settled(hm, SETTLE_WINDOW, spec.tol)
+        if spec.crisp and "at_max_from" not in state and state["beta"] < spec.beta_max:
+            state["converged"] = False  # never sharpened to beta_max: not converged however flat compliance is
+        else:
+            hm = hist[state.get("at_max_from", 0):] if spec.crisp else hist
+            state["converged"] = _settled(hm, SETTLE_WINDOW, spec.tol)
     c_final, _, U = comp_and_sens(xPhys)
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     at_max_its = (len(hist) - state["at_max_from"]) if "at_max_from" in state else (0 if spec.crisp else len(hist))
