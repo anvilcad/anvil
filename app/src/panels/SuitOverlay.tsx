@@ -2,6 +2,8 @@ import { useMemo } from 'react';
 import { useMotion, seekRun, type MotionCheck } from '../state/motion';
 import { clearances, bandEvents, cuffReading, misalignments, skinPressures, cutAt, PRESSURE_SCREEN, BAND_WORDS, CLEARANCE, type Band } from '../state/suit';
 import { fmtNum } from '../lib/format';
+import { useHeatmap, requestHeatmap, clearHeatmap, heatShown, gapColor, pressureColor, GAP_MM } from '../state/heatmap';
+import { PRESSURE_SCREEN as SCREEN } from '../state/suit';
 
 // manager-18 saw the squat's check say 61/68 mm deep while this table said -54/-76 mm: they are different measures.
 // The words below say which is which; motion's own definitions (asked of e2) replace them when its notes carry them.
@@ -68,6 +70,7 @@ export function SuitOverlay() {
       ))}
       {cuff && <p className="suit-cuff-text muted">Strap load, mean over the pad: {p !== undefined ? `${fmtNum(p / 1000, 2)} kPa` : '–'}; force {cuff.force !== undefined ? `${fmtNum(cuff.force, 3)} N` : '–'}{cuff.radial !== undefined ? ` (${fmtNum(cuff.radial, 3)} N radial)` : ''}, torque {cuff.torque !== undefined ? `${fmtNum(cuff.torque, 2)} N·m` : '–'}.</p>}
       {mis.length > 0 && <p className="suit-mis">Misalignment with the knee: {mis.map((m, i) => <span key={m.part}>{i ? ', ' : ''}{m.part} {m.mm !== undefined ? `${fmtNum(m.mm, 2)} mm` : '–'}{m.peakMm !== undefined && m.peakT !== undefined ? <> (peak {seekable(`${fmtNum(m.peakMm, 2)} mm at ${fmtNum(m.peakT, 3)} s`, m.peakT)})</> : null}</span>)}.</p>}
+      <HeatControls />
       {events.length > 0 && (
         <details className="suit-events"><summary>{events.length === 1 ? '1 band change' : `${events.length} band changes`} (derived from the clearance)</summary>
           <ul>{events.slice(-50).map((e, i) => <li key={i} className={BAND_CLASS[e.to]}>{e.text}</li>)}</ul>
@@ -78,6 +81,41 @@ export function SuitOverlay() {
         <details className="suit-notes"><summary>What this run simulates (motion's notes)</summary><ul>{run.notes.map((n, i) => <li key={i}>{n}</li>)}</ul></details>
       ) : <p className="muted suit-caveat">This motion service does not say what the run simulates (no notes yet): read the values as a screen.</p>}
       <p className="muted suit-caveat">The pressure screen is a literature range to catch obviously bad fits, not a comfort verdict.</p>
+    </div>
+  );
+}
+
+const grad = (f: (x: number) => [number, number, number], lo: number, hi: number) =>
+  `linear-gradient(90deg, ${Array.from({ length: 11 }, (_, i) => { const [r, g, b] = f(lo + ((hi - lo) * i) / 10); return `rgb(${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)}) ${i * 10}%`; }).join(', ')})`;
+
+/** "Heat map at this moment" (motion run.heatmap): one frame, on request; clears when the cursor moves or a run plays. */
+function HeatControls() {
+  const run = useMotion((s) => s.run);
+  const features = useMotion((s) => s.features);
+  const h = useHeatmap();
+  if (!run || !features.includes('wearer.heatmap')) return null;
+  const can = run.state === 'done' || run.state === 'paused';
+  const shown = heatShown(h, run);
+  return (
+    <div className="suit-heat">
+      <div className="cond-row">
+        <span className="muted">Heat map at this moment:</span>
+        {(['gap', 'pressure'] as const).map((q) => (
+          <button key={q} className={`ghost-btn${shown && h.quantity === q ? ' is-on' : ''}`} disabled={!can || h.busy}
+            title={can ? `Colour the skin and the suit by the ${q === 'gap' ? 'gap to each other' : 'contact pressure'} at ${fmtNum(run.t, 3)} s` : 'Pause the run, or let it finish, first'}
+            onClick={() => void requestHeatmap(q)}>{q === 'gap' ? 'gap' : 'pressure'}</button>
+        ))}
+        {shown && <button className="link" onClick={() => clearHeatmap()}>clear</button>}
+      </div>
+      {shown && h.quantity === 'gap' && (
+        <div className="suit-legend"><span className="suit-legend-bar" style={{ background: grad((x) => gapColor(x / 1000), -GAP_MM, GAP_MM) }} />
+          <span className="suit-legend-ticks"><span>-{GAP_MM} mm (inside)</span><span>0</span><span>+{GAP_MM} mm</span></span></div>
+      )}
+      {shown && h.quantity === 'pressure' && (
+        <div className="suit-legend"><span className="suit-legend-bar" style={{ background: grad(pressureColor, 0, SCREEN.hi) }} />
+          <span className="suit-legend-ticks"><span>0</span><span>{SCREEN.hi / 2000} kPa</span><span>{SCREEN.hi / 1000} kPa and up</span></span></div>
+      )}
+      {shown && <p className="muted suit-heat-note">At {fmtNum(h.t!, 3)} s{h.ms !== undefined ? `, ${Math.round(h.ms)} ms` : ''}. The skin shows the nearest suit surface, often the shell's outer face, so it reads shallower than the suit. Moving the cursor clears it.</p>}
     </div>
   );
 }

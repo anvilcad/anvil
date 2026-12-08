@@ -4,6 +4,7 @@ import { useThree, useFrame, type ThreeEvent } from '@react-three/fiber';
 import { useMotion, type Pose } from '../state/motion';
 import { useWearer, wearerPose, pullSegment, endPull, floorUnder, bodyBoxMm, type WearerSegment, type SuitPart } from '../state/wearer';
 import { at, clearanceBand, CLEARANCE, type Band } from '../state/suit';
+import { useHeatmap, heatShown, heatColors } from '../state/heatmap';
 import { wishCamera } from '../state/store';
 import { useHandleDrag } from './AssemblyLayer';
 import { M2MM } from './meshes';
@@ -53,6 +54,7 @@ function Segment({ seg, pose }: { seg: WearerSegment; pose: Pose }) {
     return g;
   }, [seg.mesh]);
   const grabbed = useWearer((w) => w.grabbed === seg.id);
+  const heat = useHeat(seg.id, geom);
   const { camera } = useThree();
   const start = useRef<{ grab: [number, number, number] } | null>(null);
   const begin = useHandleDrag((hit) => {
@@ -71,7 +73,7 @@ function Segment({ seg, pose }: { seg: WearerSegment; pose: Pose }) {
   return (
     <group position={pose.pos.map((x) => x * M2MM) as [number, number, number]} quaternion={toThreeQuat(pose.quat)}>
       <mesh geometry={geom} onPointerDown={down} name={seg.id} userData={{ wearer: seg.id }}>
-        <meshStandardMaterial color={SKIN} roughness={0.7} metalness={0} emissive={grabbed ? palette.accent : '#000'} emissiveIntensity={grabbed ? 0.25 : 0} />
+        <meshStandardMaterial key={heat ? 'heat' : 'skin'} vertexColors={heat} color={heat ? '#fff' : SKIN} roughness={0.7} metalness={0} emissive={grabbed ? palette.accent : '#000'} emissiveIntensity={grabbed ? 0.25 : 0} />
       </mesh>
     </group>
   );
@@ -123,12 +125,27 @@ function SuitMesh({ part, pose }: { part: SuitPart; pose: Pose }) {
     g.computeVertexNormals();
     return g;
   }, [part.mesh]);
+  const heat = useHeat(part.id, geom);
   const band = useMotion((s) => { const v = s.run && at(s.run.values[CLEARANCE + part.id.replace(/^suit\./, '')], s.run.t); return v === undefined || v === null ? null : clearanceBand(v); });
   return (
     <group position={pose.pos.map((x) => x * M2MM) as [number, number, number]} quaternion={toThreeQuat(pose.quat)}>
       <mesh geometry={geom} name={part.id} raycast={() => null}>
-        <meshStandardMaterial color={band ? BAND_COLOR[band] : SUIT} roughness={0.45} metalness={0.2} side={THREE.DoubleSide} />
+        <meshStandardMaterial key={heat ? 'heat' : 'band'} vertexColors={heat} color={heat ? '#fff' : band ? BAND_COLOR[band] : SUIT} roughness={0.45} metalness={0.2} side={THREE.DoubleSide} />
       </mesh>
     </group>
   );
+}
+
+/** This part's heat map colours while the map still describes the frame on screen; null otherwise (or if the vertex
+ *  count does not match: a stale mesh from before motion's denser lofts). */
+function useHeat(id: string, geom: THREE.BufferGeometry): boolean {
+  const part = useHeatmap((h) => h.parts[id]);
+  const h = useHeatmap((x) => x);
+  const run = useMotion((s) => s.run);
+  const on = !!part && heatShown(h, run) && part.values.length === geom.getAttribute('position').count;
+  useMemo(() => {
+    if (on) geom.setAttribute('color', new THREE.Float32BufferAttribute(heatColors(part!), 3));
+    else if (geom.getAttribute('color')) geom.deleteAttribute('color');
+  }, [on, part, geom]);
+  return on;
 }
