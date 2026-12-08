@@ -92,7 +92,10 @@ export { last as lastValue };
  *  skin, from the tissue law. This, not the strap's mean over the pad, is what the discomfort screen is for. */
 export interface SkinPressure { part: string; pa?: number; peakPa?: number; peakT?: number }
 export function skinPressures(series: { name: string; unit?: string }[], values: Record<string, SeriesValues>, t: number, settle = 0): SkinPressure[] {
-  return series.filter((s) => s.name.startsWith(CONTACT_P)).map((s) => {
+  // motion fa17f75 streams contact_pressure:<part> without declaring it in run.start's series: take what streams too (Pa)
+  const declared = series.filter((s) => s.name.startsWith(CONTACT_P));
+  const all = [...declared, ...Object.keys(values).filter((n) => n.startsWith(CONTACT_P) && !declared.some((d) => d.name === n)).map((name) => ({ name, unit: 'Pa' }))];
+  return all.map((s) => {
     const vals = values[s.name], k = paPer(s.unit), now = at(vals, t);
     let peak: [number, number] | undefined;
     if (vals) for (let i = 0; i < vals.v.length; i++) if (vals.t[i] >= settle && (!peak || Math.abs(vals.v[i]) > peak[0])) peak = [Math.abs(vals.v[i]), vals.t[i]];

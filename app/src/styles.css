@@ -804,6 +804,9 @@ button.part-swatch { border: 0; padding: 0; }
 
 /* ---- Assembly (CR-motion-1) ---- */
 .asm-sheet { overflow-y: auto; }
+/* at 720 px tall the Play section got the leftover height, near zero, and its overlay sat in a 10 px scroller (clip render,
+   2026-12-08): the sheet scrolls as a whole instead, as the Electronics sheet does */
+.asm-sheet .sheet-grow { flex: none; overflow: visible; }
 .asm-sheet .sheet-head { display: flex; align-items: center; justify-content: space-between; }
 .conn-mini { font-size: 11.5px; color: var(--faint); }
 .conn-mini.conn-open { color: #7ee08a; }

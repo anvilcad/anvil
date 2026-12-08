@@ -39,4 +39,7 @@ describe('the suit on the body (M3, motion 7acabe3)', () => {
     const r = skinPressures([{ name: 'wearer.contact_pressure:cuff', unit: 'Pa' }], { 'wearer.contact_pressure:cuff': S([0.1, 0.6, 1.2], [30000, 9000, 4000]) }, 1.2, 0.5);
     expect(r).toEqual([{ part: 'cuff', pa: 4000, peakPa: 9000, peakT: 0.6 }]);
   });
+  it('skin pressure streamed but not declared is still shown (motion fa17f75)', () => {
+    expect(skinPressures([], { 'wearer.contact_pressure:cuff': S([0.6], [5000]) }, 0.6, 0.5)).toEqual([{ part: 'cuff', pa: 5000, peakPa: 5000, peakT: 0.6 }]);
+  });
 });

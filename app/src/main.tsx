@@ -10,7 +10,7 @@ import { App } from './App';
 import { connect, useStore, applyUiCommand, askStart, askAppend, refreshAll, toast } from './state/store';
 import { setAgentUrl } from './ask/transport';
 import { setCircuitsUrl, setCircuitsDir } from './state/circuits';
-import { setMotionUrl, useMotion } from './state/motion';
+import { setMotionUrl, useMotion, seekRun } from './state/motion';
 import { useWearer } from './state/wearer';
 import { setInput } from './state/live';
 import { setMode } from './lib/words';
@@ -28,7 +28,7 @@ async function boot() {
   if (presetMode === 'plain' || presetMode === 'engineer') setMode(presetMode);
   await connect(url);
   // dev/test handle: lets a test harness inspect state and replay ui commands
-  (window as any).__anvil = { ...(window as any).__anvil, useStore, applyUiCommand, useMotion, useWearer, setLiveInput: setInput };
+  (window as any).__anvil = { ...(window as any).__anvil, useStore, applyUiCommand, useMotion, useWearer, setLiveInput: setInput, seekRun };
   if (cfg?.injectAsk) {
     // DEV ONLY (ANVIL_INJECT_ASK): a recorded answer, labelled as such in the question line
     const a = cfg.injectAsk;
