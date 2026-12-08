@@ -161,8 +161,12 @@ export async function startWalk() {
   const partner = blendPartners(clips, clip).some((c) => c.id === blendWith) ? blendWith : null;
   // the last pull's angles and limits describe a pose the run is about to leave
   useWearer.setState({ angles: {}, atLimit: [] });
-  await startRun(walkStudy(chosen, clip, travel, partner), 60, { interactive: true });
+  await startRun(walkStudy(chosen, clip, travel, partner), 60, { interactive: true, stream: WALK_STREAM });
 }
+
+/** Moments streamed live during a walk (motion cce2c87 streams clip_t and support force by default, the 37 moments
+ *  only on request): the sagittal ones of both legs. run.result keeps every series. */
+export const WALK_STREAM = ['wearer.moment:hip_flex_*', 'wearer.moment:knee_flex_*', 'wearer.moment:ankle_*'];
 
 /** Series a run with a playing wearer adds: one drive moment per hinge, folded away from the main plots. */
 export const isMomentSeries = (name: string) => name.startsWith('wearer.moment:');

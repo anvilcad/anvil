@@ -180,7 +180,7 @@ function RunSection() {
             ))}
             {run.series.some((s) => isMomentSeries(s.name)) && (
               // one drive moment per hinge (20+ with a wearer): folded, so they do not push the rest out of sight
-              <details className="wearer-moments"><summary>Joint moments ({run.series.filter((s) => isMomentSeries(s.name)).length})</summary>
+              <details className="wearer-moments"><summary>Joint moments ({run.series.filter((s) => isMomentSeries(s.name) && run.values[s.name]).length} live of {run.series.filter((s) => isMomentSeries(s.name)).length})</summary>
                 {run.series.filter((s) => isMomentSeries(s.name)).map((s) => run.values[s.name] && (
                   <Plot key={s.name} title={s.name.replace(/^wearer\.moment:/, '').replace(/_/g, ' ')} unit={fmtUnit(s.unit)} width={284} height={70}
                     series={[{ name: s.name, color: '#e0b07a', times: run.values[s.name].t, values: run.values[s.name].v }]} cursor={run.t} />
