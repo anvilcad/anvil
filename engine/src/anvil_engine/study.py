@@ -2484,18 +2484,76 @@ class StudyRun:
         return out
 
     def _band_volumes(self, band: dict, parts) -> dict:
-        """Estimated volumes of a band on `parts` (m3): the band (face area x within) and its transition (the next
-        `within`, at the mean of size and mesh size), each capped by what is left of the parts' volume."""
-        area, vol = 0.0, 0.0
+        """Estimated volumes of a band on `parts` (m3): the band and its transition (the next `within`, at the mean
+        of size and mesh size), each capped by what is left of the parts' volume.
+
+        The band is face area x within plus its spill past the face set's outer edges (edges no second band face
+        shares). The spill per unit edge length is the part of a disc of radius within that lies in the material
+        beyond the face: (90 + beta)/360 of it, where beta is how far the neighbouring face rises above the band
+        face's plane at the edge. So a convex 90 deg edge spills nothing (a box's top face: the material ends), a
+        flat continuation a quarter disc, a concave 90 deg edge half a disc. The transition's spill is the ring
+        from within to 2 x within at the same share.
+
+        Measured: on trial2's R5 corner (739 mm2 of small fillet faces with 269 mm of outer edge, within 3 mm)
+        validate said 27k elements without the spill for a mesh of 39k."""
+        area, vol, spill = 0.0, 0.0, 0.0
         for p_ in parts:
             b = self.project.built(p_)
             if b.shape is None:
                 continue
             vol += float(b.shape.volume)
-            area += sum(float(b.faces[f_].area) for pt, f_ in band["faces"] if pt == p_ and f_ < len(b.faces))
-        v_band = min(area * band["within"], vol)
-        v_tr = min(area * band["within"], vol - v_band)
+            fs = [f_ for pt, f_ in band["faces"] if pt == p_ and f_ < len(b.faces)]
+            area += sum(float(b.faces[f_].area) for f_ in fs)
+            spill += self._edge_spill(b, set(fs))
+        w_ = band["within"]
+        v_band = min(area * w_ + spill * w_ ** 2, vol)
+        v_tr = min(area * w_ + 3 * spill * w_ ** 2, vol - v_band)
         return {"band": v_band, "transition": v_tr, "volume": vol}
+
+    @staticmethod
+    def _edge_spill(b, fs: set) -> float:
+        """Sum over the face set's outer edges of length x (90 + beta)/360 x pi (multiply by within^2 for a volume);
+        see _band_volumes."""
+        def key(e_):
+            c_ = e_.center()
+            return (round(c_.X * 1e6), round(c_.Y * 1e6), round(c_.Z * 1e6), round(e_.length * 1e6))
+
+        emap = getattr(b, "_edge_faces", None)
+        if emap is None:
+            emap = {}
+            for i_, f_ in enumerate(b.faces):
+                for e_ in f_.edges():
+                    emap.setdefault(key(e_), []).append((i_, e_))
+            try:
+                b._edge_faces = emap
+            except Exception:  # noqa: BLE001 - recompute next time
+                pass
+        out = 0.0
+        for k_, lst in emap.items():
+            mine = [(i_, e_) for i_, e_ in lst if i_ in fs]
+            if len(mine) != 1:
+                continue  # inner edge of the set (or not on it)
+            others = [(i_, e_) for i_, e_ in lst if i_ not in fs]
+            fi, e_ = mine[0]
+            share = 0.25  # no neighbour found: a flat continuation
+            if others:
+                try:
+                    c_ = e_.center()
+                    n1 = b.faces[fi].normal_at(c_)
+                    n2 = b.faces[others[0][0]].normal_at(c_)
+                    t_ = e_.tangent_at(0.5)
+                    m2 = n2.cross(t_)
+                    m2 = m2 * (1.0 / max(m2.length, 1e-300))
+                    eps = 1e-4 * max(e_.length, 1e-3)
+                    # the side of the edge the neighbour face lies on
+                    if b.faces[others[0][0]].distance_to(c_ + m2 * eps) > b.faces[others[0][0]].distance_to(c_ - m2 * eps):
+                        m2 = m2 * -1.0
+                    beta = math.degrees(math.asin(max(-1.0, min(1.0, float(m2.dot(n1))))))
+                    share = max(0.0, (90.0 + beta) / 360.0)
+                except Exception:  # noqa: BLE001 - odd geometry: the flat share
+                    share = 0.25
+            out += float(e_.length) * share * math.pi
+        return out
 
     def _band_checks(self, I, bands):
         """validate's warnings on bands: size not below mesh_size; a band covering more than half its parts'

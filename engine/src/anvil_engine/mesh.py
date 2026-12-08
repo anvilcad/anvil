@@ -474,17 +474,43 @@ def _unmatched(built: Built, tris, a, b_, c, ar, centroid: Vector) -> str:
             f"centroid ({', '.join(f'{v * 1e3:.4g}' for v in cen)}) mm, {len(tris)} triangles; nearest: {close}")
 
 
-def _face_containing(built: Built, pt: Vector, h: float, tol: float | None = None) -> int | None:
-    best, bd = None, None
-    for i, f in enumerate(built.faces):
+def _face_boxes(built: Built) -> np.ndarray:
+    """(n, 6) bounding boxes of the built part's faces (OCC boxes enclose the face), cached on the Built."""
+    bx = getattr(built, "_face_bbox", None)
+    if bx is None or len(bx) != len(built.faces):
+        rows = []
+        for f in built.faces:
+            try:
+                bb = f.bounding_box()
+                rows.append([bb.min.X, bb.min.Y, bb.min.Z, bb.max.X, bb.max.Y, bb.max.Z])
+            except Exception:  # noqa: BLE001 - no box: never excluded by the prefilter
+                rows.append([-np.inf, -np.inf, -np.inf, np.inf, np.inf, np.inf])
+        bx = np.asarray(rows, float).reshape(-1, 6)
         try:
-            d = f.distance_to(pt)
+            built._face_bbox = bx
+        except Exception:  # noqa: BLE001 - a Built that takes no attributes: recompute next time
+            pass
+    return bx
+
+
+def _face_containing(built: Built, pt: Vector, h: float, tol: float | None = None) -> int | None:
+    """The face within lim of pt (the nearest such), or None. Only faces whose bounding box, grown by lim, holds pt
+    are measured: any face within lim of pt is among them, so the answer is the same as measuring every face. r89
+    measured the cost of not doing this: matching trial2's o2_cuff (358 faces) to gmsh surfaces for a refine band
+    took 1,130 s of distance calls, against 1.5 s for gmsh's meshing."""
+    # a triangle centroid on a curved face sits off the true surface by the chord sag
+    lim = tol if tol is not None else max(1e-6, 0.05 * h)
+    bx = _face_boxes(built)
+    q = np.array([pt.X, pt.Y, pt.Z])
+    cand = np.flatnonzero(np.all(bx[:, :3] - lim <= q, axis=1) & np.all(q <= bx[:, 3:] + lim, axis=1))
+    best, bd = None, None
+    for i in cand:
+        try:
+            d = built.faces[int(i)].distance_to(pt)
         except Exception:
             continue
         if bd is None or d < bd:
-            best, bd = i, d
-    # a triangle centroid on a curved face sits off the true surface by the chord sag
-    lim = tol if tol is not None else max(1e-6, 0.05 * h)
+            best, bd = int(i), d
     return best if bd is not None and bd < lim else None
 
 

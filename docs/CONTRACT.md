@@ -1017,7 +1017,10 @@ Status (r89): shipped in engine with this entry (branch f8/refine; the main sha 
   - Warnings: `size` at or above `mesh_size` ("it refines nothing"); a band covering more than half of its
     parts' VOLUME ("the band near X covers 74 % of P by volume: close to refining it all"). Volume, not surface
     share, because volume drives the element count (anvil-ba, manager-18).
-  - The element and memory estimate includes the bands: each band's volume (face area x `within`) at `size`,
+  - The element and memory estimate includes the bands: each band's volume (face area x `within`, plus its
+    spill past the face set's outer edges: per unit edge length, (90 + beta)/360 of a disc of radius `within`,
+    where beta is how far the neighbouring face rises above the band face, so a convex 90 deg edge spills nothing,
+    a flat continuation a quarter disc and a concave 90 deg edge half a disc) at `size`,
     its transition (the next `within`) at the mean of `size` and `mesh_size`, the rest at `mesh_size` with the
     thin-wall factor. Overlapping bands are counted twice (the estimate errs high).
   - A budget refusal (section 23.1) names each contributor, largest first: "largest: the band near X at 2 mm
@@ -1033,6 +1036,24 @@ Status (r89): shipped in engine with this entry (branch f8/refine; the main sha 
   mean edge length. A face of the band that matched no gmsh surface is listed and warned ("not refined there").
 - **Measured** (40 x 20 x 10 mm box, `mesh_size` 5 mm, a 1 mm band 2 mm deep on the top face): 628 elements
   without the band, 10,621 with it, 7,448 in the band at a mean edge of 1.31 mm; validate estimated 11,317.
+- **Measured on trial2's o2_cuff** (copy; 358 faces, `mesh_size` 6.5 mm, a band on the 10 R5 bar-root corner faces):
+  - Without a band: 30,749 elements, peak 222.9 MPa.
+  - A 1.5 mm band 3 mm deep meshed to 39,383 elements; validate first said 27k. Most of the band's volume was
+    spill past the 269 mm of outer edge of the small faces. With the spill term, validate says 30,353. That is
+    0.77 of the meshed count, against 0.74 for the same part without a band, so what is left is the base estimate's
+    own error. The band's own added elements are estimated at 0.89 of those meshed. On the box above the estimate
+    is unchanged (convex edges).
+  - Peak stress at the corner against the band size: no band (6.5 mm) 222.9 MPa; 1.5 mm 349.3 MPa (340.0 with an
+    8 mm interior); 1.0 mm 400.9 MPa. A 0.7 mm band was over the 3G budget. The peak does not converge: it sits
+    about 1 mm from sharp 90 deg edges where the bar's bottom face meets the side plate next to the fillet's end,
+    not on the R5 fillet. A sharp edge has no converged peak; refinement shows that, it cannot fix it.
+  - The interior's size barely moves a band's peak (2.7 % between 6.5 and 8 mm). The budget refusal names the
+    interior as the largest share, so a coarser interior is the way to afford a finer band.
+  - The 3G gate's per-element memory figure was about 65 % high on this part (1.28 GiB measured over start at 36k
+    elements).
+  - Matching gmsh surfaces to B-rep faces took 1,130 s of a 1,284 s mesh. The face lookup measured every face for
+    every sample point. It now measures only faces whose bounding box, grown by the tolerance, holds the point:
+    the same answer (0 mismatches over 800 lookups), about 90x faster.
 - **Limits.**
   - Faces only: no ball or box band yet.
   - Anisotropy is not controlled: tets in the band are isotropic, so a 4 mm skin at 2 mm has two layers.
