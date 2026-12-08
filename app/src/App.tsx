@@ -16,6 +16,7 @@ import { AskBox, AskDrawer } from './panels/AskBox';
 import { fmtQty } from './lib/format';
 import { Icon } from './panels/Icon';
 import { ACTIONS, actionFor, comboOf, keyHint } from './lib/keymap';
+import { ReferenceDialog } from './panels/ReferenceDialog';
 import { toggleKeySheet, keySheetCapturing, useSheet } from './panels/keySheetState';
 // loaded on first use: none of these is needed for the first frame
 const KeySheet = lazyPart(() => import('./panels/KeySheet').then((m) => ({ default: m.KeySheet })), 'KeySheet');
@@ -61,6 +62,7 @@ export function App() {
       {model && <CutBar />}
       {model && <EmptyStart />}
       {sheetOpen && <Suspense fallback={null}><KeySheet /></Suspense>}
+      <ReferenceDialog />
       {workshopOpen && <Suspense fallback={null}><WorkshopSheet /></Suspense>}
       {exportOpen && <Suspense fallback={null}><ExportSheet /></Suspense>}
       {sweepOpen && <Suspense fallback={null}><EngineSweepSheet /></Suspense>}

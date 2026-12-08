@@ -2,6 +2,7 @@
 // engine last said plus purely visual state (selection, tool, camera wishes).
 import { create } from 'zustand';
 import { modeNow } from '../lib/words';
+import { deleteWithReferences, REFUSING_DELETES } from './references';
 import { EngineClient, RpcError } from '../rpc/client';
 import { stepsOf, fieldGroups, phaseBlob } from '../lib/results';
 import type { EdgePick, Frame, Pick, Project, Result, Study, StudySummary, Tessellation, UiCommand, Vec3 } from '../rpc/types';
@@ -638,7 +639,13 @@ export async function applyProposal(entryId: number, pid: string, startRun: (kin
   try {
     if (p.kind === 'calls') {
       for (const [i, c] of p.calls.entries()) {
-        try { await rpc(c.method, c.params); }
+        try {
+          if (REFUSING_DELETES.has(c.method)) {
+            const params = (c.params ?? {}) as Record<string, unknown>;
+            const done = await deleteWithReferences((m, q) => rpc(m, q), c.method, params, String(params.part ?? params.id ?? 'This'));
+            if (done === null) throw new Error('cancelled: what uses it was left in place');
+          } else await rpc(c.method, c.params);
+        }
         catch (e) { throw new Error(`step ${i + 1} of ${p.calls.length} (${c.method}) failed: ${(e as Error).message}${i ? '; earlier steps were applied' : ''}`); }
       }
       setCard(entryId, pid, { state: 'applied', message: await revalidateAll() });

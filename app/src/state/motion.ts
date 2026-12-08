@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { EngineClient } from '../rpc/client';
+import { deleteWithReferences } from './references';
 import { rpc, toast, useStore } from './store';
 import { beginLive, liveFrame, liveSlow, useLive } from './live';
 import { currentConditions, onSweepDone, onSweepProgress } from './conditions';
@@ -148,7 +149,14 @@ export async function setPose(id: string, pose: Pose) {
   try { await rpc('assembly.instance_set_pose', { id, pose }); await loadAssembly(); return true; }
   catch (e) { toast(`Could not move ${id}: ${(e as Error).message}`, 'error'); await loadAssembly(); return false; }
 }
-export async function deleteInstance(id: string) { try { await rpc('assembly.instance_delete', { id }); useMotion.setState({ selected: null }); await loadAssembly(); } catch (e) { toast((e as Error).message, 'error'); } }
+export async function deleteInstance(id: string) {
+  try {
+    // contract 57: refused while a suit part or a surface uses it; the user is asked, then it goes with remove_references
+    const r = await deleteWithReferences((m, p) => rpc(m, p), 'assembly.instance_delete', { id }, id);
+    if (r === null) return;
+    useMotion.setState({ selected: null }); await loadAssembly();
+  } catch (e) { toast(`Could not remove ${id}: ${(e as Error).message}`, 'error'); }
+}
 export async function setGrounded(id: string, grounded: boolean) { try { await rpc('assembly.set_grounded', { id, grounded }); await loadAssembly(); } catch (e) { toast((e as Error).message, 'error'); } }
 /** "They grease it": the condition goes on the faces of a seat (or any faces), as a cited surface record. */
 export async function setSurface(instance: string, faces: string[], condition: string) {

@@ -3,7 +3,8 @@
 // UI never acts on a stale engine state.
 
 export class RpcError extends Error {
-  constructor(message: string, public code: number, public kind: string) { super(message); }
+  /** data: the error's own data object (e.g. contract 57's references on a refused delete) */
+  constructor(message: string, public code: number, public kind: string, public data?: Record<string, unknown>) { super(message); }
 }
 
 type Status = 'connecting' | 'open' | 'closed';
@@ -61,7 +62,7 @@ export class EngineClient {
     const p = this.pending.get(msg.id);
     if (!p) return;
     this.pending.delete(msg.id);
-    if (msg.error) p.reject(new RpcError(msg.error.message, msg.error.code, msg.error.data?.kind ?? 'internal'));
+    if (msg.error) p.reject(new RpcError(msg.error.message, msg.error.code, msg.error.data?.kind ?? 'internal', msg.error.data ?? undefined));
     else p.resolve(msg.result);
   }
 
