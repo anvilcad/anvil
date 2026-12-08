@@ -17,7 +17,9 @@ export interface WearerClip { id: string; task: string; dataset: string; licence
 /** a suit part from wearer.get {suit} (motion ff3537b): mesh in the part's own frame, the frame suit.<id> poses use */
 export interface SuitPart { id: string; carrier?: string; follow?: string; mesh?: WearerMesh }
 /** a suit motion knows by name (wearer.suits); preset ones are demos, the project is the real source (manager-18) */
-export interface SuitPreset { id: string; label: string; source?: string; note?: string; parts?: unknown; preset?: boolean }
+export interface SuitPreset { id: string; label: string; source?: string; note?: string; parts?: unknown; preset?: boolean; active?: boolean;
+  /** suit parts motion skipped (a dangling instance, an engine error, no tessellation): the suit is lighter than it says */
+  problems?: { part_id: string; message: string }[] }
 export interface WearerBody { profile: WearerProfile; mass: number; segments: WearerSegment[]; joints: WearerJoint[]; assumptions?: string[]; suit?: SuitPart[] }
 
 interface WearerState {

@@ -45,6 +45,8 @@ export function WearerSection() {
           </select>
         </div>
       )}
+      {(() => { const x = w.suits.find((p) => p.id === w.suit); return x?.problems?.length ? (
+        <ul className="asm-warn wearer-suit-problems" aria-label="Suit parts left out">{x.problems.map((p) => <li key={p.part_id}>Left out of the suit: {p.part_id}: {p.message}</li>)}</ul>) : null; })()}
       {cur && <p className="muted wearer-sum">{fmtNum(cur.stature * 1000, 4)} mm tall, {fmtNum(cur.mass, 3)} kg: {cur.label}.</p>}
       {w.body && (run
         ? <p className="muted">{run.state === 'paused' && features.includes('wearer.grab_paused') ? 'Paused: drag a limb to move the body in this run. Resume carries on from there (a clip takes the body back over half a second).' : run.state === 'running' ? 'The run moves the body. Pause to pull a limb.' : 'The run moves the body. Back to rest to pull it by hand.'}</p>
