@@ -5,7 +5,7 @@ import { fmtNum } from '../lib/format';
 
 // manager-18 saw the squat's check say 61/68 mm deep while this table said -54/-76 mm: they are different measures.
 // The words below say which is which; motion's own definitions (asked of e2) replace them when its notes carry them.
-const CLEARANCE_MEANING = 'Gap: the signed distance from the suit part to the skin surface (motion wearer.clearance), refreshed every 10 ms; minus means the part is inside the skin. The interference check measures depth into the tissue at its contact points, so its numbers differ from this column.';
+const CLEARANCE_MEANING = 'Gap: the smallest signed distance from the part (its mesh vertices plus 1500 surface samples) to the thigh and shank skin, sampled at 20 Hz; minus means inside the skin (motion 97d6416). The interference check samples 400 contact points at 500 Hz after settling and reports depth into the tissue, so its numbers differ from this column. The run notes carry both definitions.';
 const BAND_CLASS: Record<Band, string> = { interference: 'band-bad', touching: 'band-warn', clear: 'band-ok' };
 const mm = (m: number) => `${m >= 0 ? '+' : ''}${fmtNum(m * 1000, 2)} mm`;
 
@@ -37,6 +37,7 @@ export function SuitOverlay() {
         // Checks arrive with motion.done, so on a replay the line appears from the moment it happened, not from t = 0.
         <p className="asm-warn suit-interference" role="alert" title="Depth into the tissue at the contact points, the check's own measure; not the gap column below"><b>suit_interference FAILED</b>{interference.detail ? `: ${interference.detail}` : ''} <span className="muted">(depth at contact points, not the gap below)</span></p>
       )}
+      {interference && run.t >= interference.from && <p className="muted suit-blocked-note">Once blocked the parts rattle between samples: past the block neither the gap nor the depth is a fit result.</p>}
       {parts.length > 0 && (
         <table className="suit-clear" title={CLEARANCE_MEANING}><caption>Gap to the skin (minus: inside it)</caption><thead><tr><th>part</th><th>now</th><th>smallest so far{settle ? ` (after ${fmtNum(settle, 2)} s settling)` : ''}</th></tr></thead>
           <tbody>{parts.map((c) => (
