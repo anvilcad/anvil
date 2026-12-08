@@ -10,9 +10,11 @@ const mm = (m: number) => `${m >= 0 ? '+' : ''}${fmtNum(m * 1000, 2)} mm`;
  *  against the discomfort screen, misalignment, and band changes. Shown only when the run streams suit series. */
 export function SuitOverlay() {
   const run = useMotion((s) => s.run);
-  const parts = useMemo(() => (run ? clearances(run.series, run.values, run.t) : []), [run]);
-  const cuff = run ? cuffReading(run.values, run.t) : null;
-  const mis = run ? misalignments(run.series, run.values, run.t) : [];
+  const settle = run?.settle_s ?? 0;
+  const parts = useMemo(() => (run ? clearances(run.series, run.values, run.t, settle) : []), [run, settle]);
+  const units = run ? Object.fromEntries(run.series.map((x) => [x.name, x.unit])) : {};
+  const cuff = run ? cuffReading(run.values, run.t, units, settle) : null;
+  const mis = run ? misalignments(run.series, run.values, run.t, settle) : [];
   const events = useMemo(() => (run ? run.series.filter((s) => s.name.startsWith(CLEARANCE)).flatMap((s) => bandEvents(s.name.slice(CLEARANCE.length), run.values[s.name])).sort((a, b) => a.t - b.t) : []), [run?.values, run?.series]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!run || (!parts.length && !cuff && !mis.length)) return null;
   const p = cuff?.pressure, scale = PRESSURE_SCREEN.hi * 1.15;
@@ -20,7 +22,7 @@ export function SuitOverlay() {
     <div className="suit-overlay" aria-label="The suit on the body">
       <h3>The suit on the body</h3>
       {parts.length > 0 && (
-        <table className="suit-clear"><thead><tr><th>part</th><th>now</th><th>closest so far</th></tr></thead>
+        <table className="suit-clear"><thead><tr><th>part</th><th>now</th><th>closest so far{settle ? ` (after ${fmtNum(settle, 2)} s settling)` : ''}</th></tr></thead>
           <tbody>{parts.map((c) => (
             <tr key={c.part}>
               <td>{c.part}</td>
@@ -44,7 +46,11 @@ export function SuitOverlay() {
           <ul>{events.slice(-50).map((e, i) => <li key={i} className={BAND_CLASS[e.to]}>{e.text}</li>)}</ul>
         </details>
       )}
-      <p className="muted suit-caveat">Clearance only: the suit does not push on the skin in this simulation, and it has no overshoe or sole yet. The pressure screen is a literature range to catch obviously bad fits, not a comfort verdict.</p>
+      {parts.some((c) => c.settling !== undefined) && <p className="muted suit-settle">While settling (first {fmtNum(settle, 2)} s): {parts.filter((c) => c.settling !== undefined).map((c) => `${c.part} ${mm(c.settling!)}`).join(', ')}. Start-up, not part of the walk.</p>}
+      {run.notes?.length ? (
+        <details className="suit-notes"><summary>What this run simulates (motion's notes)</summary><ul>{run.notes.map((n, i) => <li key={i}>{n}</li>)}</ul></details>
+      ) : <p className="muted suit-caveat">This motion service does not say what the run simulates (no notes yet): read the values as a screen.</p>}
+      <p className="muted suit-caveat">The pressure screen is a literature range to catch obviously bad fits, not a comfort verdict.</p>
     </div>
   );
 }

@@ -38,6 +38,10 @@ interface MotionState {
     playing?: boolean;
     /** motion.done's status: ok, failed_checks, stopped, error */
     status?: string;
+    /** what this run does and does not simulate, in motion's words (run.start, motion.done) */
+    notes?: string[];
+    /** motion's settling window: extremes before it are start-up artefacts, kept apart from the run's peaks */
+    settle_s?: number;
     /** a sweep point re-run for viewing: play it back when it is done */
     autoplay?: boolean } | null;
   /** the project's own wearer block (contract 57, engine f8/wearer): profile, suits, active_suit; null on older engines */
@@ -84,11 +88,11 @@ export function connectMotion() {
     if (p) useMotion.setState(p);
     if (f.run_id === useMotion.getState().run?.id) liveFrame(f);
   });
-  client.on('motion.done', (d: { run_id: string; status: string; checks?: any[]; duration_s?: number; frames?: number }) => {
+  client.on('motion.done', (d: { run_id: string; status: string; checks?: any[]; duration_s?: number; frames?: number; notes?: string[] }) => {
     const before = useMotion.getState().run;
     // ok, failed_checks and stopped all leave a whole recording behind (replayable); only an error does not
     const recorded = d.status === 'ok' || d.status === 'failed_checks' || d.status === 'stopped';
-    useMotion.setState((s) => (s.run?.id === d.run_id ? { run: { ...s.run, state: recorded ? 'done' : 'failed', status: d.status, duration: d.duration_s ?? s.run.duration, frames: d.frames ?? s.run.frames, checks: d.checks ?? [] } } : {}));
+    useMotion.setState((s) => (s.run?.id === d.run_id ? { run: { ...s.run, state: recorded ? 'done' : 'failed', status: d.status, duration: d.duration_s ?? s.run.duration, frames: d.frames ?? s.run.frames, checks: d.checks ?? [], notes: d.notes ?? s.run.notes } } : {}));
     // a run computed ahead plays back as soon as it is ready (51.10)
     if (before?.id === d.run_id && (before.computing || before.autoplay) && d.status !== 'error') void playRun();
   });
@@ -211,10 +215,10 @@ export async function startRun(study: StudyRef, duration = 5, extra: Record<stri
     // motion on the engine path does not look studies up by id ("pass the document", e035515): send the engine's copy
     let doc: unknown = study;
     if (typeof study === 'string' && study) { const g = await rpc<any>('study.get', { id: study }).catch(() => null); doc = g?.study ?? g ?? study; }
-    const r = await mrpc<{ run_id: string; series: Series[]; t_end?: number; board_inputs?: any[]; controls?: any[] }>('run.start', { ...params, ...(study ? { study: doc } : {}) });
+    const r = await mrpc<{ run_id: string; series: Series[]; t_end?: number; board_inputs?: any[]; controls?: any[]; notes?: string[]; settle_s?: number }>('run.start', { ...params, ...(study ? { study: doc } : {}) });
     beginLive(r, !!params.interactive);
     useVideo.setState({ result: undefined, error: undefined, frame: undefined, of: undefined });
-    useMotion.setState({ run: { id: r.run_id, state: 'running', t: 0, duration: r.t_end ?? null, frames: 0, lastFrame: 0, series: r.series ?? [], values: {}, checks: [], params, autoplay: !!autoplay } });
+    useMotion.setState({ run: { id: r.run_id, state: 'running', t: 0, duration: r.t_end ?? null, frames: 0, lastFrame: 0, series: r.series ?? [], values: {}, checks: [], params, autoplay: !!autoplay, notes: r.notes, settle_s: r.settle_s } });
   } catch (e) { toast(`Could not play: ${(e as Error).message}`, 'error'); }
 }
 export async function pauseRun() { const r = useMotion.getState().run; if (!r) return; await mrpc('run.pause', { run_id: r.id }).catch(() => {}); useMotion.setState({ run: { ...r, state: 'paused' } }); }

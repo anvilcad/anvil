@@ -32,15 +32,22 @@ export function at(s: SeriesValues | undefined, t: number): number | undefined {
   return s.v[lo];
 }
 
-export interface PartClearance { part: string; now?: number; band?: Band; min?: number; minT?: number; minBand?: Band }
+export interface PartClearance { part: string; now?: number; band?: Band; min?: number; minT?: number; minBand?: Band; /** the extreme while settling, shown apart */ settling?: number }
 /** Per suit part: the clearance at the cursor and the worst (smallest) so far, with its time. */
-export function clearances(series: { name: string }[], values: Record<string, SeriesValues>, t: number): PartClearance[] {
+/** Extremes over the run from `from` on (motion's settle_s: the first steps settle contact, not a finding). */
+function minFrom(vals: SeriesValues | undefined, from: number): [number, number] | undefined {
+  let best: [number, number] | undefined;
+  if (vals) for (let i = 0; i < vals.v.length; i++) if (vals.t[i] >= from && (!best || vals.v[i] < best[0])) best = [vals.v[i], vals.t[i]];
+  return best;
+}
+export function clearances(series: { name: string }[], values: Record<string, SeriesValues>, t: number, settle = 0): PartClearance[] {
   return series.filter((s) => s.name.startsWith(CLEARANCE)).map((s) => {
     const part = s.name.slice(CLEARANCE.length), vals = values[s.name];
     const now = at(vals, t);
-    let min: number | undefined, minT: number | undefined;
-    if (vals) for (let i = 0; i < vals.v.length; i++) if (min === undefined || vals.v[i] < min) { min = vals.v[i]; minT = vals.t[i]; }
-    return { part, now, band: now === undefined ? undefined : clearanceBand(now), min, minT, minBand: min === undefined ? undefined : clearanceBand(min) };
+    const m = minFrom(vals, settle), early = settle > 0 ? minFrom({ t: vals?.t.filter((x) => x < settle) ?? [], v: vals?.v.filter((_, i) => vals.t[i] < settle) ?? [] }, 0) : undefined;
+    const [min, minT] = m ?? [undefined, undefined];
+    return { part, now, band: now === undefined ? undefined : clearanceBand(now), min, minT, minBand: min === undefined ? undefined : clearanceBand(min),
+      ...(early ? { settling: early[0] } : {}) };
   });
 }
 
@@ -59,17 +66,22 @@ export function bandEvents(part: string, s: SeriesValues | undefined): BandEvent
 }
 
 export interface CuffReading { force?: number; radial?: number; pressure?: number; torque?: number; peakPressure?: number }
-export function cuffReading(values: Record<string, SeriesValues>, t: number): CuffReading | null {
+/** Pascals per unit of a pressure series, from its declared unit (motion says Pa; a kPa series is not misread). */
+export function paPer(unit: string | undefined): number { return unit === 'kPa' ? 1000 : unit === 'MPa' ? 1e6 : 1; }
+const peakFrom = (s: SeriesValues | undefined, from: number) => { const v = s?.v.filter((_, i) => s.t[i] >= from).map(Math.abs) ?? []; return v.length ? Math.max(...v) : undefined; };
+/** Pressure in Pa whatever the series' unit; peaks from the settling window on. */
+export function cuffReading(values: Record<string, SeriesValues>, t: number, units: Record<string, string> = {}, settle = 0): CuffReading | null {
   const f = values['wearer.cuff_force'], p = values['wearer.cuff_pressure'];
   if (!f && !p) return null;
-  return { force: at(f, t), radial: at(values['wearer.cuff_force_radial'], t), pressure: at(p, t), torque: at(values['wearer.cuff_torque'], t),
-    peakPressure: p && p.v.length ? Math.max(...p.v.map(Math.abs)) : undefined };
+  const k = paPer(units['wearer.cuff_pressure']), pa = at(p, t), pk = peakFrom(p, settle);
+  return { force: at(f, t), radial: at(values['wearer.cuff_force_radial'], t), pressure: pa === undefined ? undefined : pa * k, torque: at(values['wearer.cuff_torque'], t),
+    peakPressure: pk === undefined ? undefined : pk * k };
 }
 
-export function misalignments(series: { name: string }[], values: Record<string, SeriesValues>, t: number): { part: string; mm?: number; peakMm?: number }[] {
+export function misalignments(series: { name: string }[], values: Record<string, SeriesValues>, t: number, settle = 0): { part: string; mm?: number; peakMm?: number }[] {
   return series.filter((s) => s.name.startsWith(MISALIGN)).map((s) => {
-    const vals = values[s.name];
-    return { part: s.name.slice(MISALIGN.length), mm: at(vals, t) !== undefined ? at(vals, t)! * 1000 : undefined, peakMm: vals?.v.length ? Math.max(...vals.v.map(Math.abs)) * 1000 : undefined };
+    const vals = values[s.name], pk = peakFrom(vals, settle);
+    return { part: s.name.slice(MISALIGN.length), mm: at(vals, t) !== undefined ? at(vals, t)! * 1000 : undefined, peakMm: pk === undefined ? undefined : pk * 1000 };
   });
 }
 
