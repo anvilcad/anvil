@@ -926,3 +926,4 @@ button.part-swatch { border: 0; padding: 0; }
 .suit-legend { margin: 4px 0; }
 .suit-legend-bar { display: block; height: 8px; border-radius: 4px; }
 .suit-legend-ticks { display: flex; justify-content: space-between; font-size: 10px; opacity: 0.75; }
+.suit-legend-band { position: absolute; top: -2px; bottom: -2px; border: 1px solid #ff8a8d; border-radius: 3px; pointer-events: none; }

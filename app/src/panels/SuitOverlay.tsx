@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useMotion, seekRun, type MotionCheck } from '../state/motion';
 import { clearances, bandEvents, cuffReading, misalignments, skinPressures, cutAt, PRESSURE_SCREEN, BAND_WORDS, CLEARANCE, type Band } from '../state/suit';
 import { fmtNum } from '../lib/format';
-import { useHeatmap, requestHeatmap, clearHeatmap, heatShown, gapColor, pressureColor, GAP_MM } from '../state/heatmap';
+import { useHeatmap, requestHeatmap, clearHeatmap, heatShown, gapColor, pressureColor, currentScale } from '../state/heatmap';
 import { PRESSURE_SCREEN as SCREEN } from '../state/suit';
 
 // manager-18 saw the squat's check say 61/68 mm deep while this table said -54/-76 mm: they are different measures.
@@ -107,14 +107,15 @@ function HeatControls() {
         ))}
         {shown && <button className="link" onClick={() => clearHeatmap()}>clear</button>}
       </div>
-      {shown && h.quantity === 'gap' && (
-        <div className="suit-legend"><span className="suit-legend-bar" style={{ background: grad((x) => gapColor(x / 1000), -GAP_MM, GAP_MM) }} />
-          <span className="suit-legend-ticks"><span>-{GAP_MM} mm (inside)</span><span>0</span><span>+{GAP_MM} mm</span></span></div>
-      )}
-      {shown && h.quantity === 'pressure' && (
-        <div className="suit-legend"><span className="suit-legend-bar" style={{ background: grad(pressureColor, 0, SCREEN.hi) }} />
-          <span className="suit-legend-ticks"><span>0</span><span>{SCREEN.hi / 2000} kPa</span><span>{SCREEN.hi / 1000} kPa and up</span></span></div>
-      )}
+      {shown && <label className="live-toggle" title="Off: the fixed scale, so frames compare. On: the scale fits this frame's values, to find where contact is."><input type="checkbox" checked={h.fit} onChange={(e) => useHeatmap.setState({ fit: e.target.checked })} /> Fit to this frame</label>}
+      {shown && h.quantity === 'gap' && (() => { const mm = currentScale(h).gapM * 1000; return (
+        <div className="suit-legend"><span className="suit-legend-bar" style={{ background: grad((x) => gapColor(x / 1000, mm / 1000), -mm, mm) }} />
+          <span className="suit-legend-ticks"><span>-{fmtNum(mm, 2)} mm (inside)</span><span>0</span><span>+{fmtNum(mm, 2)} mm</span></span></div>); })()}
+      {shown && h.quantity === 'pressure' && (() => { const top = currentScale(h).pressurePa; const lo = Math.min(1, SCREEN.lo / top), hi = Math.min(1, SCREEN.hi / top); return (
+        <div className="suit-legend"><span className="suit-legend-bar" style={{ background: grad((x) => pressureColor(x, top), 0, top), position: 'relative' }}>
+            {lo < 1 && <span className="suit-legend-band" title="16-34 kPa sustained-discomfort range" style={{ left: `${lo * 100}%`, width: `${(hi - lo) * 100}%` }} />}</span>
+          <span className="suit-legend-ticks"><span>0</span><span>{fmtNum(top / 2000, 2)} kPa</span><span>{fmtNum(top / 1000, 2)} kPa{h.fit ? '' : ' and up'}</span></span>
+          {lo >= 1 && <span className="suit-legend-ticks muted"><span>the 16-34 kPa range is above this frame's highest</span></span>}</div>); })()}
       {shown && <p className="muted suit-heat-note">At {fmtNum(h.t!, 3)} s{h.ms !== undefined ? `, ${Math.round(h.ms)} ms` : ''}. Where the suit is in the skin, the skin shows the same depth and pressure as the suit point pressing there; elsewhere, its distance to the nearest suit point. Moving the cursor clears it.</p>}
     </div>
   );

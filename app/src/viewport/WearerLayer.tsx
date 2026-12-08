@@ -4,7 +4,7 @@ import { useThree, useFrame, type ThreeEvent } from '@react-three/fiber';
 import { useMotion, type Pose } from '../state/motion';
 import { useWearer, wearerPose, pullSegment, endPull, floorUnder, bodyBoxMm, type WearerSegment, type SuitPart } from '../state/wearer';
 import { at, clearanceBand, CLEARANCE, type Band } from '../state/suit';
-import { useHeatmap, heatShown, heatColors } from '../state/heatmap';
+import { useHeatmap, heatShown, heatColors, currentScale } from '../state/heatmap';
 import { wishCamera } from '../state/store';
 import { useHandleDrag } from './AssemblyLayer';
 import { M2MM } from './meshes';
@@ -144,8 +144,8 @@ function useHeat(id: string, geom: THREE.BufferGeometry): boolean {
   const run = useMotion((s) => s.run);
   const on = !!part && heatShown(h, run) && part.values.length === geom.getAttribute('position').count;
   useMemo(() => {
-    if (on) geom.setAttribute('color', new THREE.Float32BufferAttribute(heatColors(part!), 3));
+    if (on) geom.setAttribute('color', new THREE.Float32BufferAttribute(heatColors(part!, currentScale(h)), 3));
     else if (geom.getAttribute('color')) geom.deleteAttribute('color');
-  }, [on, part, geom]);
+  }, [on, part, geom, h.fit, h.parts]); // eslint-disable-line react-hooks/exhaustive-deps
   return on;
 }
