@@ -140,6 +140,47 @@ def _rlimited() -> bool:
     return soft != resource.RLIM_INFINITY
 
 
+def _inactive_file(path: str) -> int:
+    try:
+        with open(os.path.join(path, "memory.stat")) as f:
+            for ln in f:
+                if ln.startswith("inactive_file "):
+                    return int(ln.split()[1])
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+def cgroup_room(root: str = "/sys/fs/cgroup", proc: str = "/proc/self/cgroup") -> int | None:
+    """memory.max minus the working set (memory.current - inactive_file, as kubelet counts it) at the tightest
+    capped level of this process's cgroup (v2), or None when unlimited/unknown: what can still become resident
+    before the OOM killer acts. Inactive page cache (a mesh or STL just read) is reclaimed first, so counting it
+    would refuse room that is really there (manager-18)."""
+    try:
+        with open(proc) as f:
+            rel = next((ln.split(":", 2)[2].strip() for ln in f if ln.startswith("0::")), None)
+        if rel is None:
+            return None
+        path, room = root + rel, None
+        while path.startswith(root):
+            try:
+                with open(os.path.join(path, "memory.max")) as f:
+                    v = f.read().strip()
+                if v != "max":
+                    with open(os.path.join(path, "memory.current")) as f:
+                        cur = int(f.read().strip())
+                    r = int(v) - max(cur - _inactive_file(path), 0)
+                    room = r if room is None else min(room, r)
+            except (OSError, ValueError):
+                pass
+            if path == root:
+                break
+            path = os.path.dirname(path)
+        return room
+    except Exception:
+        return None
+
+
 def budget() -> int:
     """ANVIL_MEM_BUDGET (e.g. 300M, 6G); without it min(3 GiB, 40 % of physical RAM); inside a capped cgroup,
     never above what the cap leaves (budget_parts). FIXED per machine, so a study passes or fails the same way whatever else is

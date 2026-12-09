@@ -5980,3 +5980,29 @@ def test_refine_post_mesh_refusal_counts_the_band_as_meshed(tmp_path, monkeypatc
     msg = str(ei.value)
     assert "the mesh has" in msg and "largest: the band near bar.top at 1 mm is" in msg, msg
     assert msg.index("the band near bar.top") < msg.index("the rest at mesh_size 5 mm"), msg
+
+
+def test_cgroup_room_counts_the_working_set_not_the_page_cache(tmp_path):
+    """The solve child's address-space limit is clamped to what its cgroup can still take (manager-18, 2026-12-08:
+    start + the parent's budget reached 2.9 of a 3.0 GiB unit). The room is memory.max minus the WORKING set:
+    inactive page cache (a mesh just read) is reclaimed before the OOM killer acts, so it must not count. The
+    tightest capped level wins; an uncapped tree gives None."""
+    from anvil_engine import solver as LS
+    g = 2 ** 30
+    leaf = tmp_path / "user.slice" / "run-x.service"
+    leaf.mkdir(parents=True)
+    (tmp_path / "user.slice" / "memory.max").write_text(str(8 * g))
+    (tmp_path / "user.slice" / "memory.current").write_text(str(2 * g))
+    (leaf / "memory.max").write_text(str(3 * g))
+    (leaf / "memory.current").write_text(str(int(2.5 * g)))
+    (leaf / "memory.stat").write_text(f"anon 1\nactive_file 5\ninactive_file {int(0.75 * g)}\n")
+    proc = tmp_path / "cgroup"
+    proc.write_text("0::/user.slice/run-x.service\n")
+    assert LS.cgroup_room(str(tmp_path), str(proc)) == int(1.25 * g)  # 3 - (2.5 - 0.75), not 3 - 2.5
+    (leaf / "memory.stat").write_text("anon 1\n")
+    assert LS.cgroup_room(str(tmp_path), str(proc)) == int(0.5 * g)
+    (tmp_path / "user.slice" / "memory.current").write_text(str(8 * g - g // 5))
+    assert LS.cgroup_room(str(tmp_path), str(proc)) == g // 5  # the parent slice is tighter
+    for d in (leaf, tmp_path / "user.slice"):
+        (d / "memory.max").write_text("max")
+    assert LS.cgroup_room(str(tmp_path), str(proc)) is None

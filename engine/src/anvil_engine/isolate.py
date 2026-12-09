@@ -57,6 +57,16 @@ def _vmsize() -> int:
     return 0
 
 
+def _oom_first():
+    """If the cgroup's OOM killer acts anyway, it takes this solve child, never the engine server: an unprivileged
+    process may raise its own oom_score_adj."""
+    try:
+        with open("/proc/self/oom_score_adj", "w") as f:
+            f.write("1000")
+    except OSError:
+        pass
+
+
 def _preload():
     """Map every native library a solve may load *before* the cap: under
     RLIMIT_AS a lazily imported libgmsh fails with 'failed to map segment'."""
@@ -158,8 +168,18 @@ def _child(conn, payload, study, budget, parent=None, errpath=None):
     try:
         project = _rebuild(payload)
         _preload()
-        lim = _vmsize() + budget
+        # RLIMIT_AS bounds what the child can MAP, the cgroup what is RESIDENT. The parent's budget leaves out this
+        # child's own start (its libraries), so start + budget could pass memory.max and draw a cgroup OOM kill
+        # instead of a MemoryError (manager-18, 2026-12-08; probe in a 3 GiB unit with a 0.9 GiB server: a clean
+        # MemoryError at 2.9 of 3.0 GiB, 0.1-0.17 GiB to spare). Measured here, after the imports: the address
+        # space may grow by no more than what the cgroup can still take, less the margin
+        from . import solver as LS
+
+        room = LS.cgroup_room()
+        eff = int(budget) if room is None else int(max(min(budget, room - LS.CGROUP_MARGIN), 64 * 2 ** 20))
+        lim = _vmsize() + eff
         resource.setrlimit(resource.RLIMIT_AS, (lim, lim))
+        _oom_first()
         from .study import StudyRun
 
         run = StudyRun(project, study)
@@ -185,6 +205,8 @@ def _child(conn, payload, study, budget, parent=None, errpath=None):
                 conn.send(("err", _blas_oom(budget)))
                 return
         res.setdefault("resources", {})["solve_threads"] = _blas_threads()
+        res["resources"]["solve_limit"] = {"budget_bytes": int(budget), "cgroup_room_bytes": room,
+                                           "address_space_growth_bytes": eff}
         conn.send(("ok", res, run.blobs, run.sections))
     except StudyError as e:
         d = e.to_dict()
